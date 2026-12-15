@@ -429,7 +429,14 @@ reproduction key to verify, not a saved fight state.
 - [x] Compare the installed build against [divine-sts2's pinned fingerprints](https://github.com/favet/divine-sts2/blob/7cb715916fc9abfb0281c0adf4939c74468e05a4/python/sts2_native_sim/cli.py).
   Both DLL and PCK mismatched. Installed product revision starts `cc1f9462`;
   upstream [documents](https://github.com/favet/divine-sts2/blob/7cb715916fc9abfb0281c0adf4939c74468e05a4/docs/version-compatibility.md)
-  `59260271` (v0.107.1). No worker was started or game files changed.
+  `59260271` (v0.107.1).
+- [x] Test standalone host startup on `cc1f9462` with Divine `7cb7159`.
+  The .NET 9 Release build and shallow `doctor` passed. In a temporary
+  working directory, the host exited before replying to `hello`:
+  [InitializeOnce](https://github.com/favet/divine-sts2/blob/7cb715916fc9abfb0281c0adf4939c74468e05a4/src/Sts2.NativeSim.Core/PersistentNativeCombatEnvironment.cs#L347)
+  calls `ModelDb.Init()`, but the installed DLL metadata shows only
+  `Init(injectedModelTypes)`. This is the first observed incompatibility,
+  not necessarily the only one. No reset or gameplay action was requested.
 - [x] [Read one offline native decision](../README.md#divine-compatibility).
   Upstream's standalone Python projection preserved the synthetic record
   and legal mask. Rejected missing/unsupported actions and wrong builds.
