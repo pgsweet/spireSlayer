@@ -16,7 +16,7 @@ RUNS = Path(__file__).resolve().parents[1] / "runs"
 VENDOR = RUNS / "vendor/divine-sts2"
 PROJECT = VENDOR / "src/Sts2.NativeSim.GodotHost"
 ENGINE = "Godot_v4.5.1-stable_mono_win64"
-# For startup diagnostics only. Do not add these to the training reader.
+# For opt-in diagnostics only. Do not add these to the training reader.
 BUILD = {
     "assembly_sha256": "3FB1FA1BF0249087B706A5D0F062A60579E2F5B08DF4EE477DDD6F2607F654D5",
     "pck_sha256": "017D057CE779658B30A85AC5E02DA1CE21A6030C4EE5C1ACFCBC12B4F3ED2675",
@@ -62,18 +62,22 @@ def summarize(stdout):
     return counts
 
 
+def worker_env(temp):
+    keep = ("SystemRoot", "WINDIR", "PATH", "COMSPEC", "SystemDrive", "ProgramFiles")
+    env = {key: os.environ[key] for key in keep if key in os.environ}
+    env.update(HOME=temp, USERPROFILE=temp, APPDATA=temp, LOCALAPPDATA=temp,
+               TEMP=temp, TMP=temp, DOTNET_CLI_HOME=temp, DOTNET_EnableDiagnostics="0",
+               DOTNET_CLI_TELEMETRY_OPTOUT="1", DOTNET_NOLOGO="1")
+    return env
+
+
 def query(engine, dll, scratch):
     requests = "".join(json.dumps(dict(id=m, method=m, params={})) + "\n" for m in METHODS)
     with TemporaryDirectory(dir=scratch) as temp:
-        keep = ("SystemRoot", "WINDIR", "PATH", "COMSPEC", "SystemDrive", "ProgramFiles")
-        env = {key: os.environ[key] for key in keep if key in os.environ}
-        env.update(HOME=temp, USERPROFILE=temp, APPDATA=temp, LOCALAPPDATA=temp,
-                   TEMP=temp, TMP=temp, DOTNET_CLI_HOME=temp, DOTNET_EnableDiagnostics="0",
-                   DOTNET_CLI_TELEMETRY_OPTOUT="1", DOTNET_NOLOGO="1")
         result = subprocess.run(
             [engine, "--headless", "--log-file", Path(temp) / "godot.log",
              "--path", PROJECT, "--", "--server", dll],
-            input=requests, cwd=temp, env=env, timeout=30, text=True,
+            input=requests, cwd=temp, env=worker_env(temp), timeout=30, text=True,
             encoding="utf-8", errors="replace", capture_output=True,
         )
         if result.returncode:
@@ -81,17 +85,22 @@ def query(engine, dll, scratch):
         return summarize(result.stdout)
 
 
-def check(root):
+def verified_runtime(root):
     dll = root.resolve() / "data_sts2_windows_x86_64/sts2.dll"
     verify(dll, BUILD["assembly_sha256"])
     verify(root / "SlayTheSpire2.pck", BUILD["pck_sha256"])
+    engine = RUNS / ENGINE / (ENGINE + ".exe")
+    verify(engine, "C369B7B92C30100F3EEDE92410BD02A4BB024562860DEE94C33399BEA1C77C9B")
+    return engine, dll
+
+
+def check(root):
+    engine, dll = verified_runtime(root)
     revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=VENDOR, text=True)
     if revision.strip() != REVISION:
         raise ValueError("Unexpected Divine revision")
     verify(VENDOR / "src/Sts2.NativeSim.Core/PersistentNativeCombatEnvironment.cs",
            "DDC32ED633BE9AE4A9B999386507507D24B336D61E51F9178B16808A56C23285")
-    engine = RUNS / ENGINE / (ENGINE + ".exe")
-    verify(engine, "C369B7B92C30100F3EEDE92410BD02A4BB024562860DEE94C33399BEA1C77C9B")
     return query(engine, dll, RUNS)
 
 

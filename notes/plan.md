@@ -452,11 +452,16 @@ reproduction key to verify, not a saved fight state.
   encounters and starter target types. No battle, reset or policy tested.
 - [x] [Audit combat signatures offline](divine-first-battle.md). The installed
   build is incompatible with Divine's combat setup and turn transition.
-  Resolve both before considering any isolated combat probe.
+  The catalog host remains incompatible.
+- [x] Repeat [one isolated starter battle](divine-first-battle.md) in
+  separate patched headless workers. Identical 21 actions, all 22 observed
+  states and hashes, turn 8 victory at 42 HP. No opener or reward choice.
+  Defeat, game parity and throughput across seeds remain unverified.
 - [x] [Read one offline native decision](../README.md#divine-compatibility).
   Upstream's standalone Python projection preserved the synthetic record
   and legal mask. Rejected missing/unsupported actions and wrong builds.
-  No evidence yet for the native enum values, real hand, legal set or victory.
+  The isolated battle uses a different build and an unsupported intent.
+  Do not relax the reader pins based on that diagnostic.
 - [ ] Before native evaluation, confirm permitted use, a supported build
   and isolation from real saves. Verify all three opening branches, never
   substitute a map reset for the opener, and check first-fight endings

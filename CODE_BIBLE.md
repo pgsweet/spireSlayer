@@ -57,6 +57,7 @@ under `tests/`. Start at the first point where the observed value is wrong.
 | Model storage or deterministic resume | `training/checkpoint.py`, `training/storage.py`, `training/evolution_smoke.py` | `test_checkpoint`, `test_resume` |
 | Decision evidence, continuity and replay | `training/trace.py`, `training/storage.py` | `test_trace` |
 | Divine build pins and native observation mapping | `training/divine.py` | `test_divine`; opt-in `check_divine` |
+| Isolated combat repeatability | [battle notes](notes/divine-first-battle.md), `tests/check_divine_battle.py` | `test_divine_battle` |
 
 ## Dashboard contract
 
@@ -190,7 +191,10 @@ catalog build or assume a screenshot provides a matching native decision.
 The opt-in [catalog probe](tests/check_divine_catalog.py) only exchanges
 `hello`, `catalog`, `close` with the patched Godot host. Its separate
 build pins authorize no observations for training. There is no gameplay
-client in this project. The reviewed upstream source
+client in the training code. The opt-in battle test uses a separate
+patched build and compares full simulator observations, hashes and actions
+before taking another step. Never feed its private state into a policy.
+The reviewed upstream source
 starts run mode at a map; it does not demonstrate our opening choices.
 The Gym wrapper includes damage-based rewards. Never use them for fitness.
 In run mode a surviving player can reach a `generate_room_rewards` action

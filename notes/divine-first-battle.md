@@ -1,9 +1,48 @@
 # Divine: first Ironclad battle
 
-**Stop before reset.** Divine `7cb7159` with the startup patch passed only
-`hello/catalog/close`. Static inspection of the installed `cc1f9462` DLL
-(SHA-256 matches `tests/check_divine_catalog.py`) found a combat blocker.
-No host or game was run for this review.
+**One repeatable simulator case, not game parity.** On installed build
+`cc1f9462`, two separate Godot 4.5.1 .NET workers agreed on all 22
+observations, state hashes and legal sets, including the terminal state.
+Ironclad A0, native starter loadout, `SHRINKER_BEETLE_WEAK`, seed
+`SPIRETEST1`, uniform legal sampling with Python 3.13 seed 42: 21 actions,
+turn 8 victory, 42 HP left. No reward requests. Trace SHA-256:
+`ac1a9510ebc63d83edbed534373192cfffc9d6532e7b5642302cb2cd98c25c20`.
+This is a diagnostic path, not a policy, training sample or live win.
+
+## Separate combat build
+
+Keep the [catalog checkout](../README.md#headless-catalog-check) unchanged.
+Export only the required source projects from the pinned Git revision. Use
+a fresh directory and stop on errors. The portable Godot and NuGet source
+in the catalog instructions also apply here. From the project root:
+
+```powershell
+git -C runs/vendor/divine-sts2 archive --format=zip --output=../../divine-core.zip 7cb715916fc9abfb0281c0adf4939c74468e05a4 LICENSE NOTICE.md .gitattributes global.json Directory.Build.props src/Sts2.NativeSim.Core src/Sts2.NativeSim.GodotHost src/Sts2.NativeSim.Protocol
+Expand-Archive runs/divine-core.zip -DestinationPath runs/divine-combat
+git -C runs/divine-combat init -q
+git -C runs/divine-combat apply ../../patches/divine-startup.patch
+git -C runs/divine-combat apply ../../patches/divine-battle.patch
+dotnet build runs/divine-combat/src/Sts2.NativeSim.GodotHost/Sts2.NativeSim.GodotHost.csproj -c Debug -m:1
+```
+
+Only with permission for the simulator test and repeat, use a trusted
+fresh build in OS isolation preventing changes to real saves and the game
+installation. The flag acknowledges this prerequisite; it does not enforce
+isolation. Temporary profile paths alone are not a sandbox. Hash checks
+cover the DLL, PCK, engine and two patched sources, not every dependency
+or compiled binary. Never elevate the worker or use the full-app bridge.
+
+```powershell
+python -B -W error -m tests.check_divine_battle --isolated-simulator "D:\Steam\steamapps\common\Slay the Spire 2"
+```
+
+The [battle patch](../patches/divine-battle.patch) initializes serialization
+metadata, uses native combat setup and turn hooks, and suppresses the
+shuffle visual only. The test host accepts hello, one scenario reset,
+combat steps and close. Never use its snapshot restore or run mode.
+The [probe](../tests/check_divine_battle.py) stops on unexpected prompts,
+invalid targets, disagreement, timeout or first terminal result. It compares
+the replay before each action. No raw traces or game files belong in Git.
 
 ## Offline audit (PowerShell 7, from the repo root)
 
@@ -11,7 +50,8 @@ No host or game was run for this review.
 pwsh -NoProfile -File tests/check_divine_combat.ps1 -Dll "D:\Steam\steamapps\common\Slay the Spire 2\data_sts2_windows_x86_64\sts2.dll"
 ```
 
-1. Local result: **KNOWN INCOMPATIBLE** (exit 1). Other builds, unexpected
+1. Startup-only build: **KNOWN INCOMPATIBLE** (exit 1). This audit checks
+   the original expectations, not the combat patch. Other builds, unexpected
    signatures or unreadable inputs return **UNKNOWN** (exit 2). Neither permits play.
    In patched `Sts2.NativeSim.Core/PersistentNativeCombatEnvironment.cs:466`,
    `Construct` writes `CombatManager._state` (absent) and `IsInProgress`
@@ -19,25 +59,26 @@ pwsh -NoProfile -File tests/check_divine_combat.ps1 -Dll "D:\Steam\steamapps\com
    writes recur at 618-619 (End Turn) and 3089-3090 (snapshot restore).
    At 622, `SwitchFromPlayerToEnemySide` takes `CombatTurnState`, not the
    supplied `Func<Task>`. Block stepping and restore pending separate checks.
-2. Next: trace native setup before proposing a patch. DLL IL shows
+2. DLL inspection shows
    `SetUpCombat(CombatState)` creates `_turnState`, resets and populates
    players, starts the card DB and registers creatures. Compare Divine
    lines 467-468, 502-503 and 576-577 to avoid double setup or shuffling.
    `StartCombatInternal` sets the turn state's active flag. Verify exactly
    one initialization and opening draw; a field rename is insufficient.
 
-## Later: one decision only, with explicit authorization
+## Remaining evidence
 
-3. Require a reviewed compatible build and OS isolation denying real save
-   access. Keep the catalog probe and training pins unchanged. Use a separate
-   headless Godot probe: `hello`, one combat `reset`, inspect, `close`. No step.
-   Use Ironclad A0 and a verified encounter ID: `first` means first catalog
-   entry (457); `run_reset` starts at the map (184), bypassing the opener.
+3. With separate permission, verify defeat and another seed. Check native
+   turn order and legal completeness against independent evidence. This
+   patch manually coordinates turns, not the game's full async event loop.
+   `first` means first catalog entry; `run_reset` bypasses the opener.
 4. Obtain independent encounter, loadout and legal-action evidence first.
    `Validate` (2052) forbids a supplied hand with character starting loadout.
    `Construct` (478) moves explicit hand IDs; forcing a hand tests only
    reconstruction, not seeded parity. Never fill unknowns from the deck.
-5. Compare v2 `Play` against `tests/ironclad-01.json`: turn 1, HP 80/80,
+5. This scenario is not the saved fight. Its first intent is `DebuffStrong`,
+   unsupported by the training reader. For a separate matching scenario
+   compare v2 `Play` against `tests/ironclad-01.json`: turn 1, HP 80/80,
    energy 3/3, one enemy 39/39, attack 8 plus debuff, ordered hand/costs
    and pile counts. Check every legal card by net ID, instance and target,
    plus End Turn. Stop on any discrepancy or unknown. A match is not a win;

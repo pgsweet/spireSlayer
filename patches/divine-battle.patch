@@ -1,0 +1,125 @@
+Combat-only diagnostic; apply after divine-startup.patch in a separate export.
+Upstream license for included context:
+
+MIT License
+
+Copyright (c) 2026 divine-sts2 contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+diff --git a/src/Sts2.NativeSim.Core/PersistentNativeCombatEnvironment.cs b/src/Sts2.NativeSim.Core/PersistentNativeCombatEnvironment.cs
+index d5add8f..5cfaf80 100644
+--- a/src/Sts2.NativeSim.Core/PersistentNativeCombatEnvironment.cs
++++ b/src/Sts2.NativeSim.Core/PersistentNativeCombatEnvironment.cs
+@@ -159,2 +159,9 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
+     {
++        // Experimental cc1f9462 probe: one native starter combat per process.
++        if (_runServicesInitialized || !request.UseCharacterStartingLoadout ||
++            request.Character != "IRONCLAD" || request.Ascension != 0 ||
++            request.Encounter != "SHRINKER_BEETLE_WEAK" || request.Seed != "SPIRETEST1" ||
++            request.Enemies is not null || request.Turn != 1 || request.Energy is not null ||
++            request.RunContext is not null || request.Stars is not null || request.RngCounters is not null)
++            throw new ProtocolException("unsupported_reset", "Expected the isolated starter scenario");
+         ThrowIfPoisoned();
+@@ -235,2 +242,4 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
+             ?? throw new ProtocolException("invalid_action", $"Action '{actionId}' is not legal in state {_hash}.");
++        if (action.Kind is not ("play_card" or "end_turn"))
++            throw new ProtocolException("unsupported_action", action.Kind);
+         _lastActionId = actionId;
+@@ -355,2 +364,4 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
+             throw new MissingMethodException(modelDb.FullName, "Init() or Init(Type[] injectedModelTypes = null)");
++        ReflectionTools.InvokeStatic(T("MegaCrit.Sts2.Core.Modding.AssemblyInfo"), "Init");
++        ReflectionTools.InvokeStatic(T("MegaCrit.Sts2.Core.Multiplayer.Serialization.ModelIdSerializationCache"), "Init");
+         InstallSaveMock(); ReflectionTools.InvokeStatic(T("MegaCrit.Sts2.Core.Localization.LocManager"), "Initialize");
+@@ -465,5 +476,6 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
+         ReflectionTools.Invoke(_run, "PushRoom", combatRoom);
+-        _manager = nativeCombatManager; ReflectionTools.Set(_manager, "_state", _combat); ReflectionTools.Set(_manager, "IsInProgress", true); InitEvents(_manager);
+-        ReflectionTools.Invoke(_player, "ResetCombatState"); _pcs = ReflectionTools.Get(_player, "PlayerCombatState")!;
+-        ReflectionTools.Invoke(_player, "PopulateCombatState", ReflectionTools.Get(ReflectionTools.Get(_run, "Rng")!, "Shuffle"), _combat);
++        _manager = nativeCombatManager;
++        InitEvents(_manager);
++        ReflectionTools.Invoke(_manager, "SetUpCombat", _combat);
++        _pcs = ReflectionTools.Get(_player, "PlayerCombatState")!;
+         object drawPile = ReflectionTools.Get(_pcs, "DrawPile")!;
+@@ -542,2 +554,11 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
+         }
++        if (r.UseCharacterStartingLoadout)
++        {
++            object turn = TurnState();
++            ReflectionTools.Set(turn, "IsInProgress", true);
++            ReflectionTools.Set(turn, "IsStarting", false);
++            CompleteResetLifecycle((Task)ReflectionTools.InvokeStatic(T("MegaCrit.Sts2.Core.Hooks.Hook"), "BeforeCombatStart", _run, _combat)!, "BeforeCombatStart");
++            CompleteResetLifecycle((Task)ReflectionTools.Invoke(_manager, "StartTurn", turn, null)!, "StartTurn");
++            return;
++        }
+         if (r.InvokeCombatEntryHooks)
+@@ -613,11 +634,25 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
+     }
++    private object TurnState()
++    {
++        object? turn = ReflectionTools.Get(_manager!, "_turnState");
++        if (turn is null || !ReferenceEquals(ReflectionTools.Get(turn, "State"), _combat))
++            throw new InvalidOperationException("Stale combat turn state");
++        return turn;
++    }
+     private async Task EndTurnAsync()
+     {
+-        // CombatManager is a shipped singleton. Some encounter hooks can clear its
+-        // active flag even though this isolated native CombatState remains live.
+-        ReflectionTools.Set(_manager!, "_state", _combat);
+-        ReflectionTools.Set(_manager!, "IsInProgress", true);
++        object turn = TurnState();
++        if (ReflectionTools.Get(turn, "IsInProgress") is not true)
++            throw new InvalidOperationException("Inactive combat");
+         if (ReflectionTools.Invoke(_manager!, "EndPlayerTurnPhaseOneInternal") is Task one) await one.ConfigureAwait(false);
+         if (ReflectionTools.Invoke(_manager!, "EndPlayerTurnPhaseTwoInternal") is Task two) await two.ConfigureAwait(false);
+-        Func<Task> drain = () => Task.CompletedTask; if (ReflectionTools.Invoke(_manager!, "SwitchFromPlayerToEnemySide", drain) is Task sides) await sides.ConfigureAwait(false);
++        await ((Task)ReflectionTools.Invoke(_manager!, "SwitchFromPlayerToEnemySide", turn)!).ConfigureAwait(false);
++        // The normal turn loop starts both the enemy and the following player turn.
++        for (int i = 0; i < 2 && PlayerAlive() && Alive("Enemies"); i++)
++        {
++            if (ReflectionTools.Get(turn, "IsInProgress") is not true)
++                throw new InvalidOperationException("Unexpected combat end");
++            await ((Task)ReflectionTools.Invoke(_manager!, "StartTurn", turn, null)!).ConfigureAwait(false);
++            if (ReflectionTools.Get(_pcs!, "Phase")!.ToString() == "Play") break;
++        }
+         string phase = ReflectionTools.Get(_pcs!, "Phase")!.ToString()!;
+@@ -629,3 +664,3 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
+                 manager_in_progress = ReflectionTools.Get(_manager!, "IsInProgress"), manager_is_ending = ReflectionTools.Get(_manager!, "IsEnding"),
+-                current_side = ReflectionTools.Get(_combat!, "CurrentSide"), pending_loss = ReflectionTools.Get(_manager!, "_pendingLoss") is not null,
++                current_side = ReflectionTools.Get(_combat!, "CurrentSide"), pending_loss = ReflectionTools.Get(turn, "PendingLoss") is not null,
+                 player_hp = ReflectionTools.Get(playerCreature, "CurrentHp"), player_is_alive = ReflectionTools.Get(playerCreature, "IsAlive"), player_is_dead = ReflectionTools.Get(playerCreature, "IsDead"),
+@@ -2192,2 +2227,3 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
+         P(T("MegaCrit.Sts2.Core.Nodes.Vfx.PlayerHurtVignetteHelper").GetMethod("Play", BindingFlags.Public | BindingFlags.Static)!, nameof(SkipVoid));
++        P(T("MegaCrit.Sts2.Core.Nodes.Vfx.NCardFlyShuffleVfx").GetMethod("Create", BindingFlags.Public | BindingFlags.Static)!, nameof(SkipObject));
+         P(T("MegaCrit.Sts2.Core.Nodes.Vfx.NItemThrowVfx").GetMethods(BindingFlags.Public | BindingFlags.Static | BindingFlags.DeclaredOnly).Single(x => x.Name == "Create"), nameof(SkipObject));
+diff --git a/src/Sts2.NativeSim.GodotHost/Main.cs b/src/Sts2.NativeSim.GodotHost/Main.cs
+index aeebdb5..7deafce 100644
+--- a/src/Sts2.NativeSim.GodotHost/Main.cs
++++ b/src/Sts2.NativeSim.GodotHost/Main.cs
+@@ -26,2 +26,4 @@ public partial class Main : Node
+             bool server = args.Contains("--server", StringComparer.Ordinal);
++            if (!server || args.Length != 2 || args[0] != "--server" || args[1].StartsWith("--", StringComparison.Ordinal))
++                throw new ArgumentException("This test build supports only --server <assembly>.");
+             bool traceExporterSmoke = args.Contains("--trace-exporter-smoke", StringComparer.Ordinal);
+@@ -203,2 +205,4 @@ public partial class Main : Node
+                 request = JsonSerializer.Deserialize<RpcRequest>(line, Json) ?? throw new ProtocolException("invalid_request", "Empty request.");
++                if (request.Method is not ("hello" or "reset" or "step" or "close"))
++                    throw new ProtocolException("unsupported_method", request.Method);
+                 object? result = request.Method switch

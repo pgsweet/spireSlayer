@@ -264,6 +264,13 @@ dependencies or the compiled host. Build `cc1f9462` returned 596 distinct
 card IDs, 5 characters and 85 encounters. These are catalog entries, not
 verified playable cards or combat transitions. The training pins are unchanged.
 
+### Isolated combat diagnostic
+
+A [separate patched host](notes/divine-first-battle.md) repeated one fixed
+Ironclad combat through victory in two fresh headless processes. This tests
+simulator consistency only. It is not connected to training or the dashboard.
+Run `python -m unittest tests.test_divine_battle` for offline protocol tests.
+
 ## Offline gradient check
 
 The neural network starts with random weights. It learns from outcomes,
