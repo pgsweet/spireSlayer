@@ -27,6 +27,13 @@ def debuff(pixels, x, y):
     pixels[y:y + 60, x:x + 56][np.asarray(image) > 0] = (12, 50, 210)
 
 
+def dim_text(pixels, center, text, font_size):
+    overlay = np.zeros((40, 80, 3), dtype=np.uint8)
+    draw_number(overlay, (40, 20), text, font_size)
+    x, y = center
+    pixels[y - 20:y + 20, x - 40:x + 40][overlay.any(axis=2)] = (174, 180, 188)
+
+
 class IntentTests(unittest.TestCase):
     def test_attack_and_debuff_are_independent(self):
         pixels = damaged_hud()
@@ -85,6 +92,27 @@ class IntentTests(unittest.TestCase):
                 intent, = detect_combat(pixels).enemy_intents
                 self.assertEqual(intent.description, "attack ?")
                 self.assertIsNone(intent.damage)
+
+    def test_dim_separator_must_not_join_two_digits(self):
+        pixels = damaged_hud()
+        attack(pixels, 1895, 620, None)
+        draw_number(pixels, (1878, 672), "3")
+        draw_number(pixels, (1904, 672), "2")
+        self.assertEqual(detect_combat(pixels).enemy_intents[0].damage, 32)
+
+        dim_text(pixels, (1891, 672), "x", 14)
+        intent, = detect_combat(pixels).enemy_intents
+        self.assertEqual(intent.description, "attack ?")
+
+    def test_dim_suffix_only_invalidates_its_own_damage(self):
+        pixels = damaged_hud()
+        pixels[790:821, 1360:1640] = pixels[990:1021, 1780:2060]
+        attack(pixels, 1470, 432, "8")
+        attack(pixels, 1890, 636, "5")
+        dim_text(pixels, (1490, 484), "x2", 24)
+        left, right = detect_combat(pixels).enemy_intents
+        self.assertEqual(left.description, "attack ?")
+        self.assertEqual(right.description, "attack 5")
 
     def test_distinct_enemies_keep_their_own_evidence(self):
         pixels = damaged_hud()

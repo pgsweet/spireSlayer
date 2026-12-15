@@ -125,6 +125,11 @@ def read_damage(crop: np.ndarray) -> int | None:
     value = _read_line(ink, 1, 2)
     if value is None or not re.fullmatch(r"0|[1-9][0-9]?", value):
         return None
+    # A dim separator or suffix can vanish at the bright threshold. Require
+    # one light-ink span per bright digit, without reclassifying softer edges.
+    columns = spans(light_ink(crop).any(axis=0))
+    if len(columns) != len(value) or any(not ink[:, start:end].any() for start, end in columns):
+        return None
     return int(value)
 
 

@@ -63,6 +63,10 @@ with the user what to tackle next. Later milestones are backlog only.
   compares the populations on the same 60 separate draws covering all six
   offer orders. Joint matches rose from 11.9% to 32.6%; opening matches
   from 31.7% to 38.1%. One synthetic experiment, not game skill.
+- [x] [Checkpoint and resume](../README.md#save-and-resume) the synthetic
+  population at generation boundaries. An interrupted two-generation test
+  resumed from generation one with identical parameters and random states.
+  This does not restore a game or persist any live training result.
 - [ ] Verify the actual branches. Capture the card-add and card-removal
   prompts and the resulting deck changes. The six-title vocabulary cannot
   identify arbitrary Colorless cards. Verify the no-prompt branch too.
@@ -216,6 +220,9 @@ without moving the mouse.
 - [x] Read slots 1 to 5 independently of the cost values in a user-supplied
   hand crop, padded to 2560x1440, and three resizes. Reject duplicate or
   out-of-order slots. A slot identifies a position in this frame only.
+- [x] Reject two synthetic ambiguous attack numbers: a dim separator in
+  `3x2` and a dim suffix in `8x2` now yield unknown damage instead of 32
+  or 8. The opening attack still reads 8 on replay. This is not a multiplier reader.
 - [ ] Collect a full frame with card numbers and keyboard focus. Verify
   longer hands, different fan angles, slot 10 and changes after a draw.
   Add real intent examples for other attacks, multi-hit notation, block,
@@ -407,7 +414,11 @@ reproduction key to verify, not a saved fight state.
   frame. Record build, mode, difficulty, character, unlocks, modifiers, seed,
   route and every prior choice. Mark missing context as unknown. The current
   manifest has an opening observation and no combat transitions.
-- [ ] Replay traces by decision index without sleeps or desktop access. Keep
+- [x] [Replay a recorded path](../README.md#offline-decision-traces) without
+  sleeps or desktop access. Synthetic checks cover opening, follow-up,
+  combat, divergence, interrupted writes and unfinished outcomes. No full
+  real combat trace has been collected.
+- [ ] Verify a real trace against independent observations. Keep
   seed, future frames, unobserved draws and outcome labels out of policy input.
   Use recorded choices to verify transitions, never as examples of what
   to choose. Stop trace playback on divergent actions.
@@ -415,6 +426,11 @@ reproduction key to verify, not a saved fight state.
   opening choices, encounter, hand, intent and each subsequent observed
   transition for the same actions. Log the first mismatch. A matching opening
   alone is insufficient. Never reset the user's active run for this check.
+- [ ] Investigate a permitted branching backend. [Mega Crit's Workshop rules](https://megacrit.com/sts2-mod-rules/)
+  describe mod submission, not a training interface. [divine-sts2](https://github.com/favet/divine-sts2)
+  describes unofficial headless Windows tooling. Documentation review only:
+  no installation, permission determination or verification against this build.
+  Confirm authorized use and compatibility before considering integration.
 - [ ] For branching experiments, put a validated, permitted headless backend
   behind a small interface. `reset(scenario, seed)` yields the initial visible
   state and legal choices. `step(action)` advances to the next decision with

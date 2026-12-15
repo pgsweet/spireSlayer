@@ -53,6 +53,8 @@ under `tests/`. Start at the first point where the observed value is wrong.
 | Prompt sequence, legal masks or End Turn | `training/first_battle.py` | `test_first_battle` |
 | Network probabilities, cloning or gradients | `training/policy.py`, `training/smoke.py` | `test_policy`, `test_training` |
 | Fitness, mutation or trial design | `training/evolution.py`, `training/evolution_smoke.py` | `test_evolution`, `test_first_battle` |
+| Model storage or deterministic resume | `training/checkpoint.py`, `training/storage.py`, `training/evolution_smoke.py` | `test_checkpoint`, `test_resume` |
+| Decision evidence, continuity and replay | `training/trace.py`, `training/storage.py` | `test_trace` |
 
 ## Trace one observation
 
@@ -135,8 +137,24 @@ The encoder scales HP by 1/100 and energy, cost and damage by 1/10. It
 rejects overflow instead of truncating. Five enemy rows are storage capacity;
 the episode still supports **one enemy**. Changing the order of `TITLES` or
 `OFFER_TITLES` changes the meaning of weights even if dimensions stay fixed.
-Before saving weights, version the vocabulary order, layout, scales and action
-mapping together. No checkpoint format exists yet.
+The [checkpoint schema](src/training/checkpoint.py) checks both vocabularies,
+dimensions and finite float64 parameters. Bump its version for encoding,
+scale, action or parameter layout changes. Bump the experiment identity for
+changes to trial generation, objectives, evaluation or breeding settings.
+
+### Two kinds of saved state
+
+- A [population checkpoint](README.md#save-and-resume) stores weights and
+  metadata after breeding. Resume restores environment and mutation RNGs.
+  The synthetic objective and separate evaluation draws are recreated from
+  the fixed seed. Checkpoint files are local NPZ archives, not game saves.
+- A [decision trace](README.md#offline-decision-traces) stores a single
+  observed path, not a population. Record the decoded CLI evidence, manually
+  verified legal mask, zero-based choice and next evidence for each step.
+  A null result means unfinished. Only a matching complete path can return
+  the recorded result. Continuity checks do not establish game legality.
+- Both use `storage.atomic_output`. Keep artifacts under `runs/`. Replacement
+  protects against partial writes, not concurrent writers.
 
 ### What evolves
 

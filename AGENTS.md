@@ -63,8 +63,8 @@ separate from measured results.
   readings. Pause outside the policy if the complete set is uncertain.
 - [encode_observation](src/training/observations.py) accepts a decoded CLI
   record, not a frame or the inner combat dict. Keep the title vocabulary
-  and order stable; expanding `TITLES` changes the input layout. Version the
-  schema before persisting weights. Keep seeds, later frames, printed effects,
+  and order stable; expanding `TITLES` changes the input layout. Bump the
+  checkpoint version for schema changes. Keep seeds, later frames, printed effects,
   labels and key mappings out of the input.
 - [FirstBattle](src/training/first_battle.py) wraps the combat vector with
   prompt context. It accepts external verified state, not inferred legality.
@@ -74,6 +74,9 @@ separate from measured results.
   on common trials. Never coerce missing results to false. No gradient updates
   during evolution. The older one-step REINFORCE demo is independent.
   Both learning checks are synthetic. Do not deploy test weights.
+- See [resume instructions](README.md#save-and-resume) and the
+  [offline trace example](README.md#offline-decision-traces). Keep both
+  under `runs/`. A checkpoint is not a game save; a trace is not a simulator.
 
 ## Reproduce the baseline
 
@@ -130,6 +133,8 @@ It cannot validate a particular game's rendering, scaling or overlays.
    arbitrary Colorless cards or other opening layouts. Do not assume a
    follow-up is absent just because no reader recognizes it.
 5. For actual game data follow the [animation-free plan](notes/plan.md#animation-free-training).
-   Collect matched observations, actions and results only with authorization.
+   With authorization, record a complete [Trace](src/training/trace.py)
+   from opening through first result. Check exact replay and reject a changed
+   decision. Keep scenario metadata separate from policy observations.
    No complete game action mask, seeded reset, combat transition or simulator
    has been verified. Human actions are transition evidence, not targets.

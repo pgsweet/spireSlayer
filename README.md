@@ -116,12 +116,67 @@ The second command needs no screenshots. It evolves 100 networks over 30
 generations on a **synthetic two-decision task**. A random hidden combination
 defines success. Only the combined result affects reproduction. The opening
 match rate is reported separately to check what improved. Neither measure
-is a game win rate. No weights are saved or used for live play.
+is a game win rate. Weights stay in memory unless you request a checkpoint.
 
 The [episode interface](src/training/first_battle.py) takes an act number
 and verified legal options from an external environment. Other act layouts,
 real follow-up screens, branching transitions and battle outcomes are still
 unverified. See [the first battle plan](notes/plan.md#first-battle-experiment).
+
+### Save and resume
+
+Run from the repo root. Use a **new** filename for each synthetic experiment.
+The second command continues to 30 generations total, not 30 more.
+
+```powershell
+.\.venv\Scripts\python.exe -m src.training.evolution_smoke --checkpoint runs/pair.npz --generations 5
+.\.venv\Scripts\python.exe -m src.training.evolution_smoke --resume runs/pair.npz --generations 30
+```
+
+One writer per file. Each completed generation replaces the previous
+population and random states together. An interruption during evolution
+leaves the last complete generation available. Resume checks the experiment,
+model layout, vocabulary and NumPy version. The first reported rate is for
+the population at the start of this invocation. Do not deploy these weights.
+
+### Offline decision traces
+
+Use [Trace](src/training/trace.py) to record manually verified decisions.
+The recorder does not watch the desktop or infer legal actions. Here is an
+entirely synthetic example to run in Python from the repository root:
+
+```python
+from pathlib import Path
+from src.knowledge.cards import CATALOG_BUILD
+from src.knowledge.offers import OFFER_TITLES
+from src.training.trace import Trace
+
+blank = {"catalog_build": CATALOG_BUILD, "combat": None, "offers": None}
+opening = dict(blank, offers=list(OFFER_TITLES))
+hand = dict(blank, combat={
+    "player_hp": [20, 80], "energy": [0, 3], "visible_cards": [],
+    "visible_enemies": [{"hp": [10, 10], "visible_intents": [], "displayed_damage": None}],
+})
+trace = Trace(act=1)
+trace.record("opening", opening, [True, True, True], 2, hand)
+trace.record("combat", hand, [True], 0, blank)
+trace.finish(won=False)  # Supplied outcome, never inferred from a blank screen.
+Path("runs").mkdir(exist_ok=True)
+trace.save("runs/synthetic-trace.json")
+```
+
+```powershell
+.\.venv\Scripts\python.exe -m src.training.trace runs/synthetic-trace.json
+.\.venv\Scripts\python.exe -m src.training.trace runs/synthetic-trace.json --choices 2 0
+```
+
+Each `after` is the next decision's `before`, not an animation frame. Use
+decoded `--json` records and independently checked masks. For a follow-up,
+use phase `"follow_up"` with ordered `titles=[...]` and a record with both
+`combat` and `offers` null. Save without `finish` for an interrupted trace.
+`Trace.load(path)` can continue it. `replay(choices)` requires a complete,
+exact path and returns the recorded observations and result. A different
+choice has no known outcome. Never use the recorded actions as move labels.
 
 ## Offline gradient check
 
