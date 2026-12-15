@@ -1,9 +1,17 @@
-"""Check a Divine v2 run-mode boss segment offline. No game, policy or fitness."""
+"""Check Divine v2 decisions and a boss segment offline. No game, policy or fitness."""
+
+import json
 
 
 def _require(condition, message):
     if not condition:
         raise ValueError(message)
+
+
+def _same_json(left, right):
+    # Python equality otherwise treats boolean and integer indices as equal.
+    return json.dumps(left, sort_keys=True, allow_nan=False) == json.dumps(
+        right, sort_keys=True, allow_nan=False)
 
 
 def _decision(frame):
@@ -19,7 +27,7 @@ def _decision(frame):
              and frame["victory"] is False and obs["victory"] is False
              and obs.get("outstanding_choice") is None and obs.get("outstanding_rewards") is None,
              "Unexpected run state")
-    _require(isinstance(actions, list) and actions == obs["decision"]["legal_actions"]
+    _require(isinstance(actions, list) and _same_json(actions, obs["decision"]["legal_actions"])
              and all(isinstance(a["action_id"], str) and a["action_id"].strip() for a in actions),
              "Missing or conflicting legal actions")
     by_id = {a["action_id"]: a for a in actions}

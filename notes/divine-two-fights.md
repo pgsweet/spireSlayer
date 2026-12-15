@@ -34,7 +34,9 @@ See `Sts2.NativeSim.Protocol/Messages.cs` and `Sts2.NativeSim.Core/PersistentNat
 - Track `combat.creatures[]` by fight and `combat_id`; check `side,model_id,hp,alive`.
   Require confirmed final death per enemy. Test simultaneous deaths, repeated frames,
   ID reuse, escapes, summons and revivals. Disappearance or a phase change is not proof.
-- Offline: reject stale IDs, gaps, unreachable nodes, incomplete menus and double takes.
+- [Offline checks](../tests/test_room_choices.py) reject missing or extra choices,
+  stale actions on resolved rewards and unreachable map nodes in synthetic menus.
+  Still verify history gaps, double takes across steps and actual inventory deltas.
   Unknown outcomes, nested prompts without support, crashes or timeouts invalidate trials.
 - Later, replay card-take and skip separately. Compare observations, legal sets and
   `state_hash` per step. Verify HP, `run.gold/deck/relics/potions` and `rng_counters`

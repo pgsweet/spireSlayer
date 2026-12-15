@@ -384,6 +384,9 @@ player. Do not hide advice in features, masks or rewards.
 
 ### Rewards, map and run strategy
 
+- [x] [Validate individual Divine v2 menus offline](../src/training/room_choices.py)
+  against synthetic post-fight offers and reachable map children. No verified
+  native sample, initial map check or inventory continuity yet.
 - [ ] Read reward types, available choices and skip controls. Resolve one at a
   time, confirming inventory or screen changes. Handle full potion slots,
   replacements, optional skips and mandatory picks separately.

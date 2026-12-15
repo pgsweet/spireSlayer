@@ -59,6 +59,7 @@ under `tests/`. Start at the first point where the observed value is wrong.
 | Divine build pins and native observation mapping | `training/divine.py` | `test_divine`; opt-in `check_divine` |
 | Isolated combat repeatability | [battle notes](notes/divine-first-battle.md), `tests/check_divine_battle.py` | `test_divine_battle` |
 | Offline Act 1 boss result | `training/act_one.py` | `test_act_one` |
+| Post-fight reward and map menus | `training/room_choices.py` | `test_room_choices` |
 
 ## Dashboard contract
 
@@ -213,6 +214,14 @@ next decision. No training, live-game parity or opener has been verified
 by these simulator tests. See [measurements](notes/divine-first-battle.md).
 
 ### Act 1 outcome
+
+`room_action_ids(frame)` checks one decoded Divine v2 result against the
+[reviewed menu format](notes/divine-two-fights.md). It returns action IDs
+in simulator order, without choosing one. Recheck after every decision.
+Reward choices cover gold, cards, potions and relics, including individual
+skips and leaving early. A map return must offer every unvisited child of
+the current node. The initial map, nested prompts and unknown reward types
+are unsupported. This checks neither the preceding action nor its effects.
 
 `boss_result(frames)` examines decoded Divine v2 run-mode result objects,
 not RPC envelopes or policy inputs. Begin at a map decision with a single
