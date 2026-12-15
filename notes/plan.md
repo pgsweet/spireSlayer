@@ -426,11 +426,18 @@ reproduction key to verify, not a saved fight state.
   opening choices, encounter, hand, intent and each subsequent observed
   transition for the same actions. Log the first mismatch. A matching opening
   alone is insufficient. Never reset the user's active run for this check.
-- [ ] Investigate a permitted branching backend. [Mega Crit's Workshop rules](https://megacrit.com/sts2-mod-rules/)
-  describe mod submission, not a training interface. [divine-sts2](https://github.com/favet/divine-sts2)
-  describes unofficial headless Windows tooling. Documentation review only:
-  no installation, permission determination or verification against this build.
-  Confirm authorized use and compatibility before considering integration.
+- [x] Compare the installed build against [divine-sts2's pinned fingerprints](https://github.com/favet/divine-sts2/blob/7cb715916fc9abfb0281c0adf4939c74468e05a4/python/sts2_native_sim/cli.py).
+  Both DLL and PCK mismatched. Installed product revision starts `cc1f9462`;
+  upstream [documents](https://github.com/favet/divine-sts2/blob/7cb715916fc9abfb0281c0adf4939c74468e05a4/docs/version-compatibility.md)
+  `59260271` (v0.107.1). No worker was started or game files changed.
+- [x] [Read one offline native decision](../README.md#divine-compatibility).
+  Upstream's standalone Python projection preserved the synthetic record
+  and legal mask. Rejected missing/unsupported actions and wrong builds.
+  No evidence yet for the native enum values, real hand, legal set or victory.
+- [ ] Before native evaluation, confirm permitted use, a supported build
+  and isolation from real saves. Verify all three opening branches, never
+  substitute a map reset for the opener, and check first-fight endings
+  against independent traces. Keep all vendor rewards and hints out of fitness.
 - [ ] For branching experiments, put a validated, permitted headless backend
   behind a small interface. `reset(scenario, seed)` yields the initial visible
   state and legal choices. `step(action)` advances to the next decision with

@@ -10,17 +10,10 @@ from src.knowledge.cards import CATALOG_BUILD, TITLES
 from src.knowledge.offers import OFFER_TITLES
 from .first_battle import OFFER_COUNT
 from .observations import MAX_CARDS, encode_observation
-from .storage import atomic_output
+from .storage import atomic_output, unique_fields
 
 
 VERSION = 1
-
-
-def _unique_fields(pairs):
-    obj = dict(pairs)
-    if len(obj) != len(pairs):
-        raise ValueError("Duplicate JSON field")
-    return obj
 
 
 def _record_key(record):
@@ -133,7 +126,7 @@ class Trace:
     @classmethod
     def load(cls, path: str | Path) -> "Trace":
         data = json.loads(Path(path).read_text(encoding="utf-8-sig"),
-                          object_pairs_hook=_unique_fields)
+                          object_pairs_hook=unique_fields)
         if (not isinstance(data, dict) or set(data) != {"version", "act", "steps", "result"}
                 or type(data["version"]) is not int or data["version"] != VERSION
                 or not isinstance(data["steps"], list) or not data["steps"]):

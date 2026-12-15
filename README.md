@@ -178,6 +178,31 @@ use phase `"follow_up"` with ordered `titles=[...]` and a record with both
 exact path and returns the recorded observations and result. A different
 choice has no known outcome. Never use the recorded actions as move labels.
 
+## Divine compatibility
+
+The [divine-sts2 adapter](src/training/divine.py) is an **offline reader**.
+It does not install anything, launch a worker, change saves or run a battle.
+The reviewed [upstream revision](https://github.com/favet/divine-sts2/tree/7cb715916fc9abfb0281c0adf4939c74468e05a4)
+pins an older build. Neither fingerprint matched the local Steam installation.
+
+```powershell
+.\.venv\Scripts\python.exe -m src.training.divine --check-build "D:\Steam\steamapps\common\Slay the Spire 2"
+.\.venv\Scripts\python.exe -m src.training.divine --observation runs/observation.json
+```
+
+Use your own install directory for the first command. It reads the DLL and
+PCK as data, reports two SHA-256 comparisons and exits 1 on mismatch or error.
+A match is necessary but does not prove the game transitions are correct.
+Do not change the pins to force a match.
+
+The second command requires a separately supplied **v2 observation object**,
+not a screenshot record or complete worker response. It checks the declared
+build and prints only the supported combat record and legal flags. It does
+not verify the source of the snapshot. Only a single-enemy Ironclad Play
+decision with supported starter cards and intents is represented. Unknown
+actions reject the turn, even if other options could be mapped. See the
+[integration limits](CODE_BIBLE.md#divine-observations).
+
 ## Offline gradient check
 
 The neural network starts with random weights. It learns from outcomes,

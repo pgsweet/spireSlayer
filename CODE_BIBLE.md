@@ -55,6 +55,7 @@ under `tests/`. Start at the first point where the observed value is wrong.
 | Fitness, mutation or trial design | `training/evolution.py`, `training/evolution_smoke.py` | `test_evolution`, `test_first_battle` |
 | Model storage or deterministic resume | `training/checkpoint.py`, `training/storage.py`, `training/evolution_smoke.py` | `test_checkpoint`, `test_resume` |
 | Decision evidence, continuity and replay | `training/trace.py`, `training/storage.py` | `test_trace` |
+| Divine build pins and native observation mapping | `training/divine.py` | `test_divine`; opt-in `check_divine` |
 
 ## Trace one observation
 
@@ -155,6 +156,26 @@ changes to trial generation, objectives, evaluation or breeding settings.
   the recorded result. Continuity checks do not establish game legality.
 - Both use `storage.atomic_output`. Keep artifacts under `runs/`. Replacement
   protects against partial writes, not concurrent writers.
+
+### Divine observations
+
+`divine.read_turn(observation)` accepts the inner v2 combat object. The
+returned `CombatTurn` separates `record` and `legal` for `FirstBattle.play`
+from `action_ids` for the caller. Match hand `net_id` to action `card_id`,
+check `instance_id` and the sole enemy target, and leave End Turn last.
+Do not use native list order as hand order. IDs are specific to one state.
+Only the hand, HP, energy and supported intent readings enter the record.
+This is not CLI evidence: never stamp an older native observation with our
+catalog build or assume a screenshot provides a matching native decision.
+
+There is no worker client in this project. The reviewed upstream source
+starts run mode at a map; it does not demonstrate our opening choices.
+The Gym wrapper includes damage-based rewards. Never use them for fitness.
+In run mode a surviving player can reach a `generate_room_rewards` action
+without a terminal flag. The reader rejects this state; do not take the
+action or infer a loss. Outcome handling needs independent verification.
+Only synthetic inputs have been tested, including the upstream Python
+projection. No native game transitions, build parity or opener are verified.
 
 ### What evolves
 

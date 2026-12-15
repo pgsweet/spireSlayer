@@ -107,6 +107,15 @@ With the user's additional local crop, run
 This checks slot/title/cost triples on a blank padded canvas and resizes. The crop is
 not a complete combat frame. Do not put it in the full-frame replay folder.
 
+For [divine-sts2](README.md#divine-compatibility), first use our read-only
+`--check-build`. Both local fingerprints failed at upstream `7cb7159`.
+Do not run upstream bootstrap or deep doctor: it can start a worker even
+after reporting a mismatch. Do not use the full-app bridge on this profile.
+With that optional checkout under `runs/vendor/divine-sts2`, run
+`.\.venv\Scripts\python.exe -W error -m tests.check_divine` to check the
+reviewed standalone Python projection on synthetic data only. Do not commit
+the checkout or raw observations. See [remaining gates](notes/plan.md#animation-free-training).
+
 For capture changes, run `.\.venv\Scripts\python.exe -m tests.live_window`
 on an unlocked Windows desktop. Focus the test window if asked. This opt-in
 test compares every pixel and the origin twice using a temporary Tk window.
