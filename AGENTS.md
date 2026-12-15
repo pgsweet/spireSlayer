@@ -1,0 +1,135 @@
+# Spire Slayer handoff
+
+Start with the [code bible](CODE_BIBLE.md) for the implementation map,
+data contracts and focused tests. Read [the capability inventory](notes/plan.md)
+and [the CLI guide](README.md) for scope and commands. Update the code bible
+when a change moves a responsibility or alters a cross-module contract.
+Update the plan when a capability becomes demonstrable. Keep proposed features
+separate from measured results.
+
+## GitHub workflow
+
+- Commit and push to GitHub frequently. Push each small, working milestone
+  to the current working branch instead of waiting until the end of a session.
+- Before each push, run the relevant checks, review the staged diff and
+  confirm the remote and branch. Include only changes for the current task.
+  Keep screenshots, local runs, credentials and unrelated edits out of commits.
+- Use descriptive commit messages. When multiple agents work together,
+  the coordinating agent reviews, commits and pushes the combined changes.
+- Never force-push. If a push is blocked, report the blocker and which
+  commits remain local.
+
+## Current boundary
+
+- Python 3.13 on Windows. Use the same interpreter for pip and tests. The
+  project venv has `pywin32`. The system launcher may have only the previous
+  `pygetwindow` install.
+- Live capture and replay share BGR pixels in `Frame`. Call `capture()` once
+  per observation and derive RGB with `to_image()`. Each convenience getter
+  takes a new sample. Replay IDs and timestamps refer to loading, not game time.
+- Use image-local boxes with exclusive right and bottom. `Frame.screen_point`
+  uses the actual capture origin, which may differ from the Windows client
+  origin after clipping. Replays have no desktop mapping.
+- This is read-only software. The test run was left at turn one of the first
+  fight by request. Do not play cards, end the turn, reset or abandon the run
+  without new user direction. No gameplay input is needed to run the tests.
+- `detect_combat(frame.bgr, titles=TITLES)` returns diagnostic hints only.
+  Pass `TITLES` from `knowledge.cards` to enable the optional title matcher.
+  Without it, only the title field is disabled. HP and energy are
+  `(current, maximum)` or `None`. Enemy HP follows the left-to-right bar
+  order. `enemy_intents` follows that same order. A missing icon is unknown,
+  not evidence of no attack. `damage` is the displayed number, not net HP loss.
+  `costs` contains badge centers, optional costs, `title` and visible `slot` digits.
+  A zero is not missing. No detected badges does not mean an empty hand.
+  An overlay can leave a convincing HUD visible.
+- Printed effects are in [the versioned catalog](src/knowledge/cards.py).
+  Never use the starter deck to fill missing observations. `--json` exports
+  partial combat hints with printed definitions, not a validated game state.
+  Match only on title pixels. Neither cost nor slot is card identity.
+- The user enabled card numbers and Keyboard-Only mode. See the [local
+  bindings](README.md#keyboard-only-mode). No in-game keystrokes or targeting
+  sequence have been tested. Never infer keys from cost, list index or
+  enemy order. A slot is valid only for that observed hand.
+
+## Learning boundary
+
+- Scope: [act opening through first battle](notes/plan.md#first-battle-experiment)
+  only. Same policy for special decisions at every act start, including
+  follow-ups. Only one act-one layout has been read. Fix the route for the
+  experiment and stop at the first result. No post-fight choices yet.
+- The user wants the network to learn strategy from outcomes alone. No
+  scripted policy, move labels, rankings, shaped rewards or strategic features.
+  The mask excludes illegal actions only. Never infer it from partial HUD
+  readings. Pause outside the policy if the complete set is uncertain.
+- [encode_observation](src/training/observations.py) accepts a decoded CLI
+  record, not a frame or the inner combat dict. Keep the title vocabulary
+  and order stable; expanding `TITLES` changes the input layout. Version the
+  schema before persisting weights. Keep seeds, later frames, printed effects,
+  labels and key mappings out of the input.
+- [FirstBattle](src/training/first_battle.py) wraps the combat vector with
+  prompt context. It accepts external verified state, not inferred legality.
+  Do not send its indices as keys. Record every branch and feed the resulting
+  state back to the same network. Reject unrepresentable actions and prompts.
+- [Evolution](src/training/evolution.py) uses only complete boolean outcomes
+  on common trials. Never coerce missing results to false. No gradient updates
+  during evolution. The older one-step REINFORCE demo is independent.
+  Both learning checks are synthetic. Do not deploy test weights.
+
+## Reproduce the baseline
+
+Run from the repo root. The first three commands are deterministic and have no desktop
+or local screenshot dependency.
+
+```powershell
+.\.venv\Scripts\python.exe -W error -m unittest discover -v
+.\.venv\Scripts\python.exe -W error -m src.training.smoke
+.\.venv\Scripts\python.exe -W error -m src.training.evolution_smoke
+.\.venv\Scripts\python.exe -m tests.check_replay
+.\.venv\Scripts\python.exe src/main.py --replay runs/ironclad-01 --debug-dir runs/debug
+```
+
+The last two commands require the five local PNGs in `runs/ironclad-01/`.
+Their [manual labels](tests/ironclad-01.json) include the displayed seed,
+game version, path, offers, opening hand and values. The check tests size,
+offer order on the event and abstention elsewhere, combat abstention on
+three noncombat samples, bar positions, HP, energy, attack 8 plus debuff,
+title/cost pairs and absence of slot labels on two captures of the same hand.
+It also checks three resizes of each PNG. Pile counts are still labels only.
+Never use labels,
+filenames or the seed as detector inputs. Keep screenshots and debug images out of Git.
+Report missing samples explicitly on a fresh checkout.
+
+With the user's additional local crop, run
+`.\.venv\Scripts\python.exe -W error -m tests.check_replay --numbered-hand runs/numbered-hand.png`.
+This checks slot/title/cost triples on a blank padded canvas and resizes. The crop is
+not a complete combat frame. Do not put it in the full-frame replay folder.
+
+For capture changes, run `.\.venv\Scripts\python.exe -m tests.live_window`
+on an unlocked Windows desktop. Focus the test window if asked. This opt-in
+test compares every pixel and the origin twice using a temporary Tk window.
+It cannot validate a particular game's rendering, scaling or overlays.
+
+## Next task
+
+1. Expand [the intent reader](src/vision/intent.py) with labeled full frames
+   of other attacks, multi-hit, defense, buff, two enemies and obscured icons.
+   Start with a failing example. Use supplied screenshots or authorized manual
+   play. Include enemy turns, modals and keyboard focus. Hold out separate runs.
+2. Test [title recognition](src/vision/titles.py) on another hand, real green
+   upgrades, changed costs, unsupported titles and occlusions. The saved
+   frames cover only three base names. Keep lookalike rejection tests when
+   expanding the catalog. Recheck Cambria and Georgia Bold availability
+   if a different Windows machine misses the replay titles.
+3. On new samples, verify real low HP and block separately from synthetic
+   coverage. Check missed bars and badges, extra detections, incorrect values
+   and abstentions separately. Add explicit modal and turn detection before
+   considering decisions. Still missing most intent types, targeting and legality.
+4. Collect independent opening screens and follow-up card prompts with
+   permission. Check all offered identities, legality, deck changes and
+   transition into the first battle. The current reader cannot identify
+   arbitrary Colorless cards or other opening layouts. Do not assume a
+   follow-up is absent just because no reader recognizes it.
+5. For actual game data follow the [animation-free plan](notes/plan.md#animation-free-training).
+   Collect matched observations, actions and results only with authorization.
+   No complete game action mask, seeded reset, combat transition or simulator
+   has been verified. Human actions are transition evidence, not targets.

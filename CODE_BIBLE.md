@@ -1,0 +1,180 @@
+# Spire Slayer Code Bible
+
+Spire Slayer is building a neural player for single-player Slay the Spire 2.
+The first experiment is **Ironclad, Standard, act-opening decisions through
+the first normal battle**. Hold the route fixed. Stop at the first confirmed
+win or loss, before choosing rewards.
+
+**Two paths work today. They are not connected into a game-playing loop.**
+
+```text
+Visible window or saved PNG -> Frame -> vision -> text / JSON / annotated PNG
+
+Synthetic trials -> FirstBattle -> NeuralPolicy -> sampled choices
+       ^                                               |
+       +---- next generation <- complete outcomes <-----+
+```
+
+The missing piece is an environment that verifies what is legal, applies
+choices, supplies the next observation and confirms the result. A screenshot
+cannot tell us what would have happened after a different choice. Do not
+connect policy output to keyboard or mouse input. Leave the active run alone.
+
+## Start here
+
+| Question | Source of truth |
+| --- | --- |
+| What am I allowed to do? | [AGENTS.md](AGENTS.md): permissions, Git workflow and handoff |
+| How do I run it? | [README.md](README.md): Windows setup, CLI and examples |
+| What has been demonstrated? | [notes/plan.md](notes/plan.md): evidence, gaps and backlog |
+| Where should I edit? | [Change map](#change-map) below, then the named source and tests |
+
+From the repository root, check `git status --short --branch` and
+`rg --files src tests`. This guide describes the working tree with
+`src/vision`, `src/training` and `tests`. If those are missing, verify the
+checkout with the user before rebuilding anything. By contrast, missing
+`runs/` images are expected on a fresh checkout: they are private local data.
+
+## Change map
+
+Paths in the middle column are relative to `src/`. Test names are modules
+under `tests/`. Start at the first point where the observed value is wrong.
+
+| Task or symptom | Read or change | Focused tests |
+| --- | --- | --- |
+| Wrong crop, monitor or desktop origin | `capture/window.py`, `capture/screen_capture.py`, `capture/frame.py` | `test_capture`; opt-in `live_window` |
+| Replay order, JSON, output files or errors | `main.py`: `main`, `replay`, `inspect_frame`, `combat_record`, `save_png` | `test_cli` |
+| Missed HUD, HP bars, digits or energy | `vision/combat.py`, `vision/numbers.py` | `test_combat` |
+| Wrong enemy marker, owner or damage | `vision/intent.py`, `vision/numbers.py` | `test_intent`, `test_combat` |
+| Missing card, cost, slot or title | `vision/hand.py`, `vision/titles.py` | `test_combat`, `test_titles` |
+| Printed card rules or identity | `knowledge/cards.py`: `TITLES`, `lookup`, `CATALOG_BUILD` | `test_cards`, `test_cli`, `test_observations` |
+| Opening offers or their order | `knowledge/offers.py`, `vision/opener.py` | `test_opener`, `test_cli` |
+| Combat input or missing-value encoding | `training/observations.py` | `test_observations`, `test_cli` |
+| Prompt sequence, legal masks or End Turn | `training/first_battle.py` | `test_first_battle` |
+| Network probabilities, cloning or gradients | `training/policy.py`, `training/smoke.py` | `test_policy`, `test_training` |
+| Fitness, mutation or trial design | `training/evolution.py`, `training/evolution_smoke.py` | `test_evolution`, `test_first_battle` |
+
+## Trace one observation
+
+1. **Acquire one sample.** The CLI uses the exact foreground window title.
+   `ScreenCapture.capture()` measures inside the MSS DPI context and rejects
+   a changed window after grabbing. `get_image()` and `get_frame()` each
+   take a new sample. Use `frame.to_image()` for RGB from the same BGR pixels.
+   Offline, `replay()` loads PNGs in filename order via `Frame.from_png()`.
+2. **Read evidence.** `inspect_frame()` calls `detect_combat(frame.bgr,
+   titles=TITLES)`. Omitting the vocabulary disables title matching. If
+   combat detection abstains, the CLI tries `read_offers`. A frame can
+   produce combat, offers, or neither. It cannot establish whose turn it is.
+3. **Export.** `--json` emits one object per frame with `catalog_build`,
+   `combat` and `offers`. The build identifies the printed reference, not a
+   detected game version. `--debug-dir` draws on a separate RGB image.
+   Annotations use combat hints only: a recognized event can still have
+   an "Unknown" preview. Check its JSON before debugging the offer reader.
+4. **Encode offline.** Pass the whole decoded JSON object to
+   `encode_observation`, not the inner combat object. JSON decoding matters:
+   HP and energy pairs must be lists, while raw detector hints use tuples.
+   Noncombat records are rejected here. An opening record goes to
+   `FirstBattle.offer` only when the caller also has a verified legal mask.
+
+**Example: two copies of Bash.** Suppose both titles match, one cost badge
+reads zero and the other is unreadable. Both entries get the same printed
+definition. Their `displayed_cost` values are `0` and `null`. The first three
+values of their encoded rows are `[1, 1, 0]` and `[1, 0, 0]` respectively
+(present, cost known, scaled cost). Neither uses the printed cost. A missed
+badge may produce no entry at all. Never fill the gap from the starter deck.
+
+### Invariants across modules
+
+- **Geometry:** index NumPy pixels as `bgr[y, x]`; `Frame.size` is
+  `(width, height)`. Image boxes exclude right and bottom. Only
+  `Frame.screen_point` maps to desktop coordinates using the actual capture
+  origin after clipping. Replays have no mapping or original game clock.
+- **Enemy identity:** `enemy_bars[i]`, `enemy_hp[i]` and `enemy_intents[i]`
+  refer to the same visible enemy in one frame. Never sort them independently.
+  A missing attack marker is not proof of safety. Displayed damage is not
+  predicted HP loss. A missing bar is not proof of a kill.
+- **Card identity:** preserve left-to-right order and duplicate cards. A
+  printed rule, observed digit, keyboard slot and zero-based policy action
+  are different things. None identifies a persistent card across frames.
+- **Learning:** use visible facts, never seed, filename, future draws, labels,
+  printed effect breakdowns or tactical advice. The environment enforces
+  legality. The network learns preferences. Do not remove legal moves because
+  they look poor, reward individual tactics or imitate recorded human choices.
+
+## Trace one episode
+
+Create one `FirstBattle` per scenario. It wraps one `NeuralPolicy` and a
+sampling RNG. The **caller** must confirm the current prompt, supply every
+legal flag, apply the sampled choice, and obtain fresh state. If that cannot
+be done, stop outside the policy. A valid vector does not prove a valid turn.
+
+| Call, in order | Caller supplies | Returns |
+| --- | --- | --- |
+| `offer(record, legal)` once | Three distinct known titles in displayed order, one boolean per offer | Zero-based offer index; remembers its identity |
+| `follow_up(titles, legal)` as prompted | Known card titles including duplicates, one boolean per entry | Zero-based prompt index |
+| `play(record, legal)` per combat decision | One enemy, identified cards, one boolean per card plus End Turn last | Zero-based card index, or hand length for End Turn |
+| `finish(won=...)` once after combat decisions | Confirmed Python boolean, not a timeout or unknown | Terminal result; the episode is closed |
+
+With five cards the caller supplies **six** flags. Internally the network
+uses output 10 for End Turn, but `play()` returns **5** for that decision.
+Never interpret it as the fifth card or a keyboard shortcut. A new hand
+invalidates the old mask. The interface supports follow-ups; the vision
+code does not yet read arbitrary card-selection screens or later acts.
+
+### Network layout
+
+Use constants from the modules, not the current sizes as literals.
+
+| Constant | Current layout |
+| --- | --- |
+| `observations.OBSERVATION_SIZE` | 136 floats: 6 player values, 5 enemy rows of 8, 10 card rows of 9 |
+| `first_battle.INPUTS` | 152 floats: act, 3 phase flags, 9 offer bits, 3 selected-offer bits, 136 observation values |
+| `first_battle.ACTIONS` | 11 outputs: 10 prompt positions and one reserved End Turn output |
+
+The encoder scales HP by 1/100 and energy, cost and damage by 1/10. It
+rejects overflow instead of truncating. Five enemy rows are storage capacity;
+the episode still supports **one enemy**. Changing the order of `TITLES` or
+`OFFER_TITLES` changes the meaning of weights even if dimensions stay fixed.
+Before saving weights, version the vocabulary order, layout, scales and action
+mapping together. No checkpoint format exists yet.
+
+### What evolves
+
+`evolution_smoke.run_experiment()` uses a synthetic hidden pair of choices.
+It does not simulate card effects. Every network faces the same trials in a
+generation. `next_generation()` takes a complete boolean matrix indexed by
+policy and trial. Only total wins select parents. Ties are randomized, elites
+are copied unchanged, and independent offspring inherit mutated weights and
+biases. Opening matches are diagnostic only. An interrupted trial must not
+be cast to `False` or included as a loss.
+
+`training/smoke.py` separately tests gradient learning through
+`NeuralPolicy.update()`. Evolution never calls it. Neither experiment
+measures game win rate. Even real first-fight results cannot measure an
+opening bonus that applies only after that fight.
+
+## Verify a change
+
+Run from the repository root using the same Python environment as pip.
+The CLI runs as a script; tests and learning experiments run as modules.
+For example, after changing a card reader:
+
+```powershell
+.\.venv\Scripts\python.exe -W error -m unittest tests.test_titles tests.test_cli tests.test_observations -v
+.\.venv\Scripts\python.exe -W error -m unittest discover -v
+```
+
+Add a failing example before a fix. Pair a positive case with an obscured,
+unknown or misleading one. Check abstentions separately from wrong readings.
+For model changes test legal choices and learning signals, not a "best" move.
+
+Use [the baseline commands](AGENTS.md#reproduce-the-baseline) for replay,
+learning checks and the optional desktop check. `tests/ironclad-01.json`
+holds manual expectations, never detector inputs. Two views of one hand
+and resized copies are not independent runs. Report missing samples and
+distinguish unit tests, replay evidence, synthetic learning and live results.
+
+When changing an interface, update its producer, consumers, focused tests
+and this guide together. Keep measured results in the plan and user-facing
+commands in the README. Follow the [GitHub workflow](AGENTS.md#github-workflow)
+for staging, review and push.
