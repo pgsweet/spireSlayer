@@ -60,6 +60,7 @@ under `tests/`. Start at the first point where the observed value is wrong.
 | Isolated combat repeatability | [battle notes](notes/divine-first-battle.md), `tests/check_divine_battle.py` | `test_divine_battle` |
 | Offline Act 1 boss result | `training/act_one.py` | `test_act_one` |
 | Post-fight reward and map menus | `training/room_choices.py` | `test_room_choices` |
+| Linked fights and enemy evidence | `training/two_fights.py`, `tools/defeat-probe/` | `test_two_fights`, opt-in `check_defeat_probe` |
 
 ## Dashboard contract
 
@@ -223,6 +224,12 @@ skips and leaving early. A map return must offer every unvisited child of
 the current node. The initial map, nested prompts and unknown reward types
 are unsupported. This checks neither the preceding action nor its effects.
 
+`check_two_fights(frames)` checks a [restricted route](notes/divine-two-fights.md)
+from a fresh map through two normal combats. `verify_replay(reference, replay)`
+compares both paths and returns one diagnostic result. The C# probe's
+`enemy_outcomes` must accompany both combat endings. These are not stock
+Divine records. Neither function returns a completed trial for selection.
+
 `boss_result(frames)` examines decoded Divine v2 run-mode result objects,
 not RPC envelopes or policy inputs. Begin at a map decision with a single
 Act 1 boss node. Supply each linked step through combat death or clear.
@@ -242,7 +249,9 @@ the isolated patched host deliberately cannot serve run-mode requests.
 For Act 1, create a fresh `ActOneTrial` per policy and scenario. On each
 verified final enemy death, call `confirm_enemy_defeat(fight=..., combat_id=...)`.
 Use a run-local fight ordinal and that enemy's numeric ID, not its model
-name. New defeats give +1, duplicate reports give 0. Include the boss once.
+name. New defeats give +1, duplicate reports give 0. Set `boss=True` only
+for a verified final boss defeat, not an add or an ordinary room clear.
+The flag is required for a clear but cannot prove act history by itself.
 Call `finish(cleared=True)` for a verified full clear or `finish(cleared=False)`
 on confirmed player death. Death preserves earned points. Never close a
 trial with missing evidence. The caller must verify the entire death feed;

@@ -62,6 +62,9 @@ common trials before breeding. Keep evaluation seeds separate.
    gold, relics, potions and RNG persist. Replay a branch where a card was
    added and one where it was skipped. No resets between rooms. A fixed
    route is acceptable for this diagnostic, not for the objective.
+   [Synthetic linked traces](../tests/test_two_fights.py) now check both
+   branches, player death, inventory and replay. The separate .NET probe
+   passed fake lifecycle tests only. Native room entry is still blocked.
 2. **One continuous act.** Verify the opener and its follow-ups (upstream
    run reset begins on the map). Support branching paths, new cards, multiple
    targets, potions, statuses, events, shops, rest sites, chests and elites.

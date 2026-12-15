@@ -1,6 +1,6 @@
 # Divine: two linked fights
 
-Source review only (vendor `7cb7159`), not a verified run. Ironclad A0, two
+Source review and synthetic tests (vendor `7cb7159`), not a verified run. Ironclad A0, two
 reachable normal fights, one continuous state. A fixed route is diagnostic only.
 `python/run_room_cycle_acceptance.py` uses a custom deck, takes gold and a card,
 then enters an event. It does not establish starter parity, skip or fight two.
@@ -36,11 +36,47 @@ See `Sts2.NativeSim.Protocol/Messages.cs` and `Sts2.NativeSim.Core/PersistentNat
   ID reuse, escapes, summons and revivals. Disappearance or a phase change is not proof.
 - [Offline checks](../tests/test_room_choices.py) reject missing or extra choices,
   stale actions on resolved rewards and unreachable map nodes in synthetic menus.
-  Still verify history gaps, double takes across steps and actual inventory deltas.
+  The linked validator also checks history gaps, resolution and inventory deltas.
   Unknown outcomes, nested prompts without support, crashes or timeouts invalidate trials.
 - Later, replay card-take and skip separately. Compare observations, legal sets and
   `state_hash` per step. Verify HP, `run.gold/deck/relics/potions` and `rng_counters`
   across rooms. Map omits inventory; rewards omit HP. Require independent continuity evidence.
+
+## Offline integration
+
+Run `python -B -W error -m unittest tests.test_two_fights tests.test_act_fitness`
+and `python -B -W error -m tests.check_defeat_probe` (.NET 9). The latter runs
+[fake combat objects](../tools/defeat-probe/Program.cs), serializes final outcomes
+and checks Python scores two defeats across two fights despite player death.
+
+In a future isolated host attach [DeathProbe](../tools/defeat-probe/DeathProbe.cs)
+to each entered CombatState before the first action. Call Finish once on the
+confirmed result before teardown; dispose on every exit. Add the result as
+`enemy_outcomes` on that step only, outside the observation. No stock Divine
+frame has this field. Require every original enemy's combat_id, model_id and
+outcome (alive, escaped or defeated); invalidate on any probe error. The fixed
+roster probe rejects summons and identity changes. Verify event timing,
+creature removal and ID lifetime independently before trusting the feed.
+
+[check_two_fights](../src/training/two_fights.py) checks a narrow two-Monster
+route. It trusts the initial offered starts and caller's build verification.
+Only gold and card takes, skips and ordinary room exit are supported; require
+an explicit card decision. No potion use, item takes or other inventory effects.
+Schema 3 diagnostic fields cross-check HP, gold, deck multiplicity, upgrades,
+enchantment IDs, relics and potion counts. Compare potion slots on both sides
+of the map, not within it. RNG counters must not rewind. For each branch use
+`verify_replay` to compare actions, state hashes, observations, diagnostics
+and outcomes, ignoring timing. Replay is not a second trial. Never feed
+diagnostic fields into policy or fitness.
+
+## Native blocker
+
+DLL metadata for `cc1f9462` shows CombatManager.StartCombatInternal takes
+CombatTurnState; vendor EnterRunMapCoordAsync calls it with no arguments
+(PersistentNativeCombatEnvironment.cs:875). Check whether room entry already
+starts combat and verify exactly one turn setup. Do not just add an argument.
+Review the reward synchronizer's unsynchronized fallback and swallowed exit
+errors before collecting evidence. No run-mode host is wired to this probe.
 
 ## Permission gates
 

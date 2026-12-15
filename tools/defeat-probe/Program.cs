@@ -1,0 +1,134 @@
+using DefeatProbe;
+
+static void Check(bool ok, string message)
+{
+    if (!ok) throw new Exception(message);
+}
+
+static void Reject(Action action, string reason)
+{
+    try { action(); }
+    catch (InvalidOperationException e) when (e.Message.Contains(reason)) { return; }
+    throw new Exception($"Expected rejection: {reason}");
+}
+
+var player = new Creature(0, "IRONCLAD", Side.Player);
+var killed = new Creature(7, "A");
+var escaped = new Creature(3, "A");
+var survivor = new Creature(1, "B");
+var state = new State(player, killed, escaped, survivor);
+DeathProbe.Result[] results;
+using (var probe = new DeathProbe(state))
+{
+    Check(state.Hooked && killed.Hooked && survivor.Hooked && escaped.Hooked, "late hook");
+    player.Die();
+    killed.Die();
+    killed.Revive();
+    killed.Die();
+    survivor.Die();
+    survivor.Revive();
+    state.Creatures.Remove(killed);
+    state.Creatures.Remove(escaped);
+    state.EscapedCreatures.Add(escaped);
+    state.Changed();
+    results = probe.Finish();
+    Check(results.SequenceEqual([
+        new DeathProbe.Result(1, "B", "alive"),
+        new DeathProbe.Result(3, "A", "escaped"),
+        new DeathProbe.Result(7, "A", "defeated")
+    ]), "wrong final roster");
+}
+Check(!state.Hooked && !new[] { player, killed, escaped, survivor }.Any(c => c.Hooked), "leak");
+
+static void Invalid(string reason, Action<State, Creature> mutate)
+{
+    var enemy = new Creature(2, "A");
+    var state = new State(enemy);
+    using var probe = new DeathProbe(state);
+    mutate(state, enemy);
+    Reject(() => probe.Finish(), reason);
+    Check(!state.Hooked && !enemy.Hooked, "failed finish leaked");
+}
+
+Invalid("death", (_, enemy) => enemy.IsDead = true);
+Invalid("death", (_, enemy) => { enemy.Die(); enemy.IsDead = false; });
+Invalid("death", (s, enemy) =>
+{
+    enemy.InTransition = true;
+    s.Changed();
+    enemy.InTransition = false;
+});
+Invalid("escape", (s, enemy) =>
+{
+    s.EscapedCreatures.Add(enemy);
+    s.Changed();
+    s.EscapedCreatures.Clear();
+    enemy.Die();
+});
+Invalid("escape", (s, enemy) => { enemy.Die(); s.EscapedCreatures.Add(enemy); });
+Invalid("disappeared", (s, _) => s.Creatures.Clear());
+Invalid("identity", (s, c) =>
+{
+    c.ModelId = new("PHASE_TWO");
+    s.Changed();
+    c.ModelId = new("A");
+});
+Invalid("identity", (_, c) => c.CombatId++);
+Invalid("unknown", (s, _) => s.Creatures[0] = new Creature(2, "A"));
+Invalid("unknown", (s, _) =>
+{
+    s.Creatures.Add(new Creature(4, "SPAWN"));
+    s.Changed();
+    s.Creatures.RemoveAt(1);
+});
+Invalid("unknown", (s, _) => s.EscapedCreatures.Add(new Creature(2, "A")));
+Invalid("sequence", (_, c) => c.Revive());
+Invalid("sequence", (_, c) => { c.Die(); c.Die(); });
+Reject(() => new DeathProbe(new State(new Creature(1, "A"), new Creature(1, "B"))), "duplicate");
+Reject(() => new DeathProbe(new State(new Creature(uint.MaxValue, "A"))), "identity");
+Reject(() => new DeathProbe(new State(new Creature(2, " "))), "identity");
+
+var first = new Creature(1, "A");
+var broken = new State(first, new MissingRevived(2, "B"));
+Reject(() => new DeathProbe(broken), "Revived");
+Check(!broken.Hooked && !broken.Creatures.Any(c => c.Hooked), "partial setup leaked");
+var clean = new State(first);
+var cancelled = new DeathProbe(clean);
+cancelled.Dispose();
+cancelled.Dispose();
+Check(!clean.Hooked && !first.Hooked, "cancel leaked");
+Console.WriteLine(args is ["--json"]
+    ? System.Text.Json.JsonSerializer.Serialize(results)
+    : "DeathProbe offline checks passed.");
+
+interface ICombatState { }
+sealed class State(params MissingRevived[] initial) : ICombatState
+{
+    public List<MissingRevived> Creatures { get; } = [.. initial];
+    public List<MissingRevived> EscapedCreatures { get; } = [];
+    public event Action<ICombatState>? CreaturesChanged;
+    public void Changed() => CreaturesChanged?.Invoke(this);
+    public bool Hooked => CreaturesChanged != null;
+}
+
+enum Side { Player, Enemy }
+record Model(string Entry);
+class MissingRevived(uint id, string model, Side side = Side.Enemy)
+{
+    public uint CombatId { get; set; } = id;
+    public Model ModelId { get; set; } = new(model);
+    public Side Side { get; } = side;
+    public bool IsDead { get; set; }
+    public bool InTransition { get; set; }
+    public bool IsAlive => !IsDead && !InTransition;
+    public event Action<MissingRevived>? Died;
+    public void Die() { IsDead = true; Died?.Invoke(this); }
+    public virtual bool Hooked => Died != null;
+}
+
+sealed class Creature(uint id, string model, Side side = Side.Enemy) : MissingRevived(id, model, side)
+{
+    public event Action<Creature>? Revived;
+    public void Revive() { IsDead = false; Revived?.Invoke(this); }
+    public override bool Hooked => base.Hooked || Revived != null;
+}

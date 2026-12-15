@@ -10,12 +10,28 @@ from src.training.rewards import ActOneTrial
 def completed(defeats, *, cleared=False):
     trial = ActOneTrial()
     for i in range(defeats):
-        trial.confirm_enemy_defeat(fight=0, combat_id=i)
+        trial.confirm_enemy_defeat(fight=0, combat_id=i, boss=cleared and i == defeats - 1)
     trial.finish(cleared=cleared)
     return trial
 
 
 class RewardTests(unittest.TestCase):
+    def test_only_a_confirmed_boss_defeat_can_support_a_clear(self):
+        trial = ActOneTrial()
+        trial.confirm_enemy_defeat(fight=0, combat_id=2)
+        with self.assertRaises(ValueError):
+            trial.finish(cleared=True)
+        with self.assertRaises(ValueError):
+            trial.confirm_enemy_defeat(fight=0, combat_id=2, boss=True)
+        with self.assertRaises(ValueError):
+            trial.confirm_enemy_defeat(fight=1, combat_id=2, boss=1)
+        self.assertEqual(trial.confirm_enemy_defeat(fight=1, combat_id=2, boss=True), 1)
+        self.assertEqual(trial.confirm_enemy_defeat(fight=1, combat_id=2, boss=True), 0)
+        with self.assertRaises(ValueError):
+            trial.confirm_enemy_defeat(fight=2, combat_id=2)
+        trial.finish(cleared=True)
+        self.assertEqual(trial.enemy_points, 2)
+
     def test_one_point_per_enemy_even_on_loss(self):
         trial = ActOneTrial()
         self.assertEqual(trial.confirm_enemy_defeat(fight=0, combat_id=2), 1)

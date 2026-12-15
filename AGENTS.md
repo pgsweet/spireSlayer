@@ -143,9 +143,10 @@ It cannot validate a particular game's rendering, scaling or overlays.
 
 ## Next task
 
-Prioritize the [two-fight milestone](notes/divine-two-fights.md). Audit
-run-mode map entry and reward handling offline before building a separate
-authorized probe. Keep the existing combat host restricted. The following
+Prioritize the [two-fight milestone](notes/divine-two-fights.md). Run
+`python -B -W error -m tests.check_defeat_probe` for fake .NET 9 events
+through the Python scorer. Audit run-mode map entry and native event order
+before a separately authorized probe. Keep the existing combat host restricted. The following
 capture backlog remains useful for independent evidence.
 
 1. Expand [the intent reader](src/vision/intent.py) with labeled full frames

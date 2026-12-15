@@ -5,7 +5,8 @@ class ActOneTrial:
     """One continuous run. The caller must verify final enemy deaths and act history."""
 
     def __init__(self):
-        self._defeats: set[tuple[int, int]] = set()
+        self._defeats: dict[tuple[int, int], bool] = {}
+        self._boss_fight: int | None = None
         self._cleared: bool | None = None
 
     @property
@@ -16,24 +17,34 @@ class ActOneTrial:
     def enemy_points(self) -> int:
         return len(self._defeats)
 
-    def confirm_enemy_defeat(self, *, fight: int, combat_id: int) -> int:
+    def confirm_enemy_defeat(self, *, fight: int, combat_id: int, boss: bool = False) -> int:
         """Credit a final defeat once. Combat IDs are local to a fight, not a run."""
         if self.cleared is not None:
             raise ValueError("Trial already finished")
         if any(type(x) is not int or x < 0 for x in (fight, combat_id)):
             raise ValueError("Expected nonnegative fight ordinal and enemy combat ID")
+        if type(boss) is not bool:
+            raise ValueError("Expected a verified boss flag")
         key = (fight, combat_id)
         if key in self._defeats:
+            if self._defeats[key] != boss:
+                raise ValueError("Conflicting enemy identity")
             return 0
-        self._defeats.add(key)
+        if self._boss_fight is not None and fight != self._boss_fight:
+            raise ValueError("Unexpected fight after the boss")
+        if boss:
+            if any(earlier > fight for earlier, _ in self._defeats):
+                raise ValueError("Boss must be in the last fight")
+            self._boss_fight = fight
+        self._defeats[key] = boss
         return 1
 
     def finish(self, *, cleared: bool) -> None:
         """Close on a verified Act 1 clear or player death, never on interruption."""
         if self.cleared is not None or type(cleared) is not bool:
             raise ValueError("Expected one confirmed Act 1 result")
-        if cleared and not self.enemy_points:
-            raise ValueError("A boss clear requires enemy defeat evidence")
+        if cleared and self._boss_fight is None:
+            raise ValueError("A clear requires a confirmed boss defeat")
         self._cleared = cleared
 
 
