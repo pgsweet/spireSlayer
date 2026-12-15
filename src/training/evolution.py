@@ -5,15 +5,21 @@ import numpy as np
 from .policy import NeuralPolicy, _integer, _validate_mutation
 
 
+DEFAULT_ELITES = 5
+DEFAULT_PARENTS = 20
+DEFAULT_MUTATION_RATE = 0.05
+DEFAULT_MUTATION_STRENGTH = 0.1
+
+
 def next_generation(
     population: list[NeuralPolicy],
     wins: np.ndarray,
     *,
     rng: np.random.Generator,
-    elites: int = 5,
-    parents: int = 20,
-    mutation_rate: float = 0.05,
-    mutation_strength: float = 0.1,
+    elites: int = DEFAULT_ELITES,
+    parents: int = DEFAULT_PARENTS,
+    mutation_rate: float = DEFAULT_MUTATION_RATE,
+    mutation_strength: float = DEFAULT_MUTATION_STRENGTH,
 ) -> list[NeuralPolicy]:
     """Keep top elites and sample the top parents uniformly with replacement."""
     if not isinstance(population, list) or not population or not all(
