@@ -1,0 +1,376 @@
+Offline two-fight diagnostic. Apply after divine-battle.patch; include DeathProbe.cs.
+Upstream license for included context:
+
+MIT License
+
+Copyright (c) 2026 divine-sts2 contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+
+diff --git a/src/Sts2.NativeSim.Core/PersistentNativeCombatEnvironment.cs b/src/Sts2.NativeSim.Core/PersistentNativeCombatEnvironment.cs
+index aa3cc6a..17a11fd 100644
+--- a/src/Sts2.NativeSim.Core/PersistentNativeCombatEnvironment.cs
++++ b/src/Sts2.NativeSim.Core/PersistentNativeCombatEnvironment.cs
+@@ -46,2 +46,6 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
+     private bool _runServicesInitialized;
++    private int _entered;
++    private bool _finished, _cardResolved;
++    private DefeatProbe.DeathProbe? _probe;
++    private Task? _rewardCompletion;
+     private bool _mapMode;
+@@ -81,2 +85,5 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
+         _pckHash = ReflectionTools.HashFile(pckPath);
++        if (_assemblyHash != "3FB1FA1BF0249087B706A5D0F062A60579E2F5B08DF4EE477DDD6F2607F654D5" ||
++            _pckHash != "017D057CE779658B30A85AC5E02DA1CE21A6030C4EE5C1ACFCBC12B4F3ED2675")
++            throw new InvalidOperationException("Unreviewed linked diagnostic build");
+         _productVersion = FileVersionInfo.GetVersionInfo(assemblyPath).ProductVersion ?? "unknown";
+@@ -91,4 +98,4 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
+         game_build = new { version = _productVersion, assembly_sha256 = _assemblyHash, pck_sha256 = _pckHash },
+-        methods = new[] { "hello", "catalog", "reset", "run_reset", "map_reset", "reward_reset", "item_reward_reset", "custom_reward_reset", "rest_reset", "event_reset", "observe", "run_observe", "map_observe", "reward_observe", "custom_reward_observe", "rest_observe", "event_observe", "legal_actions", "step", "run_step", "map_step", "reward_step", "custom_reward_step", "rest_step", "event_step", "fork", "restore", "diagnostics", "close" },
+-        supported_subset = new { characters = "native CharacterModel entries", encounters = "native EncounterModel entries", cards = "base/upgraded cards plus asynchronous native card, bundle, and relic choices", actions = new[] { "play_card", "use_potion", "discard_potion", "end_turn", "choose_cards", "choose_option", "choose_map", "choose_reward", "choose_rest", "choose_event", "open_treasure", "choose_treasure", "buy_shop", "choose_custom_reward", "skip_custom_rewards", "advance_act" }, potions = true, map = "native deterministic routing graph with composed combat, rest, event, treasure, shop, and inter-act transitions", events = "native model initialization, option continuations, nested event-created combats, blocking custom/linked rewards, and the final victory event" }
++        methods = new[] { "hello", "run_reset", "run_step", "close" },
++        supported_subset = "Ironclad A0 two normal rooms diagnostic only"
+     };
+@@ -187,2 +194,19 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
+     }
++    public async Task<EnvironmentResult> LinkedResetAsync(ResetRequest request)
++    {
++        if (_reset != null || request.Character != "IRONCLAD" || request.Ascension != 0 ||
++            !request.UseCharacterStartingLoadout || request.Seed is not ("SPIRETEST1" or "SPIRETEST2") ||
++            request.Encounter != "first" || request.Enemies != null || request.RngCounters != null ||
++            request.Turn != 1 || request.RunContext != null || request.Energy != null || request.Stars != null)
++            throw new ProtocolException("unsupported_reset", "One A0 Ironclad map per diagnostic");
++        Validate(request);
++        _reset = request;
++        _runMode = true;
++        Construct(request);
++        object manager = ReflectionTools.GetStatic(T("MegaCrit.Sts2.Core.Runs.RunManager"), "Instance")!;
++        ReflectionTools.Invoke(manager, "GenerateRooms");
++        await ((Task)ReflectionTools.Invoke(manager, "GenerateMap")!).WaitAsync(TimeSpan.FromSeconds(5));
++        return Capture(new { kind = "run_reset", replayed_actions = 0 });
++    }
++
+     public EnvironmentResult RunReset(ResetRequest request)
+@@ -237,2 +261,4 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
+         ThrowIfPoisoned();
++        if (!_runMode || _finished || _history.Count >= 170)
++            throw new ProtocolException("invalid_state", "Outside the two-room diagnostic");
+         Stopwatch timer = Stopwatch.StartNew();
+@@ -242,3 +268,13 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
+             ?? throw new ProtocolException("invalid_action", $"Action '{actionId}' is not legal in state {_hash}.");
+-        if (action.Kind is not ("play_card" or "end_turn"))
++        bool allowed = action.Kind switch
++        {
++            "choose_map" => _entered < 2 && action.Parameters["point_type"] is "Monster",
++            "play_card" or "end_turn" => _probe != null,
++            "generate_room_rewards" => _entered == 1 && _probe == null,
++            "choose_room_reward" => _entered == 1 && (action.Parameters["option_index"] is -1 ||
++                action.Parameters["reward_kind"] is "gold" or "card"),
++            "leave_room_rewards" => _entered == 1 && _cardResolved,
++            _ => false
++        };
++        if (!allowed)
+             throw new ProtocolException("unsupported_action", action.Kind);
+@@ -282,3 +318,23 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
+         {
+-            return Capture(new { kind = action.Kind, action_id = actionId, elapsed_ms = timer.Elapsed.TotalMilliseconds, history_length = _history.Count });
++            if (_pendingChoice != null || _pendingRewardsSet != null)
++                throw new ProtocolException("unsupported_choice", "Nested prompt");
++            // Direct PlayCardAction execution bypasses the normal queue's result check.
++            if (_runStage == "combat" && (!PlayerAlive() || !Alive("Enemies")))
++            {
++                if (ReflectionTools.Get(_manager!, "IsInProgress") is true &&
++                    !await (Task<bool>)ReflectionTools.Invoke(_manager!, "CheckWinCondition")!)
++                    throw new InvalidOperationException("Unconfirmed combat result");
++                if (ReflectionTools.Get(_manager!, "IsInProgress") is not false ||
++                    _pendingChoice != null || _pendingRewardsSet != null)
++                    throw new InvalidOperationException("Unsettled combat result");
++            }
++            var result = Capture(new { kind = action.Kind, action_id = actionId, elapsed_ms = timer.Elapsed.TotalMilliseconds, history_length = _history.Count });
++            if (_runStage == "combat" && (result.Terminated || !Alive("Enemies")))
++            {
++                if (_probe == null) throw new InvalidOperationException("Missing combat evidence");
++                result = result with { EnemyOutcomes = _probe.Finish() };
++                _probe = null;
++                _finished = result.Terminated || _entered == 2;
++            }
++            return result;
+         }
+@@ -437,2 +493,9 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
+         ReflectionTools.SetStatic(T("MegaCrit.Sts2.Core.Context.LocalContext"), "NetId", (ulong?)1);
++        if (_runMode)
++        {
++            // No pre-map combat, artificial room, deck shuffle or opening draw.
++            _manager = nativeCombatManager;
++            InitEvents(_manager);
++            return;
++        }
+
+@@ -903,11 +966,11 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
+         object runManager = ReflectionTools.GetStatic(T("MegaCrit.Sts2.Core.Runs.RunManager"), "Instance")!;
+-        if (ReflectionTools.Invoke(runManager, "EnterMapPointInternal", row + 1, pointType, null, false) is Task task) await task.ConfigureAwait(false);
++        await (Task)ReflectionTools.Invoke(runManager, "EnterMapPointInternal", row + 1, pointType, null, false)!;
+         object room = ReflectionTools.Get(_run!, "CurrentRoom") ?? throw new ProtocolException("invalid_state", "Native map entry produced no current room.");
+         string roomType = ReflectionTools.Get(room, "RoomType")!.ToString()!;
++        if (_runMode && roomType != "Monster")
++            throw new ProtocolException("unsupported_room", roomType);
+         _mapMode = false; _rewardMode = false; _restMode = false; _eventMode = false;
+-        if (roomType is "Monster" or "Elite" or "Boss")
++        if (roomType == "Monster")
+         {
+-            if (ReflectionTools.Invoke(_manager!, "StartCombatInternal") is Task startCombat) await startCombat.ConfigureAwait(false);
+-            _runStage = "combat";
+-            RebindEnteredCombat(room);
++            await StartLinkedCombatAsync(room);
+         }
+@@ -940,2 +1003,25 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
+
++    private async Task StartLinkedCombatAsync(object room)
++    {
++        _runStage = "combat";
++        RebindEnteredCombat(room);
++        // CombatRoom already called SetUpCombat. Divine suppresses AfterCombatRoomLoaded.
++        object turn = TurnState();
++        if (_probe != null || ReflectionTools.Get(turn, "IsStarting") is not true ||
++            ReflectionTools.Get(turn, "IsInProgress") is not false)
++            throw new InvalidOperationException("Expected one fresh unstarted turn state");
++        _probe = new DefeatProbe.DeathProbe(_combat!);
++        foreach (var creature in ReflectionTools.Enumerate(ReflectionTools.Get(_combat!, "Creatures")))
++            await (Task)ReflectionTools.Invoke(_manager!, "AfterCreatureAdded", creature)!;
++        ReflectionTools.Set(turn, "IsInProgress", true);
++        ReflectionTools.Set(turn, "IsStarting", false);
++        await (Task)ReflectionTools.InvokeStatic(T("MegaCrit.Sts2.Core.Hooks.Hook"), "BeforeCombatStart", _run, _combat)!;
++        await (Task)ReflectionTools.Invoke(_manager!, "StartTurn", turn, null)!;
++        if (ReflectionTools.Get(_pcs!, "TurnNumber") is not 1 ||
++            ReflectionTools.Get(_pcs!, "Phase")?.ToString() != "Play" ||
++            !PlayerAlive() || !Alive("Enemies"))
++            throw new InvalidOperationException("Unconfirmed first player decision");
++        _entered++;
++    }
++
+     private void RebindEnteredCombat(object room)
+@@ -979,3 +1065,3 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
+             }).OrderBy(point => Convert.ToInt32(ReflectionTools.Get(point.coord, "row"))).ThenBy(point => Convert.ToInt32(ReflectionTools.Get(point.coord, "col"))).ToArray();
+-        object[] visited = ReflectionTools.Enumerate(ReflectionTools.Get(_run!, "_visitedMapCoords")).Where(coord => coord is not null).Select(coord => new { col = ReflectionTools.Get(coord!, "col"), row = ReflectionTools.Get(coord!, "row") }).ToArray();
++        object[] visited = ReflectionTools.Enumerate(ReflectionTools.Get(_run!, "VisitedMapCoords")).Where(coord => coord is not null).Select(coord => new { col = ReflectionTools.Get(coord!, "col"), row = ReflectionTools.Get(coord!, "row") }).ToArray();
+         LegalAction[] actions = BuildMapActions().ToArray();
+@@ -1322,42 +1408,2 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
+
+-    private void EnsureRewardsSetViewing(object synchronizer, object rewardsSet)
+-    {
+-        try
+-        {
+-            int setId = Convert.ToInt32(ReflectionTools.Get(rewardsSet, "Id") ?? -1);
+-            if (setId < 0)
+-            {
+-                ReflectionTools.Invoke(synchronizer, "BeginRewardsSet", rewardsSet);
+-                return;
+-            }
+-            object? rewardStates = ReflectionTools.Get(synchronizer, "_rewardStates");
+-            if (rewardStates is IEnumerable enumerable)
+-            {
+-                foreach (object? state in enumerable)
+-                {
+-                    if (state is null) continue;
+-                    object? stack = ReflectionTools.Get(state, "rewardsStack");
+-                    if (stack is IEnumerable stackEnum)
+-                    {
+-                        foreach (object? entry in stackEnum)
+-                        {
+-                            if (entry is not null && ReferenceEquals(ReflectionTools.Get(entry, "set"), rewardsSet))
+-                                return;
+-                        }
+-                    }
+-                }
+-                ReflectionTools.Invoke(synchronizer, "BeginRewardsSet", rewardsSet);
+-            }
+-        }
+-        catch (Exception ex)
+-        {
+-            Console.Error.WriteLine($"[WARN] EnsureRewardsSetViewing: {ex.Message}");
+-            try
+-            {
+-                if (Convert.ToInt32(ReflectionTools.Get(rewardsSet, "Id") ?? -1) < 0)
+-                    ReflectionTools.Invoke(synchronizer, "BeginRewardsSet", rewardsSet);
+-            }
+-            catch { }
+-        }
+-    }
+
+@@ -1372,3 +1418,6 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
+         object synchronizer = ReflectionTools.Get(ReflectionTools.GetStatic(T("MegaCrit.Sts2.Core.Runs.RunManager"), "Instance")!, "RewardsSetSynchronizer")!;
+-        EnsureRewardsSetViewing(synchronizer, _roomRewardsSet);
++        // Begin returns the task for completion of the whole set, not readiness.
++        _rewardCompletion = (Task)ReflectionTools.Invoke(synchronizer, "BeginRewardsSet", _roomRewardsSet)!;
++        if (_rewardCompletion.IsCompleted)
++            throw new InvalidOperationException("Expected pending rewards");
+         _runStage = "rewards";
+@@ -1412,63 +1461,20 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
+         object reward = rewards[rewardIndex];
+-        if (optionIndex < 0)
++        bool card = reward.GetType().Name == "CardReward";
++        if (card && (_cardResolved || (optionIndex < 0 && ReflectionTools.Get(reward, "CanSkip") is not true)))
++            throw new InvalidOperationException("Unsupported card reward");
++        if (optionIndex >= 0)
+         {
+-            _resolvedRoomRewards.Add(rewardIndex);
+-            ReflectionTools.Invoke(reward, "OnSkipped");
+-            return;
+-        }
+-        object synchronizer = ReflectionTools.Get(ReflectionTools.GetStatic(T("MegaCrit.Sts2.Core.Runs.RunManager"), "Instance")!, "RewardsSetSynchronizer")!;
+-        EnsureRewardsSetViewing(synchronizer, _roomRewardsSet);
+-        _pendingRoomRewardIndex = rewardIndex;
+-        try
+-        {
+-            if (reward.GetType().Name == "CardReward")
+-            {
+-                _rewardSelectionIndex = optionIndex;
+-                MethodInfo? selectOption = reward.GetType().GetMethod("SelectLocalOption", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+-                if (selectOption is not null)
+-                {
+-                    await StartTransitionAsync(() => (Task)selectOption.Invoke(reward, [optionIndex, _player!])!);
+-                }
+-                else
+-                {
+-                    await StartTransitionAsync(async () =>
+-                    {
+-                        try
+-                        {
+-                            await ((Task)ReflectionTools.Invoke(synchronizer, "SelectLocalReward", reward)!).ConfigureAwait(false);
+-                        }
+-                        catch (Exception ex)
+-                        {
+-                            Console.Error.WriteLine($"[WARN] SelectLocalReward failed for CardReward ({ex.Message}), falling back to SelectUnsynchronized");
+-                            await ((Task)ReflectionTools.Invoke(reward, "SelectUnsynchronized")!).ConfigureAwait(false);
+-                        }
+-                    });
+-                }
+-            }
+-            else
+-            {
+-                await StartTransitionAsync(async () =>
+-                {
+-                    try
+-                    {
+-                        await ((Task)ReflectionTools.Invoke(synchronizer, "SelectLocalReward", reward)!).ConfigureAwait(false);
+-                    }
+-                    catch (Exception ex)
+-                    {
+-                        Console.Error.WriteLine($"[WARN] SelectLocalReward failed for {reward.GetType().Name} ({ex.Message}), falling back to SelectUnsynchronized");
+-                        await ((Task)ReflectionTools.Invoke(reward, "SelectUnsynchronized")!).ConfigureAwait(false);
+-                    }
+-                });
+-            }
+-        }
+-        finally
+-        {
+-            if (_pendingChoice is null)
++            object synchronizer = ReflectionTools.Get(ReflectionTools.GetStatic(T("MegaCrit.Sts2.Core.Runs.RunManager"), "Instance")!, "RewardsSetSynchronizer")!;
++            if (card) _rewardSelectionIndex = optionIndex;
++            try
+             {
+-                if (ReflectionTools.Get(reward, "SuccessfullySelected") is true)
+-                    _resolvedRoomRewards.Add(rewardIndex);
+-                _rewardSelectionIndex = null;
+-                _pendingRoomRewardIndex = null;
++                await StartTransitionAsync(() => (Task)ReflectionTools.Invoke(synchronizer, "SelectLocalReward", reward)!);
++                if (_pendingChoice != null || ReflectionTools.Get(reward, "SuccessfullySelected") is not true)
++                    throw new InvalidOperationException("Reward not confirmed");
+             }
++            finally { _rewardSelectionIndex = null; }
+         }
++        // ExitCurrentRoom calls BeforeLeavingRoom, including OnSkipped for unselected rewards.
++        _resolvedRoomRewards.Add(rewardIndex);
++        if (card) _cardResolved = true;
+     }
+@@ -1477,30 +1483,15 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
+     {
+-        if (_roomRewardsSet is null) throw new ProtocolException("invalid_action", "No native room rewards are active.");
++        if (_roomRewardsSet == null || _rewardCompletion == null ||
++            ReflectionTools.Get(_run!, "CurrentRoomCount") is not 1)
++            throw new InvalidOperationException("Not in one normal reward room");
+         object runManager = ReflectionTools.GetStatic(T("MegaCrit.Sts2.Core.Runs.RunManager"), "Instance")!;
+-        try
+-        {
+-            object synchronizer = ReflectionTools.Get(runManager, "RewardsSetSynchronizer")!;
+-            ReflectionTools.Invoke(synchronizer, "BeforeLeavingRoom");
+-        }
+-        catch { }
+-        bool resumesEvent = ReflectionTools.Enumerate(ReflectionTools.Get(_run!, "Rooms")).Count > 1;
+-        int roomCount = ReflectionTools.Enumerate(ReflectionTools.Get(_run!, "Rooms")).Count;
+-        object? currentRoom = ReflectionTools.Get(_run!, "CurrentRoom");
+-        if (resumesEvent)
+-        {
+-            if (ReflectionTools.Invoke(runManager, "ProceedFromTerminalRewardsScreen") is Task proceed) await proceed.ConfigureAwait(false);
+-            object parent = ReflectionTools.Get(_run!, "CurrentRoom") ?? throw new ProtocolException("invalid_state", "Native event combat did not resume a parent room.");
+-            if (ReflectionTools.Get(parent, "RoomType")?.ToString() != "Event") throw new ProtocolException("unsupported_room", $"Native nested combat resumed unsupported room '{parent.GetType().Name}'.");
+-            _event = ReflectionTools.Get(parent, "LocalMutableEvent")!; _eventId = Entry(_event); _eventMode = true; _runStage = "event";
+-        }
+-        else if (currentRoom is not null && IsActEndingBoss(currentRoom))
+-        {
+-            _runStage = "act_transition";
+-        }
+-        else
+-        {
+-            if (roomCount == 1 && ReflectionTools.Invoke(runManager, "ExitCurrentRoom") is Task exit) await exit.ConfigureAwait(false);
+-            _runStage = "map";
+-        }
+-        _roomRewardsSet = null; _resolvedRoomRewards.Clear();
++        await (Task)ReflectionTools.Invoke(runManager, "ExitCurrentRoom")!;
++        await _rewardCompletion.WaitAsync(TimeSpan.FromSeconds(5));
++        if (ReflectionTools.Get(_run!, "CurrentRoomCount") is not 0)
++            throw new InvalidOperationException("Unexpected room stack");
++        _roomRewardsSet = null;
++        _rewardCompletion = null;
++        _resolvedRoomRewards.Clear();
++        _cardInstanceIds.Clear();
++        _runStage = "map";
+     }
+@@ -3199,2 +3190,3 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
+                 _activeEnvironment = null;
++            _probe?.Dispose();
+             _selectorScope?.Dispose();
+diff --git a/src/Sts2.NativeSim.GodotHost/Main.cs b/src/Sts2.NativeSim.GodotHost/Main.cs
+index 7deafce..31e58e7 100644
+--- a/src/Sts2.NativeSim.GodotHost/Main.cs
++++ b/src/Sts2.NativeSim.GodotHost/Main.cs
+@@ -205,3 +205,3 @@ public partial class Main : Node
+                 request = JsonSerializer.Deserialize<RpcRequest>(line, Json) ?? throw new ProtocolException("invalid_request", "Empty request.");
+-                if (request.Method is not ("hello" or "reset" or "step" or "close"))
++                if (request.Method is not ("hello" or "run_reset" or "run_step" or "close"))
+                     throw new ProtocolException("unsupported_method", request.Method);
+@@ -212,3 +212,3 @@ public partial class Main : Node
+                     "reset" => environment.Reset(Read<ResetRequest>(request.Parameters)),
+-                    "run_reset" => environment.RunReset(Read<ResetRequest>(request.Parameters)),
++                    "run_reset" => await environment.LinkedResetAsync(Read<ResetRequest>(request.Parameters)),
+                     "map_reset" => environment.MapReset(Read<ResetRequest>(request.Parameters)),
+@@ -250,2 +250,3 @@ public partial class Main : Node
+             Console.WriteLine(JsonSerializer.Serialize(response, Json)); Console.Out.Flush();
++            if (!response.Ok) return 1;
+             if (request?.Method == "close" && response.Ok) return 0;
+diff --git a/src/Sts2.NativeSim.Protocol/Messages.cs b/src/Sts2.NativeSim.Protocol/Messages.cs
+index 34e1b4b..8fd5f93 100644
+--- a/src/Sts2.NativeSim.Protocol/Messages.cs
++++ b/src/Sts2.NativeSim.Protocol/Messages.cs
+@@ -66,2 +66,3 @@ public sealed record EnvironmentResult(
+     [property: JsonPropertyName("transition")] object? Transition = null,
+-    [property: JsonPropertyName("scoring_features")] object? ScoringFeatures = null);
++    [property: JsonPropertyName("scoring_features")] object? ScoringFeatures = null,
++    [property: JsonPropertyName("enemy_outcomes")] object? EnemyOutcomes = null);

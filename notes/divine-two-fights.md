@@ -1,6 +1,6 @@
 # Divine: two linked fights
 
-Source review and synthetic tests (vendor `7cb7159`), not a verified run. Ironclad A0, two
+Clean build and synthetic tests (vendor `7cb7159`), not a verified run. Ironclad A0, two
 reachable normal fights, one continuous state. A fixed route is diagnostic only.
 `python/run_room_cycle_acceptance.py` uses a custom deck, takes gold and a card,
 then enters an event. It does not establish starter parity, skip or fight two.
@@ -9,7 +9,7 @@ then enters an event. It does not establish starter parity, skip or fight two.
 
 See `Sts2.NativeSim.Protocol/Messages.cs` and `Sts2.NativeSim.Core/PersistentNativeCombatEnvironment.cs`
 (lines 182, 681, 774, 835, 931, 1329, 1901). RPC v1, observation schema v2.
-- `run_reset` uses `ResetRequest`: constructs combat before generating the map.
+- Stock `run_reset` uses `ResetRequest`: constructs combat before generating the map.
   Check initial HP, loadout and RNG for side effects. No opener, no Act 1 clear credit.
 - `run_step({action_id})`: use a unique current ID from `result.legal_actions`;
   require agreement with `observation.decision.legal_actions`. Match `transition.action_id`,
@@ -49,9 +49,9 @@ and `python -B -W error -m tests.check_defeat_probe` (.NET 9). The latter runs
 [fake combat objects](../tools/defeat-probe/Program.cs), serializes final outcomes
 and checks Python scores two defeats across two fights despite player death.
 
-In a future isolated host attach [DeathProbe](../tools/defeat-probe/DeathProbe.cs)
-to each entered CombatState before the first action. Call Finish once on the
-confirmed result before teardown; dispose on every exit. Add the result as
+The linked patch attaches [DeathProbe](../tools/defeat-probe/DeathProbe.cs)
+to each entered CombatState before the first action. It calls Finish once on the
+confirmed result before teardown, disposes on exit and adds the result as
 `enemy_outcomes` on that step only, outside the observation. No stock Divine
 frame has this field. Require every original enemy's combat_id, model_id and
 outcome (alive, escaped or defeated); invalidate on any probe error. The fixed
@@ -76,20 +76,42 @@ of the map, not within it. RNG counters must not rewind. For each branch use
 and outcomes, ignoring timing. Replay is not a second trial. Never feed
 diagnostic fields into policy or fitness.
 
-## Native blocker
+## Linked build
 
-DLL metadata for `cc1f9462` shows CombatManager.StartCombatInternal takes
-CombatTurnState; vendor EnterRunMapCoordAsync calls it with no arguments
-(PersistentNativeCombatEnvironment.cs:875). Check whether room entry already
-starts combat and verify exactly one turn setup. Do not just add an argument.
-Review the reward synchronizer's unsynchronized fallback and swallowed exit
-errors before collecting evidence. No run-mode host is wired to this probe.
+Run `python -B -W error -m tests.check_linked_build` with the optional vendor
+checkout, .NET 9 and local Godot packages configured as in the catalog guide.
+This exports the pinned revision to a fresh temporary folder under runs/,
+applies startup, battle and [linked](../patches/divine-linked.patch) in order,
+copies DeathProbe.cs, checks four source hashes and compiles. It does not
+launch a worker. Do not patch the existing battle or catalog hosts.
+
+Static findings for `cc1f9462` and the corresponding experimental changes:
+
+- CombatRoom.StartCombat calls SetUpCombat, then AfterCombatRoomLoaded.
+  Divine patches the latter to SkipVoid. Normally it schedules RunTurnLoopAfter
+  and StartCombatInternal(turnState), which loops until combat ends. Do not
+  await that loop or call SetUpCombat twice. LinkedResetAsync creates a run
+  without a throwaway encounter. After map entry require a fresh turn state,
+  run creature and start hooks, then one StartTurn. Verify turn 1 Play,
+  opening piles, HP and first intents independently. Act floor is row + 1.
+- CheckWinCondition settles a pending result after direct actions. Confirm
+  victory hooks and healing in the first trace. BeginRewardsSet returns a
+  task for the entire reward set. SelectLocalReward has no retry or fallback.
+  ExitCurrentRoom invokes BeforeLeavingRoom, which calls OnSkipped for
+  unselected rewards. Confirm one skip per item and verify completion.
+- [collect](../tests/linked_diagnostic.py) takes an injected RPC callable.
+  Fake tests only: `python -B -W error -m unittest tests.test_linked_diagnostic`.
+  Two normal nodes, uniformly sampled combat actions, gold if offered, one
+  card index or explicit skip, no second rewards. Fixed branches never train.
+  Host limit: one reset and 170 steps. Verify the first route and both builds
+  before trying repeats. Seeds SPIRETEST1/2 are candidates, not verified routes.
 
 ## Permission gates
 
 Both upstream fingerprints mismatch `cc1f9462`. [Combat fixes](divine-first-battle.md)
-cover neither run entry nor restore. Audit `EnterMapPointInternal`, `StartCombatInternal`,
-reward synchronization/fallbacks and room exit against a separately pinned Godot build.
+alone cover neither run entry nor restore. No linked worker has been run.
+Next: review the separate launch transport, verify runtime fingerprints before
+mounting resources and enforce an external timeout and shutdown on every error.
 Require explicit worker, reward and replay budgets plus OS isolation protecting saves
 and installation. No bootstrap, deep doctor, full app, live input, training, restore,
 mid-run reset, automatic retry, second rewards or act advance.

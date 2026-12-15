@@ -81,8 +81,9 @@ def _credit(trial, fight, roster, frame):
             trial.confirm_enemy_defeat(fight=fight, combat_id=key)
 
 
-def _inventory(frame, node, floor):
+def _inventory(frame, node):
     # Vendor diagnostic fields are only for cross-checks, never policy input or points.
+    floor = node[1] + 1  # EnterMapPointInternal receives the map row, not the fight ordinal.
     s, obs = frame["scoring_features"], frame["observation"]
     run = obs["run"]
     _require(_number(s["schema_version"]) == 3 and s["character"] == "IRONCLAD"
@@ -158,14 +159,14 @@ def _fight(frames, actions, cursor, trial, fight, previous=None):
     player, = [c for c in entry["combat"]["creatures"] if c["side"] == "Player"]
     _require(roster and all(c["alive"] is True for c in entry["combat"]["creatures"]),
              "Expected living combatants")
-    initial = _inventory(frames[cursor], node, fight + 1)
+    initial = _inventory(frames[cursor], node)
     if previous is not None:
         _require(initial == previous, "Inventory lost on map entry")
     while True:
         frame = frames[cursor]
         obs = frame["observation"]
         outcome = _combat(obs, _decision(frame))
-        state, slots = _inventory(frame, node, fight + 1)
+        state, slots = _inventory(frame, node)
         _require(state == dict(initial[0], hp=state["hp"]) and slots == initial[1],
                  "Unsupported inventory change during combat")
         current = _enemy_roster(obs)
@@ -189,7 +190,7 @@ def _rewards(frames, actions, cursor, node, inventory):
         frame = frames[cursor]
         room_action_ids(frame)
         after = frame["observation"]
-        new, new_slots = _inventory(frame, node, 1)
+        new, new_slots = _inventory(frame, node)
         if choice["kind"] == "leave_room_rewards":
             path = after["map"]
             _require(card_resolved and after["decision"]["kind"] == "map_choice"
@@ -223,7 +224,7 @@ def check_two_fights(frames: list[dict]) -> TwoFightResult:
         start = frames[0]["observation"]
         path = start["map"]
         _require(start["decision"]["kind"] == "map_choice" and start["run"]["act_index"] == 0
-                 and not start["terminal"] and path["visited"] == [] and path["current"] is None,
+                 and not start["terminal"] and path["visited"] == [] and path.get("current") is None,
                  "Expected opening map")
         trial = ActOneTrial()
         cursor, won, node, inventory = _fight(frames, actions, 0, trial, 0)

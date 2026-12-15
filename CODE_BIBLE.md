@@ -61,6 +61,7 @@ under `tests/`. Start at the first point where the observed value is wrong.
 | Offline Act 1 boss result | `training/act_one.py` | `test_act_one` |
 | Post-fight reward and map menus | `training/room_choices.py` | `test_room_choices` |
 | Linked fights and enemy evidence | `training/two_fights.py`, `tools/defeat-probe/` | `test_two_fights`, opt-in `check_defeat_probe` |
+| Linked host and diagnostic requests | `patches/divine-linked.patch`, `tests/linked_diagnostic.py` | `test_linked_diagnostic`, opt-in `check_linked_build` |
 
 ## Dashboard contract
 
@@ -241,7 +242,8 @@ the boss map choice. `act_transition` is later, after rewards.
 True and False describe only this segment. Incomplete, unlinked or
 unsupported evidence raises ValueError. It is the future caller's job to
 verify the build, complete act history, room identity and pre-boss deaths.
-This checker is not connected to fitness. Run-mode behavior is unverified;
+This checker is not connected to fitness. The [linked build](notes/divine-two-fights.md#linked-build)
+compiles separately, but native run-mode behavior is unverified;
 the isolated patched host deliberately cannot serve run-mode requests.
 
 ### What evolves
@@ -255,7 +257,7 @@ The flag is required for a clear but cannot prove act history by itself.
 Call `finish(cleared=True)` for a verified full clear or `finish(cleared=False)`
 on confirmed player death. Death preserves earned points. Never close a
 trial with missing evidence. The caller must verify the entire death feed;
-no native feed is wired yet. A disappearance, escape, temporary death,
+the linked probe is not verified for training. A disappearance, escape, temporary death,
 phase change or room clear is not evidence of a final enemy defeat.
 
 Pass `next_generation(population, act_trials=rows, rng=rng)` one dictionary

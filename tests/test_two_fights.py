@@ -80,6 +80,31 @@ def trace(*, skip=False, loss=False):
 
 
 class TwoFightTests(unittest.TestCase):
+    def test_first_monster_may_be_on_row_one_after_the_opener(self):
+        frames = trace()
+        del frames[0]["observation"]["map"]["current"]  # Godot omits null properties.
+        for frame in frames:
+            obs = frame["observation"]
+            if "map" in obs:
+                # Fixture shares current, visited and child coordinate objects.
+                for point in obs["map"]["points"]:
+                    point["coord"]["row"] += 1
+                obs["run"]["act_floor"] += 1
+                for choice in frame["legal_actions"]:
+                    p = choice["parameters"]
+                    p["row"] += 1
+                    choice["action_id"] = f"choose_map:{p['col']}:{p['row']}"
+            features = frame["scoring_features"]
+            if features["map_row"] is not None:
+                features["map_row"] += 1
+                features["act_floor"] += 1
+        for i in (1, 7):
+            frames[i]["transition"]["action_id"] = frames[i-1]["legal_actions"][0]["action_id"]
+        self.assertEqual(check_two_fights(frames).enemy_points, 3)
+        frames[7]["scoring_features"]["act_floor"] = 2
+        with self.assertRaises(ValueError):
+            check_two_fights(frames)
+
     def test_replay_checks_fields_outside_hash_and_ignores_elapsed_time(self):
         reference = trace()
         replay = trace()

@@ -64,7 +64,9 @@ common trials before breeding. Keep evaluation seeds separate.
    route is acceptable for this diagnostic, not for the objective.
    [Synthetic linked traces](../tests/test_two_fights.py) now check both
    branches, player death, inventory and replay. The separate .NET probe
-   passed fake lifecycle tests only. Native room entry is still blocked.
+   passed fake lifecycle tests only. The [linked host](divine-two-fights.md#linked-build)
+   compiles from a clean export. Its request driver passed fake RPC tests.
+   Native room entry, rewards and death events remain unverified.
 2. **One continuous act.** Verify the opener and its follow-ups (upstream
    run reset begins on the map). Support branching paths, new cards, multiple
    targets, potions, statuses, events, shops, rest sites, chests and elites.

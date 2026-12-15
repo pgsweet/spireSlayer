@@ -145,8 +145,10 @@ It cannot validate a particular game's rendering, scaling or overlays.
 
 Prioritize the [two-fight milestone](notes/divine-two-fights.md). Run
 `python -B -W error -m tests.check_defeat_probe` for fake .NET 9 events
-through the Python scorer. Audit run-mode map entry and native event order
-before a separately authorized probe. Keep the existing combat host restricted. The following
+through the Python scorer. `python -B -W error -m tests.check_linked_build`
+compiles a temporary linked host only. Use `tests.test_linked_diagnostic`
+for fake requests. No linked workers or rewards are authorized. Keep
+the existing combat host restricted. The following
 capture backlog remains useful for independent evidence.
 
 1. Expand [the intent reader](src/vision/intent.py) with labeled full frames
