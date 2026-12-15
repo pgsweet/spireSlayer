@@ -116,6 +116,12 @@ With that optional checkout under `runs/vendor/divine-sts2`, run
 reviewed standalone Python projection on synthetic data only. Do not commit
 the checkout or raw observations. See [remaining gates](notes/plan.md#animation-free-training).
 
+The [headless catalog check](README.md#headless-catalog-check) is separate
+from the offline reader. The ignored checkout already has the tracked
+startup patch applied. Use only the headless Godot host for that check,
+not the plain .NET server (native crash). No reset, step or live input.
+Keep the startup-only fingerprints separate from training acceptance.
+
 For capture changes, run `.\.venv\Scripts\python.exe -m tests.live_window`
 on an unlocked Windows desktop. Focus the test window if asked. This opt-in
 test compares every pixel and the origin twice using a temporary Tk window.

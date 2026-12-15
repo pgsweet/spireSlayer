@@ -203,6 +203,37 @@ decision with supported starter cards and intents is represented. Unknown
 actions reject the turn, even if other options could be mapped. See the
 [integration limits](CODE_BIBLE.md#divine-observations).
 
+### Headless catalog check
+
+This **optional Windows test loads native code** from a trusted local install,
+unlike the offline reader above. It sends only `hello`, `catalog`, `close`.
+Use a restricted environment with no write access to real saves. Redirecting
+profile variables to a temporary directory is not a security sandbox.
+Do not use the plain .NET host: its logger crashed outside Godot.
+
+For a fresh setup, use .NET 9 and a clean checkout of the reviewed Divine
+revision above at `runs/vendor/divine-sts2`. Extract the official
+[Godot .NET 4.5.1 Windows x64 archive](https://github.com/godotengine/godot/releases/tag/4.5.1-stable)
+under `runs/` (folder `Godot_v4.5.1-stable_mono_win64`, archive SHA-256
+`8ce2346c05c8a9674ab267b4a0a7e2764a6e47da730713aa932c2a6db774a239`).
+Use the bundled `GodotSharp/Tools/nupkgs` as the NuGet source for this
+checkout. Run each command from the project root and stop on any error:
+
+```powershell
+git -C runs/vendor/divine-sts2 rev-parse HEAD
+# Verify 7cb715916fc9abfb0281c0adf4939c74468e05a4 before applying once.
+git -C runs/vendor/divine-sts2 apply ../../../patches/divine-startup.patch
+dotnet build runs/vendor/divine-sts2/src/Sts2.NativeSim.GodotHost/Sts2.NativeSim.GodotHost.csproj -c Debug -m:1
+python -B -W error -m tests.check_divine_catalog "D:\Steam\steamapps\common\Slay the Spire 2"
+```
+
+The last command alone repeats the check on this machine. It checks the
+game files, upstream revision, patched source and engine before launch.
+Use a fresh trusted build: these checks do not authenticate all local
+dependencies or the compiled host. Build `cc1f9462` returned 596 distinct
+card IDs, 5 characters and 85 encounters. These are catalog entries, not
+verified playable cards or combat transitions. The training pins are unchanged.
+
 ## Offline gradient check
 
 The neural network starts with random weights. It learns from outcomes,

@@ -437,6 +437,14 @@ reproduction key to verify, not a saved fight state.
   calls `ModelDb.Init()`, but the installed DLL metadata shows only
   `Init(injectedModelTypes)`. This is the first observed incompatibility,
   not necessarily the only one. No reset or gameplay action was requested.
+- [x] [Patch startup and read the native catalog](../README.md#headless-catalog-check).
+  [Local patch](../patches/divine-startup.patch): handle the optional
+  `ModelDb.Init` argument, public `RunManager.FadeIn` and optional
+  `CardSelectCmd.UseSelector` flag. The patched console host crashed in
+  `Godot.OS.GetCmdlineArgs` during logger startup. With headless Godot
+  .NET 4.5.1, `hello`, `catalog` and `close` succeeded on `cc1f9462`.
+  Verified 596 distinct card IDs, 5 characters including Ironclad, 85
+  encounters and starter target types. No battle, reset or policy tested.
 - [x] [Read one offline native decision](../README.md#divine-compatibility).
   Upstream's standalone Python projection preserved the synthetic record
   and legal mask. Rejected missing/unsupported actions and wrong builds.

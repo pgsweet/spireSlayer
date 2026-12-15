@@ -168,13 +168,16 @@ Only the hand, HP, energy and supported intent readings enter the record.
 This is not CLI evidence: never stamp an older native observation with our
 catalog build or assume a screenshot provides a matching native decision.
 
-There is no worker client in this project. The reviewed upstream source
+The opt-in [catalog probe](tests/check_divine_catalog.py) only exchanges
+`hello`, `catalog`, `close` with the patched Godot host. Its separate
+build pins authorize no observations for training. There is no gameplay
+client in this project. The reviewed upstream source
 starts run mode at a map; it does not demonstrate our opening choices.
 The Gym wrapper includes damage-based rewards. Never use them for fitness.
 In run mode a surviving player can reach a `generate_room_rewards` action
 without a terminal flag. The reader rejects this state; do not take the
 action or infer a loss. Outcome handling needs independent verification.
-Only synthetic inputs have been tested, including the upstream Python
+Only synthetic combat inputs have been tested, including the upstream Python
 projection. No native game transitions, build parity or opener are verified.
 
 ### What evolves

@@ -1,0 +1,64 @@
+Divine startup compatibility for 7cb715916fc9abfb0281c0adf4939c74468e05a4
+Upstream license for the included context:
+
+MIT License
+
+Copyright (c) 2026 divine-sts2 contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+diff --git a/src/Sts2.NativeSim.Core/PersistentNativeCombatEnvironment.cs b/src/Sts2.NativeSim.Core/PersistentNativeCombatEnvironment.cs
+index 8e254e5..d5add8f 100644
+--- a/src/Sts2.NativeSim.Core/PersistentNativeCombatEnvironment.cs
++++ b/src/Sts2.NativeSim.Core/PersistentNativeCombatEnvironment.cs
+@@ -346,3 +346,11 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
+         ReflectionTools.SetStatic(T("MegaCrit.Sts2.Core.Modding.ModManager"), "State", Enum.Parse(T("MegaCrit.Sts2.Core.Modding.ModManagerState"), "Skipped"));
+-        ReflectionTools.InvokeStatic(T("MegaCrit.Sts2.Core.Models.ModelDb"), "Init");
++        Type modelDb = T("MegaCrit.Sts2.Core.Models.ModelDb");
++        const BindingFlags flags = BindingFlags.Public | BindingFlags.Static | BindingFlags.ExactBinding;
++        if (modelDb.GetMethod("Init", flags, Type.EmptyTypes) is { } init)
++            init.Invoke(null, null);
++        else if (modelDb.GetMethod("Init", flags, [typeof(Type[])]) is { } withTypes &&
++                 withTypes.GetParameters()[0] is { Name: "injectedModelTypes", IsOptional: true, HasDefaultValue: true, DefaultValue: null })
++            withTypes.Invoke(null, [null]);
++        else
++            throw new MissingMethodException(modelDb.FullName, "Init() or Init(Type[] injectedModelTypes = null)");
+         InstallSaveMock(); ReflectionTools.InvokeStatic(T("MegaCrit.Sts2.Core.Localization.LocManager"), "Initialize");
+@@ -2098,3 +2106,7 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
+         Type runManagerType = T("MegaCrit.Sts2.Core.Runs.RunManager");
+-        P(runManagerType.GetMethod("FadeIn", BindingFlags.NonPublic | BindingFlags.Instance)!, nameof(SkipTask));
++        MethodInfo? fade = runManagerType.GetMethod("FadeIn", BindingFlags.NonPublic | BindingFlags.Instance)
++            ?? runManagerType.GetMethod("FadeIn", BindingFlags.Public | BindingFlags.Instance | BindingFlags.ExactBinding, [typeof(bool)]);
++        if (fade is null || fade.ReturnType != typeof(Task))
++            throw new MissingMethodException(runManagerType.FullName, "FadeIn");
++        P(fade, nameof(SkipTask));
+         P(runManagerType.GetMethod("ClearScreens", BindingFlags.NonPublic | BindingFlags.Instance)!, nameof(SkipVoid));
+@@ -2363,3 +2375,11 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
+         ((NativeChoiceDispatchProxy)proxyObject).Handler = HandleSelectorCall;
+-        _selectorScope = (IDisposable)ReflectionTools.InvokeStatic(T("MegaCrit.Sts2.Core.Commands.CardSelectCmd"), "UseSelector", proxyObject)!;
++        Type command = T("MegaCrit.Sts2.Core.Commands.CardSelectCmd");
++        const BindingFlags flags = BindingFlags.Public | BindingFlags.Static | BindingFlags.ExactBinding;
++        if (command.GetMethod("UseSelector", flags, [selectorInterface]) is { } legacy)
++            _selectorScope = (IDisposable)legacy.Invoke(null, [proxyObject])!;
++        else if (command.GetMethod("UseSelector", flags, [selectorInterface, typeof(bool)]) is { } scoped &&
++                 scoped.GetParameters()[1] is { Name: "localOnly", IsOptional: true, DefaultValue: false })
++            _selectorScope = (IDisposable)scoped.Invoke(null, [proxyObject, false])!;
++        else
++            throw new MissingMethodException(command.FullName, "UseSelector");
+     }
