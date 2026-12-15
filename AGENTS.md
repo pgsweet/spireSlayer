@@ -59,7 +59,7 @@ separate from measured results.
   The first-fight diagnostic still stops before rewards. Offline boss
   segment checks alone cannot certify a full act or supply fitness.
 - The user wants the network to learn strategy from outcomes alone. No
-  scripted policy, move labels, rankings, shaped rewards or strategic features.
+  scripted policy, move labels, action rankings or strategic features.
   The mask excludes illegal actions only. Never infer it from partial HUD
   readings. Pause outside the policy if the complete set is uncertain.
 - [encode_observation](src/training/observations.py) accepts a decoded CLI
@@ -71,8 +71,11 @@ separate from measured results.
   prompt context. It accepts external verified state, not inferred legality.
   Do not send its indices as keys. Record every branch and feed the resulting
   state back to the same network. Reject unrepresentable actions and prompts.
-- [Evolution](src/training/evolution.py) uses only complete boolean outcomes
-  on common trials. Never coerce missing results to false. No gradient updates
+- [Evolution](src/training/evolution.py) ranks complete common Act 1 trials
+  by clears, then +1 per confirmed enemy defeat even on losses. Use the
+  [trial ledger](src/training/rewards.py), never changes in visible enemy
+  count. No other shaping. Synthetic trials still use boolean wins.
+  Never coerce missing results to false. No gradient updates
   during evolution. The older one-step REINFORCE demo is independent.
   Both learning checks are synthetic. Do not deploy test weights.
 - See [resume instructions](README.md#save-and-resume) and the
@@ -140,7 +143,7 @@ It cannot validate a particular game's rendering, scaling or overlays.
 
 ## Next task
 
-Prioritize the [two-fight milestone](notes/plan.md#act-1-boss). Audit
+Prioritize the [two-fight milestone](notes/divine-two-fights.md). Audit
 run-mode map entry and reward handling offline before building a separate
 authorized probe. Keep the existing combat host restricted. The following
 capture backlog remains useful for independent evidence.

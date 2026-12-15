@@ -9,8 +9,10 @@ combat screen. It sends no game input.
 
 The [current goal](notes/plan.md#act-1-boss) is to defeat the Act 1 boss
 as Ironclad in one continuous Standard run from the opening choice. The
-first fight is a regression test. No full act has been simulated or trained.
-
+first fight is a regression test. [Act 1 selection](CODE_BIBLE.md#what-evolves)
+ranks networks by boss clears, then awards one point per confirmed enemy
+defeat, including on lost runs. This is tested offline only. No full act
+has been simulated or trained.
 
 ## Setup on Windows
 

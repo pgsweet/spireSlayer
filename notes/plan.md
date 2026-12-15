@@ -50,13 +50,13 @@ defeat before boss rewards or Act 2. A standalone boss fight is not a clear.
 The first fight is now a regression check: all five untrained networks
 won both tested seeds, so that sample could not distinguish them by wins.
 
-Use only confirmed outcomes for genetic selection. A clear scores one,
-death anywhere before a clear scores zero. Never reward floors, surviving
+Rank by total Act 1 clears first, then award **+1 for each confirmed enemy
+defeat** across all runs, even on losses. Never reward floors, surviving
 HP, reaching the boss or a particular choice. Missing evidence, unsupported
 prompts, crashes and timeouts are invalid trials, not losses. Require complete
 common trials before breeding. Keep evaluation seeds separate.
 
-1. **Two connected fights.** In a separately reviewed simulator build,
+1. **[Two connected fights](divine-two-fights.md).** In a separately reviewed simulator build,
    verify map entry, first fight, the complete reward menu including skips,
    another legal map choice and a second fight. Verify HP, deck changes,
    gold, relics, potions and RNG persist. Replay a branch where a card was
@@ -72,10 +72,10 @@ common trials before breeding. Keep evaluation seeds separate.
    endings and deaths against independent traces. No advancing the act.
    [Offline segment checks](../src/training/act_one.py) cover synthetic
    evidence only. They cannot prove the earlier route or game parity.
-4. **Evaluate.** Report starts, valid clears, deaths, invalid trials with
+4. **Evaluate.** Report starts, valid clears, enemy defeats, deaths, invalid trials with
    reasons, boss encounters and time per run. Compare untrained and evolved
    policies on held-out seeds. If all policies tie, investigate scenario
-   coverage first. Keep win-only fitness unchanged.
+   coverage first.
 
 This is a development target, not permission to run the game, take rewards,
 enable native training or exceed the simulator budget in [AGENTS.md](../AGENTS.md).
@@ -342,8 +342,11 @@ player. Do not hide advice in features, masks or rewards.
   legality only from verified rules and state. Keep End Turn available
   whenever legal, even with energy remaining. If a legal option cannot be
   represented or the full set cannot be verified, pause outside the network.
-- [ ] Evolve on complete, verified episodes: one win for victory, zero for
-  defeat and no intermediate credit. Unsupported transitions, timeouts and
+- [x] [Test Act 1 selection offline](../tests/test_act_fitness.py), including
+  partial progress before any clears, repeated events and combat ID reuse.
+- [ ] Verify a complete enemy death feed, including summons, revivals,
+  escapes and phase changes. Do not infer defeats from missing creatures.
+- [ ] Evolve on complete, verified episodes. Unsupported transitions, timeouts and
   interrupted traces are incomplete, not losses. Report them and block
   selection until every policy has completed the same set of trials.
 - [ ] Evaluate on unseen seeds without updating weights. Compare win rates

@@ -1,8 +1,9 @@
-"""Offline selection using only completed win/loss trials."""
+"""Offline selection from completed synthetic or Act 1 trials."""
 
 import numpy as np
 
 from .policy import NeuralPolicy, _integer, _validate_mutation
+from .rewards import ActOneTrial, act_scores
 
 
 DEFAULT_ELITES = 5
@@ -13,21 +14,26 @@ DEFAULT_MUTATION_STRENGTH = 0.1
 
 def next_generation(
     population: list[NeuralPolicy],
-    wins: np.ndarray,
+    wins: np.ndarray | None = None,
     *,
+    act_trials: list[dict[str, ActOneTrial]] | None = None,
     rng: np.random.Generator,
     elites: int = DEFAULT_ELITES,
     parents: int = DEFAULT_PARENTS,
     mutation_rate: float = DEFAULT_MUTATION_RATE,
     mutation_strength: float = DEFAULT_MUTATION_STRENGTH,
 ) -> list[NeuralPolicy]:
-    """Keep top elites and sample the top parents uniformly with replacement."""
+    """Rank by Act 1 clears then enemy points, or by wins for synthetic tasks."""
     if not isinstance(population, list) or not population or not all(
         isinstance(p, NeuralPolicy) for p in population
     ):
         raise ValueError("Expected a nonempty list of neural policies")
     size = len(population)
-    if (
+    if act_trials is not None:
+        if wins is not None:
+            raise ValueError("Do not mix synthetic wins and Act 1 trials")
+        scores = act_scores(act_trials, size)
+    elif (
         not isinstance(wins, np.ndarray)
         or np.ma.isMaskedArray(wins)
         or wins.dtype != np.bool_
@@ -36,6 +42,8 @@ def next_generation(
         or wins.shape[1] == 0
     ):
         raise ValueError("Expected one complete boolean row per policy and at least one trial")
+    else:
+        scores = [(int(count), 0) for count in np.count_nonzero(wins, axis=1)]
     if (not _integer(elites) or not _integer(parents)
             or not 0 <= elites <= parents <= size or parents == 0):
         raise ValueError("Expected 0 <= elites <= parents <= population size and parents > 0")
@@ -43,10 +51,8 @@ def next_generation(
     if len({p._topology() for p in population}) != 1:
         raise ValueError("All policies must have the same topology")
 
-    # A stable sort preserves the random order only within tied win counts.
-    counts = np.count_nonzero(wins, axis=1)
-    order = rng.permutation(size)
-    ranked = order[np.argsort(-counts[order], kind="stable")]
+    # Stable sorting preserves the random order only for exact fitness ties.
+    ranked = sorted(rng.permutation(size), key=scores.__getitem__, reverse=True)
     result = [population[i].clone(rng=rng) for i in ranked[:elites]]
     for i in rng.choice(ranked[:parents], size=size - int(elites)):
         result.append(population[i].clone(

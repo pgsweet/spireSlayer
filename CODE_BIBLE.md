@@ -52,7 +52,7 @@ under `tests/`. Start at the first point where the observed value is wrong.
 | Combat input or missing-value encoding | `training/observations.py` | `test_observations`, `test_cli` |
 | Prompt sequence, legal masks or End Turn | `training/first_battle.py` | `test_first_battle` |
 | Network probabilities, cloning or gradients | `training/policy.py`, `training/smoke.py` | `test_policy`, `test_training` |
-| Fitness, mutation or trial design | `training/evolution.py`, `training/evolution_smoke.py` | `test_evolution`, `test_first_battle` |
+| Fitness, mutation or trial design | `training/rewards.py`, `training/evolution.py`, `training/evolution_smoke.py` | `test_act_fitness`, `test_evolution`, `test_first_battle` |
 | Live synthetic metrics, HTTP and saved run history | `dashboard.py`, `web/`, `training/evolution_smoke.py` | `test_dashboard`, `test_telemetry` |
 | Model storage or deterministic resume | `training/checkpoint.py`, `training/storage.py`, `training/evolution_smoke.py` | `test_checkpoint`, `test_resume` |
 | Decision evidence, continuity and replay | `training/trace.py`, `training/storage.py` | `test_trace` |
@@ -230,10 +230,26 @@ the isolated patched host deliberately cannot serve run-mode requests.
 
 ### What evolves
 
+For Act 1, create a fresh `ActOneTrial` per policy and scenario. On each
+verified final enemy death, call `confirm_enemy_defeat(fight=..., combat_id=...)`.
+Use a run-local fight ordinal and that enemy's numeric ID, not its model
+name. New defeats give +1, duplicate reports give 0. Include the boss once.
+Call `finish(cleared=True)` for a verified full clear or `finish(cleared=False)`
+on confirmed player death. Death preserves earned points. Never close a
+trial with missing evidence. The caller must verify the entire death feed;
+no native feed is wired yet. A disappearance, escape, temporary death,
+phase change or room clear is not evidence of a final enemy defeat.
+
+Pass `next_generation(population, act_trials=rows, rng=rng)` one dictionary
+per policy mapping the same scenario IDs to completed trials. More total
+clears always wins; with equal clears, more total enemy points wins. Exact
+ties use the seeded shuffle. Neither score is a policy input. These are
+offline contracts, not a runnable Act 1 experiment.
+
 `evolution_smoke.run_experiment()` uses a synthetic hidden pair of choices.
 It does not simulate card effects. Every network faces the same trials in a
 generation. `next_generation()` takes a complete boolean matrix indexed by
-policy and trial. Only total wins select parents. Ties are randomized, elites
+policy and trial. Only total wins select parents in this demo. Ties are randomized, elites
 are copied unchanged, and independent offspring inherit mutated weights and
 biases. Opening matches are diagnostic only. An interrupted trial must not
 be cast to `False` or included as a loss.
