@@ -7,7 +7,9 @@ run of Slay the Spire 2. It captures the game, replays local PNGs and reads HP,
 energy, starter card titles, costs, slot numbers and some enemy intents on an Ironclad
 combat screen. It sends no game input.
 
-The [project plan](notes/plan.md) tracks capabilities, milestones, and how to test them.
+The [current goal](notes/plan.md#act-1-boss) is to defeat the Act 1 boss
+as Ironclad in one continuous Standard run from the opening choice. The
+first fight is a regression test. No full act has been simulated or trained.
 
 
 ## Setup on Windows
@@ -128,7 +130,7 @@ Missing fonts can reduce recognition. See the [catalog notes](notes/plan.md#star
 
 ## First battle experiment
 
-The current goal is the act-opening choice through the first battle result.
+This smaller experiment covers the opening choice through the first battle result.
 One network handles the offers, any supported card selection that follows,
 and combat. The route is fixed for comparison. Stop before post-fight rewards.
 
@@ -270,6 +272,8 @@ A [separate patched host](notes/divine-first-battle.md) repeated untrained
 neural decisions on two Ironclad starter combat seeds and verified defeat
 with a separate negative control. All five networks won both test cases.
 This tests simulator consistency only. It is not connected to training or the dashboard.
+The separate [boss result check](src/training/act_one.py) has synthetic
+coverage only. Run `python -m unittest tests.test_act_one` offline.
 Run `python -m unittest tests.test_divine_battle` for offline protocol tests.
 
 ## Offline gradient check

@@ -1,0 +1,101 @@
+"""Check a Divine v2 run-mode boss segment offline. No game, policy or fitness."""
+
+
+def _require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def _decision(frame):
+    obs = frame["observation"]
+    actions = frame["legal_actions"]
+    # Native combat observations can omit the index after map entry.
+    if "act_index" in obs["run"]:
+        act = obs["run"]["act_index"]
+        _require(type(act) is int and act == 0, "Expected Act 1")
+    _require(type(obs["schema_version"]) is int and obs["schema_version"] == 2
+             and type(obs["run"]["ascension"]) is int and obs["run"]["ascension"] == 0
+             and type(frame["terminated"]) is bool and frame["terminated"] is obs["terminal"]
+             and frame["victory"] is False and obs["victory"] is False
+             and obs.get("outstanding_choice") is None and obs.get("outstanding_rewards") is None,
+             "Unexpected run state")
+    _require(isinstance(actions, list) and actions == obs["decision"]["legal_actions"]
+             and all(isinstance(a["action_id"], str) and a["action_id"].strip() for a in actions),
+             "Missing or conflicting legal actions")
+    by_id = {a["action_id"]: a for a in actions}
+    _require(len(by_id) == len(actions), "Ambiguous legal action IDs")
+    return by_id
+
+
+def _boss_node(obs, action):
+    _require(obs["decision"]["kind"] == "map_choice" and obs["terminal"] is False
+             and obs["run"]["act_index"] == 0,
+             "Expected an Act 1 map choice")
+    params = action["parameters"]
+    points = obs["map"]["points"]
+    bosses = [p["coord"] for p in points if p["point_type"] == "Boss"]
+    coords = [(p["coord"]["col"], p["coord"]["row"]) for p in points]
+    _require(action["kind"] == "choose_map" and params["point_type"] == "Boss"
+             and len(set(coords)) == len(coords)
+             and all(type(coord[k]) is int for coord in [params, *bosses] for k in ("col", "row"))
+             and bosses == [dict(col=params["col"], row=params["row"])],
+             "Expected the single mapped boss node")
+
+
+def _combat(obs, actions):
+    creatures = obs["combat"]["creatures"]
+    player, = [c for c in creatures if c["side"] == "Player"]
+    _require(player["model_id"] == "IRONCLAD" and all(
+        c["side"] in ("Player", "Enemy") and type(c["hp"]) is int and c["hp"] >= 0
+        and c["alive"] is (c["hp"] > 0) for c in creatures), "Unclear combatant status")
+    enemy_alive = any(c["alive"] for c in creatures if c["side"] == "Enemy")
+    kind = obs["decision"]["kind"]
+    if not player["alive"]:
+        _require(obs["terminal"] and kind == "terminal" and not actions, "Unconfirmed defeat")
+        return False
+    _require(not obs["terminal"] and kind == "combat_action", "Not active run-mode combat")
+    if enemy_alive:
+        _require(actions and all(a["kind"] in ("play_card", "use_potion", "discard_potion", "end_turn")
+                                 for a in actions.values()), "Unsupported boss decision")
+        return None
+
+    # Run-mode combat does not set victory on room clear. Never request the rewards.
+    _require(list(actions.values()) == [dict(action_id="generate_room_rewards",
+                                             kind="generate_room_rewards", parameters={})],
+             "Missing exclusive room-clear signal")
+    return True
+
+
+def boss_result(frames: list[dict]) -> bool:
+    """Classify a contiguous boss segment, not an entire act or an isolated fight.
+
+    Start at the map immediately before entering the boss. Include each subsequent
+    step result through death or room clear. The caller owns build verification,
+    source authenticity and the earlier run. Missing evidence is never a loss.
+    """
+    try:
+        _require(isinstance(frames, list) and len(frames) >= 3, "Incomplete boss segment")
+        first = frames[0]["observation"]
+        build, seed = first["game_build"], first["run"]["seed"]
+        _require(all(isinstance(x, str) and x.strip() for x in
+                     (seed, build["assembly_sha256"], build["pck_sha256"])), "Missing run identity")
+        legal = _decision(frames[0])
+        count = None
+        for i, frame in enumerate(frames[1:], 1):
+            obs, edge = frame["observation"], frame["transition"]
+            action = legal[edge["action_id"]]
+            _require(action["kind"] == edge["kind"] and obs["game_build"] == build
+                     and obs["run"]["seed"] == seed and type(edge["history_length"]) is int
+                     and edge["history_length"] > 0
+                     and (count is None or edge["history_length"] == count + 1), "Broken transition")
+            count = edge["history_length"]
+            if i == 1:
+                _boss_node(first, action)
+            legal = _decision(frame)
+            outcome = _combat(obs, legal)
+            if outcome is not None:
+                _require(i == len(frames) - 1 and i > 1, "Unexpected boss result boundary")
+                return outcome
+        raise ValueError("Boss combat is incomplete")
+    except (KeyError, TypeError, AttributeError) as exc:
+        raise ValueError("Malformed or unsupported boss segment") from exc

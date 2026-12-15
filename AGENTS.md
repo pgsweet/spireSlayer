@@ -53,10 +53,11 @@ separate from measured results.
 
 ## Learning boundary
 
-- Scope: [act opening through first battle](notes/plan.md#first-battle-experiment)
-  only. Same policy for special decisions at every act start, including
-  follow-ups. Only one act-one layout has been read. Fix the route for the
-  experiment and stop at the first result. No post-fight choices yet.
+- Objective: [act opening through Act 1 boss](notes/plan.md#act-1-boss).
+  Same policy for opening decisions, follow-ups, routing and rooms. This
+  goal is not authorization for additional simulator runs or live input.
+  The first-fight diagnostic still stops before rewards. Offline boss
+  segment checks alone cannot certify a full act or supply fitness.
 - The user wants the network to learn strategy from outcomes alone. No
   scripted policy, move labels, rankings, shaped rewards or strategic features.
   The mask excludes illegal actions only. Never infer it from partial HUD
@@ -138,6 +139,11 @@ test compares every pixel and the origin twice using a temporary Tk window.
 It cannot validate a particular game's rendering, scaling or overlays.
 
 ## Next task
+
+Prioritize the [two-fight milestone](notes/plan.md#act-1-boss). Audit
+run-mode map entry and reward handling offline before building a separate
+authorized probe. Keep the existing combat host restricted. The following
+capture backlog remains useful for independent evidence.
 
 1. Expand [the intent reader](src/vision/intent.py) with labeled full frames
    of other attacks, multi-hit, defense, buff, two enemies and obscured icons.

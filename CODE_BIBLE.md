@@ -1,9 +1,9 @@
 # Spire Slayer Code Bible
 
 Spire Slayer is building a neural player for single-player Slay the Spire 2.
-The first experiment is **Ironclad, Standard, act-opening decisions through
-the first normal battle**. Hold the route fixed. Stop at the first confirmed
-win or loss, before choosing rewards.
+The current objective is **Ironclad, Standard, opening choice through the
+Act 1 boss**. See [the milestones](notes/plan.md#act-1-boss). The original
+first-fight diagnostic still stops before rewards; it cannot run an act.
 
 **Two paths work today. They are not connected into a game-playing loop.**
 
@@ -58,6 +58,7 @@ under `tests/`. Start at the first point where the observed value is wrong.
 | Decision evidence, continuity and replay | `training/trace.py`, `training/storage.py` | `test_trace` |
 | Divine build pins and native observation mapping | `training/divine.py` | `test_divine`; opt-in `check_divine` |
 | Isolated combat repeatability | [battle notes](notes/divine-first-battle.md), `tests/check_divine_battle.py` | `test_divine_battle` |
+| Offline Act 1 boss result | `training/act_one.py` | `test_act_one` |
 
 ## Dashboard contract
 
@@ -210,6 +211,22 @@ no native IDs, seeds, scores or future draws. Each selected hand slot maps
 to a fresh opaque action ID; the worker confirms the action before the
 next decision. No training, live-game parity or opener has been verified
 by these simulator tests. See [measurements](notes/divine-first-battle.md).
+
+### Act 1 outcome
+
+`boss_result(frames)` examines decoded Divine v2 run-mode result objects,
+not RPC envelopes or policy inputs. Begin at a map decision with a single
+Act 1 boss node. Supply each linked step through combat death or clear.
+Under the reviewed upstream code a living player with no living enemies
+is offered only `generate_room_rewards` while both victory flags are false.
+Do not request that action. The same signal occurs in normal rooms; require
+the boss map choice. `act_transition` is later, after rewards.
+
+True and False describe only this segment. Incomplete, unlinked or
+unsupported evidence raises ValueError. It is the future caller's job to
+verify the build, complete act history, room identity and pre-boss deaths.
+This checker is not connected to fitness. Run-mode behavior is unverified;
+the isolated patched host deliberately cannot serve run-mode requests.
 
 ### What evolves
 

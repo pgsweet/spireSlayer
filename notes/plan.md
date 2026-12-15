@@ -41,12 +41,50 @@ one character (Ironclad, single-player Standard), and one recorded window
 size and UI scale. Start at the first act's opening offer, before combat.
 Let a human launch the game and start runs. No multiplayer or background play.
 
+## Act 1 boss
+
+**Current objective:** defeat the Act 1 boss as Ironclad, Standard A0, from
+the opening offer in one continuous single-player run. The same policy owns
+every decision, including nested choices and routing. Stop at confirmed boss
+defeat before boss rewards or Act 2. A standalone boss fight is not a clear.
+The first fight is now a regression check: all five untrained networks
+won both tested seeds, so that sample could not distinguish them by wins.
+
+Use only confirmed outcomes for genetic selection. A clear scores one,
+death anywhere before a clear scores zero. Never reward floors, surviving
+HP, reaching the boss or a particular choice. Missing evidence, unsupported
+prompts, crashes and timeouts are invalid trials, not losses. Require complete
+common trials before breeding. Keep evaluation seeds separate.
+
+1. **Two connected fights.** In a separately reviewed simulator build,
+   verify map entry, first fight, the complete reward menu including skips,
+   another legal map choice and a second fight. Verify HP, deck changes,
+   gold, relics, potions and RNG persist. Replay a branch where a card was
+   added and one where it was skipped. No resets between rooms. A fixed
+   route is acceptable for this diagnostic, not for the objective.
+2. **One continuous act.** Verify the opener and its follow-ups (upstream
+   run reset begins on the map). Support branching paths, new cards, multiple
+   targets, potions, statuses, events, shops, rest sites, chests and elites.
+   Version the input and action layouts before training. No scripted
+   choices on missing decisions. Keep all simulator and live evidence separate.
+3. **Boss result.** Check the Act 1 map choice and the entire boss combat
+   through the first confirmed result. Verify room identity, multi-phase
+   endings and deaths against independent traces. No advancing the act.
+   [Offline segment checks](../src/training/act_one.py) cover synthetic
+   evidence only. They cannot prove the earlier route or game parity.
+4. **Evaluate.** Report starts, valid clears, deaths, invalid trials with
+   reasons, boss encounters and time per run. Compare untrained and evolved
+   policies on held-out seeds. If all policies tie, investigate scenario
+   coverage first. Keep win-only fitness unchanged.
+
+This is a development target, not permission to run the game, take rewards,
+enable native training or exceed the simulator budget in [AGENTS.md](../AGENTS.md).
+
 ## First battle experiment
 
-**Current scope:** one network chooses the act opener, resolves any follow-up
+**Regression scope:** one network chooses the act opener, resolves any follow-up
 choices, and handles the first normal battle. Use the same route per scenario
-for every policy. Stop at verified victory or defeat, before rewards. Decide
-with the user what to tackle next. Later milestones are backlog only.
+for every policy. Stop this diagnostic at verified victory or defeat, before rewards.
 
 - [x] The [opening reader](../src/vision/opener.py) matches three headings
   top to bottom. The local event and three resizes read Lead Paperweight,
@@ -95,7 +133,7 @@ infer the long-term value of Silver Crucible from this experiment.
 | [ ] Defeat the first enemy | Play through multiple decisions, including End Turn. Observe the enemy leave play and avoid clicking its old position. |
 | [ ] Finish a fight | Win a normal fight from the first player turn to the reward screen without assistance. Save the decision trace. |
 | [ ] Link two fights | Resolve rewards, choose a reachable map node and reach another combat without intervention on a supported route. |
-| [ ] Clear an act | Handle every encountered room and the boss, then recognize the act transition. Report all pauses. |
+| [ ] Defeat the Act 1 boss | From the opener, handle every encountered room and verify the boss clear before rewards. Report all pauses. |
 | [ ] Finish a run | From the first in-run decision, reach victory or defeat without manual decisions. Record the result separately from completion. |
 | [ ] Beat the game | Record a verified victory with no manual decisions, the game build, settings, policy version and trace. Then measure repeatability. |
 
