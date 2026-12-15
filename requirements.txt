@@ -1,4 +1,4 @@
-mss
-pillow
+mss>=10.2
+pillow>=10.1
 numpy
-pygetwindow
+pywin32; sys_platform == "win32"

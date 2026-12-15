@@ -2,19 +2,175 @@
 
 New to the codebase? Start with the [code bible](CODE_BIBLE.md).
 
-spireSlayer is an AI designed to beat Slay the Spire 2. Currently, it does absolutely nothing but hopefully that will change. 
+Spire Slayer is a Python project to build an AI that can win a single-player
+run of Slay the Spire 2. It captures the game, replays local PNGs and reads HP,
+energy, starter card titles, costs, slot numbers and some enemy intents on an Ironclad
+combat screen. It sends no game input.
 
-You can go [here](notes/plan.md) to view the progress.
+The [project plan](notes/plan.md) tracks capabilities, milestones, and how to test them.
 
 
-## Running The Ai
+## Setup on Windows
 
-### Install dependencies:
+Run from the repository root with Python 3.11+ (tested on 3.13). Create the
+environment once, then install dependencies again whenever requirements change.
+
+```powershell
+py -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
-py -m pip install -r requirements.txt
+
+## Capture and replay
+
+Launch the game through Steam. Run one of the capture commands, then focus
+the game within five seconds. Keep it visible, unobstructed and on one display.
+The first command replaces `screen.png`. The second gives a sample its own name.
+
+```powershell
+.\.venv\Scripts\python.exe src/main.py
+.\.venv\Scripts\python.exe src/main.py --delay 5 --output runs/my-run/01.png
 ```
 
-### Run the project:
+Inspect a PNG or replay a folder in filename order with the game closed.
+Use zero-padded filenames. Annotated copies go in a separate directory and
+replace previous previews with the same names.
+
+```powershell
+.\.venv\Scripts\python.exe src/main.py --replay screen.png
+.\.venv\Scripts\python.exe src/main.py --replay runs/my-run --debug-dir runs/preview
 ```
-py src/main.py
+
+The saved opening hand gives this output (after the filename and dimensions):
+
+```text
+player HP 80/80, energy 3/3, enemy 1 HP 39/39 at (1786, 996, 2053, 1017), intent: attack 8 + debuff, visible costs: 2 1 1 1 1, titles: Bash | Defend | Defend | Strike | Strike
 ```
+
+Cyan marks player HP and energy, yellow marks enemy bars and intent icons,
+and green circles mark likely cost badges from left to right. With card
+numbers visible, `#3: Defend (1)` means slot 3, Defend, displayed cost 1.
+The CLI lists slots and titles in the same
+order as costs. `unknown` or `?` indicates insufficient evidence, distinct from zero.
+Badges may be missing, so their count does not establish hand size. These
+coordinates describe visible evidence, never click targets.
+
+Intent describes **recognized markers only**. `attack 8 + debuff` reports a
+displayed attack value and a downward arrow. It does not identify which
+debuff, compute HP loss after block or exclude other effects. `attack ?`
+means the attack marker was visible but its value was unreadable. Multi-hit,
+block, buff and other intent types still need examples.
+
+The detector checks the Ironclad orb and button colors before looking for
+paired bar edges or bright fill around HP text. Only 16:9 frames at 720p or
+larger are analyzed. The real samples cover one full-health turn at 2560x1440.
+Block, overlays, different layouts and changed cost colors remain unverified.
+It cannot yet confirm player turn or recommend a play.
+
+Capture reads visible desktop pixels. Overlays can appear even with the game
+focused. Keep raw frames under the Git-ignored `runs/` directory. A failed
+capture exits with an error and leaves any older screenshot in place.
+
+## Card observations
+
+Use `--json` with capture or replay to get one JSON object per frame, in
+the same order as the normal output. This example works offline with the
+local opening screenshot:
+
+```powershell
+.\.venv\Scripts\python.exe src/main.py --replay runs/ironclad-01/03-opening.png --json
+```
+
+`combat.visible_cards` keeps duplicate cards in left-to-right order. Each
+entry has an optional keyboard `slot`, a `displayed_cost` from the badge and
+a `definition` from the [Ironclad catalog](src/knowledge/cards.py). A cost
+of zero is valid. An unreadable cost stays `null` even when the printed
+cost is known. Effects are in resolution order, before combat modifiers.
+
+`combat: null` means the detector abstained. A missing title yields
+`definition: null`. A missed badge can omit a card entirely. The JSON
+excludes filenames, seeds and screen coordinates. `catalog_build` identifies
+the reference rules, not the version detected on screen.
+
+Only Bash, Strike and Defend have been read on real screenshots so far.
+The upgraded variants have synthetic tests only. The title reader uses
+Pillow's default font plus Windows Cambria and Georgia Bold when available.
+Missing fonts can reduce recognition. See the [catalog notes](notes/plan.md#starter-card-catalog).
+
+## First battle experiment
+
+The current goal is the act-opening choice through the first battle result.
+One network handles the offers, any supported card selection that follows,
+and combat. The route is fixed for comparison. Stop before post-fight rewards.
+
+```powershell
+.\.venv\Scripts\python.exe src/main.py --replay runs/ironclad-01/01-event.png --json
+.\.venv\Scripts\python.exe -W error -m src.training.evolution_smoke
+```
+
+The first command requires the local event PNG. Its `offers` field lists Lead
+Paperweight, Precise Scissors and Silver Crucible in screen order. This reader
+only supports the recorded three-title layout. An uncertain read gives
+`offers: null`. The titles alone do not establish legality or predict effects.
+
+The second command needs no screenshots. It evolves 100 networks over 30
+generations on a **synthetic two-decision task**. A random hidden combination
+defines success. Only the combined result affects reproduction. The opening
+match rate is reported separately to check what improved. Neither measure
+is a game win rate. No weights are saved or used for live play.
+
+The [episode interface](src/training/first_battle.py) takes an act number
+and verified legal options from an external environment. Other act layouts,
+real follow-up screens, branching transitions and battle outcomes are still
+unverified. See [the first battle plan](notes/plan.md#first-battle-experiment).
+
+## Offline gradient check
+
+The neural network starts with random weights. It learns from outcomes,
+without a list of good moves, card rankings or a scripted player. Run this
+small experiment from the project root with the game closed:
+
+```powershell
+.\.venv\Scripts\python.exe -W error -m src.training.smoke
+```
+
+Two synthetic observations differ only in card title. The network samples
+an abstract action and receives +1 or -1. The second trial starts from the
+same weights with the rewards reversed. The output is the probability of
+earning +1 for each observation after 1,000 one-step episodes per trial.
+These are **not game win rates**. The check does not save weights.
+
+The [encoder](src/training/observations.py) accepts a decoded `--json`
+combat record and uses only visible readings and card identities. The
+[network](src/training/policy.py) needs a separate list of which actions
+are legal (a boolean mask). Screenshots do not establish that list or what
+happens after a choice. There is no game-trained model or live control yet.
+
+## Keyboard-only mode
+
+[Mega Crit's v0.111.1 update](https://store.steampowered.com/news/app/2868840/view/708914425087656392)
+includes Keyboard-Only mode. The local `keyboard_only_mapping` has these
+bindings. They can be changed. Recheck the active profile before testing.
+
+| Action | Local binding |
+| --- | --- |
+| Select card slot | `1` through `9`, `0` for slot 10 |
+| Navigate | Arrow keys |
+| Select / Confirm | `Space` / `Enter` |
+| Cancel / Back | `Esc` |
+| End Turn | `E` |
+
+These are configured actions, not a tested play sequence. In particular,
+Select and Confirm are distinct. The position reader supports visible single
+digits 1 through 9. Neither an inferred position nor a stale slot number
+should drive a keypress. Selection, targeting and cancellation still need
+live verification. The bot does not load game settings or press keys.
+
+## Tests
+
+```powershell
+.\.venv\Scripts\python.exe -W error -m unittest discover -v
+```
+
+See [AGENTS.md](AGENTS.md) for optional desktop checks, local replay data and
+the next development task. PNG replay runs without animation delays, but it
+cannot predict a different move's outcome. See the [training plan](notes/plan.md#animation-free-training).

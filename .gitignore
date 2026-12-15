@@ -44,3 +44,4 @@ Thumbs.db
 # Logs and local debug artifacts
 *.log
 screen.png
+/runs/

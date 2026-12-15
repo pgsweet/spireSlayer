@@ -1,3 +1,5 @@
-from .screen_capture import ScreenCapture, WindowNotFoundError
+from .frame import Frame
+from .screen_capture import ScreenCapture
+from .window import WindowNotFoundError
 
-__all__ = ["ScreenCapture", "WindowNotFoundError"]
+__all__ = ["Frame", "ScreenCapture", "WindowNotFoundError"]

@@ -1,0 +1,37 @@
+{
+  "build": "v0.111.1",
+  "mode": "Singleplayer / Standard",
+  "character": "Ironclad",
+  "seed": "EFKWXMDFHAL9",
+  "route": ["Silver Crucible", "Underdocks, left starting Enemy node"],
+  "size": [2560, 1440],
+  "frames": [
+    {"file": "00-menu.png", "screen": "menu"},
+    {"file": "01-event.png", "screen": "event",
+     "offers": ["Lead Paperweight", "Precise Scissors", "Silver Crucible"]},
+    {"file": "02-map.png", "screen": "map"},
+    {"file": "03-opening.png", "screen": "opening"},
+    {"file": "04-opening.png", "screen": "opening"}
+  ],
+  "opening": {
+    "turn": 1,
+    "player_bar_center": [640, 1005],
+    "player_hp": [80, 80],
+    "energy": [3, 3],
+    "enemy_bar_centers": [[1920, 1005]],
+    "enemy_hp": [[39, 39]],
+    "enemy_intents": [
+      {"attack": true, "damage": 8, "debuff": true}
+    ],
+    "hand": ["Bash", "Defend", "Defend", "Strike", "Strike"],
+    "costs": [2, 1, 1, 1, 1],
+    "draw": 5,
+    "discard": 0
+  },
+  "numbered_hand_crop": {
+    "size": [1473, 414],
+    "hand": ["Bash", "Defend", "Defend", "Strike", "Strike"],
+    "slots": [1, 2, 3, 4, 5],
+    "costs": [2, 1, 1, 1, 1]
+  }
+}

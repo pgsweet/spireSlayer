@@ -1,0 +1,133 @@
+"""Offline categorical policy with independent cloning and REINFORCE updates."""
+
+from copy import deepcopy
+from math import isfinite, sqrt
+from numbers import Integral, Real
+
+import numpy as np
+
+
+def _integer(value: int) -> bool:
+    return isinstance(value, Integral) and not isinstance(value, bool)
+
+
+def _scalar(value: float) -> bool:
+    return isinstance(value, Real) and not isinstance(value, bool) and isfinite(value)
+
+
+def _validate_mutation(rng: np.random.Generator, rate: float, strength: float) -> None:
+    if not isinstance(rng, np.random.Generator):
+        raise ValueError("Expected a NumPy random generator")
+    if not _scalar(rate) or not 0 <= rate <= 1:
+        raise ValueError("Mutation rate must be in [0, 1]")
+    if not _scalar(strength) or strength < 0:
+        raise ValueError("Mutation strength must be finite and nonnegative")
+
+
+class NeuralPolicy:
+    def __init__(
+        self, input_size: int, action_count: int, *, seed: int, hidden_size: int = 32
+    ):
+        if any(not _integer(n) or n < 1 for n in (input_size, action_count, hidden_size)):
+            raise ValueError("Layer sizes must be positive integers")
+        if not _integer(seed) or seed < 0:
+            raise ValueError("Seed must be a nonnegative integer")
+
+        rng = np.random.default_rng(seed)
+        self._w1 = rng.normal(0, 1 / sqrt(input_size), (hidden_size, input_size))
+        self._b1 = np.zeros(hidden_size)
+        self._w2 = rng.normal(0, 1 / sqrt(hidden_size), (action_count, hidden_size))
+        self._b2 = np.zeros(action_count)
+
+    def _parameters(self) -> tuple[np.ndarray, ...]:
+        return self._w1, self._b1, self._w2, self._b2
+
+    def _topology(self) -> tuple[int, int, int]:
+        for p in self._parameters():
+            if (
+                not isinstance(p, np.ndarray) or np.ma.isMaskedArray(p)
+                or p.dtype.kind != "f" or not p.size or not np.isfinite(p).all()
+            ):
+                raise ValueError("Expected finite floating-point parameters")
+        hidden, inputs = self._w1.shape
+        actions = self._b2.size
+        if (self._b1.shape != (hidden,) or self._w2.shape != (actions, hidden)
+                or self._b2.shape != (actions,)):
+            raise ValueError("Inconsistent policy layer shapes")
+        return inputs, hidden, actions
+
+    def clone(
+        self, *, rng: np.random.Generator, mutation_rate: float = 0.0,
+        mutation_strength: float = 0.1,
+    ) -> "NeuralPolicy":
+        """Copy independently, adding Gaussian noise to each selected weight or bias."""
+        _validate_mutation(rng, mutation_rate, mutation_strength)
+        child = deepcopy(self)
+        if mutation_rate and mutation_strength:
+            with np.errstate(over="ignore", invalid="ignore"):
+                for p in child._parameters():
+                    mask = rng.random(p.shape) < mutation_rate
+                    p[mask] += rng.normal(0, mutation_strength, mask.sum())
+        child._topology()
+        return child
+
+    def _forward(
+        self, observation: np.ndarray, legal_mask: np.ndarray
+    ) -> tuple[np.ndarray, np.ndarray]:
+        if (
+            not isinstance(observation, np.ndarray)
+            or observation.shape != (self._w1.shape[1],)
+            or observation.dtype.kind not in "iuf"
+            or not np.isfinite(observation).all()
+        ):
+            raise ValueError("Expected a finite real vector of length input_size")
+        if (
+            not isinstance(legal_mask, np.ndarray)
+            or legal_mask.shape != self._b2.shape
+            or legal_mask.dtype != np.bool_
+            or not legal_mask.any()
+        ):
+            raise ValueError("Expected a boolean vector with at least one legal action")
+
+        with np.errstate(over="ignore", invalid="ignore", under="ignore"):
+            hidden = np.tanh(self._w1 @ observation + self._b1)
+            logits = self._w2[legal_mask] @ hidden + self._b2[legal_mask]
+            if not np.isfinite(logits).all():
+                raise ValueError("Nonfinite legal logits")
+            weights = np.exp(logits - logits.max())
+            probs = np.zeros_like(self._b2)
+            probs[legal_mask] = weights / weights.sum()
+        return hidden, probs
+
+    def probabilities(self, observation: np.ndarray, legal_mask: np.ndarray) -> np.ndarray:
+        return self._forward(observation, legal_mask)[1]
+
+    def update(
+        self,
+        observation: np.ndarray,
+        legal_mask: np.ndarray,
+        action: int,
+        advantage: float,
+        *,
+        learning_rate: float = 0.01,
+    ) -> None:
+        """Take one REINFORCE ascent step on advantage * log pi(action)."""
+        hidden, probs = self._forward(observation, legal_mask)
+        if not _integer(action) or not 0 <= action < probs.size or not legal_mask[action]:
+            raise ValueError("Expected a legal action index")
+        if not _scalar(advantage) or not _scalar(learning_rate) or learning_rate < 0:
+            raise ValueError("Expected finite advantage and finite nonnegative learning rate")
+
+        # The masked log-softmax gradient is zero outside the legal set.
+        delta = -probs
+        delta[action] += 1
+        step = float(learning_rate) * float(advantage)
+        with np.errstate(over="ignore", invalid="ignore"):
+            backprop = (self._w2.T @ delta) * (1 - hidden**2)
+            w1 = self._w1 + step * np.outer(backprop, observation)
+            b1 = self._b1 + step * backprop
+            w2 = self._w2 + step * np.outer(delta, hidden)
+            b2 = self._b2 + step * delta
+        if not all(np.isfinite(p).all() for p in (w1, b1, w2, b2)):
+            raise ValueError("Update would produce nonfinite parameters")
+        self._w1, self._b1, self._w2, self._b2 = w1, b1, w2, b2

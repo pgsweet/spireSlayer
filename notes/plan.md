@@ -1,11 +1,426 @@
-# The Master Plan
+# Spire Slayer project plan
 
-- [X] Give it eyes (get the screen)
-- [ ] Count the number of enemies and get their position
-- [ ] Get enemy health and status effects
-- [ ] Get player health and status effects
-- [ ] Get cards in the players hand
-- [ ] Play a card
-- [ ] Defeat the first enemy
-- [ ] Get the map
-- [ ] Navigate the map
+Build a Python agent that can finish and eventually win a single-player run of
+Slay the Spire 2 using what a player can see on screen. The neural network
+learns strategy from outcomes. We supply observations and enforce the rules
+of the environment, but never prescribe which legal choice is good.
+
+The checklists are a **capability inventory**, grouped by responsibility. Work on
+any group with saved examples or synthetic inputs. The milestones below describe
+what we can demonstrate when those pieces work together.
+
+## Where we are
+
+- [x] Give it eyes. Capture a monitor or a named window region with `mss`.
+- [x] Expose a Pillow RGB image and a NumPy BGR frame through `ScreenCapture`.
+- [x] Run `py src/main.py`, wait five seconds, and save one `screen.png` when
+  the game is visible. The next successful run overwrites it.
+- [x] Exclude window decorations and clip the observed two-pixel display
+  overflow. See [capture findings](#capture-findings) for remaining checks.
+- [x] Replay PNGs offline and annotate candidate health bars on the opening hand.
+- [x] Read HP, energy and visible cost digits on the saved opening hand.
+- [x] Read the opening attack amount and debuff marker. Check optional card
+  numbers separately against the user's hand crop.
+- [x] Match the opening hand's English titles to printed card definitions
+  and export partial observations as JSON Lines with `--json`.
+- [x] Encode those observations as fixed-size numeric inputs without strategy,
+  outcome labels or run metadata. See [decision making](#decision-making).
+- [x] Learn opposite reward assignments offline in a synthetic one-step task.
+- [x] Read three opening offer titles on one real event and run a separate
+  [synthetic genetic experiment](#first-battle-experiment).
+- [ ] Train and evaluate a policy on verified game transitions.
+- [ ] Recognize a decision, choose an action, perform it, and verify the result.
+
+**Starting conditions.** Use Windows, a visible unobstructed game, English UI,
+one character (Ironclad, single-player Standard), and one recorded window
+size and UI scale. Start at the first act's opening offer, before combat.
+Let a human launch the game and start runs. No multiplayer or background play.
+
+## First battle experiment
+
+**Current scope:** one network chooses the act opener, resolves any follow-up
+choices, and handles the first normal battle. Use the same route per scenario
+for every policy. Stop at verified victory or defeat, before rewards. Decide
+with the user what to tackle next. Later milestones are backlog only.
+
+- [x] The [opening reader](../src/vision/opener.py) matches three headings
+  top to bottom. The local event and three resizes read Lead Paperweight,
+  Precise Scissors and Silver Crucible. Four other frames and their resizes
+  returned no offers. One layout only. The recorded choice is not a default.
+- [x] [FirstBattle](../src/training/first_battle.py) shares one network across
+  prompts. Inputs include act number, prompt type, offered identities in
+  order, selected identity and the combat/card vector. Use a new episode
+  per scenario. The caller must supply legal flags per option or card, plus
+  End Turn last in combat. Only one enemy and known card titles are supported.
+  The caller owns transitions; it must apply the choice and surface subsequent
+  prompts, never silently substitute the recorded path.
+- [x] [Evolution](../src/training/evolution.py) counts wins over common trials,
+  breaks ties randomly and preserves five elites out of 100. Uniformly sample
+  parents from the top 20. Independently mutate 5% of weights and biases
+  with Gaussian noise (standard deviation 0.1). No gradient or crossover.
+- [x] [Offline check](../src/training/evolution_smoke.py): one random target
+  combination, 20 shared trials per generation, 30 generations. Evaluation
+  compares the populations on the same 60 separate draws covering all six
+  offer orders. Joint matches rose from 11.9% to 32.6%; opening matches
+  from 31.7% to 38.1%. One synthetic experiment, not game skill.
+- [ ] Verify the actual branches. Capture the card-add and card-removal
+  prompts and the resulting deck changes. The six-title vocabulary cannot
+  identify arbitrary Colorless cards. Verify the no-prompt branch too.
+  Collect complete opening-to-result traces before training on game data.
+- [ ] At every subsequent act start, route special choices and nested prompts
+  through the same policy. Collect examples first. Extend visible state to
+  include current resources, deck and relics. No later-act behavior is verified.
+
+**Limit of the objective:** a benefit or penalty that only appears after
+the first fight cannot be valued by first-fight wins. In particular, do not
+infer the long-term value of Silver Crucible from this experiment.
+
+## Milestones
+
+| Demonstration | Evidence needed to check it off |
+| --- | --- |
+| [ ] Clean capture | Compare the four edges and image dimensions with the client before and after moving and resizing the game. |
+| [ ] Read a turn | On an unseen saved hand, mark every card and living enemy, read energy, HP, block and intent, and flag unreadable fields. |
+| [ ] Preview a learned move | On a verified turn show the legal choices, model probabilities, sampled action and target with input disabled. |
+| [ ] Play one card | From a human-armed turn, play one targeted card, confirm its effect and stop. Repeat with a card that needs no target. |
+| [ ] Defeat the first enemy | Play through multiple decisions, including End Turn. Observe the enemy leave play and avoid clicking its old position. |
+| [ ] Finish a fight | Win a normal fight from the first player turn to the reward screen without assistance. Save the decision trace. |
+| [ ] Link two fights | Resolve rewards, choose a reachable map node and reach another combat without intervention on a supported route. |
+| [ ] Clear an act | Handle every encountered room and the boss, then recognize the act transition. Report all pauses. |
+| [ ] Finish a run | From the first in-run decision, reach victory or defeat without manual decisions. Record the result separately from completion. |
+| [ ] Beat the game | Record a verified victory with no manual decisions, the game build, settings, policy version and trace. Then measure repeatability. |
+
+## Capture findings
+
+Two separate issues were observed on Windows. The original code captured
+336x239 for a 320x200 test window because a [window rectangle](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getwindowrect)
+can include resize borders and decorations. In the running game both the outer
+and client rectangles were (0, 0, 2562, 1440) on a 2560x1440 display at 96 DPI.
+The second monitor began at (2560, 209). The old local screenshot's last two
+columns were nearly black. No matching defect was confirmed on the left.
+
+- [x] Resolve a single visible, exact `Slay the Spire 2` title and retain its
+  window handle. Reject ambiguous, minimized, missing and zero-sized windows.
+  Keep explicit monitor capture available. Never substitute it on lookup failure.
+- [x] In a [Windows-specific helper](../src/capture/window.py), use
+  [GetClientRect](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getclientrect)
+  for the drawable size and
+  [ClientToScreen](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-clienttoscreen)
+  for its screen origin. Measure within the MSS DPI context.
+- [x] Clip only when the client covers an entire display with at most four
+  pixels of overflow per edge. Reject ambiguous split windows. Verified live
+  capture at 2560x1440 and exact test-pattern pixels after a move and resize.
+- [ ] Check the actual game in windowed mode after moving and resizing,
+  at 125% scaling and on a secondary display. Only the test window was moved.
+  Check for desktop overlays, including a thin yellow outline visible during
+  development. Avoid trimming the image in response to transient overlays.
+- [ ] If desktop pixels remain, check scaling and overlapping windows. If bars
+  remain *inside* the client, compare aspect ratios and locate the rendered
+  viewport using stable UI landmarks. Only apply an inner crop after confirming
+  it across multiple scenes. Keep its offset for later clicks.
+
+**Pass condition.** The saved image excludes desktop and window decorations,
+keeps every visible game control, and has the expected on-display dimensions. A
+debug crosshair on a known control maps back to the same screen pixel after a
+move. A failed capture produces an explicit error and no new observation.
+
+## How the pieces fit
+
+Use small modules with one job. Keep stateful resources such as a capture
+session or input device in classes. Use plain functions for image transforms,
+parsers and encoding, and dataclasses for the values passed between modules.
+Add each module when its first capability needs it.
+
+| Responsibility | Input and output |
+| --- | --- |
+| `capture` | A live window or saved example yields a `Frame` with pixels and geometry. |
+| `vision` | A frame yields an `Observation` with screen type, visible facts, confidence and labeled hit areas. |
+| `knowledge` | A recognized title yields immutable printed rules for a reference build, or unknown. |
+| `game` | Validate the state and supply the complete legal action set, or pause. |
+| `training` | Encode visible facts, learn a neural policy from outcomes and sample from its distribution over legal actions. |
+| `control` | A decision and fresh hit areas produce a preview or a guarded input sequence. |
+| `runner` | Coordinates capture, observation, decision, execution, verification, logging and stopping. |
+| `main.py` | Selects mode, loads settings and starts the runner. Keep the existing screenshot command working. |
+
+### Shared data and invariants
+
+- **Frame** carries a unique ID, monotonic timestamp, window handle, client
+  origin, dimensions and BGR pixels. Derive previews from the same grab.
+  Calling today's `get_image()` and `get_frame()` separately samples two moments.
+- **Observation** stores values alongside evidence such as a box, source frame
+  and confidence. Distinguish zero, absent and unreadable. Keep pixel locations
+  here so the policy can operate on facts alone.
+- **GameState** separates run facts (HP, gold, deck, relics, potions, route)
+  from fight facts (turn, energy, block, piles, hand, enemies, effects) and
+  pending choices. Reset fight data on exit. Clear run history on a new run.
+  Track only revealed information and record uncertainty after missed transitions.
+- **Action** describes intent, such as `PlayCard(card_id, target_id)`,
+  `EndTurn`, `TakeReward(option_id)`, `SkipReward` or `ChooseNode(node_id)`.
+  Give duplicate cards separate identities. Invalidate references when the hand,
+  targets or choices change. Recompute legal actions after each observation.
+- **Decision** links a sampled action to its source observation, legal mask,
+  policy version and probabilities. Waiting for animation, pausing for help and ending
+  the turn are distinct outcomes. Missing information must never imply End Turn.
+
+Use client-relative pixels for detections. When resizing a crop for recognition,
+undo its scale and add its offset before returning a box. Add the current client
+origin only at the input boundary. For example, a client at `(-1600, 80)` and a
+target at `(400, 300)` yield a desktop point of `(-1200, 380)`. Test this mapping
+without moving the mouse.
+
+## Capability checklists
+
+### Observation and replay
+
+- [x] Collect a menu, an event, a map and two frames of the same opening hand.
+  Run the checks in [the handoff](../AGENTS.md) against the local PNGs.
+- [x] Compare color and position evidence for the player and enemy health
+  bars and draw labeled boxes on separate previews. This is a diagnostic only.
+- [ ] Record examples from manual play. Start with one enemy, multiple enemies,
+  a duplicate hand, no energy, an enemy turn, a reward, a map and an overlay.
+  Include moving, hovered, partially covered and unreadable examples.
+- [ ] Pair each image with expected screen type, values, boxes, allowed actions
+  and reasons to abstain. Record game build, character, resolution and UI scale.
+  Separate development and evaluation examples by run to avoid near duplicates.
+- [ ] Add a replay source and a debug view that draws boxes, values, confidence
+  and proposed targets on a copy of the frame. Replay must work with the game
+  closed and no input device initialized.
+- [ ] Classify the screen before running specialized readers. Give prompts and
+  overlays priority over the screen behind them. Include enemy turn, animation,
+  loading, unknown, victory and defeat as distinct non-actionable states.
+- [ ] Locate stable UI anchors, then read small regions relative to them. Start
+  with template matching for icons and digit matching or OCR for numbers.
+  Evaluate against labeled examples before adding a learned detector.
+- [ ] Require agreement on decision-critical fields across two successive
+  observations. Compare relevant UI regions so animated backgrounds do not
+  block progress. Pause when uncertainty persists.
+
+### Combat perception
+
+- [x] Detect a pair of track edges flanking the HP text, with bright fill as
+  a fallback. Read current/max HP and energy with local digit templates.
+  Synthetic examples cover depleted and empty tracks, zero energy, excess
+  energy and multiple enemies. Do not infer a kill from a missing bar.
+- [x] Find visible red cost badges in hand order and read single light digits
+  at several angles. Preserve duplicates, zero and unreadable values. A missed
+  badge is possible, so do not infer the hand or playability from costs.
+- [x] On the two saved views of **one turn**, the replay check locates both
+  bars, reads player 80/80, enemy 39/39, energy 3/3, attack 8 plus a debuff
+  marker and costs 2, 1, 1, 1, 1. No slot labels appear on these frames.
+  It abstains on menu, event and map. All five checks also pass on 720p,
+  900p and 1080p resizes. These are development samples, not held-out results.
+- [x] Associate attack and debuff markers with an enemy bar and annotate
+  their locations. Keep unreadable damage distinct from zero. Only this
+  combination and amount have been checked on a real turn. Two enemies,
+  conflicting markers and covered damage have synthetic tests only.
+- [x] Read slots 1 to 5 independently of the cost values in a user-supplied
+  hand crop, padded to 2560x1440, and three resizes. Reject duplicate or
+  out-of-order slots. A slot identifies a position in this frame only.
+- [ ] Collect a full frame with card numbers and keyboard focus. Verify
+  longer hands, different fan angles, slot 10 and changes after a draw.
+  Add real intent examples for other attacks, multi-hit notation, block,
+  buffs, debuffs without damage and mixed actions. Require independent
+  evidence for a multiplier or specific status. Never sum partial readings.
+- [ ] Repeat on a different run and native resolution. Include actual damaged
+  and blocked enemies, modified costs, hover, multiple enemies and overlays.
+  Score missing/extra markers separately from wrong and unreadable values.
+- [ ] Count living enemies and locate each target using health bars and other
+  stable markers. Associate HP, block, intent, attack count and status stacks
+  with the correct enemy. Validate the actual target point through hover feedback.
+- [ ] Read player current/max HP, block, energy, buffs, debuffs, relics, potions
+  and visible draw, discard and exhaust counts. Flag unsupported effects that
+  could change legality or expected damage.
+- [ ] Find cards in hand order, including overlapping and duplicate cards. Read
+  identity, upgrade, displayed cost, playability and targeting mode. Capture
+  before hovering, then reconcile any shifted positions after hover.
+- [x] Start a [catalog of Ironclad starter cards](#starter-card-catalog)
+  with targeting and ordered effects. Match the opening hand in replay.
+- [ ] Add real examples of upgraded cards, changed costs, zero-cost cards,
+  draw, area attacks, variable costs and selection prompts.
+- [ ] Recognize whose turn it is, whether End Turn is enabled, pending targets,
+  mandatory selections and combat completion. Re-read after a death or new draw.
+
+### Starter card catalog
+
+The [catalog](../src/knowledge/cards.py) targets v0.111.1. The standard
+[starting deck](https://thereplaylab.com/slay-the-spire-2/tools/deck-builder)
+has five Strikes, four Defends and one Bash. This is a reference multiset,
+not an observed draw order. Printed rules were checked against these entries:
+
+| Card | Energy | Target | Base effects in order | Upgraded effects in order |
+| --- | --- | --- | --- | --- |
+| [Strike](https://thereplaylab.com/slay-the-spire-2/cards/strike-ironclad) | 1 | One enemy | 6 damage | 9 damage |
+| [Defend](https://thereplaylab.com/slay-the-spire-2/cards/defend-ironclad) | 1 | Self | 5 block | 8 block |
+| [Bash](https://thereplaylab.com/slay-the-spire-2/cards/bash) | 2 | One enemy | 8 damage, then 2 Vulnerable | 10 damage, then 3 Vulnerable |
+
+The [title reader](../src/vision/titles.py) compares text near each cost badge
+with rotated font templates. It requires matching title color and suffix for
+[upgrades](https://slaythespire.wiki.gg/wiki/Slay_the_Spire_2%3AUpgrade).
+It has read the five base titles in order on the two opening frames and
+the numbered crop, each at native scale and three resizes. All are from
+one hand. Upgraded titles, price changes, occlusions and lookalike rejections
+have synthetic coverage only. The template scores are not calibrated probabilities.
+
+Keep the observed price separate from printed rules. The catalog is reference
+data, not a strategy table. A missing definition, missing badge or unknown
+turn must block a live proposal. Neither replay nor the catalog simulates
+an outcome.
+
+### Decision making
+
+**Learn strategy from scratch.** No hand-written tactics, card scores,
+preferred sequences, strategic tie-breakers, human move labels or fallback
+player. Do not hide advice in features, masks or rewards.
+
+- [x] The [encoder](../src/training/observations.py) reads one decoded JSON
+  record. Its 136 values cover HP, energy, up to five enemy rows with visible
+  markers and damage, and ten card rows with displayed cost and title identity.
+  Unknowns, observed zeroes and padding differ. These are storage limits;
+  reject overflow. A successful encoding does not certify a playable turn.
+- [x] Train a randomly initialized [neural policy](../src/training/policy.py)
+  with one hidden layer. A boolean mask excludes illegal choices. A REINFORCE
+  update uses only the sampled choice and its return in the one-step test.
+  No game action IDs, trained game weights or live decisions yet.
+- [x] In the [synthetic check](../src/training/smoke.py), two inputs differ
+  only by a title ID. The environment randomly assigns opposite outcomes
+  to two abstract actions. With raw HUD numbers the policy nearly ignored
+  the title. After scaling HP by 1/100 and other numeric readings by 1/10,
+  probabilities of +1 were 97.8% and 99.5% after 1,000 episodes. Reversing
+  the assignment and restarting from identical weights gave 99.3% and 98.3%.
+  These are probabilities on the two training inputs, not held-out results.
+- [ ] Define action IDs for distinct card/target pairs and End Turn. Derive
+  legality only from verified rules and state. Keep End Turn available
+  whenever legal, even with energy remaining. If a legal option cannot be
+  represented or the full set cannot be verified, pause outside the network.
+- [ ] Evolve on complete, verified episodes: one win for victory, zero for
+  defeat and no intermediate credit. Unsupported transitions, timeouts and
+  interrupted traces are incomplete, not losses. Report them and block
+  selection until every policy has completed the same set of trials.
+- [ ] Evaluate on unseen seeds without updating weights. Compare win rates
+  to uniform sampling over the same legal actions. Track intervention and
+  coverage separately. Never reward damage, blocking, speed or specific plays.
+
+### Input and recovery
+
+- [x] Check the [local Keyboard-Only bindings](../README.md#keyboard-only-mode)
+  in settings. The number keys address slots. Navigation, Select, Confirm,
+  Cancel and End Turn have distinct roles. No keys have been sent.
+- [ ] Prefer the keyboard for a first controlled trial, once authorized.
+  Observe which focus indicator changes on selection, whether a targeted
+  card enters aiming, and how to cancel. Compare hand, energy and target
+  before and after. Test an untargeted card separately, since selection
+  may commit a play. Do not assume target order from the sorted HP bars.
+  Invalidate the mapping after every change. Never try alternate keys on
+  timeout or use End Turn as an implicit confirmation.
+- [ ] Keep screenshot mode as the default. Add offline replay, live preview,
+  armed single-step and continuous play as separate modes. Only explicitly
+  armed live modes can send input. Provide a stop hotkey and release held inputs
+  on stop, focus loss or failure.
+- [ ] Immediately before input, confirm the same foreground window, geometry,
+  prompt, hand and target. Reject stale frames, points outside the client,
+  obstructed targets and unexpected overlays. Re-observe after any mismatch.
+- [ ] Verify the game's gestures manually. Support playing a card with or
+  without a target, cancelling a selection, confirming a choice and ending a
+  turn. For multi-step gestures, verify the intermediate selection before aiming.
+- [ ] Allow one action in flight. Wait for action-specific evidence such as a
+  changed hand and HP, a block gain, a selection prompt or a turn transition.
+  Energy alone cannot confirm a free card. A new screen can confirm the last hit.
+- [ ] On timeout, capture fresh evidence and pause without repeating the click.
+  Require explicit re-arming after intervention. Bound time per decision and
+  actions per turn. Log the reason whenever a limit is hit.
+
+### Rewards, map and run strategy
+
+- [ ] Read reward types, available choices and skip controls. Resolve one at a
+  time, confirming inventory or screen changes. Handle full potion slots,
+  replacements, optional skips and mandatory picks separately.
+- [ ] Present all legal reward options, including skipping when allowed, to
+  the network. Verify the resulting deck or inventory against visible data.
+- [ ] Read the map as nodes and connecting edges. Identify current position,
+  reachable next nodes, room types, visible boss and scroll offset. Merge
+  overlapping views and refresh hit areas after scrolling.
+- [ ] Let the network choose among all reachable nodes. Verify the destination
+  after each selection and update the visible map before the next choice.
+- [ ] Give shops, rest sites, treasure, events and upgrade/removal selections
+  separate handlers. Check prices and resources, distinguish cancel from
+  confirm, and pause on unrecognized event text or irreversible choices with
+  unclear consequences.
+- [ ] Handle elite and boss encounters, act transitions and terminal screens.
+  Save the result and stop. Track unsupported rooms and manual interventions
+  so assisted runs remain distinguishable.
+
+## Verification and improvement
+
+Start with Python's `unittest`, a fake window provider, recorded frames and an
+input recorder. Add a failing example for each bug before fixing it. Keep live
+desktop checks explicit and separate from automated tests.
+
+| Check | Cases and expected result |
+| --- | --- |
+| Capture | Outer vs client bounds, negative origin, resize, invalid monitor, duplicate titles, minimized window and failed lookup. Exact pixels or explicit failure, with no monitor fallback. |
+| Pixel conversion | Known color patches produce matching RGB and BGR values from one grab. Check dimensions, channels and crop offsets. |
+| Vision | Compare labels per field and per complete decision. Measure false positives and abstentions separately. Check that boxes land inside labeled safe targets. |
+| Policy | Illegal choices have zero probability. Test duplicate cards, free cards, multiple targets and End Turn for inclusion when legal, never for preference. |
+| Controller | Simulate focus loss, moved window, changed hand, delayed effect, timeout and emergency stop. Assert exact input counts, released buttons and no duplicate sends. |
+| Replay | Check legal sets, state resets and zero real input. Replay twice with fixed weights and sampling seed for reproducibility. |
+| Live | Inspect previews first. Arm one action at a time. Require successful targeted, untargeted and End Turn checks before enabling a continuous fight. |
+
+### Evidence to keep
+
+The [first sample manifest](../tests/ironclad-01.json) records the generated
+seed `EFKWXMDFHAL9` on build `v0.111.1`. Single-player Standard, Ironclad,
+Silver Crucible, then the left normal fight in Underdocks yielded a 39 HP
+enemy and an opening hand of Bash, Defend, Defend, Strike, Strike.
+
+For future live comparisons, [Custom Mode](https://slaythespire.wiki.gg/wiki/Slay_the_Spire_2%3ACustom_Mode)
+supports entering a seed. Keep those trials separate from Standard. Match build,
+unlocks, difficulty, choices and route, and verify the map and initial draw
+before comparing policies. Seeded reproduction has not been tested here.
+Use PNG replay for exact pixels and additional seeds for evaluation.
+
+- [ ] Write one local record per decision with run ID, build, mode, policy
+  version, frame references, observed facts, legal candidates, probabilities, choice,
+  input result, elapsed time and verified outcome. Link the next observation.
+- [ ] Keep raw captures local by default. Ignore the run-output directory
+  before collecting traces. Review and crop any fixtures intended for Git.
+  A desktop region may contain unrelated windows. Retain failures and a small
+  sample of successes, with a configurable storage cap.
+- [ ] Report recognition accuracy, unsafe proposals, abstentions, verified
+  actions, timeouts and manual interventions. Separately track HP lost per
+  fight, fights won, floors reached, act clears and unassisted wins. Include
+  sample counts, difficulty, character and build with each comparison.
+- [ ] Require zero inputs on blocked replay cases and zero illegal proposals
+  on the supported evaluation set before expanding live autonomy. Review
+  failures by layer so a bad read does not get counted as a strategy error.
+- [ ] After a game update, check fresh screenshots against the readers and
+  catalog in preview mode. Revalidate affected actions before re-arming.
+
+### Animation-free training
+
+The first goal is to test decisions quickly, independent of the live UI.
+A screenshot tests perception. A trace shows the outcome of a recorded
+choice. Neither supplies outcomes for untried choices. A displayed seed is a
+reproduction key to verify, not a saved fight state.
+
+- [ ] Record a **decision trace** during authorized manual play. Start with
+  a settled before frame, the chosen action and target, then a settled after
+  frame. Record build, mode, difficulty, character, unlocks, modifiers, seed,
+  route and every prior choice. Mark missing context as unknown. The current
+  manifest has an opening observation and no combat transitions.
+- [ ] Replay traces by decision index without sleeps or desktop access. Keep
+  seed, future frames, unobserved draws and outcome labels out of policy input.
+  Use recorded choices to verify transitions, never as examples of what
+  to choose. Stop trace playback on divergent actions.
+- [ ] Verify seeded resets in separate authorized trials. Compare the map,
+  opening choices, encounter, hand, intent and each subsequent observed
+  transition for the same actions. Log the first mismatch. A matching opening
+  alone is insufficient. Never reset the user's active run for this check.
+- [ ] For branching experiments, put a validated, permitted headless backend
+  behind a small interface. `reset(scenario, seed)` yields the initial visible
+  state and legal choices. `step(action)` advances to the next decision with
+  observation, reward and terminal status. Reject unsupported transitions
+  explicitly. Separate the policy's random seed from the environment's.
+- [ ] Before using outcomes for learning, compare transitions against traces
+  from different seeds, including draws and turn boundaries. Report matched
+  steps, divergences, unsupported cases and decisions per second. Hold out
+  entire seeds for evaluation. Keep simulated scores separate from live wins.
