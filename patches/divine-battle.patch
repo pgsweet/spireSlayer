@@ -24,7 +24,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 diff --git a/src/Sts2.NativeSim.Core/PersistentNativeCombatEnvironment.cs b/src/Sts2.NativeSim.Core/PersistentNativeCombatEnvironment.cs
-index d5add8f..5cfaf80 100644
+index d5add8f..aa3cc6a 100644
 --- a/src/Sts2.NativeSim.Core/PersistentNativeCombatEnvironment.cs
 +++ b/src/Sts2.NativeSim.Core/PersistentNativeCombatEnvironment.cs
 @@ -159,2 +159,9 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
@@ -32,7 +32,7 @@ index d5add8f..5cfaf80 100644
 +        // Experimental cc1f9462 probe: one native starter combat per process.
 +        if (_runServicesInitialized || !request.UseCharacterStartingLoadout ||
 +            request.Character != "IRONCLAD" || request.Ascension != 0 ||
-+            request.Encounter != "SHRINKER_BEETLE_WEAK" || request.Seed != "SPIRETEST1" ||
++            request.Encounter != "SHRINKER_BEETLE_WEAK" || request.Seed is not ("SPIRETEST1" or "SPIRETEST2") ||
 +            request.Enemies is not null || request.Turn != 1 || request.Energy is not null ||
 +            request.RunContext is not null || request.Stars is not null || request.RngCounters is not null)
 +            throw new ProtocolException("unsupported_reset", "Expected the isolated starter scenario");

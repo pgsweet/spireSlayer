@@ -1,4 +1,4 @@
-"""One offline act opener and one single-enemy battle, with a shared policy.
+"""One offline single-enemy battle, optionally preceded by an act opener.
 
 The caller supplies complete legal masks and transitions. Returned indices
 refer to this prompt only; they are neither keys nor desktop coordinates.
@@ -25,8 +25,16 @@ class FirstBattle:
         self.act = act
         self.rng = rng
         self._selected = None
+        self._combat_only = False
         self._in_combat = False
         self._finished = False
+
+    @classmethod
+    def combat_only(cls, policy: NeuralPolicy, *, act: int, rng: np.random.Generator) -> "FirstBattle":
+        """Start an isolated battle with no opening prompts or selected offer."""
+        battle = cls(policy, act=act, rng=rng)
+        battle._combat_only = True
+        return battle
 
     def _input(self, phase: int) -> np.ndarray:
         vector = np.zeros(INPUTS, dtype=np.float32)
@@ -53,6 +61,8 @@ class FirstBattle:
 
     def offer(self, record: dict, legal: list[bool]) -> int:
         """Select an act-opening offer in the order shown, starting at zero."""
+        if self._combat_only:
+            raise ValueError("Combat-only battles have no opening choice")
         if self._selected is not None:
             raise ValueError("Opening choice already made")
         offers = record.get("offers")
@@ -81,7 +91,8 @@ class FirstBattle:
 
     def play(self, record: dict, legal: list[bool]) -> int:
         """Return a hand index, or the hand length for End Turn."""
-        if self._selected is None or self._finished or record.get("offers") is not None:
+        if ((self._selected is None and not self._combat_only)
+                or self._finished or record.get("offers") is not None):
             raise ValueError("Expected combat after the opening and before the result")
         vector = self._input(2)
         vector[-OBSERVATION_SIZE:] = encode_observation(record)

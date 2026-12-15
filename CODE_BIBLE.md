@@ -200,8 +200,16 @@ The Gym wrapper includes damage-based rewards. Never use them for fitness.
 In run mode a surviving player can reach a `generate_room_rewards` action
 without a terminal flag. The reader rejects this state; do not take the
 action or infer a loss. Outcome handling needs independent verification.
-Only synthetic combat inputs have been tested, including the upstream Python
-projection. No native game transitions, build parity or opener are verified.
+The diagnostic uses `FirstBattle.combat_only` without an invented opener:
+the prompt type is combat and all offer bits are zero. The default
+constructor still requires an opening choice. Only the probe uses
+`_project_turn` with the diagnostic fingerprints and maps the observed
+`DebuffStrong` / `DebuffIntent` pair to the existing debuff marker.
+The public reader keeps its old build and intent checks. The policy sees
+no native IDs, seeds, scores or future draws. Each selected hand slot maps
+to a fresh opaque action ID; the worker confirms the action before the
+next decision. No training, live-game parity or opener has been verified
+by these simulator tests. See [measurements](notes/divine-first-battle.md).
 
 ### What evolves
 

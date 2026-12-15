@@ -54,7 +54,7 @@ def _id(value):
     return value
 
 
-def _enemy(creature):
+def _enemy(creature, *, strong_debuff):
     markers = []
     damage = None
     intents = creature["next_move"]["intents"]
@@ -69,7 +69,8 @@ def _enemy(creature):
             if type(damage) is not int:
                 raise ValueError("Missing attack damage")
             markers.append("attack")
-        elif kind == "Debuff":
+        elif kind == "Debuff" or (strong_debuff and kind == "DebuffStrong"
+                                  and intent.get("implementation") == "DebuffIntent"):
             markers.append("debuff")
         else:
             raise ValueError("Unsupported intent")
@@ -132,11 +133,16 @@ def _actions(actions, by_id):
 
 def read_turn(observation: dict) -> CombatTurn:
     """Project one pinned v2 observation, not an RPC envelope or a CLI trace."""
+    return _project_turn(observation, SUPPORTED_BUILD, strong_debuff=False)
+
+
+def _project_turn(observation, fingerprints, *, strong_debuff):
+    """Shared with the opt-in diagnostic, whose fingerprints are not training pins."""
     try:
         obs = observation
         if type(obs["schema_version"]) is not int or obs["schema_version"] != 2:
             raise ValueError("Expected observation schema v2")
-        if any(obs["game_build"][k] != v for k, v in SUPPORTED_BUILD.items()):
+        if any(obs["game_build"][k] != v for k, v in fingerprints.items()):
             raise ValueError("Unsupported divine-sts2 game build")
         decision = obs["decision"]
         if (obs["terminal"] is not False or obs["victory"] is not False
@@ -161,7 +167,7 @@ def read_turn(observation: dict) -> CombatTurn:
         record = {"combat": {
             "player_hp": [player["hp"], player["max_hp"]],
             "energy": [combat["energy"], combat["max_energy"]],
-            "visible_enemies": [_enemy(enemy)],
+            "visible_enemies": [_enemy(enemy, strong_debuff=strong_debuff)],
             "visible_cards": cards,
         }}
         encode_observation(record)

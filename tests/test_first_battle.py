@@ -6,6 +6,7 @@ import numpy as np
 from src.knowledge.offers import OFFER_TITLES
 from src.training.evolution_smoke import _evaluate, run_experiment
 from src.training.first_battle import ACTIONS, INPUTS, FirstBattle
+from src.training.observations import encode_observation
 from src.training.policy import NeuralPolicy
 from tests.test_observations import card, enemy, record
 
@@ -33,6 +34,42 @@ class FirstBattleTests(unittest.TestCase):
             self.battle.play(self.combat, [True] * 3)
         with self.assertRaises(ValueError):
             self.battle.finish(won=True)
+
+    def test_combat_only_preserves_combat_input_and_masks_without_an_opener(self):
+        with patch.object(self.policy, "probabilities", wraps=self.policy.probabilities) as call:
+            battle = FirstBattle.combat_only(self.policy, act=2, rng=np.random.default_rng(42))
+            self.assertEqual(battle.play(self.combat, [False, True, False]), 1)
+            self.assertEqual(battle.play(self.combat, [False, False, True]), 2)
+        self.assertEqual(call.call_count, 2)
+        expected = np.concatenate(([2, 0, 0, 1], np.zeros(4 * len(OFFER_TITLES)),
+                                   encode_observation(self.combat)))
+        for decision, action in zip(call.call_args_list, (1, ACTIONS - 1)):
+            vector, mask = decision.args
+            np.testing.assert_array_equal(vector, expected)
+            np.testing.assert_array_equal(mask, np.arange(ACTIONS) == action)
+
+    def test_combat_only_rejects_opening_prompts_and_requires_a_valid_play(self):
+        with self.assertRaises(ValueError):
+            FirstBattle.combat_only(self.policy, act=0, rng=np.random.default_rng(42))
+        battle = FirstBattle.combat_only(self.policy, act=1, rng=np.random.default_rng(42))
+        with self.assertRaises(ValueError):
+            battle.offer(self.opening, [True] * 3)
+        with self.assertRaises(ValueError):
+            battle.follow_up(["Strike"], [True])
+        with self.assertRaises(ValueError):
+            battle.play({**self.combat, "offers": list(OFFER_TITLES)}, [True] * 3)
+        with self.assertRaises(ValueError):
+            battle.play(self.combat, [True, False])
+        with self.assertRaises(ValueError):
+            battle.finish(won=True)
+        battle.play(self.combat, [True] * 3)
+        with self.assertRaises(ValueError):
+            battle.finish(won=0)
+        self.assertIs(battle.finish(won=False), False)
+        with self.assertRaises(ValueError):
+            battle.finish(won=True)
+        with self.assertRaises(ValueError):
+            battle.play(self.combat, [True] * 3)
 
     def test_only_joint_success_counts_toward_fitness(self):
         trials = [(list(OFFER_TITLES), seed) for seed in range(4)]

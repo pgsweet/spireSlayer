@@ -4,6 +4,10 @@ from copy import deepcopy
 import unittest
 from unittest.mock import Mock, patch
 
+import numpy as np
+
+from src.training.divine import SUPPORTED_BUILD, read_turn
+from src.training.observations import OBSERVATION_SIZE
 from tests import check_divine_battle as probe
 
 
@@ -41,7 +45,91 @@ def worker(opening, final):
     return Mock(side_effect=respond)
 
 
+def neural_opening():
+    result = state()
+    obs = result["observation"]
+    player, enemy = obs["combat"]["creatures"]
+    player.update(combat_id=0, max_hp=80)
+    enemy.update(max_hp=39, next_move={"intents": [
+        dict(intent_type="DebuffStrong", implementation="DebuffIntent")
+    ]})
+    obs["combat"]["max_energy"] = 3
+    for card in obs["combat"]["piles"][0]["cards"]:
+        card.update(model_id="STRIKE_IRONCLAD", upgrades=0, costs_x=False, energy_cost=1)
+    for action in result["legal_actions"]:
+        if action["kind"] == "end_turn":
+            action["parameters"] = {}
+    return result
+
+
 class BattleTests(unittest.TestCase):
+    def test_network_uses_hand_order_not_native_action_order_or_hidden_data(self):
+        vectors = []
+
+        def choose_second(vector, mask):
+            vectors.append(vector.copy())
+            np.testing.assert_array_equal(np.flatnonzero(mask), [0, 1, 2, 3, 4, 10])
+            return np.eye(probe.ACTIONS)[1]
+
+        with patch.object(probe.NeuralPolicy, "probabilities", side_effect=choose_second):
+            for seed in probe.SEEDS:
+                opening, final = neural_opening(), state(True)
+                for result in (opening, final):
+                    result["observation"]["run"].update(seed=seed)
+                if seed == probe.SEEDS[1]:
+                    opening["legal_actions"].reverse()
+                    opening["observation"]["combat"]["piles"][1]["cards"][0]["secret"] = "other"
+                    opening["scoring_features"] = {"score": 1}
+                call = worker(opening, final)
+                trace = probe.battle(call, seed=seed, network=0)
+                self.assertEqual(call.call_args_list[1].args[1]["seed"], seed)
+                self.assertEqual(call.call_args_list[2].args[1], {"action_id": "play-1"})
+                self.assertEqual(probe.summary(trace)["seed"], seed)
+        np.testing.assert_array_equal(*vectors)
+        self.assertEqual(vectors[0][-OBSERVATION_SIZE + 6 + 5], 1)  # First enemy: visible debuff.
+
+    def test_diagnostic_projection_does_not_relax_training_acceptance(self):
+        opening = neural_opening()
+        obs = opening["observation"]
+        with self.assertRaisesRegex(ValueError, "build"):
+            read_turn(obs)
+        with self.assertRaisesRegex(ValueError, "intent"):
+            read_turn(obs | {"game_build": SUPPORTED_BUILD})
+        obs["combat"]["creatures"][1]["next_move"]["intents"][0]["implementation"] = "Other"
+        call = worker(opening, state(True))
+        with self.assertRaisesRegex(ValueError, "intent"):
+            probe.battle(call, network=0)
+        self.assertEqual(call.call_count, 2)
+
+    def test_neural_replay_preserves_result_and_stops_before_rewards(self):
+        for won in (True, False):
+            call = worker(neural_opening(), state(won))
+            with patch.object(probe.NeuralPolicy, "update", side_effect=AssertionError):
+                trace = probe.battle(call, network=3)
+                self.assertEqual(probe.battle(call, trace, network=3), trace)
+            self.assertEqual([c.args[0] for c in call.call_args_list], ["hello", "reset", "step"] * 2)
+            self.assertIs(probe.summary(trace)["victory"], won)
+
+    def test_loss_control_rejects_victory_and_never_uses_a_policy(self):
+        with patch.object(probe, "NeuralPolicy", side_effect=AssertionError):
+            trace = probe.battle(worker(state(), state(False)), loss_check=True)
+            self.assertEqual(trace[0]["action"], "end")
+            with self.assertRaisesRegex(ValueError, "No defeat"):
+                probe.battle(worker(state(), state(True)), loss_check=True)
+
+    def test_invalid_modes_and_mismatched_seed_do_not_step(self):
+        for args in (dict(network=True), dict(network=-1), dict(network=10), dict(draw_seed=-1),
+                     dict(draw_seed=2**32), dict(draw_seed=True),
+                     dict(seed="unknown"), dict(network=0, loss_check=True)):
+            call = Mock()
+            with self.subTest(args=args), self.assertRaises(ValueError):
+                probe.battle(call, **args)
+            call.assert_not_called()
+        call = worker(neural_opening(), state(True))
+        with self.assertRaisesRegex(ValueError, "Scenario changed"):
+            probe.battle(call, seed=probe.SEEDS[1], network=0)
+        self.assertEqual(call.call_count, 2)
+
     def test_replay_stops_at_either_terminal_result(self):
         for victory in (True, False):
             with self.subTest(victory=victory):
@@ -89,6 +177,11 @@ class BattleTests(unittest.TestCase):
             self.assertEqual(call.call_count, 2)
 
     def test_conflicting_outcomes_and_timeouts_never_score(self):
+        for invalid in (False, -1, 0.0):
+            terminal = state(False)
+            terminal["observation"]["combat"]["creatures"][0]["hp"] = invalid
+            with self.subTest(hp=invalid), self.assertRaisesRegex(ValueError, "combatants"):
+                probe.battle(worker(state(), terminal))
         for field in ("terminated", "victory"):
             terminal = state(True)
             terminal[field] = False

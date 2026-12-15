@@ -1,13 +1,39 @@
 # Divine: first Ironclad battle
 
-**One repeatable simulator case, not game parity.** On installed build
+**Repeatable simulated combat, not game parity.** On installed build
 `cc1f9462`, two separate Godot 4.5.1 .NET workers agreed on all 22
 observations, state hashes and legal sets, including the terminal state.
 Ironclad A0, native starter loadout, `SHRINKER_BEETLE_WEAK`, seed
 `SPIRETEST1`, uniform legal sampling with Python 3.13 seed 42: 21 actions,
 turn 8 victory, 42 HP left. No reward requests. Trace SHA-256:
 `ac1a9510ebc63d83edbed534373192cfffc9d6532e7b5642302cb2cd98c25c20`.
-This is a diagnostic path, not a policy, training sample or live win.
+This is a diagnostic path, not a training sample or live win.
+
+## Untrained network checks
+
+Same starter encounter and difficulty, fixed action sampling seed 42.
+Each cell below is final HP after a simulated victory, with an identical
+replay in a new process. Rows are initial weights, not generations.
+
+| Network initialization | SPIRETEST1 | SPIRETEST2 |
+| --- | ---: | ---: |
+| 0 | 29 | 28 |
+| 1 | 53 | 60 |
+| 2 | 32 | 35 |
+| 3 | 45 | 22 |
+| 4 | 13 | 33 |
+
+These 10 cases plus their 10 repeats took 44.553 seconds from worker
+launch through shutdown, excluding the initial fingerprint checks. That
+is about 0.45 battles/s serially, **not** steady-state engine throughput.
+Changing only the action sampling seed to 0 for network 0 gave two more
+wins at 20 HP, also replayed. The separate End Turn-only loss control
+reached 0 HP on turn 9 on both seeds and both repeats. The control never
+supplies examples, policy behavior or fitness. No weights changed.
+
+All networks tied under win-only scoring in this small sample. Replays are
+not additional independent trials. Before any training, test more diverse
+first battles under common conditions. Do not use HP to break ties.
 
 ## Separate combat build
 
@@ -35,6 +61,14 @@ or compiled binary. Never elevate the worker or use the full-app bridge.
 ```powershell
 python -B -W error -m tests.check_divine_battle --isolated-simulator "D:\Steam\steamapps\common\Slay the Spire 2"
 ```
+
+Each invocation starts **two** workers (one trial, one repeat). Default:
+uniform legal sampling, `SPIRETEST1`. Options: `--seed SPIRETEST2` for the
+second game seed, `--network 0` through `--network 9` for fresh untrained
+weights, `--draw-seed 0` to vary action draws independently of weights.
+Use `--loss-check` instead of `--network` for the negative control only.
+Count workers against the current permission limit. Do not rerun without
+authorization or automatically retry failures.
 
 The [battle patch](../patches/divine-battle.patch) initializes serialization
 metadata, uses native combat setup and turn hooks, and suppresses the
@@ -68,7 +102,7 @@ pwsh -NoProfile -File tests/check_divine_combat.ps1 -Dll "D:\Steam\steamapps\com
 
 ## Remaining evidence
 
-3. With separate permission, verify defeat and another seed. Check native
+3. With separate permission, broaden the encounter sample. Check native
    turn order and legal completeness against independent evidence. This
    patch manually coordinates turns, not the game's full async event loop.
    `first` means first catalog entry; `run_reset` bypasses the opener.

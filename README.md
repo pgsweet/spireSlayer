@@ -266,9 +266,10 @@ verified playable cards or combat transitions. The training pins are unchanged.
 
 ### Isolated combat diagnostic
 
-A [separate patched host](notes/divine-first-battle.md) repeated one fixed
-Ironclad combat through victory in two fresh headless processes. This tests
-simulator consistency only. It is not connected to training or the dashboard.
+A [separate patched host](notes/divine-first-battle.md) repeated untrained
+neural decisions on two Ironclad starter combat seeds and verified defeat
+with a separate negative control. All five networks won both test cases.
+This tests simulator consistency only. It is not connected to training or the dashboard.
 Run `python -m unittest tests.test_divine_battle` for offline protocol tests.
 
 ## Offline gradient check

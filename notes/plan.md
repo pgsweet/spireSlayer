@@ -456,12 +456,16 @@ reproduction key to verify, not a saved fight state.
 - [x] Repeat [one isolated starter battle](divine-first-battle.md) in
   separate patched headless workers. Identical 21 actions, all 22 observed
   states and hashes, turn 8 victory at 42 HP. No opener or reward choice.
-  Defeat, game parity and throughput across seeds remain unverified.
+- [x] Connect untrained networks to combat-only decisions on two headless
+  seeds. Five initializations won both; an End Turn-only control lost both.
+  Replays matched. [Timing and limitations](divine-first-battle.md#untrained-network-checks).
+- [ ] Check for differences in win-only results on a broader, authorized
+  sample of first encounters before scaling. Validate transitions independently.
 - [x] [Read one offline native decision](../README.md#divine-compatibility).
   Upstream's standalone Python projection preserved the synthetic record
   and legal mask. Rejected missing/unsupported actions and wrong builds.
-  The isolated battle uses a different build and an unsupported intent.
-  Do not relax the reader pins based on that diagnostic.
+  The isolated battle uses a different build and a diagnostic-only strong
+  debuff mapping. Do not relax the reader pins based on that diagnostic.
 - [ ] Before native evaluation, confirm permitted use, a supported build
   and isolation from real saves. Verify all three opening branches, never
   substitute a map reset for the opener, and check first-fight endings

@@ -125,10 +125,12 @@ startup patch applied. Use only the headless Godot host for that check,
 not the plain .NET server (native crash). No reset, step or live input.
 Keep the startup-only fingerprints separate from training acceptance.
 The [isolated battle diagnostic](notes/divine-first-battle.md) is a
-different host under `runs/divine-combat`. The user authorized one simulator
-scenario and its repeat, stopping before rewards. It succeeded. No other
-scenarios, gameplay or training authorized by that check. Keep build pins
-and tests separate. Default to offline `tests.test_divine_battle`.
+different host under `runs/divine-combat`. The follow-up authorization was
+30 isolated diagnostic battles only. Used 29: one baseline, 24 neural
+executions including repeats and four loss-control executions. Another
+pair requires fresh permission. Stop before rewards. No gameplay, training
+or new scenarios authorized by that check. Keep build pins and tests
+separate. Default to offline `tests.test_divine_battle`.
 
 For capture changes, run `.\.venv\Scripts\python.exe -m tests.live_window`
 on an unlocked Windows desktop. Focus the test window if asked. This opt-in
@@ -159,5 +161,5 @@ It cannot validate a particular game's rendering, scaling or overlays.
    With authorization, record a complete [Trace](src/training/trace.py)
    from opening through first result. Check exact replay and reject a changed
    decision. Keep scenario metadata separate from policy observations.
-   One simulator path repeats, but neither game parity nor completeness of
+   Two simulator seeds repeat, but neither game parity nor completeness of
    the mask is verified. Human actions are transition evidence, not targets.
