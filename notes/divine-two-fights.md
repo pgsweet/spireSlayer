@@ -58,6 +58,13 @@ outcome (alive, escaped or defeated); invalidate on any probe error. The fixed
 roster probe rejects summons and identity changes. Verify event timing,
 creature removal and ID lifetime independently before trusting the feed.
 
+Static inspection of `cc1f9462`: Damage can collect several dead creatures
+before Kill processes them individually. KillWithoutCheckingWinCondition
+invokes Died before removal. CombatState.RemoveCreature detaches the state,
+not the ID. The fake double-defeat regression interleaves a roster change
+between Died events. Reconcile the whole roster at Finish, not mid-action.
+Prevented deaths with a revival but no Died event remain unsupported.
+
 [check_two_fights](../src/training/two_fights.py) checks a narrow two-Monster
 route. It trusts the initial offered starts and caller's build verification.
 Only gold and card takes, skips and ordinary room exit are supported; require

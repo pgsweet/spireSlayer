@@ -38,7 +38,7 @@ public sealed class DeathProbe : IDisposable
             }
             if (!roster.Values.Any(m => m.Initial.Side == "Enemy") || ReadSet("EscapedCreatures").Count != 0)
                 throw new InvalidOperationException("Expected a fresh enemy roster");
-            Hook(state, "CreaturesChanged", () => Inspect());
+            Hook(state, "CreaturesChanged", () => Inspect(settled: false));
         }
         catch
         {
@@ -96,11 +96,11 @@ public sealed class DeathProbe : IDisposable
         detach.Add(() => info.RemoveEventHandler(source, handler));
     }
 
-    private static void CheckLife(object creature, Member member)
+    private static void CheckLife(object creature, Member member, bool settled = true)
     {
         if (Identify(creature) != member.Initial) throw new InvalidOperationException("Changed creature identity");
         if (Read(creature, "IsAlive") is not bool alive || Read(creature, "IsDead") is not bool dead ||
-            alive == dead || dead != member.Dead)
+            alive == dead || (settled && dead != member.Dead))
             throw new InvalidOperationException("Unconfirmed death or revival");
     }
 
@@ -112,7 +112,7 @@ public sealed class DeathProbe : IDisposable
         CheckLife(creature, member);
     }
 
-    private HashSet<object> Inspect()
+    private HashSet<object> Inspect(bool settled)
     {
         var present = ReadSet("Creatures");
         var escaped = ReadSet("EscapedCreatures");
@@ -120,7 +120,8 @@ public sealed class DeathProbe : IDisposable
             throw new InvalidOperationException("Encountered unknown creature or reused ID");
         foreach (var (creature, member) in roster)
         {
-            CheckLife(creature, member);
+            // A roster notification can occur between two deaths from one action.
+            CheckLife(creature, member, settled);
             bool fled = escaped.Contains(creature);
             if ((member.Escaped && !fled) || (fled && member.Dead))
                 throw new InvalidOperationException("Conflicting escape evidence");
@@ -135,7 +136,7 @@ public sealed class DeathProbe : IDisposable
         try
         {
             if (failure != null) throw new InvalidOperationException(failure.Message, failure);
-            var present = Inspect();
+            var present = Inspect(settled: true);
             var results = new List<Result>();
             foreach (var (creature, member) in roster)
             {

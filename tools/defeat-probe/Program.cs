@@ -40,6 +40,25 @@ using (var probe = new DeathProbe(state))
 }
 Check(!state.Hooked && !new[] { player, killed, escaped, survivor }.Any(c => c.Hooked), "leak");
 
+// Damage can reach zero HP for both enemies before Kill processes either one.
+var left = new Creature(1, "A");
+var right = new Creature(2, "A");
+var simultaneous = new State(left, right);
+using (var probe = new DeathProbe(simultaneous))
+{
+    left.IsDead = right.IsDead = true;
+    left.Die();
+    simultaneous.Creatures.Remove(left);
+    simultaneous.Changed();
+    right.Die();
+    simultaneous.Creatures.Remove(right);
+    simultaneous.Changed();
+    Check(probe.Finish().SequenceEqual([
+        new DeathProbe.Result(1, "A", "defeated"),
+        new DeathProbe.Result(2, "A", "defeated")
+    ]), "simultaneous defeats");
+}
+
 static void Invalid(string reason, Action<State, Creature> mutate)
 {
     var enemy = new Creature(2, "A");
@@ -51,6 +70,12 @@ static void Invalid(string reason, Action<State, Creature> mutate)
 }
 
 Invalid("death", (_, enemy) => enemy.IsDead = true);
+Invalid("death", (s, enemy) =>
+{
+    enemy.IsDead = true;
+    s.Creatures.Remove(enemy);
+    s.Changed();
+});
 Invalid("death", (_, enemy) => { enemy.Die(); enemy.IsDead = false; });
 Invalid("death", (s, enemy) =>
 {
