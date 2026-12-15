@@ -53,9 +53,28 @@ under `tests/`. Start at the first point where the observed value is wrong.
 | Prompt sequence, legal masks or End Turn | `training/first_battle.py` | `test_first_battle` |
 | Network probabilities, cloning or gradients | `training/policy.py`, `training/smoke.py` | `test_policy`, `test_training` |
 | Fitness, mutation or trial design | `training/evolution.py`, `training/evolution_smoke.py` | `test_evolution`, `test_first_battle` |
+| Live synthetic metrics, HTTP and saved run history | `dashboard.py`, `web/`, `training/evolution_smoke.py` | `test_dashboard`, `test_telemetry` |
 | Model storage or deterministic resume | `training/checkpoint.py`, `training/storage.py`, `training/evolution_smoke.py` | `test_checkpoint`, `test_resume` |
 | Decision evidence, continuity and replay | `training/trace.py`, `training/storage.py` | `test_trace` |
 | Divine build pins and native observation mapping | `training/divine.py` | `test_divine`; opt-in `check_divine` |
+
+## Dashboard contract
+
+[Local dashboard](README.md#training-dashboard) serves a fixed asset list
+and JSON. `GET /api/runs` returns newest-first summaries and model config.
+`GET /api/runs/{id}` adds generation history and fixed evaluation rates.
+Only a same-origin JSON `POST /api/runs` with integer `seed` and `generations`
+starts synthetic work. Keep it loopback-only. No arbitrary paths or game RPC.
+
+`run_experiment(report=...)` emits one record after each successful breeding
+step and optional checkpoint. Generation N describes the trials used to
+produce population N, not a fresh evaluation of its offspring. Each binary
+string in `outcomes` is one policy in original row order. The chart uses
+joint hits only; `opening` is diagnostic. The callback receives no weights or
+random generators. Default seed 42 keeps the old checkpoint identity.
+Snapshots are atomic, capped, validated against `model_config()` on load,
+and separate from checkpoints. Plan a history migration before changing
+the schema, network layout or experiment settings.
 
 ## Trace one observation
 

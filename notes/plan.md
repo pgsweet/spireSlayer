@@ -28,6 +28,11 @@ what we can demonstrate when those pieces work together.
 - [x] Learn opposite reward assignments offline in a synthetic one-step task.
 - [x] Read three opening offer titles on one real event and run a separate
   [synthetic genetic experiment](#first-battle-experiment).
+- [x] [Monitor synthetic evolution locally](../README.md#training-dashboard).
+  Four dashboard runs (seeds 42, 13, 89 and 2026; 30, 45, 60 and 80
+  generations respectively) produced 430,000 training trials. Seed 2026's
+  fixed joint evaluation rose from 11.8% to 68.0%. Different seeds also
+  change the task. This is neither a controlled comparison nor game evidence.
 - [ ] Train and evaluate a policy on verified game transitions.
 - [ ] Recognize a decision, choose an action, perform it, and verify the result.
 
@@ -445,6 +450,9 @@ reproduction key to verify, not a saved fight state.
   .NET 4.5.1, `hello`, `catalog` and `close` succeeded on `cc1f9462`.
   Verified 596 distinct card IDs, 5 characters including Ironclad, 85
   encounters and starter target types. No battle, reset or policy tested.
+- [x] [Audit combat signatures offline](divine-first-battle.md). The installed
+  build is incompatible with Divine's combat setup and turn transition.
+  Resolve both before considering any isolated combat probe.
 - [x] [Read one offline native decision](../README.md#divine-compatibility).
   Upstream's standalone Python projection preserved the synthetic record
   and legal mask. Rejected missing/unsupported actions and wrong builds.

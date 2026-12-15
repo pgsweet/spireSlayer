@@ -20,6 +20,36 @@ py -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
 
+## Training dashboard
+
+From the repository root, run:
+
+```powershell
+.\.venv\Scripts\python.exe -m src.dashboard
+```
+
+Open [the local dashboard](http://127.0.0.1:8765/) and choose **New run**.
+No game, Node installation, external service or model download is needed.
+Use `--port 8766` if necessary. Stop the server with Ctrl+C.
+
+- **Overview:** each generation evaluates 100 networks on 20 shared synthetic
+  trials each. Success requires both choices to match a hidden pair. The
+  summaries show the last generation's raw mean and maximum. The chart
+  defaults to a trailing average of up to five generations. Select a chart
+  point or generation to inspect its population, then a cell for all 20
+  outcomes. Color limits follow that generation's minimum and maximum.
+  Network numbers are positions in that generation, not persistent identities.
+- **Runs:** review seeds, progress, durations and results. Only runs launched
+  here are recorded. One run at a time, 1 to 100 generations. A seed controls
+  the synthetic task and random draws, not the initial network weights or a game.
+- **Model:** see network dimensions, genetic settings and the separate fixed
+  evaluation before and after training. No rate here is a game win rate.
+
+History is local to `runs/dashboard/` (100 records maximum). Restarting marks
+unfinished runs interrupted. Archive completed JSON files elsewhere with the
+server stopped to free slots. Snapshots contain metrics, not weights. For
+resumable weights use the [checkpoint CLI](#save-and-resume) separately.
+
 ## Capture and replay
 
 Launch the game through Steam. Run one of the capture commands, then focus

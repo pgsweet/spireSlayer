@@ -77,6 +77,9 @@ separate from measured results.
 - See [resume instructions](README.md#save-and-resume) and the
   [offline trace example](README.md#offline-decision-traces). Keep both
   under `runs/`. A checkpoint is not a game save; a trace is not a simulator.
+- The [dashboard](README.md#training-dashboard) starts synthetic tasks only.
+  Keep HTTP on loopback and separate from all live inputs and native workers.
+  Check `tests.test_dashboard` and `tests.test_telemetry`. No run files in Git.
 
 ## Reproduce the baseline
 
@@ -121,6 +124,8 @@ from the offline reader. The ignored checkout already has the tracked
 startup patch applied. Use only the headless Godot host for that check,
 not the plain .NET server (native crash). No reset, step or live input.
 Keep the startup-only fingerprints separate from training acceptance.
+See the [combat audit](notes/divine-first-battle.md) for the confirmed
+turn-state incompatibilities. Do not assume a field rename fixes setup.
 
 For capture changes, run `.\.venv\Scripts\python.exe -m tests.live_window`
 on an unlocked Windows desktop. Focus the test window if asked. This opt-in

@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Spire Slayer | Training</title>
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 38 38'%3E%3Cpath fill='%23b0ed73' d='M1 33 19 2l7 12-4 7-3-6L9 33zM13 33 27 17l10 16h-8l-3-5-4 5z'/%3E%3C/svg%3E"
+    />
+    <link rel="stylesheet" href="/style.css" />
+    <script defer src="/app.js"></script>
+  </head>
+  <body>
+    <header>
+      <div class="wrap bar">
+        <a class="brand" href="#overview">
+          <svg width="34" height="34" viewBox="0 0 38 38" aria-hidden="true">
+            <path
+              fill="currentColor"
+              d="M1 33 19 2l7 12-4 7-3-6L9 33zM13 33 27 17l10 16h-8l-3-5-4 5z"
+            /></svg
+          >Spire Slayer
+        </a>
+        <nav aria-label="Main">
+          <a href="#overview" data-page="overview"><i data-icon="layout-dashboard"></i>Overview</a>
+          <a href="#runs" data-page="runs"><i data-icon="history"></i>Runs</a>
+          <a href="#model" data-page="model"><i data-icon="network"></i>Model</a>
+        </nav>
+        <div class="utility">
+          <span id="connection" role="status">Connecting</span>
+          <button id="theme" class="plain"></button>
+        </div>
+      </div>
+    </header>
+    <main class="wrap">
+      <div class="heading">
+        <div>
+          <h1>Training overview</h1>
+          <div class="context" id="context"></div>
+        </div>
+        <div class="actions">
+          <label class="select" id="runMenu" hidden>
+            <i data-icon="layers"></i
+            ><select id="pick" aria-label="Selected run"></select
+            ><i data-icon="chevron-down"></i>
+          </label>
+          <button id="new" class="primary" disabled><i data-icon="plus"></i>New run</button>
+        </div>
+      </div>
+      <p id="problem" role="alert" hidden></p>
+      <section id="empty" class="frame" hidden></section>
+      <section id="overview" hidden>
+        <div id="stats"></div>
+        <div class="charts">
+          <article class="frame trend">
+            <div class="row">
+              <h2>Training performance</h2>
+              <label class="select small">
+                <select id="smooth" aria-label="Chart smoothing">
+                  <option value="5">5-gen average</option>
+                  <option value="1">Raw values</option></select
+                ><i data-icon="chevron-down"></i>
+              </label>
+            </div>
+            <div class="legend">
+              <button id="mean" aria-pressed="true">Population mean</button>
+              <button id="best" aria-pressed="true">Best network</button>
+            </div>
+            <div id="plot" role="img" aria-label="Training success by generation"></div>
+            <div class="axis">Generation</div>
+          </article>
+          <article class="frame population">
+            <div class="row">
+              <h2>Population</h2>
+              <label class="select small">
+                <select id="generation" aria-label="Population generation"></select
+                ><i data-icon="chevron-down"></i>
+              </label>
+            </div>
+            <div id="grid" aria-label="Network success rates"></div>
+            <div id="scale"></div>
+          </article>
+        </div>
+      </section>
+      <section id="model" hidden></section>
+      <section id="history" class="frame" hidden>
+        <div class="row">
+          <h2>Recent runs</h2>
+          <a id="all" href="#runs">View all runs <i data-icon="chevron-right"></i></a>
+          <label id="filter" class="select small" hidden>
+            <select aria-label="Filter status">
+              <option value="">All statuses</option>
+              <option>Completed</option>
+              <option>Running</option>
+              <option>Interrupted</option>
+              <option>Failed</option></select
+            ><i data-icon="chevron-down"></i>
+          </label>
+        </div>
+        <div class="scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>Run</th>
+                <th>Status</th>
+                <th>Seed</th>
+                <th>Generations</th>
+                <th>Success rate</th>
+                <th>Trials</th>
+                <th>Duration</th>
+                <th>Started</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+    <dialog id="launch" aria-labelledby="launchTitle">
+      <div class="row">
+        <h2 id="launchTitle">New training run</h2>
+        <button class="plain close" aria-label="Close"><i data-icon="x"></i></button>
+      </div>
+      <form>
+        <p>Synthetic pair task &middot; Genetic algorithm</p>
+        <label for="seed">Experiment seed</label>
+        <div class="row">
+          <input id="seed" type="number" min="0" max="4294967295" required />
+          <button type="button" class="plain" id="random" title="Random seed" aria-label="Random seed">
+            <i data-icon="dices"></i>
+          </button>
+        </div>
+        <label for="length">Generations (1 to 100)</label>
+        <input id="length" type="number" min="1" max="100" value="30" required />
+        <p id="estimate"></p>
+        <p role="alert" id="error"></p>
+        <button class="primary" type="submit">Start training</button>
+      </form>
+    </dialog>
+    <dialog id="detail" aria-labelledby="netTitle">
+      <div class="row">
+        <h2 id="netTitle"></h2>
+        <button class="plain close" aria-label="Close"><i data-icon="x"></i></button>
+      </div>
+      <div id="results"></div>
+    </dialog>
+    <div id="tip" hidden></div>
+  </body>
+</html>
