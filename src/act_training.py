@@ -21,7 +21,7 @@ from tests.linked_diagnostic import SEEDS
 LOG = logging.getLogger(__name__)
 SIZE = act_worker.NETWORKS
 TOTAL = SIZE * len(SEEDS)
-LIMIT = 100
+LIMIT = 1000
 SPEC = dict(schema=3, host=ACT_PIN, policy=act_policy.VERSION, inputs=act_policy.INPUTS, actions=act_policy.ACTIONS,
             build=BUILD, seeds=list(SEEDS), networks=SIZE, genetics="adaptive-v1", reward="progress-v1", draw_start=20000)
 # Sequential card choices changed the host and policy, not the weights or scoring.

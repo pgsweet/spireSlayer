@@ -12,7 +12,7 @@ as Ironclad in one continuous Standard run from the opening choice. The
 first fight is a regression test. [Act 1 selection](CODE_BIBLE.md#what-evolves)
 ranks networks by boss clears, then progress fitness. [Two-room diagnostics](notes/divine-two-fights.md#measured-runs)
 verified the points on simulated wins and a loss. [Act 1 training](#act-1-training)
-is experimental. No native boss clear has been observed yet.
+is experimental. A native simulator clear has been observed on a training seed.
 
 ## Setup on Windows
 
@@ -29,8 +29,10 @@ py -m venv .venv
 Open [Simulator](http://127.0.0.1:8766/#simulator) using the
 [Windows simulator setup](#simulator-benchmark). **Act 1** is the default.
 Choose **Start training** or **New run** for 25 random Ironclad A0 networks.
-**Continue** uses the saved offspring. Enter 1 to 100 generations (100 total
-per run). **Stop** discards the incomplete generation. A restart never starts work.
+**Continue** uses the saved offspring. Enter up to 1,000 generations total
+per Act 1 run. At generation 100 you can add up to 900 more. Allow about
+4 GB of disk space per 1,000 generations for champion weights and trial history.
+**Stop** discards the incomplete generation. A restart never starts work.
 
 The same network chooses at Neow, navigates the map, plays fights and makes
 room and reward choices. Each network plays both development seeds with a
@@ -83,7 +85,9 @@ saved weights still fit and earlier generations keep their original scores.
 Unsupported decisions (including nested event combat) or missing evidence
 stop training without scoring the partial generation. There is no held-out
 evaluation yet. A 17-generation continuation on an isolated checkpoint copy
-reached Vantom on SPIRETEST2 and lost. Boss victory is still synthetic-only.
+reached Vantom on SPIRETEST2 and lost. In a later run, a continuation from
+generation 100 beat Vantom on SPIRETEST2 at generation 102, network #17,
+with 8 HP remaining. This was reproduced in isolation, not in the live game.
 
 ### Act 1 performance
 
@@ -478,8 +482,8 @@ A [separate patched host](notes/divine-first-battle.md) repeated untrained
 neural decisions on two Ironclad starter combat seeds and verified defeat
 with a separate negative control. All five networks won both test cases.
 This tests simulator consistency only. It is not connected to training or the dashboard.
-The separate [boss result check](src/training/act_one.py) has synthetic
-coverage only. Run `python -m unittest tests.test_act_one` offline.
+The [boss result check](src/training/act_one.py) also runs in the Act 1
+simulator. Run `python -m unittest tests.test_act_one` for synthetic coverage.
 Run `python -m unittest tests.test_divine_battle` for offline protocol tests.
 
 A [linked diagnostic](notes/divine-two-fights.md#frozen-neural-decisions) runs

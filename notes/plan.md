@@ -139,10 +139,16 @@ common trials before breeding. Keep evaluation seeds separate.
 3. **Boss result.** Check the Act 1 map choice and the entire boss combat
    through the first confirmed result. Verify room identity, multi-phase
    endings and deaths against independent traces. No advancing the act.
-   [Offline segment checks](../src/training/act_one.py) cover synthetic
-   evidence only. A separate 17-generation isolated continuation (850
+   [Boss segment checks](../src/training/act_one.py) run offline and in
+   the simulator. An earlier 17-generation isolated continuation (850
    trials, generations 21-37) observed one Vantom boss entry, generation
-   36 slot 15, SPIRETEST2, death on step 176. No boss clear or live parity.
+   36 slot 15, SPIRETEST2, death on step 176.
+   After raising the Act 1 limit to 1,000, two isolated copies of the same
+   generation 100 checkpoint completed and reloaded generations 101 and 102
+   with the old history intact. Generation 102 slot 17 cleared Vantom on
+   SPIRETEST2 (draw 20102, 224 steps, 15 kills, two elite wins, 8/80 HP)
+   and died on row 11 of SPIRETEST1. Combined fitness 585.4. This is one
+   repeated result on a training seed, not independent wins or live parity.
 4. **Evaluate.** Report starts, valid clears, enemy defeats, deaths, invalid trials with
    reasons, boss encounters and time per run. Compare untrained and evolved
    policies on held-out seeds. If all policies tie, investigate scenario
@@ -204,7 +210,7 @@ infer the long-term value of Silver Crucible from this experiment.
 | [ ] Defeat the first enemy | Play through multiple decisions, including End Turn. Observe the enemy leave play and avoid clicking its old position. |
 | [ ] Finish a fight | Win a normal fight from the first player turn to the reward screen without assistance. Save the decision trace. |
 | [x] Link two simulated fights | Verified on two fixed normal-room routes, not live play or general path selection. |
-| [ ] Defeat the Act 1 boss | From the opener, handle every encountered room and verify the boss clear before rewards. Report all pauses. |
+| [x] Defeat the Act 1 boss in the simulator | Vantom, SPIRETEST2, generation 102. Stopped before rewards. Held-out and live evaluation remain open. |
 | [ ] Finish a run | From the first in-run decision, reach victory or defeat without manual decisions. Record the result separately from completion. |
 | [ ] Beat the game | Record a verified victory with no manual decisions, the game build, settings, policy version and trace. Then measure repeatability. |
 

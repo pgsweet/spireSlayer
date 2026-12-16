@@ -1,3 +1,4 @@
+import gzip
 import json
 import unittest
 from http.client import HTTPConnection
@@ -243,6 +244,25 @@ class DashboardTests(unittest.TestCase):
             with self.subTest(field=field), self.assertLogs(dashboard.__name__, level="WARNING"):
                 self.restart()
                 self.assertEqual(self.request()[1]["runs"], [])
+
+    def test_large_history_is_compressed_only_for_clients_accepting_gzip(self):
+        self.restart(Path("fake"))
+        history = {"act": {"history": [{"generation": n} for n in range(1, 1001)]}}
+        with patch.object(self.server.benchmarks, "view", return_value=history):
+            for encoding, compress in (("gzip, deflate, br", True), ("br,GZip", True),
+                                       ("gzip;q=0", False), ("identity", False)):
+                with self.subTest(encoding=encoding):
+                    conn = HTTPConnection(*self.server.server_address, timeout=5)
+                    self.addCleanup(conn.close)
+                    conn.request("GET", "/api/benchmarks", headers={"Accept-Encoding": encoding})
+                    response = conn.getresponse()
+                    data = response.read()
+                    self.assertEqual(response.getheader("Content-Encoding"), "gzip" if compress else None)
+                    self.assertEqual(int(response.getheader("Content-Length")), len(data))
+                    if compress:
+                        self.assertLess(len(data), len(gzip.decompress(data)))
+                        data = gzip.decompress(data)
+                    self.assertEqual(json.loads(data), history)
 
     def test_other_port_cannot_claim_live_history(self):
         with self.assertRaises(OSError):

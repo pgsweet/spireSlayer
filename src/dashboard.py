@@ -2,6 +2,7 @@
 
 import argparse
 from contextlib import nullcontext
+import gzip
 import json
 import logging
 import os
@@ -246,9 +247,18 @@ class Handler(BaseHTTPRequestHandler):
         LOG.debug("%s %s", self.command, code)
 
     def _send(self, status, data, mime="application/json"):
+        compressed = False
         if mime == "application/json":
             data = _encode(data)
+            encodings = self.headers.get("Accept-Encoding", "").lower().split(",")
+            if len(data) >= 8192 and any(item.strip() == "gzip" for item in encodings):
+                data = gzip.compress(data, compresslevel=1)
+                compressed = True
         self.send_response(status)
+        if compressed:
+            self.send_header("Content-Encoding", "gzip")
+        if mime == "application/json":
+            self.send_header("Vary", "Accept-Encoding")
         self.send_header("Content-Type", mime)
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-store")
@@ -293,12 +303,15 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, data)
         bench = re.fullmatch(r"/api/benchmarks(?:/([1-9][0-9]{0,9}))?", path)
         if bench and self.server.benchmarks:
+            from .act_training import LIMIT as act_limit
+
             params = parse_qsl(self.path.partition("?")[2], keep_blank_values=True)
             query = dict(params)
             selection, act = query.get("generation"), query.get("act_generation")
             if (len(params) != len(query) or query.keys() - {"generation", "act_generation"}
                     or selection is not None and not re.fullmatch(r"baseline|validation|[1-9][0-9]?|100", selection)
-                    or act is not None and not re.fullmatch(r"[1-9][0-9]?|100", act)):
+                    or act is not None and (len(act) > len(str(act_limit))
+                                            or not re.fullmatch(r"[1-9][0-9]*", act) or int(act) > act_limit)):
                 return self._error(400)
             data = self.server.benchmarks.view(int(bench[1]) if bench[1] else None,
                                                generation=selection, act_generation=int(act) if act else None)

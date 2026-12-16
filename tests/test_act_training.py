@@ -245,6 +245,39 @@ class DashboardTests(TestCase):
                 else:
                     save.assert_called_once()
 
+    def test_continue_past_100_and_inspect_the_last_generation(self):
+        self.restart((Path("fake"),))
+        job = self.server.benchmarks.act
+        job.run_id = 7
+        job.population = [object()] * training.SIZE
+        job.history = [dict(generation=n) for n in range(1, 101)]
+        job.batches = [[] for _ in job.history]
+        path = "/api/act-training"
+        params = dict(generation=100, run_id=7, fresh=False, generations=900)
+        with patch.object(training, "Thread") as worker:
+            self.assertEqual(self.post(json.dumps(params | {"generations": 901}), path)[0], 400)
+            worker.assert_not_called()
+            self.assertEqual(self.post(json.dumps(params), path)[0], 201)
+            worker.return_value.start.assert_called_once()
+            self.assertEqual(job.target, 1000)
+        job.history.extend(dict(generation=n) for n in range(101, 1001))
+        job.batches.extend([[] for _ in range(900)])
+        job.batches[100] = batch(20101)
+        job.batches[-1] = batch(21000)
+        job.live = None
+        job.status = "completed"
+        self.server.runs.worker = None
+        for n in (101, 1000):
+            status, result = self.request(f"/api/benchmarks?act_generation={n}")
+            self.assertEqual(status, 200)
+            self.assertEqual(result["act"]["limit"], 1000)
+            self.assertEqual(result["act"]["detail"]["cases"], job.batches[n - 1])
+        for value in ("1001", "01", "-2", "0", "1.5", "9" * 5000):
+            self.assertEqual(self.request("/api/benchmarks?act_generation=" + value)[0], 400)
+        self.assertEqual(self.request("/api/benchmarks?generation=101")[0], 400)
+        self.assertEqual(self.post(json.dumps(params | {"generation": 1000, "generations": 1}), path)[0], 400)
+        self.assertEqual(job.generation, 1000)
+
     def test_act_start_exclusion_cancel_and_resume(self):
         path = "/api/act-training"
         params = dict(generation=0, run_id=0, fresh=True, generations=2)
@@ -266,7 +299,7 @@ class DashboardTests(TestCase):
             raise InterruptedError
 
         with patch.object(training.act_worker, "run_population", pause):
-            for bad in ({"fresh": 1}, {"generations": True}, {"generations": 101}, {"seed": "foo"}):
+            for bad in ({"fresh": 1}, {"generations": True}, {"generations": 1001}, {"seed": "foo"}):
                 self.assertEqual(self.post(json.dumps(params | bad), path)[0], 400)
             self.assertEqual(self.post(json.dumps(params), path)[0], 201)
             self.assertTrue(ready.wait(10))

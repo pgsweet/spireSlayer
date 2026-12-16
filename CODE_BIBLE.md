@@ -327,8 +327,8 @@ from v1; keep speed digests versioned. The network chooses every
 branch, including leaving rewards. Only the exclusive non-boss transition
 to generate rewards is automatic. Stop on unsupported menus, more than
 128 options, nested event battles, timeouts or 1600 steps. A failed or
-partial trace is never a loss. A native Vantom defeat (player loss) has been
-observed; boss victory still needs a native example.
+partial trace is never a loss. Both player loss and victory against Vantom
+have been observed in the simulator on SPIRETEST2, not on held-out seeds.
 
 Offline: `tests.test_act_map`, `tests.test_act_menus`, `tests.test_act_policy`,
 `tests.test_act_one`, `tests.check_defeat_probe`. [Native command](README.md#act-1-pilot)
@@ -343,6 +343,8 @@ GET `/api/benchmarks` returns `act.history` for the active run and one
 `/api/act-training` with the current integer `run_id` and `generation`,
 boolean `fresh` and integer `generations`. Send only the current IDs to
 `/api/act-training/cancel`. All jobs share one worker slot.
+Act 1 uses `src.act_training.LIMIT` (1,000 total generations) for requests,
+history lookup and checkpoint reload. Two-room training has its own limit.
 
 Graph `avg_fitness` and `max_fitness` in chronological order, in displayed
 points (divide by ten). Both are derived from all completed network totals
