@@ -16,7 +16,7 @@ def check(root):
     if generation == 0 or state["validated_generation"] != generation:
         raise ValueError("Complete a training block before auditing")
     print(f"Loaded generation {generation}", flush=True)
-    initial = lt._initial()
+    initial = lt._initial(state.get("run_id", 0))
     stop = Event()
     with lt.workers.prepared(root) as runtime:
         for start in (10000, 10004):

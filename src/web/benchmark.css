@@ -16,8 +16,28 @@
   margin-bottom: 20px;
   border-block: 1px solid var(--line);
 }
+#newTraining {
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--line);
+}
+#newTraining:hover:not(:disabled) {
+  background: var(--hover);
+}
+#nativeTraining .actions {
+  flex-wrap: wrap;
+}
+#nativeTraining button {
+  white-space: nowrap;
+}
 #startTraining {
   min-width: 155px;
+}
+#trainingLaunch .close {
+  flex-shrink: 0;
+}
+#trainingSummary {
+  line-height: 1.5;
 }
 .training-stage {
   font-size: 13px;
@@ -406,8 +426,8 @@
   }
 }
 @media (max-width: 440px) {
-  #startTraining {
-    width: 100%;
+  #nativeTraining button {
+    flex: 1 0 auto;
   }
   .training-results :is(td, th) {
     padding-inline: 3px;

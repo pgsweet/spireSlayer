@@ -45,10 +45,15 @@ is still missing. [Scope and evidence](CODE_BIBLE.md#act-1-pilot).
 ## Simulator training
 
 Open [Simulator](http://127.0.0.1:8766/#simulator). Use the [launch command](#simulator-benchmark)
-below if it is offline. **Start training** evaluates 25 Ironclad networks,
-then evolves them for five generations. **Continue +5** uses the saved weights,
-up to 100 generations. **Stop** discards only the unfinished batch. If a
-holdout is pending, select **Run holdout** before continuing.
+below if it is offline. Under **Native training** (two fights, not the Act 1 pilot):
+
+- **New run** (or **Start training** on first use) starts 25 newly randomized
+  Ironclad networks. Enter **1 to 100 generations** and confirm. The old
+  checkpoint is archived when the new baseline succeeds.
+- **Continue** adds the number of generations you enter, up to 100 total
+  per population. For example, adding 3 at generation 5 ends at 8.
+- **Stop** discards only the unfinished batch. If a holdout is pending,
+  select **Run holdout** before continuing.
 
 Each generation uses eight common trials per network: two fixed game maps
 and four new action draws. Each confirmed enemy defeat earns one point,
@@ -60,7 +65,10 @@ population to the actual offspring on the same separate action draws.
 The [first five generations](notes/divine-two-fights.md#genetic-training)
 raised both-fight wins from 107 to 169 of 200 on that holdout. This tests
 the two supported routes only. The latest population and metrics live in
-`runs/simulator-dashboard/linked-training.bin`. Keep it local. Server restart
+`runs/simulator-dashboard/linked-training.bin`. Previous runs are saved beside it
+as `linked-training-<run_id>-g<generation>.bin`. To restore one, stop the
+server, back up the active file, then copy the archive to the active filename.
+Keep these files local. Server restart
 loads but never starts training. The frozen benchmark below always uses the
 original untrained weights, not the checkpoint.
 

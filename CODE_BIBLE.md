@@ -326,19 +326,26 @@ fresh process on `--repeat`. It is not an independent check of engine parity.
 ### What evolves
 
 [Two-room training](README.md#simulator-training) is a separate experiment
-from Act 1 and the synthetic demo. POST `/api/training` or
-`/api/training/cancel` with the current integer `generation` only. GET
-`/api/benchmarks` includes `training`; all three job types share one slot.
+from Act 1 and the synthetic demo. GET `/api/benchmarks` includes `training`;
+all three job types share one slot. POST `/api/training` with the current
+`run_id` and `generation`, boolean `fresh`, and integer `generations` (1-100,
+or the remaining capacity if continuing). For a pending holdout or
+`/api/training/cancel`, send only `run_id` and `generation`. Stale IDs or
+generations conflict. The old generation-only request targets run 0 only.
 The server passes actual weights to restricted workers; the network ID
 is now a slot, not an initialization seed, for training cases. Each worker
 confirms a digest of the policy used. The parent checks event counts,
 opening hashes and a complete matrix before calling `evolution._breed`.
 Only enemy points rank these policies. The holdout never selects parents.
 
-The single local binary checkpoint contains a SHA-256 checksum, canonical
+The active local binary checkpoint contains a SHA-256 checksum, canonical
 JSON header (schema, build, policy version, settings, metrics and openings),
 then 25 fixed-size little-endian float64 policies. No pickle. Only replace
-it atomically on complete batches. Treat incompatible data as an error,
+it atomically on complete batches. Schema 1 is the original run 0 (initial
+seeds 0-24). Schema 2 stores the random run ID; reconstruct the initial
+population with `_initial(run_id)`. A fresh baseline archives the old
+checkpoint before replacing it; failure or cancellation before that commit
+restores the old population. Treat incompatible data as an error,
 never as a new population. Mutation and draw streams derive from generation;
 an interrupted block retains the last committed offspring. A pending
 validation takes priority over more breeding. Bump the schema for changes

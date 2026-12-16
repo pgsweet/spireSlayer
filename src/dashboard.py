@@ -302,10 +302,15 @@ class Handler(BaseHTTPRequestHandler):
                 return self._error(400)
             args = json.loads(body.decode("utf-8"), object_pairs_hook=unique_fields)
             if training:
-                if not isinstance(args, dict) or set(args) != {"generation"}:
+                stop = self.path.endswith("/cancel")
+                if not isinstance(args, dict):
                     return self._error(400)
-                number = self.server.benchmarks.training.request(
-                    args["generation"], stop=self.path.endswith("/cancel"))
+                if set(args) == {"generation", "run_id", "fresh", "generations"}:
+                    if stop or type(args["generations"]) is not int:
+                        return self._error(400)
+                elif set(args) not in ({"generation"}, {"generation", "run_id"}):
+                    return self._error(400)
+                number = self.server.benchmarks.training.request(**args, stop=stop)
             elif bench:
                 if args != {}:
                     return self._error(400)

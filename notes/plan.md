@@ -78,7 +78,10 @@ common trials before breeding. Keep evaluation seeds separate.
    [Genetic pilot](divine-two-fights.md#genetic-training): five generations,
    25 networks, 1,000 training trials. Both fights won on 107/200 before
    vs 169/200 after on held-out draws; reloaded weights improved on two
-   additional draw sets. Still missing independent game seeds and a full act.
+   additional draw sets. The [simulator dashboard](../README.md#simulator-training)
+   supports new random populations, archived checkpoints and configurable
+   generation counts (100 total per run). Still missing independent game
+   seeds and a full act.
 2. **One continuous act.** [Act 1 pilot](../README.md#act-1-pilot) from the
    map: 96 attempts using generation-five combat weights, draws 0-95,
    network slot draw modulo 25, alternating SPIRETEST1 and SPIRETEST2.

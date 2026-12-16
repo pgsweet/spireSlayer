@@ -1,30 +1,95 @@
 "use strict";
 
 // This script loads before app.js, which owns routing, connection state and polling.
+// The baseline is a checkpoint even if generation one never finished.
+const hasCheckpoint = (t) => t.before != null || t.generation > 0;
+const holdoutDue = (t) => t.validated_generation < t.generation;
+
 const simulator = {
   data: null,
   selected: null,
   network: 0,
   sending: false,
+  submitted: null,
+  get locked() {
+    return this.sending || this.data === this.submitted || !$("#problem").hidden;
+  },
+  beginRequest() {
+    this.sending = true;
+    $("#startTraining").disabled = true;
+    $("#newTraining").disabled = true;
+    $("#startBench").disabled = true;
+  },
+  finishRequest() {
+    // A poll may have rendered during the POST. Wait for a newer snapshot.
+    this.submitted = this.data;
+    this.sending = false;
+    refresh();
+  },
   url() {
     return "/api/benchmarks" + (this.selected ? "/" + this.selected : "");
   },
+  openLaunch(fresh) {
+    const t = this.data.training;
+    const replacing = fresh && hasCheckpoint(t);
+    const max = fresh ? t.limit : t.limit - t.generation;
+    this.launch = { training: t, fresh };
+    $("#trainingLaunchTitle").textContent = fresh ? "New simulator run" : "Continue training";
+    const summary = $("#trainingSummary");
+    if (replacing)
+      summary.textContent =
+        "Start with a fresh population? The generation " + t.generation +
+        " checkpoint will be archived when the new baseline is saved.";
+    else if (fresh) summary.textContent = "Start with a fresh population.";
+    else summary.textContent = "Add generations to the checkpoint at generation " + t.generation + ".";
+    $("#trainingRange").textContent = "(1 to " + max + ")";
+    const input = $("#trainingGenerations");
+    input.max = max;
+    input.value = Math.min(5, max);
+    $("#confirmTraining").textContent = replacing ? "Start new run" : fresh ? "Start training" : "Continue training";
+    $("#trainingLaunch").showModal();
+    this.updateLaunch();
+  },
+  updateLaunch() {
+    if (!$("#trainingLaunch").open) return;
+    const { training, fresh } = this.launch;
+    const t = this.data?.training;
+    let notice = "";
+    if (!$("#problem").hidden) notice = "Disconnected. Waiting for an update.";
+    else if (
+      !t ||
+      t.run_id !== training.run_id ||
+      t.generation !== training.generation ||
+      hasCheckpoint(t) !== hasCheckpoint(training) ||
+      (!fresh && holdoutDue(t))
+    )
+      notice = "The checkpoint changed. Close this dialog and review the current run.";
+    else if (this.data.busy || t.status === "running") notice = "Another job is running.";
+    if ($("#trainingNotice").textContent !== notice) $("#trainingNotice").textContent = notice;
+    show("#trainingNotice", !!notice);
+    $("#confirmTraining").disabled = this.locked || !!notice;
+  },
   renderTraining(t) {
     show("#nativeTraining", !!t);
+    this.updateLaunch();
     if (!t) return;
     const running = t.status === "running";
     const stopping = running && t.cancelling;
-    const validationDue = t.validated_generation < t.generation;
+    const checkpoint = hasCheckpoint(t);
+    const validationDue = holdoutDue(t);
     const limit = t.generation >= t.limit && !validationDue;
+    const blocked = this.locked || this.data.busy;
+    show("#newTraining", checkpoint && !running);
+    $("#newTraining").disabled = blocked || running;
     const button = $("#startTraining");
-    button.disabled = this.sending || !$("#problem").hidden || (running ? stopping : this.data.busy || limit);
+    button.disabled = running ? this.locked || stopping : blocked || limit;
     button.classList.toggle("stop", running);
+    if (!running && !validationDue && !limit) button.setAttribute("aria-haspopup", "dialog");
+    else button.removeAttribute("aria-haspopup");
     if (running) button.innerHTML = icon("square") + (stopping ? "Stopping" : "Stop");
     else if (limit) button.textContent = "Limit reached";
     else if (validationDue) button.innerHTML = icon("play") + "Run holdout";
-    else button.innerHTML = t.generation
-      ? icon("plus") + "Continue +" + Math.min(5, t.limit - t.generation)
-      : icon("play") + "Start training";
+    else button.innerHTML = icon("play") + (checkpoint ? "Continue" : "Start training");
     const status = stopping ? "stopping" : t.status;
     if ($("#trainingStatus").dataset.status !== status) {
       $("#trainingStatus").dataset.status = status;
@@ -35,7 +100,7 @@ const simulator = {
     const generation = "Generation " + t.generation;
     $("#trainingStage").textContent = running
       ? generation + " / " + t.target + " · " + (phase[t.phase] ?? "Preparing simulator")
-      : generation + (limit ? " · Limit reached" : " · 5 generations per batch");
+      : generation + (validationDue ? " · Holdout pending" : limit ? " · Limit reached" : " / " + t.limit);
     $("#trainingCount").textContent = running
       ? t.done + " / " + t.total + " trials"
       : this.data.busy ? "Another job is running" : "Outcome-based evolution";
@@ -103,7 +168,7 @@ const simulator = {
     if (run) menu.value = run.id;
     show("#download", !!run);
     const button = $("#startBench");
-    button.disabled = this.sending || (running ? cancelling : busy);
+    button.disabled = this.locked || (running ? cancelling : busy);
     button.classList.toggle("stop", running);
     button.innerHTML = running
       ? icon("square") + (cancelling ? "Stopping" : "Stop")
@@ -230,32 +295,51 @@ const simulator = {
 };
 
 document.addEventListener("DOMContentLoaded", () => {
-  $("#startTraining").onclick = async () => {
-    const { generation, status } = simulator.data.training;
-    const stop = status === "running";
-    simulator.sending = true;
-    $("#startTraining").disabled = true;
-    $("#startBench").disabled = true;
+  // app.js reports failed polls without rendering the simulator.
+  new MutationObserver(() => {
+    if (!$("#problem").hidden) {
+      $("#newTraining").disabled = true;
+      simulator.updateLaunch();
+    }
+  }).observe($("#problem"), { attributes: true, attributeFilter: ["hidden"] });
+
+  async function requestTraining({ generation, run_id }, options = {}, stop = false) {
+    simulator.beginRequest();
     show("#trainingError", false);
     try {
       const response = await fetch(stop ? "/api/training/cancel" : "/api/training", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ generation }),
+        body: JSON.stringify({ generation, run_id, ...options }),
       });
       if (response.status !== 201)
         throw new Error(
           response.status === 409
-            ? "Generation changed or another job is running. Check the current status before retrying."
+            ? "The checkpoint changed or another job is running. Check the current status before retrying."
             : "Training request failed.",
         );
     } catch (error) {
       $("#trainingError").textContent = error.message;
       show("#trainingError", true);
     } finally {
-      simulator.sending = false;
-      refresh();
+      simulator.finishRequest();
     }
+  }
+  $("#startTraining").onclick = () => {
+    const t = simulator.data.training;
+    if (t.status === "running") return requestTraining(t, {}, true);
+    if (holdoutDue(t)) return requestTraining(t);
+    simulator.openLaunch(!hasCheckpoint(t));
+  };
+  $("#newTraining").onclick = () => simulator.openLaunch(true);
+  $("#trainingLaunch form").onsubmit = (event) => {
+    event.preventDefault();
+    simulator.updateLaunch();
+    if (!$("#trainingLaunch").open || $("#confirmTraining").disabled) return;
+    const { training, fresh } = simulator.launch;
+    const generations = $("#trainingGenerations").valueAsNumber;
+    $("#trainingLaunch").close();
+    return requestTraining(training, { fresh, generations });
   };
   $("#benchSort").onchange = () => simulator.render();
   $("#networks").onclick = (e) => {
@@ -284,9 +368,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const run = simulator.data.run;
     const stop = run?.status === "running";
     if (stop && !confirm("Stop this benchmark? Completed trials will be kept.")) return;
-    simulator.sending = true;
-    $("#startBench").disabled = true;
-    $("#startTraining").disabled = true;
+    simulator.beginRequest();
     show("#benchError", false);
     try {
       const response = await fetch("/api/benchmarks" + (stop ? "/" + run.id + "/cancel" : ""), {
@@ -308,8 +390,7 @@ document.addEventListener("DOMContentLoaded", () => {
       $("#benchError").textContent = error.message;
       show("#benchError", true);
     } finally {
-      simulator.sending = false;
-      refresh();
+      simulator.finishRequest();
     }
   };
 });

@@ -259,6 +259,41 @@ class DashboardTests(unittest.TestCase):
             self.assertEqual(self.request("/api/benchmarks")[1]["training"]["status"], "cancelled")
             self.assertFalse((self.directory / "linked-training.bin").exists())
 
+    def test_new_population_and_custom_generations_across_restart(self):
+        from tests.test_linked_training import batch
+
+        self.restart(Path("fake"))
+        path = "/api/training"
+        start = dict(generation=0, run_id=0, fresh=True, generations=2)
+
+        def current():
+            return self.request("/api/benchmarks")[1]["training"]
+
+        with patch("src.benchmark_worker.run_population", side_effect=batch) as worker:
+            for invalid in (dict(generations=g) for g in (None, True, 1.5, "2", 0, -1, 101)):
+                self.assertEqual(self.post(json.dumps(start | invalid), path)[0], 400)
+            for invalid in (dict(run_id=False), dict(fresh=1), dict(seed=10)):
+                self.assertEqual(self.post(json.dumps(start | invalid), path)[0], 400)
+            self.assertEqual(self.post(json.dumps(start), path + "/cancel")[0], 400)
+            worker.assert_not_called()
+            self.assertEqual(self.post(json.dumps(start), path)[0], 201)
+            self.wait_for_worker()
+            first = current()
+            self.assertEqual(first["validated_generation"], 2)
+            self.assertEqual(worker.call_count, 4)
+            self.assertNotEqual(first["run_id"], 0)
+            self.restart(Path("fake"))
+            self.assertEqual(first, current())
+            more = dict(generation=2, run_id=first["run_id"], fresh=False, generations=1)
+            self.assertEqual(self.post(json.dumps(more | {"generations": 99}), path)[0], 400)
+            self.assertEqual(self.post(json.dumps(more), path)[0], 201)
+            self.wait_for_worker()
+            self.assertEqual(current()["validated_generation"], 3)
+            self.assertEqual(worker.call_count, 6)
+            self.assertEqual(self.post(json.dumps(start | {"generation": 3}), path)[0], 409)
+            self.assertEqual(self.post('{"generation":3}', path)[0], 409)
+            self.assertEqual(worker.call_count, 6)
+
     def test_benchmark_progress_cancel_exclusion_and_history(self):
         path = "/api/benchmarks"
         self.restart(Path("fake"))

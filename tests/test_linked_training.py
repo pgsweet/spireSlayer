@@ -114,6 +114,71 @@ class TrainingTests(unittest.TestCase):
                 self.assertEqual(self.job.generation, 1)
                 self.assertEqual(self.job.path.read_bytes(), saved)
 
+    def test_fresh_population_has_new_weights_and_preserves_previous_checkpoint(self):
+        self.run_job(self.job, 1)
+        previous = self.job.path.read_bytes()
+        trained = weights(self.job)
+        initial = []
+
+        def capture(*args):
+            initial.append(weights(self.job))
+            return batch(*args)
+
+        with patch.object(lt.workers, "run_population", capture):
+            for run_id in (71, 72):
+                old_id = self.job.view()["run_id"]
+                with patch.object(lt, "_new_id", return_value=run_id):
+                    self.assertEqual(self.job.request(1, run_id=old_id, fresh=True, generations=1), 1)
+                self.job.runs.worker.join(5)
+                self.assertEqual(self.job.status, "completed")
+                self.assertEqual(self.job.generation, 1)
+                self.assertEqual(self.job.view()["run_id"], run_id)
+                self.assertEqual(initial[-3], [lt.workers.pack_policy(p) for p in lt._initial(run_id)])
+                self.assertEqual(initial[-3], initial[-2])
+                self.assertTrue(set(initial[-3]).isdisjoint(trained))
+                self.assertIsNone(self.job.request(1, run_id=old_id, fresh=True, generations=1))
+                archives = list(self.directory.glob("linked-training-*.bin"))
+                self.assertIn(previous, [p.read_bytes() for p in archives])
+                previous = self.job.path.read_bytes()
+                trained = weights(self.job)
+        self.assertTrue(set(initial[0]).isdisjoint(initial[3]))
+        self.assertEqual(len(archives), 2)
+
+    def test_unsuccessful_fresh_baseline_leaves_active_model_intact(self):
+        self.run_job(self.job, 2)
+        previous = self.job.path.read_bytes()
+        before = self.job.view()
+        original = weights(self.job)
+
+        def cancel(runtime, population, draws, progress, cancelled):
+            self.assertEqual(self.job.target, 100)
+            self.assertEqual(self.job.generation, 0)
+            self.assertIsNone(self.job.state["before"])
+            self.assertEqual(self.job.request(0, run_id=self.job.view()["run_id"], stop=True), 0)
+            raise InterruptedError
+
+        with patch.object(lt.workers, "run_population", cancel):
+            self.job.request(2, run_id=0, fresh=True, generations=100)
+            self.job.runs.worker.join(5)
+        self.assertEqual(self.job.status, "cancelled")
+        with patch.object(lt.workers, "run_population", batch), patch.object(lt, "save", side_effect=OSError), \
+                self.assertLogs(lt.LOG, "ERROR"):
+            self.job.request(2, run_id=0, fresh=True, generations=1)
+            self.job.runs.worker.join(5)
+        self.assertEqual(self.job.status, "failed")
+        self.assertEqual(self.job.view()["run_id"], before["run_id"])
+        self.assertEqual(self.job.state["history"], before["history"])
+        self.assertEqual(weights(self.job), original)
+        self.assertEqual(self.job.path.read_bytes(), previous)
+        archive, = self.directory.glob("linked-training-*.bin")
+        self.assertEqual(archive.read_bytes(), previous)
+        with patch.object(lt.workers, "run_population", batch):
+            self.job.request(2, run_id=0, fresh=True, generations=1)
+            self.job.runs.worker.join(5)
+        self.assertEqual(self.job.status, "completed")
+        self.assertEqual(self.job.generation, 1)
+        self.assertEqual(archive.read_bytes(), previous)
+
     def test_reward_rejects_duplicate_id_and_false_defeat(self):
         case = fixture(1, lt.SEEDS[0], 10, 2)
         self.assertEqual(lt._verified_case(case)["enemy_points"], 2)

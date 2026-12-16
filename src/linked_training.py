@@ -3,6 +3,7 @@
 import hashlib
 import json
 import logging
+import secrets
 from threading import Event, Thread
 
 import numpy as np
@@ -65,12 +66,25 @@ def score(cases, openings, draws):
                         wins=sum(c["second_won"] is True for c in cases))
 
 
-def _initial():
-    return [NeuralPolicy(INPUTS, ACTIONS, seed=i) for i in NETWORKS]
+def _new_id():
+    return secrets.randbelow(2**52 - 1) + 1
+
+
+def _initial(run_id=0):
+    # Zero preserves the exact original population for pre-run-ID checkpoints.
+    return [NeuralPolicy(INPUTS, ACTIONS, seed=run_id * len(NETWORKS) + i) for i in NETWORKS]
+
+
+def _empty_state():
+    return dict(before=None, after=None, history=[], validated_generation=0, openings=None)
 
 
 def _check_state(state):
-    _require(set(state) == {"before", "after", "history", "validated_generation", "openings"})
+    fields = set(_empty_state())
+    if "run_id" in state:
+        _require(type(state["run_id"]) is int and 0 < state["run_id"] < 2**52)
+        fields.add("run_id")
+    _require(set(state) == fields)
     rows = state["history"]
     n = state["validated_generation"]
     _require(isinstance(rows, list) and len(rows) <= LIMIT and type(n) is int and 0 <= n <= len(rows)
@@ -99,14 +113,24 @@ def _check_state(state):
         check_summary(row, i)
 
 
-def save(path, population, state):
-    """Single atomic snapshot: canonical header, fixed-size weights and checksum."""
+def _header(state):
+    spec = SPEC if "run_id" not in state else SPEC | {"schema": 2}
+    return json.dumps([spec, state], sort_keys=True, allow_nan=False).encode()
+
+
+def _snapshot(population, state):
     _check_state(state)
     _require(len(population) == len(NETWORKS))
-    header = json.dumps([SPEC, state], sort_keys=True, allow_nan=False).encode()
+    header = _header(state)
     payload = header + b"\n" + b"".join(workers.pack_policy(p) for p in population)
+    return hashlib.sha256(payload).digest() + payload
+
+
+def save(path, population, state):
+    """Single atomic snapshot: canonical header, fixed-size weights and checksum."""
+    data = _snapshot(population, state)
     with atomic_output(path) as file:
-        file.write(hashlib.sha256(payload).digest() + payload)
+        file.write(data)
 
 
 def load(path, read):
@@ -115,7 +139,7 @@ def load(path, read):
     _require(hashlib.sha256(payload).digest() == data[:32])
     header, weights = payload.split(b"\n", 1)
     _, state = json.loads(header, object_pairs_hook=unique_fields)
-    _require(header == json.dumps([SPEC, state], sort_keys=True, allow_nan=False).encode())
+    _require(isinstance(state, dict) and header == _header(state))
     _check_state(state)
     width = workers.POLICY_BYTES
     _require(len(weights) == width * len(NETWORKS))
@@ -128,6 +152,7 @@ class Training:
     def __init__(self, runs, runtime, read):
         self.runs = runs
         self.runtime = runtime
+        self.read = read
         self.path = runs.directory / "linked-training.bin"
         self.cancelled = Event()
         if self.path.exists() or self.path.is_symlink():
@@ -136,11 +161,12 @@ class Training:
             self.status = "completed" if validated else "interrupted"
         else:
             self.population = _initial()
-            self.state = dict(before=None, after=None, history=[], validated_generation=0, openings=None)
+            self.state = _empty_state()
             self.status = "ready"
         self.target = self.generation
         self.phase = None
-        self.done = 0
+        self.done = TOTAL if self.status == "completed" else 0
+        self.previous = None
 
     @property
     def generation(self):
@@ -149,15 +175,20 @@ class Training:
     def view(self):
         # The caller holds runs.lock. Published state is immutable.
         return {k: v for k, v in self.state.items() if k != "openings"} | dict(
-            generation=self.generation, target=self.target, status=self.status, phase=self.phase,
+            run_id=self.state.get("run_id", 0), generation=self.generation, target=self.target,
+            status=self.status, phase=self.phase,
             done=self.done, total=TOTAL, limit=LIMIT, cancelling=self.status == "running"
             and self.cancelled.is_set())
 
-    def request(self, generation, *, stop=False):
+    def request(self, generation, *, run_id=0, generations=None, fresh=False, stop=False):
         if type(generation) is not int or not 0 <= generation <= LIMIT:
             raise ValueError("Invalid generation")
+        if type(run_id) is not int or not 0 <= run_id < 2**52 or type(fresh) is not bool:
+            raise ValueError("Invalid training run")
+        if generations is not None and (type(generations) is not int or not 1 <= generations <= LIMIT):
+            raise ValueError("Invalid generation count")
         with self.runs.lock:
-            if self.runs.closed or generation != self.generation:
+            if self.runs.closed or generation != self.generation or run_id != self.state.get("run_id", 0):
                 return None
             if stop:
                 if self.status != "running":
@@ -166,11 +197,25 @@ class Training:
                 return generation
             if self.runs.worker and self.runs.worker.is_alive():
                 return None
-            if generation == LIMIT and self.state["validated_generation"] == LIMIT:
+            if fresh:
+                new_id = _new_id()
+                if new_id == run_id:
+                    raise RuntimeError("Duplicate training run")
+                population = _initial(new_id)
+                self.previous = self.population, self.state
+                self.population, self.state = population, _empty_state() | {"run_id": new_id}
+                self.target = generations or BLOCK
+            elif self.state["validated_generation"] < generation:
+                # Retry missing validation without silently ignoring a requested count.
+                if generations is not None:
+                    return None
+                self.target = generation
+            elif generation == LIMIT:
                 return None
-            # Retry a missing holdout before advancing to a new block.
-            validation_due = generation and self.state["validated_generation"] < generation
-            self.target = generation if validation_due else min(generation + BLOCK, LIMIT)
+            elif generations is not None and generation + generations > LIMIT:
+                raise ValueError("Generation limit exceeded")
+            else:
+                self.target = generation + (generations or min(BLOCK, LIMIT - generation))
             self.cancelled.clear()
             self.status = "running"
             self.done = 0
@@ -178,9 +223,17 @@ class Training:
             try:
                 self.runs.worker.start()
             except RuntimeError:
-                self.status = "failed"
+                self._finish("failed")
                 raise
             return generation
+
+    def _finish(self, status):
+        # Before the baseline commits, the on-disk checkpoint is still the old run.
+        if self.previous is not None:
+            self.population, self.state = self.previous
+            self.previous = None
+            self.target, self.done = self.generation, 0
+        self.status, self.phase = status, None
 
     def _check_stop(self):
         if self.cancelled.is_set() or self.runs.closed:
@@ -205,11 +258,28 @@ class Training:
         scores, summary = score(cases, openings, draws)
         return scores, summary, openings
 
+    def _archive(self, population, state):
+        if state["before"] is None:
+            return
+        name = f"linked-training-{state.get('run_id', 0)}-g{len(state['history'])}.bin"
+        archive = self.path.with_name(name)
+        data = _snapshot(population, state)
+        if archive.exists() or archive.is_symlink():
+            # The previous attempt may have saved this backup but not the new baseline.
+            if self.read(archive, len(data)) != data:
+                raise OSError("Conflicting checkpoint archive")
+            return
+        with atomic_output(archive) as file:
+            file.write(data)
+
     def _commit(self, population, **updates):
         with self.runs.lock:
             self._check_stop()
             state = self.state | updates
+            if self.previous is not None:
+                self._archive(*self.previous)
             save(self.path, population, state)
+            self.previous = None
             self.population, self.state = population, state
 
     def _run(self):
@@ -234,5 +304,4 @@ class Training:
                 LOG.exception("Training stopped after generation %d", self.generation)
         finally:
             with self.runs.lock:
-                self.status = status
-                self.phase = None
+                self._finish(status)

@@ -56,7 +56,12 @@
               <h2 id="trainingTitle">Native training</h2>
               <span id="trainingStatus" role="status"></span>
             </div>
-            <button class="primary" id="startTraining" disabled>Start training</button>
+            <div class="actions">
+              <button class="primary" id="newTraining" aria-haspopup="dialog" hidden disabled>
+                <i data-icon="plus"></i>New run
+              </button>
+              <button class="primary" id="startTraining" disabled>Start training</button>
+            </div>
           </div>
           <p id="trainingError" role="alert" hidden></p>
           <div class="row training-stage">
@@ -228,6 +233,19 @@
         <p id="estimate"></p>
         <p role="alert" id="error"></p>
         <button class="primary" type="submit">Start training</button>
+      </form>
+    </dialog>
+    <dialog id="trainingLaunch" aria-labelledby="trainingLaunchTitle" aria-describedby="trainingSummary">
+      <div class="row">
+        <h2 id="trainingLaunchTitle"></h2>
+        <button class="plain close" aria-label="Close"><i data-icon="x"></i></button>
+      </div>
+      <form>
+        <p id="trainingSummary"></p>
+        <label for="trainingGenerations">Generations <span id="trainingRange"></span></label>
+        <input id="trainingGenerations" type="number" min="1" step="1" required autofocus />
+        <p id="trainingNotice" role="alert" hidden></p>
+        <button class="primary" type="submit" id="confirmTraining"></button>
       </form>
     </dialog>
     <dialog id="detail" aria-labelledby="netTitle">
