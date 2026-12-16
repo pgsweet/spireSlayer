@@ -101,10 +101,37 @@ second loss. `tied_candidates` counts members of non-singleton score groups.
 
 The [dashboard preset](../README.md#simulator-benchmark) alone enables
 the larger 25 x 2 x 4 schedule, without replay. CLI batches still cap at
-64 cases. With `--workers 1` (default) through `--workers 4`, each case uses
+64 cases. With `--workers 1` (default) through `--workers 4`, each CLI case uses
 its own process and temporary profile. Parallel completions are serialized
 for progress; the CLI report preserves schedule order. The website stores
 cells by completion with explicit network, game and draw identifiers.
+
+### Dashboard speed
+
+The original local dashboard batch (8edb2f0) took 141.814 s. Using
+[the speed check](../README.md#simulator-benchmark) with that saved snapshot:
+
+| 200 trials | Wall time | Speedup |
+| --- | ---: | ---: |
+| Batch 1 | 7.820 s | 18.13x |
+| Batch 2 | 7.951 s | 17.84x |
+| Batch 3 | 6.978 s | 20.32x |
+| Batch 1 including server preparation | 12.834 s | 11.05x |
+
+Times use the dashboard job clock, including runtime verification, all four
+worker launches, trial execution, progress snapshots and worker shutdown.
+One-time setup (5.011 s) builds the temporary host and verifies the runtime.
+The 10x assertion applies to each job, not startup. Timings depend on machine
+load. Compare all saved fields per network, game seed and draw seed plus
+opening fingerprints, ignoring completion order. No cached policy results.
+
+Each new worker serves 50 trials. It retains the generated maps for the
+two fixed seeds, checks RNG and initial state consistency, and resets run
+state only at trial boundaries. Run `python -B -W error -m tests.check_worker_reuse
+--isolated-simulator "D:\Steam\steamapps\common\Slay the Spire 2"` **only
+under external OS isolation** as for the linked CLI. Eight reused trials
+matched fresh traces in forward and reverse order; a mid-trial reset failed
+as required. Repeat this test when changing the host or adding seeds.
 
 Native dashboard smoke on a temporary four-network configuration (IDs
 0 through 3, both seeds, draw 0): eight valid trials, 25 enemy points,
@@ -213,7 +240,7 @@ Static findings for `cc1f9462` and the corresponding experimental changes:
   Offline tests: `python -B -W error -m unittest tests.test_linked_diagnostic`.
   Two normal nodes at most, gold if offered, one card index or explicit
   skip, no second rewards. Uniform and frozen neural modes never train.
-  Host limit: one reset and 170 steps. Both seeds have a compatible route.
+  Host limit: 64 trials, 170 steps per trial. Both seeds have a compatible route.
 - Linked-only fields: `playable_targets` follows the hand, with null for
   unplayable, [] for untargeted and enemy combat IDs otherwise. Compare
   every pair and End Turn with the RPC list. This checks enumeration, not

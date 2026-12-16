@@ -36,7 +36,8 @@ If the server has stopped, use the Windows project environment from the repo roo
 
 Requires the local [linked build dependencies](notes/divine-two-fights.md#linked-build),
 Windows pywin32 and the pinned installation. Run as a normal user. The dashboard
-checks the game and engine hashes at startup. Opening the page never starts a run.
+builds the temporary host at startup and checks game and engine hashes both
+at startup and before each batch. Opening the page never starts a run.
 The game itself can stay closed.
 
 - **Preset:** 25 frozen Ironclad A0 networks, 2 verified game seeds, 4 phased
@@ -53,6 +54,18 @@ The game itself can stay closed.
 
 The desktop server uses the [restricted Windows bridge](CODE_BIBLE.md#dashboard-contract).
 Do not remove isolation checks to get past a failed launch.
+
+**Speed check:** the original 200 trials took 141.814 s. Three local batches
+took 7.820, 7.951 and 6.978 s with identical results. To repeat the comparison,
+provide a completed pre-optimization snapshot from the same machine and preset:
+
+```powershell
+.\.venv\Scripts\python.exe -B -W error -m tests.check_benchmark_speed --isolated-simulator "D:\Steam\steamapps\common\Slay the Spire 2" --baseline runs/simulator-dashboard/benchmark-1.json
+```
+
+This runs real simulator batches in temporary history. It fails if any cell
+or opening changes or any batch is less than 10x faster. Startup is reported
+separately. See [measurement details](notes/divine-two-fights.md#dashboard-speed).
 
 ## Training dashboard
 

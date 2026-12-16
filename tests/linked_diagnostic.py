@@ -4,13 +4,13 @@ import random
 
 import numpy as np
 
-from src.training.act_one import _combat, _decision, _require, _same_json
+from src.training.act_one import _combat, _require, _same_json
 from src.training.linked_policy import ACTIONS, INPUTS, encode_linked
 from src.training.policy import NeuralPolicy
 from src.training.rewards import ActOneTrial
 from src.training.room_choices import _coord, room_action_ids
 from src.training.two_fights import (
-    _credit, _enemy_roster, _inventory, _links, _reward_change, check_two_fights, verify_replay,
+    _credit, _enemy_roster, _inventory, _link, _reward_change, check_two_fights, verify_replay,
 )
 from tests.check_divine_catalog import BUILD
 
@@ -57,19 +57,21 @@ def collect(call, *, card=None, network=None, seed=SEEDS[0], draw_seed=42, refer
     if reference is not None:
         check_two_fights(reference)
     frames = []
+    legal = None
     sampler = random.Random(draw_seed)
     policy = None if network is None else NeuralPolicy(INPUTS, ACTIONS, seed=network)
     first_draws, offer_draws, second_draws = _draws(draw_seed, phased)
     evidence = ActOneTrial()
 
     def receive(action_id=None):
+        nonlocal legal
         index = len(frames)
         _require(index <= 170, "Step limit")
         if reference is not None:
             _require(index < len(reference) and (not index or
                      reference[index]["transition"]["action_id"] == action_id), "Different replay action")
         if index:
-            _require(action_id in _decision(frames[-1]), "Action not offered")
+            _require(action_id in legal, "Action not offered")
             frame = call("run_step", {"action_id": action_id})
             _require(frame["transition"]["action_id"] == action_id, "Wrong action acknowledged")
         else:
@@ -77,7 +79,7 @@ def collect(call, *, card=None, network=None, seed=SEEDS[0], draw_seed=42, refer
                          ascension=0, encounter="first", current_hp=80, max_hp=80, deck=[],
                          use_character_starting_loadout=True))
         frames.append(frame)
-        _links(frames)
+        _, legal = _link(frames, index, legal)
         obs = frame["observation"]
         _require(obs["run"]["seed"] == seed and all(obs["game_build"][k] == v for k, v in BUILD.items()),
                  "Unexpected seed or build")
@@ -88,11 +90,11 @@ def collect(call, *, card=None, network=None, seed=SEEDS[0], draw_seed=42, refer
 
     try:
         frame = receive()
-        route = _route(frame["observation"], _decision(frame))
+        route = _route(frame["observation"], legal)
         inventory, _ = _inventory(frame, None)
         for fight, node in enumerate(route):
             draws = second_draws if fight else first_draws
-            coord = _coord(_decision(frame)[node]["parameters"])
+            coord = _coord(legal[node]["parameters"])
             frame = receive(node)
             roster = _enemy_roster(frame["observation"])
             _require(roster and all(c["alive"] is True for c in frame["observation"]["combat"]["creatures"]),
@@ -102,11 +104,11 @@ def collect(call, *, card=None, network=None, seed=SEEDS[0], draw_seed=42, refer
             if fight:
                 _require(initial == (inventory, slots), "Inventory lost on map entry")
             for step in range(81):
-                legal = _decision(frame)
-                _require(_enemy_roster(frame["observation"]).items() <= roster.items(),
-                         "Unexpected roster change")
+                if step:
+                    _require(_enemy_roster(frame["observation"]).items() <= roster.items(),
+                             "Unexpected roster change")
                 outcome = _combat(frame["observation"], legal)
-                inventory, slots = _inventory(frame, coord)
+                inventory, slots = _inventory(frame, coord) if step else initial
                 _require(inventory == dict(initial[0], hp=inventory["hp"]) and slots == initial[1],
                          "Unsupported combat inventory change")
                 if outcome is not None:
@@ -122,8 +124,8 @@ def collect(call, *, card=None, network=None, seed=SEEDS[0], draw_seed=42, refer
                 break
             frame = receive("generate_room_rewards")
             _require(_inventory(frame, coord) == (inventory, slots), "Unexpected opening rewards")
+            room_action_ids(frame)
             for reward, option in (("gold", 0), ("card", -1 if card is None else card)):
-                room_action_ids(frame)
                 if reward == "card" and policy is not None:
                     matches = [encode_linked(frame).sample(policy, offer_draws)]
                 else:
@@ -135,17 +137,17 @@ def collect(call, *, card=None, network=None, seed=SEEDS[0], draw_seed=42, refer
                     continue
                 _require(len(matches) == 1, "Missing or ambiguous reward branch")
                 before = frame["observation"]
-                params = _decision(frame)[matches[0]]["parameters"]
+                params = legal[matches[0]]["parameters"]
                 frame = receive(matches[0])
                 room_action_ids(frame)
                 new, new_slots = _inventory(frame, coord)
                 _require(slots == new_slots, "Unexpected potion change")
                 _reward_change(before, frame["observation"], params, inventory, new)
                 inventory = new
-            room_action_ids(frame)
             frame = receive("leave_room_rewards")
             room_action_ids(frame)
             _require(_inventory(frame, coord)[0] == inventory, "Inventory lost on room exit")
+        # Recheck the complete returned trace independently of the streaming pass.
         if reference is None:
             check_two_fights(frames)
         else:

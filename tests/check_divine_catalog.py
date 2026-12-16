@@ -85,11 +85,15 @@ def query(engine, dll, scratch):
         return summarize(result.stdout)
 
 
-def verified_runtime(root):
+def runtime_paths(root):
     dll = root.resolve() / "data_sts2_windows_x86_64/sts2.dll"
+    return RUNS / ENGINE / (ENGINE + ".exe"), dll
+
+
+def verified_runtime(root):
+    engine, dll = runtime_paths(root)
     verify(dll, BUILD["assembly_sha256"])
     verify(root / "SlayTheSpire2.pck", BUILD["pck_sha256"])
-    engine = RUNS / ENGINE / (ENGINE + ".exe")
     verify(engine, "C369B7B92C30100F3EEDE92410BD02A4BB024562860DEE94C33399BEA1C77C9B")
     return engine, dll
 

@@ -157,11 +157,14 @@ def execute(engine, dll, reference=None, **options):
                       lambda call: battle(call, reference, **options))
 
 
-def run_worker(engine, dll, project, diagnostic, *, scratch=RUNS):
+def run_worker(engine, dll, project, diagnostic, *, scratch=RUNS, batch=False):
     with TemporaryDirectory(dir=scratch) as temp:
         cmd = [engine, "--headless", "--log-file", Path(temp) / "godot.log",
                "--path", project, "--", "--server", dll]
-        with subprocess.Popen(cmd, cwd=temp, env=worker_env(temp), stdin=subprocess.PIPE,
+        env = worker_env(temp)
+        if batch:
+            env["DOTNET_TieredPGO"] = "0"
+        with subprocess.Popen(cmd, cwd=temp, env=env, stdin=subprocess.PIPE,
                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                               text=True, encoding="utf-8", errors="replace") as worker:
             serial = 0

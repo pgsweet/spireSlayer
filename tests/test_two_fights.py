@@ -83,6 +83,19 @@ def trace(*, skip=False, loss=False):
 
 
 class TwoFightTests(unittest.TestCase):
+    def test_identical_replays_still_require_the_immediately_preceding_menu(self):
+        frames = trace()
+        # The first fight offered "card", but the second now offers only "other".
+        frames[7]["legal_actions"][0]["action_id"] = "other"
+        with self.assertRaises(ValueError):
+            verify_replay(frames, deepcopy(frames))
+        frames[8]["transition"]["action_id"] = "other"
+        self.assertTrue(verify_replay(frames, deepcopy(frames)).second_won)
+        # Even with no next action, both copies of the final menu must agree.
+        frames[8]["observation"]["decision"]["legal_actions"] = []
+        with self.assertRaisesRegex(ValueError, "conflicting legal actions"):
+            verify_replay(frames, deepcopy(frames))
+
     def test_card_take_may_remove_only_the_selected_option(self):
         frames = trace()
         options = frames[5]["observation"]["room_rewards"]["rewards"][1]["options"]

@@ -26,36 +26,46 @@ def _number(value):
     return value
 
 
+def _link(frames, i, previous):
+    """Check one incoming transition against the preceding validated menu."""
+    frame = frames[i]
+    _name(frame["state_hash"])
+    obs, edge = frame["observation"], frame["transition"]
+    run = obs["run"]
+    if i:
+        first = frames[0]["observation"]
+        _require(obs["game_build"] == first["game_build"] and run["seed"] == first["run"]["seed"],
+                 "Changed run identity")
+        counters = frames[i - 1]["observation"]["run"]["rng_counters"]
+        action = previous[edge["action_id"]]
+        _require(action["kind"] == edge["kind"] and _number(edge["history_length"]) == i,
+                 "Broken action history")
+    else:
+        _name(run["seed"])
+        _name(obs["game_build"]["assembly_sha256"])
+        _name(obs["game_build"]["pck_sha256"])
+        _require(edge["kind"] == "run_reset" and _number(edge["replayed_actions"]) == 0,
+                 "Expected a fresh run map")
+        counters, action = {}, None
+    streams = run["rng_counters"]
+    _require(isinstance(streams, dict) and streams
+             and all(_name(k) and _number(v) >= 0 for k, v in streams.items())
+             and all(streams[k] >= v for k, v in counters.items()), "Missing or rewound RNG")
+    if "enemy_outcomes" in frame:
+        _require(obs["decision"]["kind"] in ("combat_action", "terminal"),
+                 "Enemy feed outside combat")
+    return action, _decision(frame)
+
+
 def _links(frames):
-    first = frames[0]["observation"]
-    build, seed = first["game_build"], _name(first["run"]["seed"])
-    _name(build["assembly_sha256"])
-    _name(build["pck_sha256"])
-    actions = []
-    counters = {}
-    for i, frame in enumerate(frames):
-        _name(frame["state_hash"])
-        obs, edge = frame["observation"], frame["transition"]
-        run = obs["run"]
-        _require(obs["game_build"] == build and run["seed"] == seed, "Changed run identity")
-        streams = run["rng_counters"]
-        _require(isinstance(streams, dict) and streams
-                 and all(_name(k) and _number(v) >= 0 for k, v in streams.items())
-                 and all(streams[k] >= v for k, v in counters.items()), "Missing or rewound RNG")
-        counters = streams
-        if "enemy_outcomes" in frame:
-            _require(obs["decision"]["kind"] in ("combat_action", "terminal"),
-                     "Enemy feed outside combat")
+    actions, menus = [], []
+    legal = None
+    for i in range(len(frames)):
+        action, legal = _link(frames, i, legal)
         if i:
-            action = legal[edge["action_id"]]
-            _require(action["kind"] == edge["kind"] and _number(edge["history_length"]) == i,
-                     "Broken action history")
             actions.append(action)
-        else:
-            _require(edge["kind"] == "run_reset" and _number(edge["replayed_actions"]) == 0,
-                     "Expected a fresh run map")
-        legal = _decision(frame)
-    return actions
+        menus.append(legal)
+    return actions, menus
 
 
 def _enemy_roster(obs):
@@ -153,7 +163,7 @@ def _reward_change(before, after, action, old, new):
                  and new == dict(old, deck=old["deck"] + added), "Wrong permanent deck change")
 
 
-def _fight(frames, actions, cursor, trial, fight, previous=None):
+def _fight(frames, actions, menus, cursor, trial, fight, previous=None):
     choice = actions[cursor]
     params = choice["parameters"]
     node = _coord(params)
@@ -176,7 +186,7 @@ def _fight(frames, actions, cursor, trial, fight, previous=None):
     while True:
         frame = frames[cursor]
         obs = frame["observation"]
-        outcome = _combat(obs, _decision(frame))
+        outcome = _combat(obs, menus[cursor])
         state, slots = _inventory(frame, node)
         _require(state == dict(initial[0], hp=state["hp"]) and slots == initial[1],
                  "Unsupported inventory change during combat")
@@ -231,19 +241,19 @@ def check_two_fights(frames: list[dict]) -> TwoFightResult:
     """
     try:
         _require(isinstance(frames, list) and len(frames) >= 3, "Incomplete two-fight trace")
-        actions = _links(frames)
+        actions, menus = _links(frames)
         start = frames[0]["observation"]
         path = start["map"]
         _require(start["decision"]["kind"] == "map_choice" and start["run"]["act_index"] == 0
                  and not start["terminal"] and path["visited"] == [] and path.get("current") is None,
                  "Expected opening map")
         trial = ActOneTrial()
-        cursor, won, node, inventory = _fight(frames, actions, 0, trial, 0)
+        cursor, won, node, inventory = _fight(frames, actions, menus, 0, trial, 0)
         if not won:
             _require(cursor == len(frames) - 1, "Unexpected frames after defeat")
             return TwoFightResult(None, None, trial.enemy_points, first_won=False)
         cursor, taken, inventory = _rewards(frames, actions, cursor, node, inventory)
-        cursor, won, _, _ = _fight(frames, actions, cursor, trial, 1, inventory)
+        cursor, won, _, _ = _fight(frames, actions, menus, cursor, trial, 1, inventory)
         _require(cursor == len(frames) - 1, "Stop before second rewards")
         return TwoFightResult(taken, won, trial.enemy_points)
     except (AttributeError, IndexError, KeyError, TypeError) as exc:

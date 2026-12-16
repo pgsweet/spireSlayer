@@ -1,5 +1,8 @@
+from copy import deepcopy
 import unittest
+from unittest.mock import patch
 
+from src.training.act_one import _decision
 from tests.check_divine_catalog import BUILD
 from tests.check_linked import diagnostic, verify_decision
 from tests.linked_diagnostic import collect
@@ -23,7 +26,68 @@ def worker(frames, calls):
     return call
 
 
+def long_trace():
+    """Stretch both fights to 27 decisions each, keeping a single forced action."""
+    frames = trace()
+    for entry in (7, 1):
+        for _ in range(26):
+            extra = deepcopy(frames[entry])
+            extra["transition"] = dict(kind="play_card", action_id="card")
+            frames.insert(entry + 1, extra)
+    for i, frame in enumerate(frames[1:], 1):
+        frame["transition"]["history_length"] = i
+        frame["observation"]["run"]["rng_counters"]["shuffle"] = i
+    return frames
+
+
 class LinkedDiagnosticTests(unittest.TestCase):
+    def test_collection_validates_links_in_linear_passes(self):
+        frames, calls = long_trace(), []
+        with patch("src.training.two_fights._decision", wraps=_decision) as decisions:
+            self.assertEqual(collect(worker(frames, calls), card=1), frames)
+        self.assertEqual(len(calls), len(frames))
+        self.assertLessEqual(decisions.call_count, 2 * len(frames))
+
+    def test_late_bad_link_stops_before_next_action(self):
+        for issue in ("history", "kind", "rewind", "missing_stream", "menu", "build"):
+            frames, calls = long_trace(), []
+            index = len(frames) - 3
+            frame = frames[index]
+            if issue == "history":
+                frame["transition"]["history_length"] -= 1
+            elif issue == "kind":
+                frame["transition"]["kind"] = "end_turn"
+            elif issue == "rewind":
+                frame["observation"]["run"]["rng_counters"]["shuffle"] = 0
+            elif issue == "missing_stream":
+                frames[index - 1]["observation"]["run"]["rng_counters"]["other"] = 1
+            elif issue == "menu":
+                frame["observation"]["decision"]["legal_actions"] = []
+            call = worker(frames, calls)
+
+            def reply(method, params):
+                result = call(method, params)
+                if issue == "build" and result is frame:
+                    result["observation"]["game_build"]["version"] = "changed"
+                return result
+
+            with self.subTest(issue=issue), self.assertRaises(ValueError):
+                collect(reply, card=1)
+            self.assertEqual(len(calls), index + 1)
+
+    def test_final_check_rejects_mutation_of_earlier_response(self):
+        frames, calls = trace(), []
+        call = worker(frames, calls)
+
+        def reply(method, params):
+            result = call(method, params)
+            if result is frames[-1]:
+                frames[1]["transition"]["history_length"] = 0
+            return result
+
+        with self.assertRaisesRegex(ValueError, "Broken action history"):
+            collect(reply, card=1)
+
     def test_wrong_host_fails_before_reset(self):
         calls = []
 

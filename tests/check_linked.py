@@ -47,24 +47,19 @@ def diagnostic(call, **options):
     return collect(checked_call, **options)
 
 
-def linked_executor(root, directory, *, scratch=RUNS):
-    engine, dll = verified_runtime(root)
-
-    def execute(**options):
-        verify_sources(directory)
-        return run_worker(engine, dll, directory / "src/Sts2.NativeSim.GodotHost",
-                          lambda call: diagnostic(call, **options), scratch=scratch)
-
-    return execute
-
-
 @contextmanager
 def linked_workers(root):
     """One pinned temporary build, fresh process and profile for every call."""
+    engine, dll = verified_runtime(root)
     with TemporaryDirectory(dir=RUNS, prefix="linked-") as temp:
         directory = Path(temp)
-        execute = linked_executor(root, directory)
         build(directory)
+
+        def execute(**options):
+            verify_sources(directory)
+            return run_worker(engine, dll, directory / "src/Sts2.NativeSim.GodotHost",
+                              lambda call: diagnostic(call, **options))
+
         yield execute
 
 

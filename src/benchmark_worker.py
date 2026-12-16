@@ -1,17 +1,22 @@
 """Windows dashboard bridge: build normally, run native simulations at low integrity only."""
 
 import json
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+import hashlib
 import os
 from pathlib import Path
+from queue import SimpleQueue
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
-from threading import Event, Thread
+from threading import Event
 
-from tests.check_divine_catalog import RUNS
-from tests.check_linked import linked_executor
-from tests.check_linked_build import build
-from tests.check_linked_population import evaluate
+from tests.check_divine_catalog import RUNS, runtime_paths, verified_runtime
+from tests.check_divine_battle import run_worker
+from tests.check_linked import diagnostic, run_case
+from tests.check_linked_build import build, verify_sources
+from tests.check_linked_population import _opening, _schedule
 
 
 def _restrict(root, scratch):
@@ -47,69 +52,135 @@ def _restrict(root, scratch):
         raise RuntimeError("Unexpected simulator directory permissions")
 
 
-def _child(root, directory, scratch, config):
+def _child(root, directory, scratch):
     _restrict(root, scratch)
-    execute = linked_executor(root, directory, scratch=scratch)
-    stopped = Event()
+    verify_sources(directory)
+    engine, dll = runtime_paths(root)
 
-    def monitor():
-        # EOF covers an unexpected dashboard shutdown as well as explicit cancellation.
-        os.read(0, 1)
-        stopped.set()
+    def process(call):
+        def execute(**options):
+            return diagnostic(call, **options)
 
-    Thread(target=monitor, daemon=True).start()
+        for line in sys.stdin:
+            seed, draw, network = json.loads(line)
+            case, frames = run_case(execute, seed=seed, draw_seed=draw, network=network,
+                                    repeat=False, phased=True)
+            print(json.dumps([case, _opening(frames, seed)], allow_nan=False), flush=True)
 
-    def progress(index, total, case):
-        print(json.dumps([index, total, case], allow_nan=False), flush=True)
-
-    try:
-        report = evaluate(execute, networks=config["networks"], draws=config["draws"],
-                          workers=config["workers"], progress=progress, cancelled=stopped.is_set)
-    except InterruptedError:
-        if stopped.is_set():
-            return
-        raise
-    print(json.dumps(report["opening_sha256"]), flush=True)
+    run_worker(engine, dll, directory / "src/Sts2.NativeSim.GodotHost", process,
+               scratch=scratch, batch=True)
 
 
-def run_isolated(root, config, progress, cancelled):
+@contextmanager
+def prepared(root):
+    """Keep one verified, temporary build for the lifetime of this dashboard."""
     if os.name != "nt":
         raise RuntimeError("Benchmark requires Windows")
-    with TemporaryDirectory(dir=RUNS, prefix="linked-") as build_dir, \
-            TemporaryDirectory(dir=RUNS, prefix="profiles-") as scratch:
-        build(Path(build_dir))
-        if cancelled.is_set():
-            raise InterruptedError
-        # Only the empty, per-batch profile directory inherits a low write label.
+    with TemporaryDirectory(dir=RUNS, prefix="linked-") as temp:
+        directory = Path(temp)
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            check = pool.submit(verified_runtime, root)
+            build(directory)
+            check.result()
+        yield root, directory, _host_digest(directory)
+
+
+def _host_digest(directory):
+    # The dashboard keeps the build after startup. Reject later binary changes.
+    host = directory / "src/Sts2.NativeSim.GodotHost"
+    files = host / ".godot/mono/temp/bin/Debug"
+    return {path.name: hashlib.sha256(path.read_bytes()).digest()
+            for path in [host / "project.godot", *files.glob("*.dll"), *files.glob("*.json")]}
+
+
+@contextmanager
+def _lane(root, directory):
+    with TemporaryDirectory(dir=RUNS, prefix="profiles-") as scratch:
         subprocess.run([str(Path(os.environ["SystemRoot"]) / "System32/icacls.exe"),
                         scratch, "/setintegritylevel", "(OI)(CI)L"], check=True,
                        stdout=subprocess.DEVNULL, timeout=10)
         command = [sys.executable, "-B", "-m", "src.benchmark_worker", str(root.resolve()),
-                   build_dir, scratch, json.dumps(config)]
+                   str(directory), scratch]
         with subprocess.Popen(command, cwd=RUNS.parent, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                               creationflags=subprocess.CREATE_NO_WINDOW) as child:
-            hashes = None
+            def execute(key):
+                child.stdin.write(json.dumps(key).encode() + b"\n")
+                child.stdin.flush()
+                line = child.stdout.readline()
+                if not line:
+                    raise RuntimeError("Restricted worker closed before trial result")
+                return json.loads(line)
+
             try:
-                for line in child.stdout:
-                    if cancelled.is_set():
-                        raise InterruptedError
-                    message = json.loads(line)
-                    if isinstance(message, list):
-                        progress(*message)
-                    else:
-                        hashes = message
+                yield execute
             finally:
                 child.stdin.close()
                 try:
-                    child.wait(timeout=45)
+                    child.wait(timeout=40)
                 except subprocess.TimeoutExpired:
                     child.kill()
                     child.wait()
                     raise
-            if child.returncode or not hashes:
-                raise RuntimeError("Restricted benchmark process did not complete")
-            return hashes
+            if child.returncode:
+                raise RuntimeError("Restricted worker shutdown failed")
+
+
+def _batch(schedule, workers, launch, progress, cancelled):
+    """Each lane owns one host. Publish validated cases on the caller thread."""
+    queue = SimpleQueue()
+    stopped = Event()
+
+    def consume(keys):
+        try:
+            with launch() as execute:
+                for key in keys:
+                    if cancelled.is_set():
+                        raise InterruptedError
+                    if stopped.is_set():
+                        break
+                    case, opening = execute(key)
+                    if (case["seed"], case["draw_seed"], case["network"]) != key:
+                        raise ValueError("Wrong case returned by restricted worker")
+                    queue.put((case, opening))
+        except Exception as error:
+            stopped.set()
+            queue.put(error)
+
+    openings = {}
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        tasks = [pool.submit(consume, schedule[i::workers]) for i in range(workers)]
+        try:
+            for index in range(1, len(schedule) + 1):
+                message = queue.get()
+                if isinstance(message, Exception):
+                    raise message
+                if cancelled.is_set():
+                    raise InterruptedError
+                case, opening = message
+                if openings.setdefault(case["seed"], opening) != opening:
+                    raise ValueError("Opening diverged")
+                progress(index, len(schedule), case)
+            for task in tasks:
+                task.result()
+            if not queue.empty():
+                raise queue.get()
+        finally:
+            stopped.set()
+    return openings
+
+
+def run_isolated(runtime, config, progress, cancelled):
+    root, directory, digest = runtime
+    workers = config["workers"]
+    schedule = _schedule(config["networks"], config["draws"], workers=workers, dashboard=True)
+    verify_sources(directory)
+    if _host_digest(directory) != digest:
+        raise ValueError("Linked host changed after startup")
+    verified_runtime(root)
+    if cancelled.is_set():
+        raise InterruptedError
+    return _batch(schedule, workers, lambda: _lane(root, directory), progress, cancelled)
 
 
 if __name__ == "__main__":
-    _child(*(Path(arg) for arg in sys.argv[1:4]), json.loads(sys.argv[4]))
+    _child(*(Path(arg) for arg in sys.argv[1:]))

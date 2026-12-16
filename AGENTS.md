@@ -83,10 +83,13 @@ separate from measured results.
   under `runs/`. A checkpoint is not a game save; a trace is not a simulator.
 - The default [dashboard](README.md#training-dashboard) starts synthetic tasks only.
   The opt-in [simulator dashboard](README.md#simulator-benchmark) on 8766
-  uses a separate Windows low-integrity child and a fixed 25-network benchmark.
+  uses four Windows low-integrity workers for a fixed 25-network benchmark.
+  Each serves 50 trials per batch. Reset only after a verified terminal state.
   Keep HTTP on loopback. No browser-supplied commands, paths or worker settings.
   Run `tests.test_dashboard`, `tests.test_linked_population` and `tests.test_telemetry`.
-  No run files in Git. The user will launch the full benchmark; don't start it.
+  Include `tests.test_benchmark_speed`. For native changes repeat the
+  [speed and reuse checks](notes/divine-two-fights.md#dashboard-speed) in
+  isolation. Never add test batches to the user's history or run files to Git.
 
 ## Reproduce the baseline
 

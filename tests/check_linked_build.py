@@ -14,9 +14,9 @@ from tests.check_divine_catalog import RUNS, VENDOR
 ROOT = RUNS.parent
 PINS = {
     "Core/PersistentNativeCombatEnvironment.cs":
-        "6A7673AE43B0AC9B32E1E06E84358919AED74FCAD069231A72817AE4723224F2",
+        "1043393789A95779ADA2D3B6B009438B550B761A66B59852C264C2BF0D44EA0E",
     "GodotHost/Main.cs":
-        "4474DA8252D34DEDC3BFFDBE92269704003FA671D6F83B80751C333E3FE5CBB7",
+        "5FA6E2E56357A03BB24CCBF68B0B5F51E5F37F96717B60A0F786A1EB6BA5B4D5",
     "Protocol/Messages.cs":
         "0FB937F7499E70204AA14F557117E365B89A157E4F8590D27C6F497F079C2B0A",
     "Core/DeathProbe.cs":
@@ -49,7 +49,7 @@ def build(directory):
     verify_sources(directory)
     project = "src/Sts2.NativeSim.GodotHost/Sts2.NativeSim.GodotHost.csproj"
     subprocess.run(["dotnet", "build", project, "-c", "Debug", "-m:1",
-                    "-p:UseSharedCompilation=false"], cwd=directory, check=True, timeout=120)
+                    "-p:UseSharedCompilation=false", "-p:Optimize=true"], cwd=directory, check=True, timeout=120)
 
 
 if __name__ == "__main__":

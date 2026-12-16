@@ -82,9 +82,11 @@ dashboard and benchmark share a lock and job slot, not histories or fitness.
 opening fingerprints may finish. Stale running records become interrupted.
 The UI in `src/web/benchmark.js` polls these records and exports a snapshot.
 
-`src/benchmark_worker.py` builds the pinned host and labels only a new
-temporary profile directory for low-integrity writes. A separate Python
-child lowers and checks its own token and verifies directory access before
+`src/benchmark_worker.py` builds the pinned host once per server. Each batch
+checks the source, build digest and runtime pins, then splits 200 cells
+across four new workers. Each owns a temporary profile labeled for
+low-integrity writes. Each Python child lowers and checks its own token
+and verifies directory access before
 starting any game code. It must be denied file creation in the game root,
 real AppData SlayTheSpire2 folder and runs root. Missing folders or failed
 checks abort. This uses [Windows mandatory integrity control](https://learn.microsoft.com/en-us/windows/win32/secauthz/mandatory-integrity-control)
@@ -267,7 +269,10 @@ The [population comparison](notes/divine-two-fights.md#population-comparison)
 uses three spawned streams per run. Replays reconstruct the network and streams.
 No fallback on unsupported inputs or legal actions.
 
-`linked_workers` shares a pinned build, never a process or save profile.
+CLI `linked_workers` shares a pinned build, never a process or save profile.
+The [faster dashboard](notes/divine-two-fights.md#dashboard-speed) reuses
+hosts within a batch only. Both validate each transition incrementally
+and independently audit the completed trace in `run_case`.
 `run_case` verifies one result and optional replay. `evaluate` runs the full
 matrix, compares reset and first-decision fingerprints per game seed, and
 summarizes enemy points without ranking. First deaths count as neither

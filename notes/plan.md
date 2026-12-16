@@ -71,10 +71,10 @@ common trials before breeding. Keep evaluation seeds separate.
    three networks, two game seeds, four common phased draw seeds, 24 trials
    with exact replays. Only one of eight scenarios separated candidate
    scores. Broaden scenario coverage before considering selection.
-   The [website benchmark](../README.md#simulator-benchmark) is staged for
-   the user: 25 frozen networks x 8 common trials. Browser smoke: 4 networks
-   x 2 game seeds x draw 0, 4 parallel workers, all 8 trials returned. The
-   200-trial path has fixture coverage only until the user launches it.
+   [Website benchmark](divine-two-fights.md#dashboard-speed): 25 frozen
+   networks x 8 common trials. 194 first wins, 130 double wins, 720 enemy
+   points. Three 200-trial batches matched every saved cell and opening,
+   taking 6.978-7.951 s vs 141.814 s locally. No training or held-out trials.
 2. **One continuous act.** Verify the opener and its follow-ups (upstream
    run reset begins on the map). Support branching paths, new cards, multiple
    targets, potions, statuses, events, shops, rest sites, chests and elites.

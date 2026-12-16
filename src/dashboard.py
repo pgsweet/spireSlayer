@@ -1,6 +1,7 @@
 """Loopback dashboard. Synthetic training and opt-in benchmarks start only on POST."""
 
 import argparse
+from contextlib import nullcontext
 import json
 import logging
 import os
@@ -348,6 +349,8 @@ class DashboardServer(ThreadingHTTPServer):
                 self.runs.closed = True
                 if self.benchmarks:
                     self.benchmarks.cancelled.set()
+            if self.benchmarks and self.runs.worker:
+                self.runs.worker.join()
         if self.owner:
             self.owner.close()
 
@@ -361,11 +364,12 @@ def main(argv=None):
     if not 1 <= args.port <= 65535:
         parser.error("Port must be in 1..65535")
     try:
+        runtime = nullcontext()
         if args.isolated_simulator:
-            from tests.check_divine_catalog import verified_runtime
-            verified_runtime(args.isolated_simulator)
+            from .benchmark_worker import prepared
+            runtime = prepared(args.isolated_simulator)
         history = DIRECTORY.with_name("simulator-dashboard") if args.isolated_simulator else DIRECTORY
-        with DashboardServer(args.port, directory=history, simulator=args.isolated_simulator) as server:
+        with runtime as simulator, DashboardServer(args.port, directory=history, simulator=simulator) as server:
             print(f"http://127.0.0.1:{server.server_port}", flush=True)
             server.serve_forever()
     except KeyboardInterrupt:
