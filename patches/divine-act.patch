@@ -325,7 +325,7 @@ index 3101634..aaabe58 100644
 +            visible = VisibleInventory(),
              decision = new { kind = "room_reward_choice", legal_actions = actions }, terminal = false, victory = false
          };
-@@ -2178,4 +2198,13 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
+@@ -2178,4 +2198,19 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
          foreach (MethodInfo m in pile.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.DeclaredOnly).Where(x => x.Name == "RemoveFromDeck" && x.GetParameters().Any(p => p.Name == "showPreview"))) P(m, nameof(ForceHidePreview));
          P(pile.GetMethod("AddDuringManualCardPlay", BindingFlags.Public | BindingFlags.Static)!, nameof(HeadlessManualCardPlay));
 +        // Some turn-end cards request a tween even with skipVisuals on the pile change.
@@ -337,6 +337,12 @@ index 3101634..aaabe58 100644
 +            tween.ReturnType.GenericTypeArguments[1] != typeof(bool))
 +            throw new InvalidOperationException($"Unexpected pile animation: {tween}");
 +        P(tween, nameof(SkipVoid)); // Default ValueTuple: no tween, false.
++        // Demon Form still applies and grants Strength. Only the scene node is absent.
++        Type formVfx = T("MegaCrit.Sts2.Core.Nodes.Vfx.Forms.NDemonFormVfx");
++        var createForm = formVfx.GetMethod("Create", BindingFlags.Public | BindingFlags.Static)!;
++        if (createForm.ReturnType != formVfx || createForm.GetParameters() is not [{ ParameterType.Name: "Creature" }])
++            throw new InvalidOperationException($"Unexpected Demon Form animation: {createForm}");
++        P(createForm, nameof(SkipObject));
          P(T("MegaCrit.Sts2.Core.Commands.CardCmd").GetMethod("PreviewInternal", BindingFlags.NonPublic | BindingFlags.Static)!, nameof(SkipObject));
          P(T("MegaCrit.Sts2.Core.Commands.ForgeCmd").GetMethod("PreviewSovereignBlade", BindingFlags.NonPublic | BindingFlags.Static)!, nameof(SkipVoid));
 @@ -2547,4 +2597,15 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable

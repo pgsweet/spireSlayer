@@ -118,6 +118,14 @@ common trials before breeding. Keep evaluation seeds separate.
    generations 19 and 20, including a boss loss, then reloaded with the
    first 18 generations unchanged. This was a regression check, not training
    on the active dashboard.
+   On another checkpoint, generation 14 stopped in `NDemonFormVfx.Create`
+   (SPIRETEST1, draw 20014, network 03). Skipping just that scene node
+   preserved the native +3 power: Strength went 2, 5, 8 on turns 2..4.
+   An isolated copy then completed generations 14 and 15 (100 trials)
+   and reloaded with all 13 earlier generations intact. Matched 50-trial
+   evaluation: 37.582 s fresh, 4.639 s first pooled batch, median 0.682 s
+   warm (55.11x); median warm training with breeding and saves 1.245 s.
+   Timings vary between runs.
    Compare the new scoring and breeding mix on held-out seeds before
    claiming improvement. Verify additional opening follow-ups. Expand coverage of branching paths, new cards,
    targets, potions, statuses, events, shops, rest sites, chests and elites.

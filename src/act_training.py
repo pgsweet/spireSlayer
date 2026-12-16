@@ -27,6 +27,8 @@ SPEC = dict(schema=3, host=ACT_PIN, policy=act_policy.VERSION, inputs=act_policy
 # Sequential card choices changed the host and policy, not the weights or scoring.
 SCHEMA_2_SPEC = dict(SPEC, schema=2, host="95C949B9ED2BC2DA630F1A3C9AD08A6587CCD614992A528669014AA485FE7848",
                      policy=1)
+# Identical schema, policy and scoring before suppressing the Demon Form scene node.
+PRE_FORM_SPEC = dict(SPEC, host="0F8B88CF664BACE0129A3DB215C75AE842197B9EBF21B803BCD0FAD19211F9CD")
 LEGACY_SPEC = dict(schema=1, host="04191F0176B49402710DA87184012108D2DAC8AE8DFA0A75515E38B2E39890B8",
                    policy=1, inputs=act_policy.INPUTS, actions=act_policy.ACTIONS, build=BUILD, seeds=list(SEEDS),
                    networks=SIZE, genetics=dict(elites=3, parents=6, mutation_rate=0.05, mutation_strength=0.02),
@@ -85,6 +87,10 @@ def _json(value):
     return json.dumps(value, allow_nan=False, sort_keys=True, separators=(",", ":"))
 
 
+class CheckpointFailure(RuntimeError):
+    """A completed matrix could not be committed."""
+
+
 class Checkpoints:
     """Commit the winning parent, all trial summaries and resumable children together."""
 
@@ -125,7 +131,7 @@ class Checkpoints:
             if current is None:
                 return 0, [], None, []
             run_id, gen, spec = current
-            modern_spec = spec in (_json(SPEC), _json(SCHEMA_2_SPEC))
+            modern_spec = spec in (_json(SPEC), _json(PRE_FORM_SPEC), _json(SCHEMA_2_SPEC))
             _require((modern_spec or spec == _json(LEGACY_SPEC)) and 0 < run_id < 2**52 and 1 <= gen <= LIMIT)
             batches, history = [], []
             modern = False
@@ -257,7 +263,10 @@ class ActTraining:
         children = act_genetics.breed(parents, scores, rng=_rng(self.run_id, n), temperature=best["temperature"])
         with self.runs.lock:
             self._check_stop()
-            self.store.save(self.run_id, n, cases, parents[best["network"]], children, diversity=best["diversity"])
+            try:
+                self.store.save(self.run_id, n, cases, parents[best["network"]], children, diversity=best["diversity"])
+            except (sqlite3.Error, OSError, ValueError) as exc:
+                raise CheckpointFailure from exc
             self.population, self.previous = children, None
             self.history = [*self.history, best]
             self.batches.append(cases)
@@ -271,13 +280,22 @@ class ActTraining:
                 while self.generation < self.target:
                     self._check_stop()
                     self._generation(runtime)
-        except Exception:
+        except Exception as exc:
             if self.cancelled.is_set() or self.runs.closed:
                 status = "cancelled"
             else:
                 LOG.exception("Act 1 job failed after generation %s", self.generation)
                 status = "failed"
-                error = "Act 1 simulation or checkpoint failed. No incomplete generation was scored."
+                n = self.generation + 1
+                if isinstance(exc, act_worker.TrialFailure):
+                    error = f"Generation {n} stopped during simulation ({exc})."
+                elif isinstance(exc, CheckpointFailure):
+                    error = f"Generation {n} finished but its checkpoint could not be saved."
+                elif self.generation == self.target:
+                    error = f"Generation {self.generation} was saved, but simulator shutdown failed."
+                else:
+                    error = f"Generation {n} stopped before saving. Check the local training log."
+                error += " No incomplete generation was scored."
         finally:
             with self.runs.lock:
                 self._finish(status, error)

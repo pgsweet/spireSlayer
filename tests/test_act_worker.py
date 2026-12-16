@@ -249,6 +249,13 @@ class PopulationTests(unittest.TestCase):
             with self.subTest(failure=failure), self.assertRaises(RuntimeError if failure == "shutdown" else ValueError):
                 worker.run_population(self.runtime, self.models, 0, progress, self.cancelled)
             progress.assert_not_called()
+        failure = "shutdown"
+        with self.assertRaises(worker.TrialFailure) as caught:
+            worker.run_population(self.runtime, self.models, 20014, progress, self.cancelled)
+        self.assertIn(caught.exception.seed, SEEDS)
+        self.assertEqual(caught.exception.draw, 20014)
+        self.assertIn(caught.exception.network, range(25))
+        self.assertIsInstance(caught.exception.__cause__, RuntimeError)
         failure = None
         progress.side_effect = lambda *args: self.cancelled.set()
         self._lane.reset_mock()

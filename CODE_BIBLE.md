@@ -364,7 +364,13 @@ offspring in one local SQLite transaction. Only the active population is
 resumable. Schema 1 cases are bare lists, ranked by kills only. Schema 2
 stores cases and diversity in the checksummed payload. Schema 3 records
 the sequential card policy and matching host pin. Load only explicitly
-recognized older specifications and never recompute past scores. Legacy rows may
+recognized older specifications and never recompute past scores. The prior
+schema 3 host differs only in Demon Form animation handling. Suppress
+`NDemonFormVfx.Create` only, never power application or turn effects.
+For failures, use the dashboard's generation, network, seed and draw to
+replay a trial on a checkpoint copy. Inspect the first worker traceback
+in server stderr, not just the parent process's closed-worker error.
+Keep native traces and local paths out of HTTP responses. Legacy rows may
 precede modern rows, never follow them. The first modern score starts
 the temperature schedule. A failed fresh run before its first commit restores the previous
 run. Do not change `SPEC` or the host pin without a checkpoint migration

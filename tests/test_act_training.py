@@ -106,6 +106,24 @@ class PersistenceTests(TestCase):
         self.assertEqual(restored, [cases, next_cases])
         self.assertEqual(winners[0], history[0])
 
+    def test_resume_before_demon_form_animation_fix(self):
+        store = training.Checkpoints(Path(self.enterContext(TemporaryDirectory())))
+        parent = training.act_policy.policy(13)
+        cases = batch(20001)
+        store.save(7, 1, cases, parent, [parent] * training.SIZE, diversity=0)
+        prior = dict(SCHEMA_2, schema=3, policy=2,
+                     host="0F8B88CF664BACE0129A3DB215C75AE842197B9EBF21B803BCD0FAD19211F9CD")
+        with closing(sqlite3.connect(store.path)) as db, db:
+            db.execute("UPDATE active SET spec=?", (training._json(prior),))
+        run, batches, population, history = store.load()
+        self.assertEqual((run, batches), (7, [cases]))
+        store.save(run, 2, batch(20002), population[0], population, diversity=0)
+        self.assertEqual(store.load()[3][:1], history)
+        with closing(sqlite3.connect(store.path)) as db:
+            spec, = db.execute("SELECT spec FROM active").fetchone()
+        self.assertNotEqual(training.ACT_PIN, prior["host"])
+        self.assertEqual(json.loads(spec), dict(prior, host=training.ACT_PIN))
+
     def test_reject_mismatched_checkpoint_host_or_policy(self):
         store = training.Checkpoints(Path(self.enterContext(TemporaryDirectory())))
         parent = training.act_policy.policy(13)
@@ -184,6 +202,33 @@ class DashboardTests(TestCase):
     request = test_dashboard.DashboardTests.request
     post = test_dashboard.DashboardTests.post
     wait_for_worker = test_dashboard.DashboardTests.wait_for_worker
+
+    def test_failed_trial_and_save_report_stage_without_exposing_exception(self):
+        self.restart((Path("fake"),))
+        self.enterContext(patch.object(training.act_worker, "prepared", return_value=nullcontext()))
+        job = self.server.benchmarks.act
+
+        def fail(runtime, models, draw, progress, cancelled):
+            progress(1, 50, batch(draw)[0])
+            raise training.act_worker.TrialFailure(training.SEEDS[0], draw, 3) from RuntimeError("private path")
+
+        for runner, expected in [(fail, "network #03"), (run, "checkpoint")]:
+            with self.subTest(expected=expected), self.assertLogs(training.LOG), \
+                    patch.object(training.act_worker, "run_population", runner), \
+                    patch.object(job.store, "save", side_effect=OSError("private path")) as save:
+                self.assertTrue(job.request(0, 0, fresh=True, generations=1))
+                self.wait_for_worker()
+                view = self.request("/api/benchmarks")[1]["act"]
+                self.assertEqual((view["status"], view["generation"], view["history"]), ("failed", 0, []))
+                self.assertIn(expected, view["error"])
+                self.assertIn("Generation 1", view["error"])
+                self.assertNotIn("private path", view["error"])
+                if runner is fail:
+                    save.assert_not_called()
+                    self.assertIn(training.SEEDS[0], view["error"])
+                    self.assertIn("20001", view["error"])
+                else:
+                    save.assert_called_once()
 
     def test_act_start_exclusion_cancel_and_resume(self):
         path = "/api/act-training"

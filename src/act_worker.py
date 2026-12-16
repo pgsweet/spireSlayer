@@ -28,6 +28,14 @@ POLICY_BYTES = 8 * ((act.INPUTS + 1) * _HIDDEN + (_HIDDEN + 1) * act.ACTIONS)
 ENCODED_SIZE = 4 * ((POLICY_BYTES + 2) // 3)
 
 
+class TrialFailure(RuntimeError):
+    """Public trial context comes from the scheduler, never the worker's output."""
+
+    def __init__(self, seed, draw, network):
+        self.seed, self.draw, self.network = seed, draw, network
+        super().__init__(f"network #{network:02d}, {seed}, draw {draw}")
+
+
 class _Lanes:
     """Own the restricted hosts for a bounded block of generations."""
 
@@ -195,11 +203,16 @@ def run_population(runtime, population, draw, progress, cancelled):
             raise InterruptedError
         expected, payload = weights[network]
         request = [seed, draw, network, act.VERSION, expected, payload]
-        if lanes:
-            reply = lanes.send(index, request)
-        else:
-            with bridge._lane(root, directory, act=True) as send:
-                reply = send(request)
+        try:
+            if lanes:
+                reply = lanes.send(index, request)
+            else:
+                with bridge._lane(root, directory, act=True) as send:
+                    reply = send(request)
+        except InterruptedError:
+            raise
+        except (RuntimeError, OSError) as exc:
+            raise TrialFailure(seed, draw, network) from exc
         _require(isinstance(reply, list) and len(reply) == 2 and reply[1] == expected,
                  "Wrong Act weight digest returned by restricted worker")
         case = reply[0]
