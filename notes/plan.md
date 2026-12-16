@@ -82,6 +82,9 @@ common trials before breeding. Keep evaluation seeds separate.
    supports new random populations, archived checkpoints and configurable
    generation counts (100 total per run). View live and saved trial grids,
    first/second fight outcomes, HP, card rewards, permanent deck and relics.
+   Grid colors show progress, not fitness. Green is reserved for a confirmed
+   boss clear; current two-room results stop at amber. Check the mapping with
+   `node --test tests/trial_progress.test.cjs`.
    A local 20-generation replay matched all summaries, opening hashes and
    final weights; the 4,000 training and 400 holdout cells are labeled as
    replays, not original trial logs. Still missing independent game

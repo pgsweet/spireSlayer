@@ -57,8 +57,10 @@ below if it is offline. Under **Native training** (two fights, not the Act 1 pil
 
 **Training population:** Follow live results or select a generation, baseline
 or latest holdout. Each row is a slot in that generation, not a permanent
-network identity. Each cell shows confirmed enemy defeats: green won both
-fights, amber lost the second, red lost the first, gray is pending. Sort by
+network identity. Cell numbers count confirmed enemy defeats. The Act 1
+progress scale starts at red (lost fight 1), then orange (lost fight 2)
+and amber (won both). Gray is pending. Green requires a confirmed boss
+clear and is unreachable in the current two-fight experiment. Sort by
 points, wins or second-fight entries. Select a cell or a trial in the inspector
 for HP after each fight, the reward, final permanent deck and relics. These
 are items held, not a log of cards played. Only the first card reward can

@@ -5,7 +5,46 @@
 const hasCheckpoint = (t) => t.before != null || t.generation > 0;
 const holdoutDue = (t) => t.validated_generation < t.generation;
 const itemName = (id) => id.replace("_IRONCLAD", "").toLowerCase().split("_").map(title).join(" ");
-const outcome = (r) => !r ? "Pending" : r.second_won ? "Both won" : r.first_won ? "Lost fight 2" : "Lost fight 1";
+// A nonlinear scale keeps the two-room milestones distinct on the full Act 1 ramp.
+const progressStops = [
+  [0, "#f46469"], [20, "#fa904d"], [40, "#f4bd50"],
+  [65, "#efdc62"], [90, "#bedc65"], [100, "#52ce85"],
+];
+
+function trialProgress(r) {
+  if (!r) return null;
+  if (r.outcome === "boss_clear") return 100;
+  if (r.outcome === "death") {
+    const row = r.route?.at(-1)?.row;
+    if (!Number.isInteger(row) || row < 1 || row > 16) return null;
+    // Entering the boss room is not the same as defeating it.
+    return row <= 3 ? (row - 1) * 20 : 40 + (row - 3) * 50 / 13;
+  }
+  if (r.first_won === false) return 0;
+  if (r.first_won === true && typeof r.second_won === "boolean") return r.second_won ? 40 : 20;
+  return null;
+}
+
+function progressColor(value) {
+  const i = progressStops.findIndex(([stop]) => stop >= value);
+  const [end, color] = progressStops[i];
+  if (value === end) return color;
+  const [start, previous] = progressStops[i - 1];
+  return `color-mix(in srgb, ${previous}, ${color} ${100 * (value - start) / (end - start)}%)`;
+}
+
+function outcome(r) {
+  const value = trialProgress(r);
+  if (value == null) return "Pending";
+  if (value === 100) return "Act 1 boss defeated";
+  if (r.outcome === "death") return "Lost on row " + r.route.at(-1).row;
+  return r.second_won ? "Won both fights" : r.first_won ? "Lost fight 2" : "Lost fight 1";
+}
+
+function trialStyle(r) {
+  const value = trialProgress(r);
+  return value == null ? "" : `style="--progress-color:${progressColor(value)}"`;
+}
 
 // Display only. The policy never sees these descriptions or trial results.
 function inventory(t, trial) {
@@ -303,7 +342,7 @@ const simulator = {
       `<div class="bench-row" ${slots}><span>Draw</span>` +
       columns.map((col) => `<span>${col.draw}</span>`).join("") +
       "</div>";
-    const resultClass = (r) => (!r ? "waiting" : r.second_won ? "cleared" : r.first_won ? "lost2" : "lost1");
+    const resultClass = (r) => trialProgress(r) == null ? "waiting" : "scored";
     const grid = find("networks");
     const oldFocus = grid.contains(document.activeElement) && document.activeElement.dataset.network;
     const markup = rows
@@ -315,12 +354,8 @@ const simulator = {
           row.cells
             .map(
               (r, i) =>
-                `<span class="${resultClass(r)}" data-cell="${i}" title="${columns[i].seed}, draw ${columns[i].draw}: ${
-                  r
-                    ? r.enemy_points +
-                      " points, " +
-                      (r.second_won ? "both won" : r.first_won ? "lost fight 2" : "lost fight 1")
-                    : "pending"
+                `<span class="${resultClass(r)}" ${trialStyle(r)} data-cell="${i}" title="${columns[i].seed}, draw ${columns[i].draw}: ${
+                  r ? r.enemy_points + " points, " + outcome(r) : "Pending"
                 }">${r?.enemy_points ?? "·"}</span>`,
             )
             .join("") +
@@ -353,7 +388,7 @@ const simulator = {
                   : r.card_taken ? itemName(r.card_taken) + (r.card_upgrades ? "+" : "") : "Skipped";
               const tag = training && r ? "button" : "div";
               const attrs = tag === "button" ? `data-cell="${index}" aria-pressed="${index === active}" title="${outcome(r)}"` : "";
-              return `<${tag} ${attrs} class="trial-line ${resultClass(r)}"><span>${draw}</span><span>${card}</span>
+              return `<${tag} ${attrs} class="trial-line ${resultClass(r)}" ${trialStyle(r)}><span>${draw}</span><span>${card}</span>
           <span>${r ? r.hp[0] + " / " + (r.hp[1] ?? "–") : "–"}</span><b>${r?.enemy_points ?? "–"}</b></${tag}>`;
             })
             .join(""),
@@ -392,6 +427,13 @@ const simulator = {
 };
 
 document.addEventListener("DOMContentLoaded", () => {
+  const ramp = progressStops.map(([stop, color]) => color + " " + stop + "%").join(", ");
+  document.querySelectorAll(".bench-key").forEach((key) => {
+    key.innerHTML = `<div class="progress-scale"><span>Lost fight 1</span><span>Act 1 boss defeated</span></div>
+      <div class="progress-ramp" style="background:linear-gradient(to right, ${ramp})"></div>
+      <div class="progress-key"><span style="--swatch:${progressColor(20)}">Lost fight 2</span>
+      <span style="--swatch:${progressColor(40)}">Won both fights</span><span>Pending</span></div>`;
+  });
   // app.js reports failed polls without rendering the simulator.
   new MutationObserver(() => {
     if (!$("#problem").hidden) {

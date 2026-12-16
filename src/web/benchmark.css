@@ -258,30 +258,32 @@
   top: 12px;
 }
 .bench-key {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px 17px;
   color: var(--sub);
   font-size: 12px;
   padding-block: 16px;
 }
-.bench-key span:before {
+.progress-scale,
+.progress-key {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+}
+.progress-scale {
+  justify-content: space-between;
+}
+.progress-ramp {
+  height: 7px;
+  border-radius: 3px;
+  margin: 6px 0 10px;
+}
+.progress-key span:before {
   content: "";
   width: 10px;
   height: 10px;
   display: inline-block;
   margin-right: 6px;
   border-radius: 2px;
-  background: var(--accent);
-}
-.bench-key span:nth-child(2):before {
-  background: var(--gold);
-}
-.bench-key span:nth-child(3):before {
-  background: var(--red);
-}
-.bench-key span:last-child:before {
-  background: var(--grid);
+  background: var(--swatch, var(--grid));
 }
 .bench-row {
   width: 100%;
@@ -319,32 +321,22 @@
   box-shadow: inset 0 0 0 1px var(--accent);
   color: var(--accent);
 }
-.cleared {
-  --outcome: var(--accent);
+.trial-line.scored {
+  --outcome: var(--progress-color);
 }
-.lost2 {
-  --outcome: var(--gold);
-}
-.lost1 {
-  --outcome: var(--red);
+:root.light .trial-line.scored {
+  --outcome: color-mix(in srgb, var(--progress-color) 53%, black);
 }
 .networks span {
-  background: color-mix(in srgb, var(--outcome) 80%, var(--bg));
+  background: var(--progress-color);
   color: #111;
   font-weight: 660;
   border-radius: 3px;
   line-height: 26px;
 }
 .networks .waiting {
-  background: var(--hover);
+  background: var(--grid);
   color: var(--dim);
-}
-:root.light .networks span:not(.waiting) {
-  color: white;
-  background: var(--outcome);
-}
-:root.light .networks .lost2 {
-  background: #935900;
 }
 .network-stats {
   display: flex;
@@ -432,8 +424,8 @@
 }
 @media (max-width: 740px) {
   #trainingLayout .bench-row {
-    grid-template-columns: 30px repeat(calc(2 * var(--draws)), minmax(26px, 1fr)) 21px;
-    min-width: 294px;
+    grid-template-columns: 30px repeat(calc(2 * var(--draws)), minmax(30px, 1fr)) 21px;
+    min-width: 317px;
     gap: 2px;
   }
   #trainingLayout .matrix-header b:first-child {
@@ -496,9 +488,11 @@
   }
   .bench-key {
     font-size: 11px;
+  }
+  .progress-key {
     gap: 7px;
   }
-  .bench-key span:before {
+  .progress-key span:before {
     margin-right: 4px;
   }
   #startBench {
