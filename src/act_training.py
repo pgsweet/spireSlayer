@@ -29,6 +29,7 @@ SCHEMA_2_SPEC = dict(SPEC, schema=2, host="95C949B9ED2BC2DA630F1A3C9AD08A6587CCD
                      policy=1)
 # Identical schema, policy and scoring before suppressing the Demon Form scene node.
 PRE_FORM_SPEC = dict(SPEC, host="0F8B88CF664BACE0129A3DB215C75AE842197B9EBF21B803BCD0FAD19211F9CD")
+PRE_GREED_SPEC = dict(SPEC, host="E4DBA218CAABC628E02FDC113B5FF5279015D26F83469A4841D61F0CAE7C9CDC")
 LEGACY_SPEC = dict(schema=1, host="04191F0176B49402710DA87184012108D2DAC8AE8DFA0A75515E38B2E39890B8",
                    policy=1, inputs=act_policy.INPUTS, actions=act_policy.ACTIONS, build=BUILD, seeds=list(SEEDS),
                    networks=SIZE, genetics=dict(elites=3, parents=6, mutation_rate=0.05, mutation_strength=0.02),
@@ -84,6 +85,10 @@ def _metrics(history, winner, diversity):
     winner.update(temperature=round(temperature, 6), stagnation=stagnant, origin=origin, diversity=diversity)
 
 
+def is_modern_spec(spec):
+    return any(spec == _json(version) for version in (SPEC, PRE_GREED_SPEC, PRE_FORM_SPEC, SCHEMA_2_SPEC))
+
+
 def _json(value):
     return json.dumps(value, allow_nan=False, sort_keys=True, separators=(",", ":"))
 
@@ -132,7 +137,7 @@ class Checkpoints:
             if current is None:
                 return 0, [], None, []
             run_id, gen, spec = current
-            modern_spec = spec in (_json(SPEC), _json(PRE_FORM_SPEC), _json(SCHEMA_2_SPEC))
+            modern_spec = is_modern_spec(spec)
             _require((modern_spec or spec == _json(LEGACY_SPEC)) and 0 < run_id < 2**52 and 1 <= gen <= LIMIT)
             batches, history = [], []
             modern = False

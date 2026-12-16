@@ -121,12 +121,17 @@ class PersistenceTests(TestCase):
         self.assertEqual(winners[0], history[0])
 
     def test_resume_before_demon_form_animation_fix(self):
+        self._resume_before_animation_fix("0F8B88CF664BACE0129A3DB215C75AE842197B9EBF21B803BCD0FAD19211F9CD")
+
+    def test_resume_before_hand_of_greed_animation_fix(self):
+        self._resume_before_animation_fix("E4DBA218CAABC628E02FDC113B5FF5279015D26F83469A4841D61F0CAE7C9CDC")
+
+    def _resume_before_animation_fix(self, host):
         store = training.Checkpoints(Path(self.enterContext(TemporaryDirectory())))
         parent = training.act_policy.policy(13)
         cases = batch(20001)
         store.save(7, 1, cases, parent, [parent] * training.SIZE, diversity=0)
-        prior = dict(SCHEMA_2, schema=3, policy=2,
-                     host="0F8B88CF664BACE0129A3DB215C75AE842197B9EBF21B803BCD0FAD19211F9CD")
+        prior = dict(SCHEMA_2, schema=3, policy=2, host=host)
         with closing(sqlite3.connect(store.path)) as db, db:
             db.execute("UPDATE active SET spec=?", (training._json(prior),))
         run, batches, population, history = store.load()

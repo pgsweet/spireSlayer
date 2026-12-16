@@ -130,6 +130,14 @@ common trials before breeding. Keep evaluation seeds separate.
    and reloaded with all 13 earlier generations intact. Matched 50-trial
    evaluation: 37.582 s fresh, 4.639 s first pooled batch, median 0.682 s
    warm (55.11x); median warm training with breeding and saves 1.245 s.
+   Generation 134 (SPIRETEST1, draw 20134, network 01) hit a missing
+   combat scene in Hand of Greed. The Act and campaign hosts now suppress
+   its VFX position lookup, leaving native damage and fatal gold in place.
+   On an isolated generation 133 backup the trial ended in death at step
+   175 with 10 kills. Generations 134 and 135 completed and reloaded
+   (100 trials). Fatal gold was not independently measured. Matched check:
+   42.104 s fresh, 4.386 s first pool, median 0.745 s warm evaluation
+   (56.50x), 1.450 s warm training with breeding and saves.
    Timings vary between runs.
    Compare the new scoring and breeding mix on held-out seeds before
    claiming improvement. Verify additional opening follow-ups. Expand coverage of branching paths, new cards,

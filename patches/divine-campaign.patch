@@ -80,8 +80,9 @@ diff --git a/src/Sts2.NativeSim.Core/PersistentNativeCombatEnvironment.cs b/src/
 -            _runStage = "map";
 +            _runStage = "event";
              return;
-@@ -2505,3 +2520,8 @@
--        // None of the presentation-only callers below occur on the two pinned routes.
+@@ -2512,4 +2527,10 @@
+             return false;
+         }
 +        // Primal Force: retain native pile changes and hooks, skip only the transform preview.
 +        if (_activeEnvironment?._runMode == true && IsTransformPreview())
 +        {

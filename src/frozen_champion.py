@@ -75,8 +75,7 @@ def load_champion(directory: Path, generation: int | None = None) -> tuple[Neura
         if active is None:
             raise ValueError("No active Act 1 run")
         run_id, last, spec = active
-        modern = spec in (training._json(training.SPEC), training._json(training.PRE_FORM_SPEC),
-                          training._json(training.SCHEMA_2_SPEC))
+        modern = training.is_modern_spec(spec)
         if not ((modern or spec == training._json(training.LEGACY_SPEC))
                 and type(run_id) is int and 0 < run_id < 2**52
                 and type(last) is int and 1 <= last <= training.LIMIT):
