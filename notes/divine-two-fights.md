@@ -1,9 +1,43 @@
 # Divine: two linked fights
 
-Clean build and synthetic tests (vendor `7cb7159`), not a verified run. Ironclad A0, two
+Native headless diagnostics (vendor `7cb7159`, game `cc1f9462`), not live parity. Ironclad A0, two
 reachable normal fights, one continuous state. A fixed route is diagnostic only.
 `python/run_room_cycle_acceptance.py` uses a custom deck, takes gold and a card,
 then enters an event. It does not establish starter parity, skip or fight two.
+
+## Measured runs
+
+Each row matched a fresh worker replay, including the initial observation,
+every action, state hash, inventory diagnostics, RNG counters and final enemy
+reports. Samples use uniform legal combat draws with a separate Python RNG,
+not networks. The replay contributes no extra points. All four cases took
+gold. HP, gold and deck columns show first result to second result.
+
+| Seed | Draw seed | Card | Steps | HP | Gold | Deck | Defeats |
+|---|---:|---|---:|---|---|---|---:|
+| SPIRETEST1 | 42 | skip | 61 | 36 to 7 | 99 to 118 | 10 to 10 | 4 |
+| SPIRETEST1 | 42 | SETUP_STRIKE (0) | 63 | 36 to 17 | 99 to 118 | 10 to 11 | 4 |
+| SPIRETEST1 | 0 | TREMBLE (1) | 53 | 14 to 0 | 99 to 118 | 10 to 11 | 3 |
+| SPIRETEST2 | 42 | skip | 54 | 53 to 34 | 99 to 110 | 10 to 10 | 4 |
+
+Three distinct enemies died in room one. Combat ID 1 was reused in room two;
+the loss left that enemy alive. No credit for room clear, HP, loot or survival.
+This validates the observed fixed rosters, not summons, revivals or boss phases.
+The skip path preserved the deck; callback count has not been independently
+instrumented. These four cases do not estimate policy quality.
+
+After configuring OS isolation and the build dependencies below, reproduce
+one pair with the command below. Omit `--repeat` for one worker. Add
+`--card 0`, `--card 1 --draw-seed 0`, or `--seed SPIRETEST2` for other rows.
+
+```powershell
+python -B -W error -m tests.check_linked --isolated-simulator "D:\Steam\steamapps\common\Slay the Spire 2" --repeat
+```
+
+The flag acknowledges isolation, not enforcement. Run without elevation in
+a sandbox denying writes to game files and real saves. The launcher verifies
+the DLL, PCK and Godot hashes before launch, builds from a pinned export,
+uses a temporary profile and a 30-second worker deadline, and stops on error.
 
 ## Run protocol
 
@@ -99,19 +133,21 @@ Static findings for `cc1f9462` and the corresponding experimental changes:
   task for the entire reward set. SelectLocalReward has no retry or fallback.
   ExitCurrentRoom invokes BeforeLeavingRoom, which calls OnSkipped for
   unselected rewards. Confirm one skip per item and verify completion.
+- The old Counters field silently produced an empty dictionary. The patch
+  reads SerializableRunRngSet.Rngs and each SerializableRng.counter. Missing
+  counters are still fatal. A card take removes the chosen option from the
+  resolved offer; verify that the remaining options are unchanged.
 - [collect](../tests/linked_diagnostic.py) takes an injected RPC callable.
-  Fake tests only: `python -B -W error -m unittest tests.test_linked_diagnostic`.
+  Offline tests: `python -B -W error -m unittest tests.test_linked_diagnostic`.
   Two normal nodes, uniformly sampled combat actions, gold if offered, one
   card index or explicit skip, no second rewards. Fixed branches never train.
-  Host limit: one reset and 170 steps. Verify the first route and both builds
-  before trying repeats. Seeds SPIRETEST1/2 are candidates, not verified routes.
+  Host limit: one reset and 170 steps. Both seeds have a compatible route.
 
 ## Permission gates
 
 Both upstream fingerprints mismatch `cc1f9462`. [Combat fixes](divine-first-battle.md)
-alone cover neither run entry nor restore. No linked worker has been run.
-Next: review the separate launch transport, verify runtime fingerprints before
-mounting resources and enforce an external timeout and shutdown on every error.
-Require explicit worker, reward and replay budgets plus OS isolation protecting saves
-and installation. No bootstrap, deep doctor, full app, live input, training, restore,
+alone cover neither run entry nor restore. The user approved as many isolated
+simulator sessions as needed for these diagnostics, including first rewards
+and replays. Require OS isolation protecting saves and installation.
+No bootstrap, deep doctor, full app, live input, training, restore,
 mid-run reset, automatic retry, second rewards or act advance.

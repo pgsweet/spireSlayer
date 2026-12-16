@@ -62,11 +62,10 @@ common trials before breeding. Keep evaluation seeds separate.
    gold, relics, potions and RNG persist. Replay a branch where a card was
    added and one where it was skipped. No resets between rooms. A fixed
    route is acceptable for this diagnostic, not for the objective.
-   [Synthetic linked traces](../tests/test_two_fights.py) now check both
-   branches, player death, inventory and replay. The separate .NET probe
-   passed fake lifecycle tests only. The [linked host](divine-two-fights.md#linked-build)
-   compiles from a clean export. Its request driver passed fake RPC tests.
-   Native room entry, rewards and death events remain unverified.
+   [Four native diagnostic cases](divine-two-fights.md#measured-runs) matched
+   fresh replays across two seeds. Confirmed take, skip, inventory continuity,
+   three first-room defeats and a second-room win or loss. Fixed route and
+   random combat actions only. No neural room decisions yet.
 2. **One continuous act.** Verify the opener and its follow-ups (upstream
    run reset begins on the map). Support branching paths, new cards, multiple
    targets, potions, statuses, events, shops, rest sites, chests and elites.
@@ -389,9 +388,10 @@ player. Do not hide advice in features, masks or rewards.
 
 ### Rewards, map and run strategy
 
-- [x] [Validate individual Divine v2 menus offline](../src/training/room_choices.py)
-  against synthetic post-fight offers and reachable map children. No verified
-  native sample, initial map check or inventory continuity yet.
+- [x] [Validate Divine v2 menus](../src/training/room_choices.py) on synthetic
+  offers and two native routes. Full starting-map legality is not verified.
+- [x] [Link two simulated fights](divine-two-fights.md#measured-runs) on a
+  diagnostic route, checking HP, deck, gold, relics, potion slots and RNG.
 - [ ] Read reward types, available choices and skip controls. Resolve one at a
   time, confirming inventory or screen changes. Handle full potion slots,
   replacements, optional skips and mandatory picks separately.

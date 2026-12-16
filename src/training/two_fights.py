@@ -83,13 +83,14 @@ def _credit(trial, fight, roster, frame):
 
 def _inventory(frame, node):
     # Vendor diagnostic fields are only for cross-checks, never policy input or points.
-    floor = node[1] + 1  # EnterMapPointInternal receives the map row, not the fight ordinal.
+    floor = node[1] + 1 if node is not None else 0
     s, obs = frame["scoring_features"], frame["observation"]
     run = obs["run"]
     _require(_number(s["schema_version"]) == 3 and s["character"] == "IRONCLAD"
              and _number(s["ascension"]) == _number(s["act_index"]) == 0
              and _number(s["act_floor"]) == floor
-             and (_number(s["map_col"]), _number(s["map_row"])) == node
+             and ((s.get("map_col") is None and s.get("map_row") is None) if node is None else
+                  (_number(s["map_col"]), _number(s["map_row"])) == node)
              and _number(s["current_hp"]) <= _number(s["max_hp"]) > 0
              and isinstance(s["deck"], list) and s["deck"] and isinstance(s["relics"], list),
              "Wrong room or invalid diagnostic state")
@@ -130,6 +131,11 @@ def _reward_change(before, after, action, old, new):
     offers = before["room_rewards"]["rewards"]
     updated = after["room_rewards"]["rewards"]
     expected = [dict(r, resolved=True) if i == index else r for i, r in enumerate(offers)]
+    if action["reward_kind"] == "card" and not _same_json(expected, updated):
+        # cc1f9462 removes the selected card from the resolved offer.
+        options = list(offers[index]["options"])
+        options.pop(action["option_index"])
+        expected[index]["options"] = options
     _require(_same_json(expected, updated), "Expected exactly one resolved offer")
     if action["option_index"] == -1:
         _require(old == new, "Skip changed inventory")
@@ -162,6 +168,8 @@ def _fight(frames, actions, cursor, trial, fight, previous=None):
     initial = _inventory(frames[cursor], node)
     if previous is not None:
         _require(initial == previous, "Inventory lost on map entry")
+    else:
+        _require(initial[0] == _inventory(frames[0], None)[0], "Changed starting inventory")
     while True:
         frame = frames[cursor]
         obs = frame["observation"]

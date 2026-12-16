@@ -131,8 +131,8 @@ Keep the startup-only fingerprints separate from training acceptance.
 The [isolated battle diagnostic](notes/divine-first-battle.md) is a
 different host under `runs/divine-combat`. The follow-up authorization was
 30 isolated diagnostic battles only. Used 29: one baseline, 24 neural
-executions including repeats and four loss-control executions. Another
-pair requires fresh permission. Stop before rewards. No gameplay, training
+executions including repeats and four loss-control executions. That earlier
+budget is historical. Stop this host before rewards. No gameplay, training
 or new scenarios authorized by that check. Keep build pins and tests
 separate. Default to offline `tests.test_divine_battle`.
 
@@ -143,12 +143,16 @@ It cannot validate a particular game's rendering, scaling or overlays.
 
 ## Next task
 
-Prioritize the [two-fight milestone](notes/divine-two-fights.md). Run
+Review the [two-fight results](notes/divine-two-fights.md#measured-runs). Run
 `python -B -W error -m tests.check_defeat_probe` for fake .NET 9 events
 through the Python scorer. `python -B -W error -m tests.check_linked_build`
 compiles a temporary linked host only. Use `tests.test_linked_diagnostic`
-for fake requests. No linked workers or rewards are authorized. Keep
-the existing combat host restricted. The following
+for fake requests. The user approved as many isolated simulator sessions
+as necessary for the two-fight diagnostic, first rewards and replays.
+Use `tests.check_linked` without elevation only in verified OS isolation.
+No live input, training, second rewards or act advance. Next: verify legal
+completeness and support multiple targets and reward choices in a versioned
+neural interface. Keep the existing combat host restricted. The following
 capture backlog remains useful for independent evidence.
 
 1. Expand [the intent reader](src/vision/intent.py) with labeled full frames

@@ -11,7 +11,8 @@ The [current goal](notes/plan.md#act-1-boss) is to defeat the Act 1 boss
 as Ironclad in one continuous Standard run from the opening choice. The
 first fight is a regression test. [Act 1 selection](CODE_BIBLE.md#what-evolves)
 ranks networks by boss clears, then awards one point per confirmed enemy
-defeat, including on lost runs. This is tested offline only. No full act
+defeat, including on lost runs. [Two-room diagnostics](notes/divine-two-fights.md#measured-runs)
+verified the points on simulated wins and a loss. No full act
 has been simulated or trained.
 
 ## Setup on Windows
@@ -277,6 +278,12 @@ This tests simulator consistency only. It is not connected to training or the da
 The separate [boss result check](src/training/act_one.py) has synthetic
 coverage only. Run `python -m unittest tests.test_act_one` offline.
 Run `python -m unittest tests.test_divine_battle` for offline protocol tests.
+
+A [linked diagnostic](notes/divine-two-fights.md#measured-runs) now runs
+two consecutive normal fights with a card take or skip. Four cases matched
+independent replays on two seeds. The combat actions were random, not learned.
+Run `python -m unittest tests.test_linked_diagnostic tests.test_two_fights`
+for offline coverage without launching a worker.
 
 ## Offline gradient check
 

@@ -25,7 +25,7 @@ SOFTWARE.
 
 
 diff --git a/src/Sts2.NativeSim.Core/PersistentNativeCombatEnvironment.cs b/src/Sts2.NativeSim.Core/PersistentNativeCombatEnvironment.cs
-index aa3cc6a..17a11fd 100644
+index aa3cc6a..ba4bff8 100644
 --- a/src/Sts2.NativeSim.Core/PersistentNativeCombatEnvironment.cs
 +++ b/src/Sts2.NativeSim.Core/PersistentNativeCombatEnvironment.cs
 @@ -46,2 +46,6 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
@@ -123,6 +123,13 @@ index aa3cc6a..17a11fd 100644
 +            return;
 +        }
 
+@@ -733,4 +796,4 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
+         if (_eventMode) return CaptureEvent(transition);
+-        EnsureReset(); object rng = ReflectionTools.Get(_run!, "Rng")!, serial = ReflectionTools.Invoke(rng, "ToSerializable")!;
+-        SortedDictionary<string, int> counters = new(StringComparer.Ordinal); foreach (object? p in ReflectionTools.Enumerate(ReflectionTools.Get(serial, "Counters"))) if (p is not null) counters[ReflectionTools.Get(p, "Key")!.ToString()!] = Convert.ToInt32(ReflectionTools.Get(p, "Value"));
++        EnsureReset(); object rng = ReflectionTools.Get(_run!, "Rng")!;
++        var counters = RunRngCounters();
+         object[] creatures = ReflectionTools.Enumerate(ReflectionTools.Get(_combat!, "Creatures")).Where(x => x is not null).Select(x => Creature(x!)).ToArray();
 @@ -903,11 +966,11 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
          object runManager = ReflectionTools.GetStatic(T("MegaCrit.Sts2.Core.Runs.RunManager"), "Instance")!;
 -        if (ReflectionTools.Invoke(runManager, "EnterMapPointInternal", row + 1, pointType, null, false) is Task task) await task.ConfigureAwait(false);
@@ -343,7 +350,20 @@ index aa3cc6a..17a11fd 100644
 +        _cardInstanceIds.Clear();
 +        _runStage = "map";
      }
-@@ -3199,2 +3190,3 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
+@@ -2054,4 +2045,10 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
+         SortedDictionary<string, int> counters = new(StringComparer.Ordinal);
+-        foreach (object? pair in ReflectionTools.Enumerate(ReflectionTools.Get(serial, "Counters")))
+-            if (pair is not null) counters[Convert.ToString(ReflectionTools.Get(pair, "Key"))!] = Convert.ToInt32(ReflectionTools.Get(pair, "Value"));
++        if (ReflectionTools.Get(serial, "Rngs") is not IDictionary streams || streams.Count == 0)
++            throw new InvalidOperationException("No serializable run RNGs");
++        foreach (DictionaryEntry stream in streams)
++        {
++            if (stream.Value == null || ReflectionTools.Get(stream.Value, "counter") is not int count || count < 0)
++                throw new InvalidOperationException("Invalid RNG counter");
++            counters.Add(stream.Key.ToString()!, count);
++        }
+         return counters;
+@@ -3199,2 +3196,3 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
                  _activeEnvironment = null;
 +            _probe?.Dispose();
              _selectorScope?.Dispose();

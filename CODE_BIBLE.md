@@ -61,7 +61,7 @@ under `tests/`. Start at the first point where the observed value is wrong.
 | Offline Act 1 boss result | `training/act_one.py` | `test_act_one` |
 | Post-fight reward and map menus | `training/room_choices.py` | `test_room_choices` |
 | Linked fights and enemy evidence | `training/two_fights.py`, `tools/defeat-probe/` | `test_two_fights`, opt-in `check_defeat_probe` |
-| Linked host and diagnostic requests | `patches/divine-linked.patch`, `tests/linked_diagnostic.py` | `test_linked_diagnostic`, opt-in `check_linked_build` |
+| Linked host and diagnostic requests | `patches/divine-linked.patch`, `tests/linked_diagnostic.py` | `test_linked_diagnostic`, build-only `check_linked_build`, native `check_linked` |
 
 ## Dashboard contract
 
@@ -243,7 +243,7 @@ True and False describe only this segment. Incomplete, unlinked or
 unsupported evidence raises ValueError. It is the future caller's job to
 verify the build, complete act history, room identity and pre-boss deaths.
 This checker is not connected to fitness. The [linked build](notes/divine-two-fights.md#linked-build)
-compiles separately, but native run-mode behavior is unverified;
+repeated two normal rooms on two seeds, not the boss or opener;
 the isolated patched host deliberately cannot serve run-mode requests.
 
 ### What evolves

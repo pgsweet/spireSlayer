@@ -80,6 +80,29 @@ def trace(*, skip=False, loss=False):
 
 
 class TwoFightTests(unittest.TestCase):
+    def test_card_take_may_remove_only_the_selected_option(self):
+        frames = trace()
+        options = frames[5]["observation"]["room_rewards"]["rewards"][1]["options"]
+        del options[1]
+        self.assertEqual(check_two_fights(frames).card_taken, "Y")
+        options[0]["model_id"] = "Y"
+        with self.assertRaises(ValueError):
+            check_two_fights(frames)
+        frames = trace(skip=True)
+        frames[5]["observation"]["room_rewards"]["rewards"][1]["options"].pop()
+        with self.assertRaises(ValueError):
+            check_two_fights(frames)
+
+    def test_require_rng_evidence_on_map_and_in_combat(self):
+        frames = trace()
+        frames[0]["observation"]["run"]["rng_counters"] = {}
+        with self.assertRaises(ValueError):
+            check_two_fights(frames)
+        frames = trace()
+        frames[1]["observation"]["run"]["rng_counters"] = {}
+        with self.assertRaises(ValueError):
+            check_two_fights(frames)
+
     def test_first_monster_may_be_on_row_one_after_the_opener(self):
         frames = trace()
         del frames[0]["observation"]["map"]["current"]  # Godot omits null properties.
@@ -89,7 +112,8 @@ class TwoFightTests(unittest.TestCase):
                 # Fixture shares current, visited and child coordinate objects.
                 for point in obs["map"]["points"]:
                     point["coord"]["row"] += 1
-                obs["run"]["act_floor"] += 1
+                if obs["run"]["act_floor"]:
+                    obs["run"]["act_floor"] += 1
                 for choice in frame["legal_actions"]:
                     p = choice["parameters"]
                     p["row"] += 1
@@ -205,7 +229,7 @@ class TwoFightTests(unittest.TestCase):
                 check_two_fights(frames)
 
     def test_reject_hidden_inventory_changes_and_misplaced_feed(self):
-        for index in (2, 8):
+        for index in (0, 2, 8):
             frames = trace()
             frames[index]["scoring_features"]["deck"].pop()
             with self.subTest(index=index), self.assertRaises(ValueError):

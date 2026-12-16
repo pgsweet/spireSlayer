@@ -30,14 +30,15 @@ def _route(obs, legal):
     raise ValueError("No two consecutive normal rooms")
 
 
-def collect(call, *, card, seed="SPIRETEST1", reference=None):
+def collect(call, *, card, seed="SPIRETEST1", draw_seed=42, reference=None):
     """Run one bounded diagnostic. card=None means explicitly skip the card offer."""
     _require(seed in ("SPIRETEST1", "SPIRETEST2")
+             and type(draw_seed) is int and 0 <= draw_seed < 2**32
              and (card is None or type(card) is int and card >= 0), "Invalid diagnostic")
     if reference is not None:
         check_two_fights(reference)
     frames = []
-    sampler = random.Random(42)
+    sampler = random.Random(draw_seed)
     evidence = ActOneTrial()
 
     def receive(action_id=None):
@@ -67,16 +68,21 @@ def collect(call, *, card, seed="SPIRETEST1", reference=None):
     try:
         frame = receive()
         route = _route(frame["observation"], _decision(frame))
+        inventory, _ = _inventory(frame, None)
         for fight, node in enumerate(route):
             coord = _coord(_decision(frame)[node]["parameters"])
             frame = receive(node)
             roster = _enemy_roster(frame["observation"])
-            _require(roster, "Empty encounter")
+            _require(roster and all(c["alive"] is True for c in frame["observation"]["combat"]["creatures"]),
+                     "Unexpected opening roster")
             initial = _inventory(frame, coord)
+            _require(initial[0] == inventory, "Inventory changed on entry")
             if fight:
                 _require(initial == (inventory, slots), "Inventory lost on map entry")
             for step in range(81):
                 legal = _decision(frame)
+                _require(_enemy_roster(frame["observation"]).items() <= roster.items(),
+                         "Unexpected roster change")
                 outcome = _combat(frame["observation"], legal)
                 inventory, slots = _inventory(frame, coord)
                 _require(inventory == dict(initial[0], hp=inventory["hp"]) and slots == initial[1],

@@ -153,9 +153,14 @@ def battle(call, reference=None, *, seed=SEEDS[0], network=None, loss_check=Fals
 
 
 def execute(engine, dll, reference=None, **options):
+    return run_worker(engine, dll, SOURCE / "Sts2.NativeSim.GodotHost",
+                      lambda call: battle(call, reference, **options))
+
+
+def run_worker(engine, dll, project, diagnostic):
     with TemporaryDirectory(dir=RUNS) as temp:
         cmd = [engine, "--headless", "--log-file", Path(temp) / "godot.log",
-               "--path", SOURCE / "Sts2.NativeSim.GodotHost", "--", "--server", dll]
+               "--path", project, "--", "--server", dll]
         with subprocess.Popen(cmd, cwd=temp, env=worker_env(temp), stdin=subprocess.PIPE,
                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                               text=True, encoding="utf-8", errors="replace") as worker:
@@ -173,14 +178,16 @@ def execute(engine, dll, reference=None, **options):
                     reply = json.loads(line, object_pairs_hook=unique_fields)
                     require(reply["id"] == request["id"], "Unexpected reply ID")
                     if reply["ok"] is not True:
-                        raise RuntimeError(f"{method}: {reply['error']['message']}")
+                        error = reply["error"]
+                        stack = (error.get("details") or {}).get("stack", "")
+                        raise RuntimeError(f"{method}: {error['message']}\n{stack[:1800]}")
                     return reply["result"]
                 raise RuntimeError("Worker timed out or closed before reply")
 
             deadline = Timer(30, worker.kill)
             deadline.start()
             try:
-                trace = battle(call, reference, **options)
+                trace = diagnostic(call)
                 require(call("close")["closed"] is True, "Missing shutdown confirmation")
                 worker.communicate(timeout=5)
                 require(worker.returncode == 0, "Worker failed on shutdown")

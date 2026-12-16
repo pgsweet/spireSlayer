@@ -1,6 +1,7 @@
 import unittest
 
 from tests.check_divine_catalog import BUILD
+from tests.check_linked import diagnostic, verify_decision
 from tests.linked_diagnostic import collect
 from tests.test_two_fights import trace
 
@@ -22,6 +23,53 @@ def worker(frames, calls):
 
 
 class LinkedDiagnosticTests(unittest.TestCase):
+    def test_wrong_host_fails_before_reset(self):
+        calls = []
+
+        def wrong_host(method):
+            calls.append(method)
+            return dict(server="other")
+
+        with self.assertRaises(ValueError):
+            diagnostic(wrong_host, card=None)
+        self.assertEqual(calls, ["hello"])
+
+    def test_unexpected_starter_inventory_and_roster_stop_before_next_action(self):
+        frames = trace()
+        with self.assertRaises(ValueError):
+            verify_decision(frames[0])
+        for index in (0, 1, 2):
+            frames, calls = trace(), []
+            if index == 2:
+                frames[2]["observation"]["combat"]["creatures"].append(
+                    dict(side="Enemy", hp=1, alive=True, combat_id=7, model_id="SPAWN"))
+            else:
+                frames[index]["scoring_features"]["deck"].pop()
+            with self.assertRaises(ValueError):
+                collect(worker(frames, calls), card=1)
+            self.assertEqual(len(calls), 2 if index < 2 else 3)
+
+    def test_native_play_checks_hand_target_and_end_turn(self):
+        frame = trace()[1]
+        combat = frame["observation"]["combat"]
+        combat.update(phase="Play", piles=[dict(name="Hand", cards=[
+            dict(net_id=0, instance_id="c", target_type="AnyEnemy")])])
+        params = frame["legal_actions"][0]["parameters"]
+        params.update(card_id=0, instance_id="c", target_id=1)
+        with self.assertRaises(ValueError):
+            verify_decision(frame)
+        frame["legal_actions"].append(dict(kind="end_turn", action_id="end_turn", parameters={}))
+        verify_decision(frame)
+        for field, invalid in (("card_id", False), ("instance_id", "other"), ("target_id", 9)):
+            saved = params[field]
+            params[field] = invalid
+            with self.assertRaises(ValueError):
+                verify_decision(frame)
+            params[field] = saved
+        combat["phase"] = "Enemy"
+        with self.assertRaises(ValueError):
+            verify_decision(frame)
+
     def test_stop_before_second_rewards_and_replay_both_branches(self):
         for card in (1, None):
             calls = []
