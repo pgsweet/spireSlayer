@@ -25,6 +25,35 @@ py -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
 
+## Simulator benchmark
+
+Open [Simulator](http://127.0.0.1:8766/#simulator) and select **Start benchmark**.
+If the server has stopped, use the Windows project environment from the repo root:
+
+```powershell
+.\.venv\Scripts\python.exe -B -m src.dashboard --port 8766 --isolated-simulator "D:\Steam\steamapps\common\Slay the Spire 2"
+```
+
+Requires the local [linked build dependencies](notes/divine-two-fights.md#linked-build),
+Windows pywin32 and the pinned installation. Run as a normal user. The dashboard
+checks the game and engine hashes at startup. Opening the page never starts a run.
+The game itself can stay closed.
+
+- **Preset:** 25 frozen Ironclad A0 networks, 2 verified game seeds, 4 phased
+  draw seeds (0, 1, 42, 73), 200 trials, 4 parallel workers. No automatic replays,
+  training or breeding. Each trial stops at death or the second fight result.
+- **Results:** one point per confirmed enemy defeat, even on loss. Select a
+  network for reward choice and HP after each fight. A pending cell is unscored.
+  Sort by points or wins, and download the selected batch as JSON.
+- **History:** closing the tab does not cancel a batch. Stop prevents further
+  scheduling after current work drains. Incomplete batches retain partial
+  results, never a final comparison. Each batch starts fresh. The simulator
+  server uses `runs/simulator-dashboard/`, separate from the default server.
+  It allows one job at a time and up to 100 benchmark snapshots.
+
+The desktop server uses the [restricted Windows bridge](CODE_BIBLE.md#dashboard-contract).
+Do not remove isolation checks to get past a failed launch.
+
 ## Training dashboard
 
 From the repository root, run:

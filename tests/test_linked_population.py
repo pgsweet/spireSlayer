@@ -1,10 +1,12 @@
 """Shared-scenario checks with synthetic worker replies only."""
 
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from itertools import product
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import Barrier, Event, get_ident
 import unittest
 from unittest.mock import Mock, patch
 
@@ -35,6 +37,124 @@ def simulated(*, seed, draw_seed, network, phased, card=None, reference=None):
 
 
 class PopulationTests(unittest.TestCase):
+    def test_cli_reuses_one_build_and_bounds_submissions(self):
+        submitted = completed = 0
+
+        class Pool(ThreadPoolExecutor):
+            def submit(self, *args, **kwargs):
+                nonlocal submitted
+                submitted += 1
+                if submitted - completed > 2:
+                    raise AssertionError("Submitted more than two outstanding cases")
+                return super().submit(*args, **kwargs)
+
+        def progress(index, total, case):
+            nonlocal completed
+            completed = index
+
+        with (patch("tests.check_linked_population.ThreadPoolExecutor", Pool),
+              patch("tests.check_linked_population._progress", progress),
+              patch("tests.check_linked_population.linked_workers",
+                    return_value=nullcontext(simulated)) as build):
+            check(None, networks=[0, 1], draws=list(range(16)), workers=2)
+        build.assert_called_once_with(None)
+        self.assertEqual((submitted, completed), (64, 64))
+
+    def test_parallel_completion_progress_and_stable_report(self):
+        networks = [0, 1, 2, 3]
+        caller = get_ident()
+        started = Barrier(4, timeout=5)
+        release = Event()
+        seen = []
+
+        def execute(**kwargs):
+            if kwargs["seed"] == SEEDS[0] and "reference" not in kwargs:
+                started.wait()
+                if kwargs["network"] != 3:
+                    self.assertTrue(release.wait(5))
+            return simulated(**kwargs)
+
+        def progress(index, total, case):
+            release.set()
+            self.assertEqual(get_ident(), caller)
+            self.assertEqual((index, total), (len(seen) + 1, 8))
+            seen.append((case["seed"], case["network"]))
+
+        report = evaluate(execute, networks=networks, draws=[42], workers=4,
+                          repeat=True, progress=progress)
+        self.assertEqual(seen[0], (SEEDS[0], 3))
+        self.assertCountEqual(seen, product(SEEDS, networks))
+        self.assertEqual(report, evaluate(simulated, networks=networks, draws=[42], repeat=True))
+
+    def test_cancel_stops_refill_and_suppresses_late_progress(self):
+        cancelled = Event()
+        started = Barrier(2, timeout=5)
+        calls, updates = [], []
+
+        def execute(**kwargs):
+            calls.append(kwargs["network"])
+            started.wait()
+            if kwargs["network"] == 0:
+                self.assertTrue(cancelled.wait(5))
+            return simulated(**kwargs)
+
+        def progress(index, total, case):
+            updates.append(index)
+            cancelled.set()
+
+        for _ in range(2):  # Second call starts already cancelled.
+            with self.assertRaises(InterruptedError):
+                evaluate(execute, networks=[0, 1, 2], draws=[0], workers=2,
+                         progress=progress, cancelled=cancelled.is_set)
+        self.assertCountEqual(calls, [0, 1])
+        self.assertEqual(updates, [1])
+
+    def test_cancel_during_case_prevents_replay(self):
+        cancelled = Event()
+
+        def stop(**kwargs):
+            cancelled.set()
+            return simulated(**kwargs)
+
+        execute = Mock(side_effect=stop)
+        with self.assertRaises(InterruptedError):
+            evaluate(execute, networks=[0, 1], draws=[42], repeat=True, cancelled=cancelled.is_set)
+        execute.assert_called_once()
+
+    def test_parallel_failures_stop_submission_and_keep_case_context(self):
+        started = Barrier(2, timeout=5)
+
+        def fail(**kwargs):
+            started.wait()
+            raise TimeoutError(str(kwargs["network"]))
+
+        execute = Mock(side_effect=fail)
+        with self.assertRaises(TimeoutError) as error:
+            evaluate(execute, networks=[0, 1, 2], draws=[42], workers=2)
+        self.assertIn(f"SPIRETEST1, draw 42, network {error.exception} after 0/6 trials",
+                      error.exception.__notes__[0])
+        self.assertEqual(execute.call_count, 2)
+
+    def test_dashboard_schedule_only_and_worker_bounds(self):
+        draws = [0, 1, 42, 73]
+        with patch("tests.check_linked_population.linked_workers") as build:
+            with self.assertRaises(ValueError):
+                check(None, networks=list(range(25)), draws=draws, repeat=False)
+            build.assert_not_called()
+        execute = Mock(side_effect=simulated)
+        for workers in (0, -1, 5, True, 2.0):
+            with self.subTest(workers=workers), self.assertRaises(ValueError):
+                evaluate(execute, networks=[0, 1], draws=[0], workers=workers)
+        for networks, seeds in ((list(range(1, 26)), draws), (list(range(25)), [0, 1, 42, 74])):
+            with self.assertRaises(ValueError):
+                evaluate(execute, networks=networks, draws=seeds, workers=4)
+        execute.assert_not_called()
+        report = evaluate(execute, networks=range(25), draws=draws, workers=4)
+        self.assertEqual(execute.call_count, 200)
+        self.assertFalse(report["repeat"])
+        self.assertEqual([(c["seed"], c["draw_seed"], c["network"]) for c in report["cases"]],
+                         list(product(SEEDS, draws, range(25))))
+
     def test_phase_draws_ignore_earlier_fight_length_and_preserve_legacy_stream(self):
         a, b, c = _draws(42, phased=True)
         x, y, z = _draws(42, phased=True)

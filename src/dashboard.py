@@ -1,4 +1,4 @@
-"""Loopback dashboard for synthetic experiments. Training starts only on POST."""
+"""Loopback dashboard. Synthetic training and opt-in benchmarks start only on POST."""
 
 import argparse
 import json
@@ -19,6 +19,8 @@ DIRECTORY = WEB.parent.parent / "runs" / "dashboard"
 ASSETS = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
+    "/benchmark.js": ("benchmark.js", "text/javascript; charset=utf-8"),
+    "/benchmark.css": ("benchmark.css", "text/css; charset=utf-8"),
     "/style.css": ("style.css", "text/css; charset=utf-8"),
     "/icons.svg": ("icons.svg", "image/svg+xml"),
     "/inter.woff2": ("inter.woff2", "font/woff2"),
@@ -253,7 +255,14 @@ class Handler(BaseHTTPRequestHandler):
             return self._error(403)
         path = self.path.partition("?")[0]
         if path == "/api/runs":
-            return self._send(200, {"runs": self.server.runs.list(), "config": model_config()})
+            data = {"runs": self.server.runs.list(), "config": model_config()}
+            if self.server.benchmarks:
+                data["simulator"] = True
+            return self._send(200, data)
+        bench = re.fullmatch(r"/api/benchmarks(?:/([1-9][0-9]{0,9}))?", path)
+        if bench and self.server.benchmarks:
+            data = self.server.benchmarks.view(int(bench[1]) if bench[1] else None)
+            return self._send(200, data) if data else self._error(404)
         match = re.fullmatch(r"/api/runs/([1-9][0-9]{0,9})", path)
         if match:
             run = self.server.runs.detail(int(match[1]))
@@ -273,7 +282,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if not self._trusted():
             return self._error(403)
-        if self.path != "/api/runs":
+        bench = re.fullmatch(r"/api/benchmarks(?:/([1-9][0-9]{0,9})/cancel)?", self.path)
+        if self.path != "/api/runs" and not (bench and self.server.benchmarks):
             return self._error(404)
         if (len(self.headers.get_all("Content-Type", [])) != 1
                 or self.headers.get_content_type() != "application/json"):
@@ -289,9 +299,15 @@ class Handler(BaseHTTPRequestHandler):
             if len(body) != int(length):
                 return self._error(400)
             args = json.loads(body.decode("utf-8"), object_pairs_hook=unique_fields)
-            if not isinstance(args, dict) or set(args) != {"seed", "generations"}:
+            if bench:
+                if args != {}:
+                    return self._error(400)
+                number = (self.server.benchmarks.cancel(int(bench[1])) if bench[1]
+                          else self.server.benchmarks.start())
+            elif not isinstance(args, dict) or set(args) != {"seed", "generations"}:
                 return self._error(400)
-            number = self.server.runs.start(**args)
+            else:
+                number = self.server.runs.start(**args)
         except (ValueError, RecursionError):
             return self._error(400)
         except TimeoutError:
@@ -308,8 +324,9 @@ class Handler(BaseHTTPRequestHandler):
 class DashboardServer(ThreadingHTTPServer):
     owner = None
     runs = None
+    benchmarks = None
 
-    def __init__(self, port=8765, *, directory=DIRECTORY, web=WEB):
+    def __init__(self, port=8765, *, directory=DIRECTORY, web=WEB, simulator=None):
         super().__init__(("127.0.0.1", port), Handler)
         try:
             self.web = web
@@ -317,6 +334,9 @@ class DashboardServer(ThreadingHTTPServer):
             self.owner = (directory / ".lock").open("a+b")
             _lock_history(self.owner)
             self.runs = Runs(directory)
+            if simulator is not None:
+                from .benchmark import Benchmarks
+                self.benchmarks = Benchmarks(self.runs, simulator, _read)
         except BaseException:
             self.server_close()
             raise
@@ -326,6 +346,8 @@ class DashboardServer(ThreadingHTTPServer):
         if self.runs:
             with self.runs.lock:
                 self.runs.closed = True
+                if self.benchmarks:
+                    self.benchmarks.cancelled.set()
         if self.owner:
             self.owner.close()
 
@@ -333,11 +355,17 @@ class DashboardServer(ThreadingHTTPServer):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--isolated-simulator", type=Path, metavar="GAME_ROOT",
+                        help="enable frozen benchmark only under OS isolation protecting game and saves")
     args = parser.parse_args(argv)
     if not 1 <= args.port <= 65535:
         parser.error("Port must be in 1..65535")
     try:
-        with DashboardServer(args.port) as server:
+        if args.isolated_simulator:
+            from tests.check_divine_catalog import verified_runtime
+            verified_runtime(args.isolated_simulator)
+        history = DIRECTORY.with_name("simulator-dashboard") if args.isolated_simulator else DIRECTORY
+        with DashboardServer(args.port, directory=history, simulator=args.isolated_simulator) as server:
             print(f"http://127.0.0.1:{server.server_port}", flush=True)
             server.serve_forever()
     except KeyboardInterrupt:

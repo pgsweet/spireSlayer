@@ -9,6 +9,8 @@
       href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 38 38'%3E%3Cpath fill='%23b0ed73' d='M1 33 19 2l7 12-4 7-3-6L9 33zM13 33 27 17l10 16h-8l-3-5-4 5z'/%3E%3C/svg%3E"
     />
     <link rel="stylesheet" href="/style.css" />
+    <link rel="stylesheet" href="/benchmark.css" />
+    <script defer src="/benchmark.js"></script>
     <script defer src="/app.js"></script>
   </head>
   <body>
@@ -16,13 +18,11 @@
       <div class="wrap bar">
         <a class="brand" href="#overview">
           <svg width="34" height="34" viewBox="0 0 38 38" aria-hidden="true">
-            <path
-              fill="currentColor"
-              d="M1 33 19 2l7 12-4 7-3-6L9 33zM13 33 27 17l10 16h-8l-3-5-4 5z"
-            /></svg
+            <path fill="currentColor" d="M1 33 19 2l7 12-4 7-3-6L9 33zM13 33 27 17l10 16h-8l-3-5-4 5z" /></svg
           >Spire Slayer
         </a>
         <nav aria-label="Main">
+          <a href="#simulator" data-page="simulator" hidden><i data-icon="cpu"></i>Simulator</a>
           <a href="#overview" data-page="overview"><i data-icon="layout-dashboard"></i>Overview</a>
           <a href="#runs" data-page="runs"><i data-icon="history"></i>Runs</a>
           <a href="#model" data-page="model"><i data-icon="network"></i>Model</a>
@@ -46,9 +46,53 @@
             ><i data-icon="chevron-down"></i>
           </label>
           <button id="new" class="primary" disabled><i data-icon="plus"></i>New run</button>
+          <label class="select" id="benchMenu" hidden>
+            <select id="benchPick" aria-label="Benchmark history"></select>
+            <i data-icon="chevron-down"></i>
+          </label>
+          <button class="plain" id="download" title="Download results" aria-label="Download results" hidden>
+            <i data-icon="download"></i>
+          </button>
+          <button class="primary" id="startBench" hidden></button>
         </div>
       </div>
       <p id="problem" role="alert" hidden></p>
+      <section id="benchmarkPanel" hidden>
+        <p id="benchError" role="alert" hidden></p>
+        <div id="benchStats"></div>
+        <div id="benchProgress">
+          <div class="row"><strong id="benchStage" role="status"></strong><span id="benchTime"></span></div>
+          <progress id="completion" aria-label="Benchmark completion" value="0" max="200"></progress>
+        </div>
+        <div class="bench-layout">
+          <article class="frame" id="matrix">
+            <div class="row">
+              <h2>Population</h2>
+              <label class="select small">
+                <select id="benchSort" aria-label="Order networks">
+                  <option value="id">Network ID</option>
+                  <option value="points">Most points</option>
+                  <option value="wins">Most wins</option></select
+                ><i data-icon="chevron-down"></i>
+              </label>
+            </div>
+            <div class="bench-key">
+              <span>Both won</span><span>Lost fight 2</span><span>Lost fight 1</span><span>Pending</span>
+            </div>
+            <div id="matrixHeader"></div>
+            <div id="networks"></div>
+          </article>
+          <article class="frame" id="inspector">
+            <div class="row">
+              <h2 id="networkName"></h2>
+              <span id="networkCount"></span>
+            </div>
+            <div id="networkStats"></div>
+            <div id="trials"></div>
+            <div id="benchDetails"></div>
+          </article>
+        </div>
+      </section>
       <section id="empty" class="frame" hidden></section>
       <section id="overview" hidden>
         <div id="stats"></div>

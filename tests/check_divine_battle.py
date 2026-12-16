@@ -157,8 +157,8 @@ def execute(engine, dll, reference=None, **options):
                       lambda call: battle(call, reference, **options))
 
 
-def run_worker(engine, dll, project, diagnostic):
-    with TemporaryDirectory(dir=RUNS) as temp:
+def run_worker(engine, dll, project, diagnostic, *, scratch=RUNS):
+    with TemporaryDirectory(dir=scratch) as temp:
         cmd = [engine, "--headless", "--log-file", Path(temp) / "godot.log",
                "--path", project, "--", "--server", dll]
         with subprocess.Popen(cmd, cwd=temp, env=worker_env(temp), stdin=subprocess.PIPE,

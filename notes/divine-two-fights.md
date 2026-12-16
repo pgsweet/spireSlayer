@@ -99,6 +99,18 @@ The CLI reports the failing game, draw and network. A confirmed early death
 is valid, contributes enemy points and counts as neither a skip nor a
 second loss. `tied_candidates` counts members of non-singleton score groups.
 
+The [dashboard preset](../README.md#simulator-benchmark) alone enables
+the larger 25 x 2 x 4 schedule, without replay. CLI batches still cap at
+64 cases. With `--workers 1` (default) through `--workers 4`, each case uses
+its own process and temporary profile. Parallel completions are serialized
+for progress; the CLI report preserves schedule order. The website stores
+cells by completion with explicit network, game and draw identifiers.
+
+Native dashboard smoke on a temporary four-network configuration (IDs
+0 through 3, both seeds, draw 0): eight valid trials, 25 enemy points,
+one double victory, seven second-room losses. About 12 seconds including
+build with four workers. This is not a 25-network result or time guarantee.
+
 ## Run protocol
 
 See `Sts2.NativeSim.Protocol/Messages.cs` and `Sts2.NativeSim.Core/PersistentNativeCombatEnvironment.cs`

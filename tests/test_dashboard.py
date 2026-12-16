@@ -18,8 +18,9 @@ class DashboardTests(unittest.TestCase):
         self.web.mkdir()
         self.start_server()
 
-    def start_server(self):
-        self.server = dashboard.DashboardServer(0, directory=self.directory, web=self.web)
+    def start_server(self, simulator=None):
+        self.server = dashboard.DashboardServer(0, directory=self.directory, web=self.web,
+                                                simulator=simulator)
         thread = Thread(target=self.server.serve_forever, args=(0.01,), daemon=True)
         thread.start()
         self.addCleanup(self.server.server_close)
@@ -27,10 +28,10 @@ class DashboardTests(unittest.TestCase):
         self.addCleanup(self.server.shutdown)
         self.origin = f"http://127.0.0.1:{self.server.server_port}"
 
-    def restart(self):
+    def restart(self, simulator=None):
         self.server.shutdown()
         self.server.server_close()
-        self.start_server()
+        self.start_server(simulator)
 
     def request(self, path="/api/runs", method="GET", body=None, **headers):
         conn = HTTPConnection(*self.server.server_address, timeout=5)
@@ -45,9 +46,9 @@ class DashboardTests(unittest.TestCase):
         finally:
             conn.close()
 
-    def post(self, body, **headers):
+    def post(self, body, path="/api/runs", **headers):
         defaults = {"Origin": self.origin, "Content-Type": "application/json; charset=utf-8"}
-        return self.request(method="POST", body=body, **(defaults | headers))
+        return self.request(path, method="POST", body=body, **(defaults | headers))
 
     def wait_for_worker(self):
         worker = self.server.runs.worker
@@ -55,7 +56,8 @@ class DashboardTests(unittest.TestCase):
         self.assertFalse(worker.is_alive())
 
     def test_static_allowlist_and_host(self):
-        for name in ("index.html", "app.js", "style.css", "icons.svg", "inter.woff2"):
+        for name in ("index.html", "app.js", "benchmark.js", "style.css", "benchmark.css",
+                     "icons.svg", "inter.woff2"):
             (self.web / name).write_bytes(name.encode())
             path = "/" if name == "index.html" else "/" + name
             self.assertEqual(self.request(path), (200, name.encode()))
@@ -211,3 +213,95 @@ class DashboardTests(unittest.TestCase):
         with self.assertRaises(OSError):
             with dashboard.DashboardServer(0, directory=self.directory):
                 pass
+
+    def test_simulator_is_opt_in_and_remote_requests_cannot_configure_workers(self):
+        path = "/api/benchmarks"
+        self.assertEqual(self.post("{}", path)[0], 404)
+        self.assertEqual(self.request(path)[0], 404)
+        self.restart(Path("fake"))
+        with patch("src.benchmark.run_isolated") as runner:
+            self.assertEqual(self.post("{}", path, Origin="null")[0], 403)
+            self.assertEqual(self.post("{}", path, **{"Content-Type": "text/plain"})[0], 415)
+            for body in ('{"root":"other"}', '{"workers":1}', '{"network":1}', "[]", "null"):
+                self.assertEqual(self.post(body, path)[0], 400)
+            self.assertEqual(self.request(path + "/1")[0], 404)
+            self.assertEqual(self.request(path)[1]["config"]["target"], 200)
+            self.assertEqual(self.request(path)[1]["ids"], [])
+            runner.assert_not_called()
+
+    def test_benchmark_progress_cancel_exclusion_and_history(self):
+        path = "/api/benchmarks"
+        self.restart(Path("fake"))
+        ready = Event()
+
+        def run(root, config, progress, cancelled):
+            progress(1, 200, dict(network=4, seed="SPIRETEST1", draw_seed=1, steps=6,
+                                  targeted_plays=2, card_taken=None, enemy_points=1, first_won=False,
+                                  second_won=None, fights=[dict(hp=0)]))
+            ready.set()
+            cancelled.wait(5)
+            raise InterruptedError
+
+        with patch("src.benchmark.run_isolated", side_effect=run):
+            self.assertEqual(self.post("{}", path), (201, {"id": 1}))
+            self.assertTrue(ready.wait(5))
+            self.assertEqual(self.request(path)[1]["active"], 1)
+            self.assertEqual(self.post("{}", path)[0], 409)
+            self.assertEqual(self.post('{"seed":1,"generations":1}')[0], 409)
+            self.assertEqual(self.post("{}", path + "/2/cancel")[0], 409)
+            self.assertEqual(self.post("{}", path + "/1/cancel")[0], 201)
+            self.wait_for_worker()
+        self.restart(Path("fake"))
+        run = self.request(path + "/1")[1]["run"]
+        self.assertEqual(run["status"], "cancelled")
+        self.assertEqual(run["cases"][0]["enemy_points"], 1)
+        self.assertIsNone(run["cases"][0]["second_won"])
+        self.assertEqual(self.request()[1]["runs"], [])
+        self.assertEqual(self.post("{}", path + "/1/cancel")[0], 409)
+
+    def test_benchmark_full_fixture_and_reject_duplicate_and_incomplete_history(self):
+        path = "/api/benchmarks"
+        self.restart(Path("fake"))
+
+        def run(root, config, progress, cancelled):
+            i = 0
+            for seed in config["seeds"]:
+                for draw in config["draws"]:
+                    for network in config["networks"]:
+                        i += 1
+                        progress(i, 200, dict(network=network, seed=seed, draw_seed=draw, steps=50,
+                                              targeted_plays=10, card_taken="TREMBLE", enemy_points=4,
+                                              first_won=True, second_won=True, fights=[dict(hp=60), dict(hp=20)]))
+            return {key: "a" * 64 for key in config["seeds"]}
+
+        with patch("src.benchmark.run_isolated", side_effect=run) as worker:
+            self.assertEqual(self.post("{}", path)[0], 201)
+            self.wait_for_worker()
+            self.restart(Path("fake"))
+            worker.assert_called_once()
+        run = self.request(path)[1]["run"]
+        self.assertEqual(run["status"], "completed")
+        self.assertEqual(len(run["cases"]), 200)
+        file = self.directory / "benchmark-1.json"
+        for cases in (run["cases"][:-1], [run["cases"][0]] * 200):
+            file.write_text(json.dumps(run | {"cases": cases}), encoding="utf8")
+            with self.assertLogs("src.benchmark", level="WARNING"):
+                self.restart(Path("fake"))
+            self.assertIsNone(self.request(path)[1]["run"])
+
+    def test_benchmark_crash_and_stale_snapshot_never_restart(self):
+        path = "/api/benchmarks"
+        self.restart(Path("fake"))
+        with patch("src.benchmark.run_isolated", side_effect=RuntimeError("secret")):
+            with self.assertLogs("src.benchmark", level="ERROR"):
+                self.assertEqual(self.post("{}", path)[0], 201)
+                self.wait_for_worker()
+        run = self.request(path)[1]["run"]
+        self.assertNotIn("secret", str(run))
+        self.assertEqual(run["status"], "failed")
+        file = self.directory / "benchmark-1.json"
+        file.write_text(json.dumps(run | {"status": "running"}), encoding="utf8")
+        with patch("src.benchmark.run_isolated") as worker:
+            self.restart(Path("fake"))
+            self.assertEqual(self.request(path)[1]["run"]["status"], "interrupted")
+            worker.assert_not_called()

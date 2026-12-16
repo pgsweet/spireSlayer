@@ -73,6 +73,26 @@ and JSON. `GET /api/runs` returns newest-first summaries and model config.
 Only a same-origin JSON `POST /api/runs` with integer `seed` and `generations`
 starts synthetic work. Keep it loopback-only. No arbitrary paths or game RPC.
 
+The optional [simulator server](README.md#simulator-benchmark) adds a separate
+`/api/benchmarks` collection (GET latest, GET /{id}, POST {} to start,
+POST /{id}/cancel with {}). User input never sets worker parameters. The
+dashboard and benchmark share a lock and job slot, not histories or fitness.
+`src/benchmark.py` atomically saves validated per-cell results to
+`runs/simulator-dashboard/benchmark-{id}.json`. Only a complete matrix with
+opening fingerprints may finish. Stale running records become interrupted.
+The UI in `src/web/benchmark.js` polls these records and exports a snapshot.
+
+`src/benchmark_worker.py` builds the pinned host and labels only a new
+temporary profile directory for low-integrity writes. A separate Python
+child lowers and checks its own token and verifies directory access before
+starting any game code. It must be denied file creation in the game root,
+real AppData SlayTheSpire2 folder and runs root. Missing folders or failed
+checks abort. This uses [Windows mandatory integrity control](https://learn.microsoft.com/en-us/windows/win32/secauthz/mandatory-integrity-control)
+for write restrictions, not network isolation or a guarantee against malicious
+code. Keep source and runtime pins. Only bounded JSON results cross stdout;
+closing stdin signals cancellation. CLI diagnostics still require independent
+OS isolation. Never start an unrestricted fallback.
+
 `run_experiment(report=...)` emits one record after each successful breeding
 step and optional checkpoint. Generation N describes the trials used to
 produce population N, not a fresh evaluation of its offspring. Each binary

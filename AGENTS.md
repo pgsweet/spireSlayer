@@ -81,9 +81,12 @@ separate from measured results.
 - See [resume instructions](README.md#save-and-resume) and the
   [offline trace example](README.md#offline-decision-traces). Keep both
   under `runs/`. A checkpoint is not a game save; a trace is not a simulator.
-- The [dashboard](README.md#training-dashboard) starts synthetic tasks only.
-  Keep HTTP on loopback and separate from all live inputs and native workers.
-  Check `tests.test_dashboard` and `tests.test_telemetry`. No run files in Git.
+- The default [dashboard](README.md#training-dashboard) starts synthetic tasks only.
+  The opt-in [simulator dashboard](README.md#simulator-benchmark) on 8766
+  uses a separate Windows low-integrity child and a fixed 25-network benchmark.
+  Keep HTTP on loopback. No browser-supplied commands, paths or worker settings.
+  Run `tests.test_dashboard`, `tests.test_linked_population` and `tests.test_telemetry`.
+  No run files in Git. The user will launch the full benchmark; don't start it.
 
 ## Reproduce the baseline
 
@@ -155,7 +158,9 @@ network cases](notes/divine-two-fights.md#frozen-neural-decisions) and run
 `tests.test_linked_policy` and `tests.test_linked_population` offline.
 The [population comparison](notes/divine-two-fights.md#population-comparison)
 uses the same isolation boundary. Reproduce individual cells with `--phased`.
-Next: investigate additional two-room scenarios and their unsupported
+Next: inspect the user's first complete 200-trial snapshot for failures,
+score ties and differences by seed and draw. Do not count cancelled or
+interrupted batches. Investigate additional two-room scenarios and their unsupported
 cards, powers, intents or menus before widening the seed allowlist.
 Only one of eight common scenarios separated candidates. Keep early deaths
 distinct from invalid trials. Do not change the reward to break ties,

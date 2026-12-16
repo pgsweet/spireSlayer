@@ -9,8 +9,7 @@ const pct = (rate) => (100 * rate).toFixed(1) + "%";
 const label = (id) => "Run #" + String(id).padStart(3, "0");
 const title = (word) => word[0].toUpperCase() + word.slice(1);
 const average = (values) => values.reduce((a, b) => a + b, 0) / values.length;
-const duration = (s) =>
-  s < 60 ? s.toFixed(1) + "s" : Math.floor(s / 60) + "m " + Math.floor(s % 60) + "s";
+const duration = (s) => (s < 60 ? s.toFixed(1) + "s" : Math.floor(s / 60) + "m " + Math.floor(s % 60) + "s");
 const stamp = new Intl.DateTimeFormat(undefined, {
   month: "short",
   day: "numeric",
@@ -18,7 +17,12 @@ const stamp = new Intl.DateTimeFormat(undefined, {
   minute: "2-digit",
 });
 const statusBadge = (value) => `<span class="status ${value}">${title(value)}</span>`;
-const pages = { overview: "Training overview", runs: "Training runs", model: "Model details" };
+const pages = {
+  overview: "Training overview",
+  runs: "Training runs",
+  model: "Model details",
+  simulator: "Simulator benchmark",
+};
 let page,
   runs = [],
   config,
@@ -41,7 +45,8 @@ $("#theme").onclick = () => theme(localStorage.theme !== "light");
 
 function route() {
   const key = location.hash.slice(1);
-  page = Object.hasOwn(pages, key) ? key : "overview";
+  page = Object.hasOwn(pages, key) ? key : simulator.data ? "simulator" : "overview";
+  if (config && page === "simulator" && !simulator.data) page = "overview";
   $("h1").textContent = pages[page];
   document.querySelectorAll("nav a").forEach((link) => {
     if (link.dataset.page === page) link.setAttribute("aria-current", "page");
@@ -93,11 +98,21 @@ $("tbody").onclick = (event) => {
 
 function render() {
   if (!config) return;
-  show("#runMenu", current && page !== "runs");
-  show("#history", runs.length && page !== "model");
+  const native = page === "simulator";
+  show("#new", !native);
+  show("#benchmarkPanel", native);
+  show("#startBench", native);
+  show("#benchMenu", false);
+  show("#download", false);
+  show("#runMenu", !native && current && page !== "runs");
+  show("#history", !native && runs.length && page !== "model");
   show("#model", page === "model");
   show("#overview", current?.completed && page === "overview");
-  show("#empty", page !== "model" && (!runs.length || (page === "overview" && !current?.completed)));
+  show(
+    "#empty",
+    !native && page !== "model" && (!runs.length || (page === "overview" && !current?.completed)),
+  );
+  if (native) return simulator.render();
   $("#empty").textContent = !runs.length
     ? "No synthetic runs yet"
     : current?.status === "running"
@@ -271,26 +286,19 @@ function chart(data = series()) {
   const index = (event) =>
     Math.min(
       last,
-      Math.max(
-        0,
-        Math.round(((event.clientX - plot.getBoundingClientRect().left - 45) * last) / (w - 62)),
-      ),
+      Math.max(0, Math.round(((event.clientX - plot.getBoundingClientRect().left - 45) * last) / (w - 62))),
     );
   plot.onpointermove = (event) => {
     const i = index(event);
     $("#cursor").innerHTML =
       `<path d="M${x(i)} 10 V${y(0)}" stroke="var(--sub)" stroke-dasharray="3 4"/>` +
-      keys
-        .map((k) => `<circle cx="${x(i)}" cy="${y(rolling(i, k))}" r="4" fill="${color(k)}"/>`)
-        .join("");
+      keys.map((k) => `<circle cx="${x(i)}" cy="${y(rolling(i, k))}" r="4" fill="${color(k)}"/>`).join("");
     tooltip(
       event,
       "<b>Generation " +
         (i + 1) +
         "</b>" +
-        keys
-          .map((k) => `<br><i class="${k}"></i>${$("#" + k).textContent}: ${pct(rolling(i, k))}`)
-          .join(""),
+        keys.map((k) => `<br><i class="${k}"></i>${$("#" + k).textContent}: ${pct(rolling(i, k))}`).join(""),
     );
   };
   plot.onpointerleave = () => {
@@ -310,8 +318,7 @@ $(".legend").onclick = (event) => {
   const b = event.target.closest("button");
   if (!b) return;
   b.ariaPressed = String(b.ariaPressed !== "true");
-  if (!$(".legend [aria-pressed=true]"))
-    $("#" + (b.id === "best" ? "mean" : "best")).ariaPressed = "true";
+  if (!$(".legend [aria-pressed=true]")) $("#" + (b.id === "best" ? "mean" : "best")).ariaPressed = "true";
   chart();
 };
 
@@ -332,16 +339,14 @@ function population() {
     `color-mix(in srgb, var(--action) ${lo === hi ? 65 : 14 + (86 * (v - lo)) / (hi - lo)}%, #202c2c)`;
   $("#grid").innerHTML = rates
     .map(
-      (v, i) =>
-        `<button aria-label="Network ${i + 1}: ${pct(v)}" style="background:${shade(v)}"></button>`,
+      (v, i) => `<button aria-label="Network ${i + 1}: ${pct(v)}" style="background:${shade(v)}"></button>`,
     )
     .join("");
   $("#scale").innerHTML =
     `<span>${Math.round(lo * 100)}%</span>` +
-    Array.from(
-      { length: 9 },
-      (_, i) => `<i style="background:${shade(lo + (i * (hi - lo)) / 8)}"></i>`,
-    ).join("") +
+    Array.from({ length: 9 }, (_, i) => `<i style="background:${shade(lo + (i * (hi - lo)) / 8)}"></i>`).join(
+      "",
+    ) +
     `<span>${Math.round(hi * 100)}%</span>`;
   Array.from($("#grid").children).forEach((button, i) => {
     const description = "Network #" + (i + 1);
@@ -373,10 +378,7 @@ $("#generation").onchange = (e) => {
 function estimate() {
   const n = $("#length").valueAsNumber;
   $("#estimate").textContent = $("#length").validity.valid
-    ? fmt(config.population) +
-      " networks, " +
-      fmt(n * config.trials * config.population) +
-      " training trials"
+    ? fmt(config.population) + " networks, " + fmt(n * config.trials * config.population) + " training trials"
     : "";
 }
 $("#length").oninput = estimate;
@@ -428,41 +430,45 @@ async function refresh() {
   const request = ++revision;
   try {
     const snapshot = await get("/api/runs");
+    const benchmark = snapshot.simulator ? await get(simulator.url()) : null;
     const list = snapshot.runs;
     const item = list.find((r) => r.id === selected) || list[0];
     const changed =
-      item?.id !== current?.id ||
-      item?.completed !== current?.completed ||
-      item?.status !== current?.status;
+      item?.id !== current?.id || item?.completed !== current?.completed || item?.status !== current?.status;
     const detail = !item ? null : changed ? await get("/api/runs/" + item.id) : current;
     if (request !== revision) return;
     const first = !config;
     const idsChanged = runs[0]?.id !== list[0]?.id;
     runs = list;
     config = snapshot.config;
+    simulator.data = benchmark;
+    show('[data-page="simulator"]', !!benchmark);
     if (detail?.id !== current?.id) pinnedGen = null;
     current = detail;
     if (idsChanged || first)
       $("#pick").innerHTML = runs.map((r) => `<option value="${r.id}">${label(r.id)}</option>`).join("");
     if (item) $("#pick").value = item.id;
     const active = list.some((r) => r.status === "running");
-    $("#new").disabled = active;
-    $("#new").title = active ? "Training in progress" : "";
-    $("#connection").textContent = active ? "Training" : "Connected";
+    $("#new").disabled = active || !!benchmark?.busy;
+    $("#new").title = $("#new").disabled ? "Run in progress" : "";
+    $("#connection").textContent = active ? "Training" : benchmark?.active ? "Simulating" : "Connected";
     $("#connection").className = "online";
     show("#problem", false);
-    if (changed || first) render();
+    if (first) route();
+    else if (changed || page === "simulator") render();
     else if (page !== "model" && runs.length) table();
   } catch (error) {
     if (request !== revision) return;
     $("#connection").textContent = "Disconnected";
     $("#connection").className = "off";
     $("#new").disabled = true;
+    $("#startBench").disabled = true;
     $("#problem").textContent = "Update unavailable. Retrying automatically.";
     show("#problem", true);
     console.error(error);
   } finally {
-    if (request === revision) timer = setTimeout(refresh, runs[0]?.status === "running" ? 500 : 3000);
+    if (request === revision)
+      timer = setTimeout(refresh, runs[0]?.status === "running" ? 500 : simulator.data?.busy ? 1000 : 3000);
   }
 }
 route();
