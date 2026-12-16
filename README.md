@@ -279,10 +279,12 @@ The separate [boss result check](src/training/act_one.py) has synthetic
 coverage only. Run `python -m unittest tests.test_act_one` offline.
 Run `python -m unittest tests.test_divine_battle` for offline protocol tests.
 
-A [linked diagnostic](notes/divine-two-fights.md#measured-runs) now runs
-two consecutive normal fights with a card take or skip. Four cases matched
-independent replays on two seeds. The combat actions were random, not learned.
-Run `python -m unittest tests.test_linked_diagnostic tests.test_two_fights`
+A [linked diagnostic](notes/divine-two-fights.md#frozen-neural-decisions) runs
+up to two normal fights. In an isolated worker, `tests.check_linked --network 0`
+uses one untrained network for both fights, enemy targeting and card take/skip.
+The route and gold are fixed. Omit `--network` for uniform combat and fixed
+skip, or use `--card 0` for a fixed take. Add `--repeat` for an exact replay.
+Run `python -m unittest tests.test_linked_policy tests.test_linked_diagnostic tests.test_two_fights`
 for offline coverage without launching a worker.
 
 ## Offline gradient check

@@ -11,8 +11,9 @@ from .room_choices import _coord, room_action_ids
 @dataclass(frozen=True)
 class TwoFightResult:
     card_taken: str | None
-    second_won: bool
+    second_won: bool | None
     enemy_points: int
+    first_won: bool = True
 
 
 def _name(value):
@@ -104,7 +105,8 @@ def _inventory(frame, node):
         _require(_number(run["act_floor"]) == floor, "Map floor mismatch")
     elif kind == "room_reward_choice":
         slots = run["potions"]
-        _require(run["deck"] == [c[0] for c in cards] and run["relics"] == relics
+        _require(_number(obs["room_rewards"]["current_hp"]) == s["current_hp"]
+                 and run["deck"] == [c[0] for c in cards] and run["relics"] == relics
                  and _number(run["gold"]) == gold, "Reward inventory mismatch")
     else:
         player, = [c for c in obs["combat"]["creatures"] if c["side"] == "Player"]
@@ -145,8 +147,9 @@ def _reward_change(before, after, action, old, new):
     else:
         _require(action["reward_kind"] == "card", "Unsupported item take")
         added = new["deck"] - old["deck"]
+        option = offers[index]["options"][action["option_index"]]
         _require(len(added) == 1 and list(added.values()) == [1]
-                 and next(iter(added))[0] == action["model_id"]
+                 and next(iter(added)) == (action["model_id"], _number(option["upgrades"]), None)
                  and new == dict(old, deck=old["deck"] + added), "Wrong permanent deck change")
 
 
@@ -223,11 +226,11 @@ def _rewards(frames, actions, cursor, node, inventory):
 def check_two_fights(frames: list[dict]) -> TwoFightResult:
     """Check a fixed diagnostic route from run_reset through fight two, before rewards.
 
-    Require explicit card take/skip, stable potion slots and no other item takes
+    Stop on first loss. Otherwise require explicit card take/skip, stable potion slots and no other item takes
     or special effects. Reject unsupported paths instead of scoring partial runs.
     """
     try:
-        _require(isinstance(frames, list) and len(frames) >= 8, "Incomplete two-fight trace")
+        _require(isinstance(frames, list) and len(frames) >= 3, "Incomplete two-fight trace")
         actions = _links(frames)
         start = frames[0]["observation"]
         path = start["map"]
@@ -236,7 +239,9 @@ def check_two_fights(frames: list[dict]) -> TwoFightResult:
                  "Expected opening map")
         trial = ActOneTrial()
         cursor, won, node, inventory = _fight(frames, actions, 0, trial, 0)
-        _require(won, "First fight must be won")
+        if not won:
+            _require(cursor == len(frames) - 1, "Unexpected frames after defeat")
+            return TwoFightResult(None, None, trial.enemy_points, first_won=False)
         cursor, taken, inventory = _rewards(frames, actions, cursor, node, inventory)
         cursor, won, _, _ = _fight(frames, actions, cursor, trial, 1, inventory)
         _require(cursor == len(frames) - 1, "Stop before second rewards")

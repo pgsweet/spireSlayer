@@ -26,6 +26,9 @@ def trace(*, skip=False, loss=False):
     cleared["enemy_outcomes"] = [dict(combat_id=1, model_id="A", outcome="defeated")]
 
     offers = rewards()
+    offers["observation"]["room_rewards"]["current_hp"] = 70
+    for option in offers["observation"]["room_rewards"]["rewards"][1]["options"]:
+        option["upgrades"] = 0
     gold = deepcopy(offers)
     gold["observation"]["room_rewards"]["rewards"][0]["resolved"] = True
     del gold["legal_actions"][:2]
@@ -141,6 +144,10 @@ class TwoFightTests(unittest.TestCase):
             elif issue == "inventory":
                 for frame in replay[5:]:
                     frame["scoring_features"]["deck"][-1]["upgrades"] = 1
+                with self.assertRaisesRegex(ValueError, "Wrong permanent deck change"):
+                    check_two_fights(replay)
+                for frame in replay[3:6]:
+                    frame["observation"]["room_rewards"]["rewards"][1]["options"][1]["upgrades"] = 1
             elif issue == "events":
                 replay[-1]["enemy_outcomes"][0]["outcome"] = "escaped"
             elif issue == "branch":

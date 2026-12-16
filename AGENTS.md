@@ -150,9 +150,12 @@ compiles a temporary linked host only. Use `tests.test_linked_diagnostic`
 for fake requests. The user approved as many isolated simulator sessions
 as necessary for the two-fight diagnostic, first rewards and replays.
 Use `tests.check_linked` without elevation only in verified OS isolation.
-No live input, training, second rewards or act advance. Next: verify legal
-completeness and support multiple targets and reward choices in a versioned
-neural interface. Keep the existing combat host restricted. The following
+No live input, training, second rewards or act advance. See the [frozen
+network cases](notes/divine-two-fights.md#frozen-neural-decisions) and run
+`tests.test_linked_policy` offline. Next: evaluate frozen candidates on
+common game/draw pairs, report coverage and ties, and keep early deaths
+distinct from invalid trials. Do not treat two-room results as act clears
+or evolve weights. Keep the existing combat host restricted. The following
 capture backlog remains useful for independent evidence.
 
 1. Expand [the intent reader](src/vision/intent.py) with labeled full frames

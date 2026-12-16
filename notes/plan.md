@@ -62,10 +62,11 @@ common trials before breeding. Keep evaluation seeds separate.
    gold, relics, potions and RNG persist. Replay a branch where a card was
    added and one where it was skipped. No resets between rooms. A fixed
    route is acceptable for this diagnostic, not for the objective.
-   [Four native diagnostic cases](divine-two-fights.md#measured-runs) matched
-   fresh replays across two seeds. Confirmed take, skip, inventory continuity,
-   three first-room defeats and a second-room win or loss. Fixed route and
-   random combat actions only. No neural room decisions yet.
+   [Four uniform cases](divine-two-fights.md#measured-runs) and
+   [six frozen neural cases](divine-two-fights.md#frozen-neural-decisions)
+   matched fresh replays across two seeds. Confirmed targeting, take, skip,
+   inventory continuity and second-room wins and loss. A separate first-room
+   death retained two points. Route and gold still fixed. No model updates.
 2. **One continuous act.** Verify the opener and its follow-ups (upstream
    run reset begins on the map). Support branching paths, new cards, multiple
    targets, potions, statuses, events, shops, rest sites, chests and elites.
@@ -136,7 +137,7 @@ infer the long-term value of Silver Crucible from this experiment.
 | [ ] Play one card | From a human-armed turn, play one targeted card, confirm its effect and stop. Repeat with a card that needs no target. |
 | [ ] Defeat the first enemy | Play through multiple decisions, including End Turn. Observe the enemy leave play and avoid clicking its old position. |
 | [ ] Finish a fight | Win a normal fight from the first player turn to the reward screen without assistance. Save the decision trace. |
-| [ ] Link two fights | Resolve rewards, choose a reachable map node and reach another combat without intervention on a supported route. |
+| [x] Link two simulated fights | Verified on two fixed normal-room routes, not live play or general path selection. |
 | [ ] Defeat the Act 1 boss | From the opener, handle every encountered room and verify the boss clear before rewards. Report all pauses. |
 | [ ] Finish a run | From the first in-run decision, reach victory or defeat without manual decisions. Record the result separately from completion. |
 | [ ] Beat the game | Record a verified victory with no manual decisions, the game build, settings, policy version and trace. Then measure repeatability. |
@@ -392,6 +393,8 @@ player. Do not hide advice in features, masks or rewards.
   offers and two native routes. Full starting-map legality is not verified.
 - [x] [Link two simulated fights](divine-two-fights.md#measured-runs) on a
   diagnostic route, checking HP, deck, gold, relics, potion slots and RNG.
+- [x] [Use one frozen policy](../src/training/linked_policy.py) for both
+  combats and first card reward on those routes. No breeding or boss credit.
 - [ ] Read reward types, available choices and skip controls. Resolve one at a
   time, confirming inventory or screen changes. Handle full potion slots,
   replacements, optional skips and mandatory picks separately.

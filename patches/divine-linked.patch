@@ -25,7 +25,7 @@ SOFTWARE.
 
 
 diff --git a/src/Sts2.NativeSim.Core/PersistentNativeCombatEnvironment.cs b/src/Sts2.NativeSim.Core/PersistentNativeCombatEnvironment.cs
-index aa3cc6a..ba4bff8 100644
+index aa3cc6a..c9565c5 100644
 --- a/src/Sts2.NativeSim.Core/PersistentNativeCombatEnvironment.cs
 +++ b/src/Sts2.NativeSim.Core/PersistentNativeCombatEnvironment.cs
 @@ -46,2 +46,6 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
@@ -130,7 +130,12 @@ index aa3cc6a..ba4bff8 100644
 +        EnsureReset(); object rng = ReflectionTools.Get(_run!, "Rng")!;
 +        var counters = RunRngCounters();
          object[] creatures = ReflectionTools.Enumerate(ReflectionTools.Get(_combat!, "Creatures")).Where(x => x is not null).Select(x => Creature(x!)).ToArray();
-@@ -903,11 +966,11 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
+@@ -749,2 +812,4 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
+         };
++        if (playerAlive && enemyAlive && _pendingChoice == null)
++            combatObservation["playable_targets"] = PlayableTargets();
+         if (_reset!.CaptureOrbs || ReflectionTools.Get(_pcs!, "OrbQueue") is not null)
+@@ -903,11 +968,11 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
          object runManager = ReflectionTools.GetStatic(T("MegaCrit.Sts2.Core.Runs.RunManager"), "Instance")!;
 -        if (ReflectionTools.Invoke(runManager, "EnterMapPointInternal", row + 1, pointType, null, false) is Task task) await task.ConfigureAwait(false);
 +        await (Task)ReflectionTools.Invoke(runManager, "EnterMapPointInternal", row + 1, pointType, null, false)!;
@@ -147,7 +152,7 @@ index aa3cc6a..ba4bff8 100644
 -            RebindEnteredCombat(room);
 +            await StartLinkedCombatAsync(room);
          }
-@@ -940,2 +1003,25 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
+@@ -940,2 +1005,25 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
 
 +    private async Task StartLinkedCombatAsync(object room)
 +    {
@@ -173,12 +178,12 @@ index aa3cc6a..ba4bff8 100644
 +    }
 +
      private void RebindEnteredCombat(object room)
-@@ -979,3 +1065,3 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
+@@ -979,3 +1067,3 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
              }).OrderBy(point => Convert.ToInt32(ReflectionTools.Get(point.coord, "row"))).ThenBy(point => Convert.ToInt32(ReflectionTools.Get(point.coord, "col"))).ToArray();
 -        object[] visited = ReflectionTools.Enumerate(ReflectionTools.Get(_run!, "_visitedMapCoords")).Where(coord => coord is not null).Select(coord => new { col = ReflectionTools.Get(coord!, "col"), row = ReflectionTools.Get(coord!, "row") }).ToArray();
 +        object[] visited = ReflectionTools.Enumerate(ReflectionTools.Get(_run!, "VisitedMapCoords")).Where(coord => coord is not null).Select(coord => new { col = ReflectionTools.Get(coord!, "col"), row = ReflectionTools.Get(coord!, "row") }).ToArray();
          LegalAction[] actions = BuildMapActions().ToArray();
-@@ -1322,42 +1408,2 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
+@@ -1322,42 +1410,2 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
 
 -    private void EnsureRewardsSetViewing(object synchronizer, object rewardsSet)
 -    {
@@ -221,7 +226,7 @@ index aa3cc6a..ba4bff8 100644
 -        }
 -    }
 
-@@ -1372,3 +1418,6 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
+@@ -1372,3 +1420,6 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
          object synchronizer = ReflectionTools.Get(ReflectionTools.GetStatic(T("MegaCrit.Sts2.Core.Runs.RunManager"), "Instance")!, "RewardsSetSynchronizer")!;
 -        EnsureRewardsSetViewing(synchronizer, _roomRewardsSet);
 +        // Begin returns the task for completion of the whole set, not readiness.
@@ -229,14 +234,10 @@ index aa3cc6a..ba4bff8 100644
 +        if (_rewardCompletion.IsCompleted)
 +            throw new InvalidOperationException("Expected pending rewards");
          _runStage = "rewards";
-@@ -1412,63 +1461,20 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
+@@ -1412,63 +1463,20 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
          object reward = rewards[rewardIndex];
 -        if (optionIndex < 0)
-+        bool card = reward.GetType().Name == "CardReward";
-+        if (card && (_cardResolved || (optionIndex < 0 && ReflectionTools.Get(reward, "CanSkip") is not true)))
-+            throw new InvalidOperationException("Unsupported card reward");
-+        if (optionIndex >= 0)
-         {
+-        {
 -            _resolvedRoomRewards.Add(rewardIndex);
 -            ReflectionTools.Invoke(reward, "OnSkipped");
 -            return;
@@ -287,7 +288,11 @@ index aa3cc6a..ba4bff8 100644
 -            }
 -        }
 -        finally
--        {
++        bool card = reward.GetType().Name == "CardReward";
++        if (card && (_cardResolved || (optionIndex < 0 && ReflectionTools.Get(reward, "CanSkip") is not true)))
++            throw new InvalidOperationException("Unsupported card reward");
++        if (optionIndex >= 0)
+         {
 -            if (_pendingChoice is null)
 +            object synchronizer = ReflectionTools.Get(ReflectionTools.GetStatic(T("MegaCrit.Sts2.Core.Runs.RunManager"), "Instance")!, "RewardsSetSynchronizer")!;
 +            if (card) _rewardSelectionIndex = optionIndex;
@@ -307,7 +312,7 @@ index aa3cc6a..ba4bff8 100644
 +        _resolvedRoomRewards.Add(rewardIndex);
 +        if (card) _cardResolved = true;
      }
-@@ -1477,30 +1483,15 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
+@@ -1477,30 +1485,15 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
      {
 -        if (_roomRewardsSet is null) throw new ProtocolException("invalid_action", "No native room rewards are active.");
 +        if (_roomRewardsSet == null || _rewardCompletion == null ||
@@ -350,7 +355,40 @@ index aa3cc6a..ba4bff8 100644
 +        _cardInstanceIds.Clear();
 +        _runStage = "map";
      }
-@@ -2054,4 +2045,10 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
+@@ -1942,4 +1935,7 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
+             object model = reward!;
++            if (model.GetType().Name == "CardReward" &&
++                !_resolvedRoomRewards.Contains(index) && ReflectionTools.Get(model, "CanSkip") is not true)
++                throw new InvalidOperationException("Cannot offer a card skip");
+             object[] options = model.GetType().Name == "CardReward"
+-                ? ReflectionTools.Enumerate(ReflectionTools.Get(model, "Cards")).Where(card => card is not null).Select(card => (object)new { model_id = Entry(card!) }).ToArray()
++                ? ReflectionTools.Enumerate(ReflectionTools.Get(model, "Cards")).Where(card => card is not null).Select(card => (object)new { model_id = Entry(card!), upgrades = ReflectionTools.Get(card!, "CurrentUpgradeLevel") }).ToArray()
+                 : ReflectionTools.Get(model, "Relic") is { } relic ? [new { model_id = Entry(relic) }]
+@@ -1955,3 +1951,3 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
+             run = new { seed = _reset!.Seed, ascension = _reset.Ascension, gold = ReflectionTools.Get(_player!, "Gold"), rng_counters = RunRngCounters(), deck = ReflectionTools.Enumerate(ReflectionTools.Get(deck, "Cards")).Where(card => card is not null).Select(card => Entry(card!)).ToArray(), relics = ReflectionTools.Enumerate(ReflectionTools.Get(_player!, "Relics")).Where(relic => relic is not null).Select(relic => Entry(relic!)).ToArray(), potions = ReflectionTools.Enumerate(ReflectionTools.Get(_player!, "PotionSlots")).Select(potion => potion is null ? null : Entry(potion)).ToArray() },
+-            room_rewards = new { rewards },
++            room_rewards = new { rewards, current_hp = ReflectionTools.Get(ReflectionTools.Get(_player!, "Creature")!, "CurrentHp") },
+             decision = new { kind = "room_reward_choice", legal_actions = actions }, terminal = false, victory = false
+@@ -1973,2 +1969,18 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
+     }
++    // Independently query each hand position, without reconstructing RPC action IDs.
++    // null = unplayable; [] = untargeted; otherwise list valid enemy IDs.
++    private object?[] PlayableTargets()
++    {
++        object hand = ReflectionTools.Get(_pcs!, "Hand")!;
++        var enemies = ReflectionTools.Enumerate(ReflectionTools.Get(_combat!, "Enemies"));
++        return ReflectionTools.Enumerate(ReflectionTools.Get(hand, "Cards")).Select<object?, object?>(card =>
++        {
++            if (ReflectionTools.Invoke(card!, "CanPlay") is not true) return null;
++            if (ReflectionTools.Get(card!, "TargetType")?.ToString() != "AnyEnemy")
++                return Array.Empty<uint>();
++            return enemies.Where(e => ReflectionTools.Invoke(card!, "IsValidTarget", e) is true)
++                          .Select(e => (uint)ReflectionTools.Get(e!, "CombatId")!).ToArray();
++        }).ToArray();
++    }
++
+     private object Pile(string name)
+@@ -2054,4 +2066,10 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
          SortedDictionary<string, int> counters = new(StringComparer.Ordinal);
 -        foreach (object? pair in ReflectionTools.Enumerate(ReflectionTools.Get(serial, "Counters")))
 -            if (pair is not null) counters[Convert.ToString(ReflectionTools.Get(pair, "Key"))!] = Convert.ToInt32(ReflectionTools.Get(pair, "Value"));
@@ -363,7 +401,7 @@ index aa3cc6a..ba4bff8 100644
 +            counters.Add(stream.Key.ToString()!, count);
 +        }
          return counters;
-@@ -3199,2 +3196,3 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
+@@ -3199,2 +3217,3 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
                  _activeEnvironment = null;
 +            _probe?.Dispose();
              _selectorScope?.Dispose();

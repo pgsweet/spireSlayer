@@ -2,7 +2,11 @@
 
 import random
 
+import numpy as np
+
 from src.training.act_one import _combat, _decision, _require, _same_json
+from src.training.linked_policy import ACTIONS, INPUTS, encode_linked
+from src.training.policy import NeuralPolicy
 from src.training.rewards import ActOneTrial
 from src.training.room_choices import _coord, room_action_ids
 from src.training.two_fights import (
@@ -30,15 +34,19 @@ def _route(obs, legal):
     raise ValueError("No two consecutive normal rooms")
 
 
-def collect(call, *, card, seed="SPIRETEST1", draw_seed=42, reference=None):
-    """Run one bounded diagnostic. card=None means explicitly skip the card offer."""
+def collect(call, *, card=None, network=None, seed="SPIRETEST1", draw_seed=42, reference=None):
+    """Run one bounded diagnostic. Without a network, use uniform combat and fixed take/skip."""
     _require(seed in ("SPIRETEST1", "SPIRETEST2")
              and type(draw_seed) is int and 0 <= draw_seed < 2**32
-             and (card is None or type(card) is int and card >= 0), "Invalid diagnostic")
+             and (card is None or type(card) is int and card >= 0)
+             and (network is None or card is None and type(network) is int and network >= 0),
+             "Invalid diagnostic")
     if reference is not None:
         check_two_fights(reference)
     frames = []
     sampler = random.Random(draw_seed)
+    policy = None if network is None else NeuralPolicy(INPUTS, ACTIONS, seed=network)
+    draws = np.random.default_rng(draw_seed)
     evidence = ActOneTrial()
 
     def receive(action_id=None):
@@ -93,18 +101,22 @@ def collect(call, *, card, seed="SPIRETEST1", draw_seed=42, reference=None):
                 _require(step < 80 and "enemy_outcomes" not in frame
                          and all(a["kind"] in ("play_card", "end_turn") for a in legal.values()),
                          "Unsupported combat or step limit")
-                frame = receive(sampler.choice(list(legal)))
-            if fight:
+                choice = (sampler.choice(list(legal)) if policy is None else
+                          encode_linked(frame).sample(policy, draws))
+                frame = receive(choice)
+            if fight or not outcome:
                 break
-            _require(outcome, "First combat lost")
             frame = receive("generate_room_rewards")
             _require(_inventory(frame, coord) == (inventory, slots), "Unexpected opening rewards")
             for reward, option in (("gold", 0), ("card", -1 if card is None else card)):
                 room_action_ids(frame)
-                matches = [a["action_id"] for a in frame["legal_actions"]
-                           if a["kind"] == "choose_room_reward"
-                           and a["parameters"]["option_index"] == option
-                           and a["parameters"]["reward_kind"] == ("CardReward" if option == -1 else reward)]
+                if reward == "card" and policy is not None:
+                    matches = [encode_linked(frame).sample(policy, draws)]
+                else:
+                    matches = [a["action_id"] for a in frame["legal_actions"]
+                               if a["kind"] == "choose_room_reward"
+                               and a["parameters"]["option_index"] == option
+                               and a["parameters"]["reward_kind"] == ("CardReward" if option == -1 else reward)]
                 if not matches and reward == "gold":
                     continue
                 _require(len(matches) == 1, "Missing or ambiguous reward branch")

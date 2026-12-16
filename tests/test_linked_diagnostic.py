@@ -4,6 +4,7 @@ from tests.check_divine_catalog import BUILD
 from tests.check_linked import diagnostic, verify_decision
 from tests.linked_diagnostic import collect
 from tests.test_two_fights import trace
+from src.training.two_fights import check_two_fights
 
 
 def worker(frames, calls):
@@ -52,7 +53,7 @@ class LinkedDiagnosticTests(unittest.TestCase):
     def test_native_play_checks_hand_target_and_end_turn(self):
         frame = trace()[1]
         combat = frame["observation"]["combat"]
-        combat.update(phase="Play", piles=[dict(name="Hand", cards=[
+        combat.update(phase="Play", playable_targets=[[1]], piles=[dict(name="Hand", cards=[
             dict(net_id=0, instance_id="c", target_type="AnyEnemy")])])
         params = frame["legal_actions"][0]["parameters"]
         params.update(card_id=0, instance_id="c", target_id=1)
@@ -69,6 +70,24 @@ class LinkedDiagnosticTests(unittest.TestCase):
         combat["phase"] = "Enemy"
         with self.assertRaises(ValueError):
             verify_decision(frame)
+
+    def test_first_loss_preserves_confirmed_points_without_requesting_rewards(self):
+        frames, calls = trace()[:3], []
+        end = frames[-1]
+        end["terminated"] = end["observation"]["terminal"] = True
+        end["observation"]["decision"]["kind"] = "terminal"
+        end["legal_actions"].clear()
+        end["scoring_features"]["current_hp"] = 0
+        end["observation"]["combat"]["creatures"][0].update(hp=0, alive=False)
+        result = check_two_fights(collect(worker(frames, calls), card=None))
+        self.assertEqual(len(calls), 3)
+        self.assertFalse(result.first_won)
+        self.assertIsNone(result.second_won)
+        self.assertIsNone(result.card_taken)
+        self.assertEqual(result.enemy_points, 1)
+        del end["enemy_outcomes"]
+        with self.assertRaises(ValueError):
+            check_two_fights(frames)
 
     def test_stop_before_second_rewards_and_replay_both_branches(self):
         for card in (1, None):

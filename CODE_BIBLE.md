@@ -61,6 +61,7 @@ under `tests/`. Start at the first point where the observed value is wrong.
 | Offline Act 1 boss result | `training/act_one.py` | `test_act_one` |
 | Post-fight reward and map menus | `training/room_choices.py` | `test_room_choices` |
 | Linked fights and enemy evidence | `training/two_fights.py`, `tools/defeat-probe/` | `test_two_fights`, opt-in `check_defeat_probe` |
+| Frozen linked neural decisions | `training/linked_policy.py` | `test_linked_policy`, opt-in `check_linked --network 0` |
 | Linked host and diagnostic requests | `patches/divine-linked.patch`, `tests/linked_diagnostic.py` | `test_linked_diagnostic`, build-only `check_linked_build`, native `check_linked` |
 
 ## Dashboard contract
@@ -228,8 +229,20 @@ are unsupported. This checks neither the preceding action nor its effects.
 `check_two_fights(frames)` checks a [restricted route](notes/divine-two-fights.md)
 from a fresh map through two normal combats. `verify_replay(reference, replay)`
 compares both paths and returns one diagnostic result. The C# probe's
-`enemy_outcomes` must accompany both combat endings. These are not stock
+`enemy_outcomes` must accompany each combat ending. A first-fight loss
+retains its points with `second_won=None` and no reward. These are not stock
 Divine records. Neither function returns a completed trial for selection.
+
+`encode_linked(frame)` uses a separate v1 layout, incompatible with FirstBattle.
+It encodes visible player stats, powers, enemy rows with intents, hand or
+offer rows, and deck counts at the reward. It excludes hidden card order,
+RNG, identifiers used for routing, death evidence and scoring diagnostics.
+Outputs 0-59 are ten hand rows of six slots (untargeted, then five living
+enemy rows in observation order), 60 ends the turn, 61-70 take offers,
+71 explicitly skips. Only the current validated menu maps slots to RPC IDs.
+Version changes to vocabularies, order or scaling before comparing weights.
+The diagnostic creates one network and one independent draw stream per run;
+replay reconstructs both. No fallback on unsupported inputs or legal actions.
 
 `boss_result(frames)` examines decoded Divine v2 run-mode result objects,
 not RPC envelopes or policy inputs. Begin at a map decision with a single

@@ -9,7 +9,7 @@ then enters an event. It does not establish starter parity, skip or fight two.
 
 Each row matched a fresh worker replay, including the initial observation,
 every action, state hash, inventory diagnostics, RNG counters and final enemy
-reports. Samples use uniform legal combat draws with a separate Python RNG,
+reports. The first four samples use uniform legal combat draws with a separate Python RNG,
 not networks. The replay contributes no extra points. All four cases took
 gold. HP, gold and deck columns show first result to second result.
 
@@ -26,9 +26,33 @@ This validates the observed fixed rosters, not summons, revivals or boss phases.
 The skip path preserved the deck; callback count has not been independently
 instrumented. These four cases do not estimate policy quality.
 
+### Frozen neural decisions
+
+Linked policy v1, draw seed 42, fresh untrained weights per network seed.
+The same instance chooses combat plays, targets, end turn and the first
+card or explicit skip. Route, gold collection and room exit remain fixed.
+Every row matched a second worker, including all action IDs and evidence.
+
+| Game seed | Network | Card | Steps | Targeted plays | Fight 2 | Points |
+|---|---:|---|---:|---:|---|---:|
+| SPIRETEST1 | 0 | SETUP_STRIKE | 43 | 16 | win | 4 |
+| SPIRETEST2 | 0 | skip | 45 | 17 | win | 4 |
+| SPIRETEST1 | 1 | SETUP_STRIKE | 42 | 17 | win | 4 |
+| SPIRETEST2 | 1 | TREMBLE | 48 | 18 | win | 4 |
+| SPIRETEST1 | 2 | BLOOD_WALL | 46 | 19 | win | 4 |
+| SPIRETEST2 | 2 | SETUP_STRIKE | 51 | 16 | loss | 3 |
+
+Separate stress case selected for early death: SPIRETEST1, network 0,
+draw seed 220461. Both workers stopped after 33 steps, 10 targeted plays,
+two confirmed defeats, one living enemy and zero player HP. No menu was
+requested. A null second result is not a loss or a card skip. These are
+regression cases, not a win-rate estimate or evidence of learning.
+
 After configuring OS isolation and the build dependencies below, reproduce
 one pair with the command below. Omit `--repeat` for one worker. Add
 `--card 0`, `--card 1 --draw-seed 0`, or `--seed SPIRETEST2` for other rows.
+For the neural cases use `--network 0` (or 1 or 2) instead of `--card`.
+Add `--draw-seed 220461` to network 0 for the early loss.
 
 ```powershell
 python -B -W error -m tests.check_linked --isolated-simulator "D:\Steam\steamapps\common\Slay the Spire 2" --repeat
@@ -139,9 +163,15 @@ Static findings for `cc1f9462` and the corresponding experimental changes:
   resolved offer; verify that the remaining options are unchanged.
 - [collect](../tests/linked_diagnostic.py) takes an injected RPC callable.
   Offline tests: `python -B -W error -m unittest tests.test_linked_diagnostic`.
-  Two normal nodes, uniformly sampled combat actions, gold if offered, one
-  card index or explicit skip, no second rewards. Fixed branches never train.
+  Two normal nodes at most, gold if offered, one card index or explicit
+  skip, no second rewards. Uniform and frozen neural modes never train.
   Host limit: one reset and 170 steps. Both seeds have a compatible route.
+- Linked-only fields: `playable_targets` follows the hand, with null for
+  unplayable, [] for untargeted and enemy combat IDs otherwise. Compare
+  every pair and End Turn with the RPC list. This checks enumeration, not
+  the correctness of the shared native CanPlay/IsValidTarget methods.
+  Require CanSkip, verify reward HP and compare selected upgrade level
+  against the permanent deck. Unknown neural vocabulary stops the run.
 
 ## Permission gates
 
