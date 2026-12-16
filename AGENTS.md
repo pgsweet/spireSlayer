@@ -152,10 +152,15 @@ as necessary for the two-fight diagnostic, first rewards and replays.
 Use `tests.check_linked` without elevation only in verified OS isolation.
 No live input, training, second rewards or act advance. See the [frozen
 network cases](notes/divine-two-fights.md#frozen-neural-decisions) and run
-`tests.test_linked_policy` offline. Next: evaluate frozen candidates on
-common game/draw pairs, report coverage and ties, and keep early deaths
-distinct from invalid trials. Do not treat two-room results as act clears
-or evolve weights. Keep the existing combat host restricted. The following
+`tests.test_linked_policy` and `tests.test_linked_population` offline.
+The [population comparison](notes/divine-two-fights.md#population-comparison)
+uses the same isolation boundary. Reproduce individual cells with `--phased`.
+Next: investigate additional two-room scenarios and their unsupported
+cards, powers, intents or menus before widening the seed allowlist.
+Only one of eight common scenarios separated candidates. Keep early deaths
+distinct from invalid trials. Do not change the reward to break ties,
+treat two-room results as act clears or evolve weights. Keep the existing
+combat host restricted. The following
 capture backlog remains useful for independent evidence.
 
 1. Expand [the intent reader](src/vision/intent.py) with labeled full frames

@@ -15,6 +15,9 @@ from src.training.two_fights import (
 from tests.check_divine_catalog import BUILD
 
 
+SEEDS = ("SPIRETEST1", "SPIRETEST2")
+
+
 def _route(obs, legal):
     path = obs["map"]
     _require(not obs["terminal"] and obs["decision"]["kind"] == "map_choice"
@@ -34,9 +37,19 @@ def _route(obs, legal):
     raise ValueError("No two consecutive normal rooms")
 
 
-def collect(call, *, card=None, network=None, seed="SPIRETEST1", draw_seed=42, reference=None):
+def _draws(draw_seed, phased):
+    if phased:
+        # Spawn keys separate action draws from weight initialization even for equal seeds.
+        return tuple(np.random.default_rng(s) for s in np.random.SeedSequence(draw_seed).spawn(3))
+    # Preserve the original single-run diagnostic and its published replay seeds.
+    return (np.random.default_rng(draw_seed),) * 3
+
+
+def collect(call, *, card=None, network=None, seed=SEEDS[0], draw_seed=42, reference=None,
+            phased=False):
     """Run one bounded diagnostic. Without a network, use uniform combat and fixed take/skip."""
-    _require(seed in ("SPIRETEST1", "SPIRETEST2")
+    _require(seed in SEEDS
+             and type(phased) is bool and (not phased or network is not None)
              and type(draw_seed) is int and 0 <= draw_seed < 2**32
              and (card is None or type(card) is int and card >= 0)
              and (network is None or card is None and type(network) is int and network >= 0),
@@ -46,7 +59,7 @@ def collect(call, *, card=None, network=None, seed="SPIRETEST1", draw_seed=42, r
     frames = []
     sampler = random.Random(draw_seed)
     policy = None if network is None else NeuralPolicy(INPUTS, ACTIONS, seed=network)
-    draws = np.random.default_rng(draw_seed)
+    first_draws, offer_draws, second_draws = _draws(draw_seed, phased)
     evidence = ActOneTrial()
 
     def receive(action_id=None):
@@ -78,6 +91,7 @@ def collect(call, *, card=None, network=None, seed="SPIRETEST1", draw_seed=42, r
         route = _route(frame["observation"], _decision(frame))
         inventory, _ = _inventory(frame, None)
         for fight, node in enumerate(route):
+            draws = second_draws if fight else first_draws
             coord = _coord(_decision(frame)[node]["parameters"])
             frame = receive(node)
             roster = _enemy_roster(frame["observation"])
@@ -111,7 +125,7 @@ def collect(call, *, card=None, network=None, seed="SPIRETEST1", draw_seed=42, r
             for reward, option in (("gold", 0), ("card", -1 if card is None else card)):
                 room_action_ids(frame)
                 if reward == "card" and policy is not None:
-                    matches = [encode_linked(frame).sample(policy, draws)]
+                    matches = [encode_linked(frame).sample(policy, offer_draws)]
                 else:
                     matches = [a["action_id"] for a in frame["legal_actions"]
                                if a["kind"] == "choose_room_reward"

@@ -145,18 +145,19 @@ class LinkedPolicyTests(unittest.TestCase):
             self.assertEqual(len(calls), limit)
 
     def test_collector_uses_one_policy_across_both_fights_and_reward(self):
-        for skip in (False, True):
+        for skip, phased in ((False, False), (True, False), (False, True), (True, True)):
             frames = trace(skip=skip)
             # Isolate transport wiring: the synthetic trace uses opaque card IDs.
             ids = [frames[i]["transition"]["action_id"] for i in (2, 5, 8)]
             with patch("tests.linked_diagnostic.encode_linked") as encode:
                 encode.return_value.sample.side_effect = ids
-                collect(worker(frames, []), network=0)
+                collect(worker(frames, []), network=0, phased=phased)
             choices = [call.args for call in encode.return_value.sample.call_args_list]
             self.assertEqual([args.args[0] for args in encode.call_args_list],
                              [frames[i] for i in (1, 4, 7)])
             self.assertEqual(len(choices), 3)
-            self.assertTrue(all(p is choices[0][0] and r is choices[0][1] for p, r in choices))
+            self.assertTrue(all(p is choices[0][0] for p, _ in choices))
+            self.assertEqual(len({id(r) for _, r in choices}), 3 if phased else 1)
 
     def test_identical_draws_leave_weights_unchanged(self):
         policy = NeuralPolicy(INPUTS, ACTIONS, seed=7)

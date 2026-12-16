@@ -62,6 +62,7 @@ under `tests/`. Start at the first point where the observed value is wrong.
 | Post-fight reward and map menus | `training/room_choices.py` | `test_room_choices` |
 | Linked fights and enemy evidence | `training/two_fights.py`, `tools/defeat-probe/` | `test_two_fights`, opt-in `check_defeat_probe` |
 | Frozen linked neural decisions | `training/linked_policy.py` | `test_linked_policy`, opt-in `check_linked --network 0` |
+| Frozen population comparison | `tests/check_linked_population.py` | `test_linked_population`, opt-in `check_linked_population` |
 | Linked host and diagnostic requests | `patches/divine-linked.patch`, `tests/linked_diagnostic.py` | `test_linked_diagnostic`, build-only `check_linked_build`, native `check_linked` |
 
 ## Dashboard contract
@@ -241,8 +242,17 @@ Outputs 0-59 are ten hand rows of six slots (untargeted, then five living
 enemy rows in observation order), 60 ends the turn, 61-70 take offers,
 71 explicitly skips. Only the current validated menu maps slots to RPC IDs.
 Version changes to vocabularies, order or scaling before comparing weights.
-The diagnostic creates one network and one independent draw stream per run;
-replay reconstructs both. No fallback on unsupported inputs or legal actions.
+The original diagnostic creates one network and one draw stream per run.
+The [population comparison](notes/divine-two-fights.md#population-comparison)
+uses three spawned streams per run. Replays reconstruct the network and streams.
+No fallback on unsupported inputs or legal actions.
+
+`linked_workers` shares a pinned build, never a process or save profile.
+`run_case` verifies one result and optional replay. `evaluate` runs the full
+matrix, compares reset and first-decision fingerprints per game seed, and
+summarizes enemy points without ranking. First deaths count as neither
+skips nor second losses. Abort on any invalid cell; only complete reports
+reach `atomic_output`. This is separate from dashboard and evolution data.
 
 `boss_result(frames)` examines decoded Divine v2 run-mode result objects,
 not RPC envelopes or policy inputs. Begin at a map decision with a single

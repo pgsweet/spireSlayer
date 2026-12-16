@@ -287,6 +287,22 @@ skip, or use `--card 0` for a fixed take. Add `--repeat` for an exact replay.
 Run `python -m unittest tests.test_linked_policy tests.test_linked_diagnostic tests.test_two_fights`
 for offline coverage without launching a worker.
 
+### Frozen population comparison
+
+Only in the [isolated simulator environment](notes/divine-two-fights.md#population-comparison),
+compare three untrained networks on the same two game seeds and two sampling seeds:
+
+```powershell
+python -B -W error -m tests.check_linked_population --isolated-simulator "D:\Steam\steamapps\common\Slay the Spire 2" --networks 0 1 2 --draws 42 73 --repeat --save
+```
+
+`--repeat` checks a fresh replay of every trial. `--save` replaces the local
+`runs/linked-population.json` only after a complete batch. It includes each
+case, scores by network and scenario, and ties. Use `--phased` with
+`tests.check_linked --network 0` to reproduce a single population case.
+Offline tests: `python -m unittest tests.test_linked_population`.
+No selection or model updates occur.
+
 ## Offline gradient check
 
 The neural network starts with random weights. It learns from outcomes,

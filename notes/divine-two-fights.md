@@ -63,6 +63,42 @@ a sandbox denying writes to game files and real saves. The launcher verifies
 the DLL, PCK and Godot hashes before launch, builds from a pinned export,
 uses a temporary profile and a 30-second worker deadline, and stops on error.
 
+## Population comparison
+
+Use the same isolated environment as above and the [batch command](../README.md#frozen-population-comparison).
+The runner builds once, checks pins before each fresh worker, and schedules both
+game seeds for every distinct network and draw seed. At least two networks,
+at most 64 cases before replays. Each game seed must reproduce the same
+reset map and first decision across all candidates and draws. The SHA-256
+fingerprint covers the route, state hashes, observations including legal
+menus and RNG, and diagnostic inventory. Do not compare later states across
+networks: actions can legitimately change them.
+
+Population sampling uses three child streams of NumPy SeedSequence(draw_seed),
+in order: first fight, first card offer, second fight. A longer fight cannot
+shift the next phase's draws. Reproduce individual cells using
+`tests.check_linked --network N --phased --seed GAME --draw-seed D --repeat`
+with the isolation flag. Without `--phased` the single-run command retains
+the earlier one-stream results above. Do not pool the two sampling modes.
+
+| Draw seeds | Trials | Both won | First losses | Second losses | Points by network 0 / 1 / 2 |
+|---|---:|---:|---:|---:|---|
+| 42, 73 | 12 | 9 | 0 | 3 | 15 / 15 / 15 |
+| 0, 1 | 12 | 7 | 0 | 5 | 14 / 14 / 15 |
+
+Both phased batches matched fresh replays for every trial. All 24 took
+a card. Only SPIRETEST1 with draw 0 separated candidates: networks 0 and 1
+lost the second fight, network 2 won. The other seven scenarios tied on
+points. These draws reuse two development routes and do not measure
+generalization. No model was selected or updated.
+
+The optional report contains only the last successful saved batch, not
+history. Any failed worker, invalid evidence or replay divergence aborts
+the comparison. Do not score a partial matrix or treat errors as deaths.
+The CLI reports the failing game, draw and network. A confirmed early death
+is valid, contributes enemy points and counts as neither a skip nor a
+second loss. `tied_candidates` counts members of non-singleton score groups.
+
 ## Run protocol
 
 See `Sts2.NativeSim.Protocol/Messages.cs` and `Sts2.NativeSim.Core/PersistentNativeCombatEnvironment.cs`

@@ -67,6 +67,10 @@ common trials before breeding. Keep evaluation seeds separate.
    matched fresh replays across two seeds. Confirmed targeting, take, skip,
    inventory continuity and second-room wins and loss. A separate first-room
    death retained two points. Route and gold still fixed. No model updates.
+   [Frozen population comparison](divine-two-fights.md#population-comparison):
+   three networks, two game seeds, four common phased draw seeds, 24 trials
+   with exact replays. Only one of eight scenarios separated candidate
+   scores. Broaden scenario coverage before considering selection.
 2. **One continuous act.** Verify the opener and its follow-ups (upstream
    run reset begins on the map). Support branching paths, new cards, multiple
    targets, potions, statuses, events, shops, rest sites, chests and elites.
