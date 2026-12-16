@@ -91,7 +91,7 @@ diff --git a/src/Sts2.NativeSim.Core/PersistentNativeCombatEnvironment.cs b/src/
 +        }
          if (_activeEnvironment?._runMode == true) return true;
          string[] guardedCallers =
-@@ -2531,4 +2551,13 @@
+@@ -2539,4 +2559,13 @@
 +    private static bool IsTransformPreview() => new StackTrace().GetFrames()
 +        .Any(f => f.GetMethod()?.DeclaringType?.FullName?.StartsWith(
 +            "MegaCrit.Sts2.Core.Commands.CardCmd+<Transform>", StringComparison.Ordinal) == true);
@@ -103,5 +103,5 @@ diff --git a/src/Sts2.NativeSim.Core/PersistentNativeCombatEnvironment.cs b/src/
 +            __result = true;
 +            return false;
 +        }
-         if (_activeEnvironment?._runMode == true) return true;
-         string[] testModeCallers =
+         // Rolling Boulder can deal damage directly instead of waiting for a VFX signal.
+         // Leave target selection, damage and the next turn's amount to the native power.

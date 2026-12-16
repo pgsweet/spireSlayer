@@ -358,6 +358,20 @@ index 3101634..aaabe58 100644
 +        }
          if (_activeEnvironment?._runMode == true) return true;
          string[] guardedCallers =
+@@ -2437,4 +2539,13 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
+     private static bool EnableTransformPresentationGuard(ref bool __result)
+     {
++        // Rolling Boulder can deal damage directly instead of waiting for a VFX signal.
++        // Leave target selection, damage and the next turn's amount to the native power.
++        if (_activeEnvironment?._runMode == true &&
++            new StackFrame(2).GetMethod()?.DeclaringType?.FullName?.StartsWith(
++                "MegaCrit.Sts2.Core.Models.Powers.RollingBoulderPower+<AfterPlayerTurnStart>", StringComparison.Ordinal) == true)
++        {
++            __result = true;
++            return false;
++        }
+         if (_activeEnvironment?._runMode == true) return true;
+         string[] testModeCallers =
 @@ -2547,4 +2597,15 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
          PendingNativeChoice choice = _pendingChoice ?? throw new ProtocolException("no_choice", "No native choice is outstanding.");
          Task transition = _continuationTask ?? throw new ProtocolException("no_transition", "Choice has no suspended native transition.");

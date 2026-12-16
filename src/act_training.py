@@ -30,6 +30,7 @@ SCHEMA_2_SPEC = dict(SPEC, schema=2, host="95C949B9ED2BC2DA630F1A3C9AD08A6587CCD
 # Identical schema, policy and scoring before suppressing the Demon Form scene node.
 PRE_FORM_SPEC = dict(SPEC, host="0F8B88CF664BACE0129A3DB215C75AE842197B9EBF21B803BCD0FAD19211F9CD")
 PRE_GREED_SPEC = dict(SPEC, host="E4DBA218CAABC628E02FDC113B5FF5279015D26F83469A4841D61F0CAE7C9CDC")
+PRE_BOULDER_SPEC = dict(SPEC, host="FED5208F49A77161321379574B591E436AE2D96B4FE2C3D0248B4A1DAFC2C5CA")
 LEGACY_SPEC = dict(schema=1, host="04191F0176B49402710DA87184012108D2DAC8AE8DFA0A75515E38B2E39890B8",
                    policy=1, inputs=act_policy.INPUTS, actions=act_policy.ACTIONS, build=BUILD, seeds=list(SEEDS),
                    networks=SIZE, genetics=dict(elites=3, parents=6, mutation_rate=0.05, mutation_strength=0.02),
@@ -86,7 +87,8 @@ def _metrics(history, winner, diversity):
 
 
 def is_modern_spec(spec):
-    return any(spec == _json(version) for version in (SPEC, PRE_GREED_SPEC, PRE_FORM_SPEC, SCHEMA_2_SPEC))
+    versions = (SPEC, PRE_BOULDER_SPEC, PRE_GREED_SPEC, PRE_FORM_SPEC, SCHEMA_2_SPEC)
+    return any(spec == _json(version) for version in versions)
 
 
 def _json(value):

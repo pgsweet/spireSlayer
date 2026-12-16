@@ -138,6 +138,13 @@ common trials before breeding. Keep evaluation seeds separate.
    (100 trials). Fatal gold was not independently measured. Matched check:
    42.104 s fresh, 4.386 s first pool, median 0.745 s warm evaluation
    (56.50x), 1.450 s warm training with breeding and saves.
+   Generation 234 (SPIRETEST1, draw 20234, network 01) crashed in
+   RollingBoulderPower.AfterPlayerTurnStart. Both simulator hosts select
+   the power's native direct damage path instead of waiting for a scene
+   animation. On a temporary generation 233 backup, that trial finished
+   with 15 kills and death at step 200. Generations 234 and 235 completed
+   and reloaded (100 trials). Per-turn Boulder damage was not independently
+   measured.
    Timings vary between runs.
    Compare the new scoring and breeding mix on held-out seeds before
    claiming improvement. Verify additional opening follow-ups. Expand coverage of branching paths, new cards,
