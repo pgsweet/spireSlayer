@@ -154,6 +154,21 @@ class PersistenceTests(TestCase):
             self.assertEqual(short["route"], full["route"][-1:])
         self.assertEqual([c["draw"] for c in restored.batches[0]], [21001] * 50)
 
+        # Generation 347 was saved before the campaign host supported event fights.
+        prior = dict(training.CAMPAIGN_SPEC,
+                     host="F8E4B83490DE0EC7F290DAE83416EE7D03C7CD2D244233E16676BBFAA20D260B")
+        with closing(sqlite3.connect(job.store.path)) as db, db:
+            db.execute("UPDATE active SET spec=?", (training._json(prior),))
+        resumed = training.ActTraining(Runs(folder), ("root",))
+        self.assertEqual(resumed.history, job.history)
+        with patch.object(training.act_worker, "run_population", simulate):
+            resumed._generation(training.act_worker._Lanes(None, 1, campaign=True))
+        self.assertEqual(resumed.store.load()[3], resumed.history)
+        with closing(sqlite3.connect(job.store.path)) as db:
+            spec, = db.execute("SELECT spec FROM active").fetchone()
+        self.assertNotEqual(prior["host"], training.CAMPAIGN_PIN)
+        self.assertEqual(json.loads(spec), training.CAMPAIGN_SPEC)
+
     def test_schema_2_reload_and_continue_with_schema_3(self):
         store = training.Checkpoints(Path(self.enterContext(TemporaryDirectory())))
         parents = [training.act_policy.policy(13)] * training.SIZE

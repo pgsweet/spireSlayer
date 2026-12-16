@@ -83,7 +83,7 @@ node --test tests/trial_progress.test.cjs
 1. Verify an Act 2 clear and Act 3 entry, Ancient, map and boss on native
    traces. Synthetic victory tests are not proof that the policy can win.
 2. Investigate remaining simulator errors from the first worker traceback:
-   nested event combat, Crystal Sphere, ambiguous roster/hand, death or
+   event fights beyond Dense Vegetation, Crystal Sphere, ambiguous roster/hand, death or
    revival evidence, concurrent prompts and exhausted action budgets.
    Preserve rejected cases as errors. Never silently substitute maps.
 3. Measure learning on [Act 1 holdouts](../README.md#unseen-maps), separate

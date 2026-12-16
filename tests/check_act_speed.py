@@ -58,7 +58,7 @@ def replay_next(root, directory, repeats, expected):
     with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
         db.execute("BEGIN")
         run, last, spec = db.execute("SELECT run,gen,spec FROM active WHERE id=1").fetchone()
-        if spec != training._json(training.CAMPAIGN_SPEC) or not 1 <= last < training.LIMIT:
+        if not training.is_campaign_spec(spec) or not 1 <= last < training.LIMIT:
             raise ValueError("Expected a resumable campaign")
         parents = []
         for slot, data, checksum in db.execute("SELECT slot,model,digest FROM population ORDER BY slot"):

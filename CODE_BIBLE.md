@@ -352,6 +352,12 @@ trace digest for a legacy single-act champion.
 
 The campaign host applies [a separate patch](patches/divine-campaign.patch)
 after the Act 1 patch, with its own build pins and handshake. In campaign
+mode, Dense Vegetation's Fight option starts normal combat on the existing
+Unknown node. The host checks the two-room stack, tracks defeats and closes
+the matching parent event after combat rewards. The pilot verifies the
+event and option before accepting entry. Other nested fights still fail.
+Checkpoints with the previous campaign pin load unchanged and acquire the
+new pin on the next successful generation save. In campaign
 mode only, [play](tests/check_act_pilot.py) continues a verified first or
 second boss win through rewards, a unique advance and the next Ancient
 prompt. Keep the network, draw stream and native run intact. The training

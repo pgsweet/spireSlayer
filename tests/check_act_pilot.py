@@ -119,8 +119,17 @@ def play(call, model, seed, draw, *, verbose=False, limit=1600, network=None, ca
         action, legal = _link(frames, i, legal, allow_prompt=True, act_index=act_index)
         obs = frame["observation"]
         kind = obs["decision"]["kind"]
+        event_fight = False
         if i:
-            check_card_transition(frames[i - 1]["observation"], action, obs)
+            previous = frames[i - 1]["observation"]
+            check_card_transition(previous, action, obs)
+            # An event fight stays on the existing map node. Check the acknowledged
+            # option before discarding the event frame, without changing the mask.
+            event_fight = (campaign and action["kind"] == "choose_event"
+                           and previous["decision"]["kind"] == "event_choice"
+                           and previous["event"]["model_id"] == "DENSE_VEGETATION"
+                           and action["parameters"]["text_key"] == "DENSE_VEGETATION.pages.REST.options.FIGHT"
+                           and route and route[-1]["point_type"] == "Unknown")
         # Retain the initial identity and the current fight (including boss entry).
         # Older observations are large and no longer needed for transition checks.
         if i > 1 and roster is None and not (action and action["kind"] == "choose_map"
@@ -174,7 +183,7 @@ def play(call, model, seed, draw, *, verbose=False, limit=1600, network=None, ca
             return finish(False)
         if "combat" in obs:
             if roster is None:
-                _require(action and action["kind"] == "choose_map", "Unexpected combat entry")
+                _require(event_fight or (action and action["kind"] == "choose_map"), "Unexpected combat entry")
                 roster = _enemy_roster(obs)
                 _require(roster, "Missing initial enemies")
                 fights += 1

@@ -9,14 +9,28 @@ from src import campaign as evaluator
 from src import act_training as training
 from src.training.act_policy import encode_act, policy
 from tests.check_act_pilot import BUILD, play
+from tests.test_act_map import frame_for, point
 from tests.test_act_policy import boss_trace, visible, with_neow
 from tests.test_room_choices import action, menu
 
 
-def campaign(loss=None):
+def campaign(loss=None, *, event_fight=False):
     frames = []
     for index in range(3):
         segment = with_neow(boss_trace(loss=index == loss))
+        if event_fight and not index:
+            points = [point(3, 1, "Unknown", 3), point(3, 2, "Boss")]
+            option = dict(option_index=0, text_key="DENSE_VEGETATION.pages.REST.options.FIGHT",
+                          is_proceed=False)
+            event = visible(menu("event_choice", [
+                action("choose_event:0:" + option["text_key"], "choose_event", **option)],
+                event=dict(model_id="DENSE_VEGETATION", finished=False,
+                           options=[dict(option, locked=False, chosen=False)])))
+            segment[2:3] = [visible(frame_for(points=points)), event]
+            if loss != 0:
+                rewards = visible(menu("room_reward_choice", [action("leave_room_rewards", "leave_room_rewards")],
+                                       room_rewards=dict(rewards=[], current_hp=70)))
+                segment.extend([rewards, visible(frame_for(3, points=points)), *boss_trace()[1:]])
         if index:
             for opener in segment[:2]:
                 opener["observation"]["event"]["model_id"] = f"ANCIENT_{index}"
@@ -37,6 +51,8 @@ def campaign(loss=None):
             frame["scoring_features"] = dict(character="IRONCLAD", act_index=index, act_floor=2,
                 map_col=3, map_row=1, schema_version=3, ascension=0, current_hp=hp, max_hp=80,
                 deck=[dict(model_id="BASH", upgrades=1)], relics=["BURNING_BLOOD"])
+            if event_fight and not index and len(frames) >= 8:
+                frame["scoring_features"].update(map_row=2, act_floor=3)
             frame["state_hash"] = str(len(frames))
             if frames:
                 prior = frames[-1]["legal_actions"][0]
@@ -64,6 +80,28 @@ class CampaignTests(unittest.TestCase):
 
         with patch("tests.check_act_pilot.verify_decision"):
             return play(call, policy(0), "test", 42, network=0, campaign=True)
+
+    def test_dense_vegetation_routes_rewards_and_counts_only_observed_kills(self):
+        result = self.attempt(campaign(event_fight=True))
+        first = result["acts"][0]
+        self.assertEqual((first["fights"], first["kills"], first["elites"]), (2, 4, 0))
+        self.assertEqual([p["point_type"] for p in first["route"]], ["Unknown", "Boss"])
+        self.assertEqual(self.calls[4:9], ["choose_event:0:DENSE_VEGETATION.pages.REST.options.FIGHT",
+                                           "end", "generate_room_rewards", "leave_room_rewards", "choose_map:3:2"])
+        death = self.attempt(campaign(loss=0, event_fight=True))
+        self.assertEqual(death["outcome"], "death")
+        self.assertEqual(death["acts"][0]["kills"], 0)
+        self.assertNotIn("generate_room_rewards", self.calls)
+
+    def test_event_combat_requires_verified_entry_and_outcomes(self):
+        frames = campaign(loss=0, event_fight=True)
+        frames[3]["observation"]["event"]["model_id"] = "OTHER"
+        with self.assertRaisesRegex(ValueError, "Unexpected combat entry"):
+            self.attempt(frames)
+        frames = campaign(loss=0, event_fight=True)
+        frames[-1]["enemy_outcomes"].pop()
+        with self.assertRaisesRegex(ValueError, "Incomplete enemy feed"):
+            self.attempt(frames)
 
     def test_three_bosses_and_kills_score_once_across_acts(self):
         result = self.attempt(campaign())

@@ -37,6 +37,7 @@ PRE_HOLDOUT_SPEC = dict(SPEC, host="C5DE6850737048F35DFBCC8B29F675D697B9C8771513
 PRE_POOL_SPEC = dict(SPEC, host="65196238E706158561794A74407FE2E2B832C073EC82EF07B6DDAFF0396695BB")
 POOL_SPEC = dict(SPEC, schema=4, seeds=list(act_worker.TRAINING_POOL), schedule="shuffle-pairs-v1")
 CAMPAIGN_SPEC = dict(POOL_SPEC, schema=5, host=CAMPAIGN_PIN, reward="campaign-progress-v1")
+PRE_EVENT_SPEC = dict(CAMPAIGN_SPEC, host="F8E4B83490DE0EC7F290DAE83416EE7D03C7CD2D244233E16676BBFAA20D260B")
 LEGACY_SPEC = dict(schema=1, host="04191F0176B49402710DA87184012108D2DAC8AE8DFA0A75515E38B2E39890B8",
                    policy=1, inputs=act_policy.INPUTS, actions=act_policy.ACTIONS, build=BUILD, seeds=list(SEEDS),
                    networks=SIZE, genetics=dict(elites=3, parents=6, mutation_rate=0.05, mutation_strength=0.02),
@@ -129,10 +130,14 @@ def _metrics(history, winner, diversity):
     winner.update(temperature=round(temperature, 6), stagnation=stagnant, origin=origin, diversity=diversity)
 
 
+def is_campaign_spec(spec):
+    return spec in (_json(CAMPAIGN_SPEC), _json(PRE_EVENT_SPEC))
+
+
 def is_modern_spec(spec):
-    versions = (SPEC, POOL_SPEC, CAMPAIGN_SPEC, PRE_POOL_SPEC, PRE_HOLDOUT_SPEC, PRE_TOOLBOX_SPEC, PRE_BOULDER_SPEC,
+    versions = (SPEC, POOL_SPEC, PRE_POOL_SPEC, PRE_HOLDOUT_SPEC, PRE_TOOLBOX_SPEC, PRE_BOULDER_SPEC,
                 PRE_GREED_SPEC, PRE_FORM_SPEC, SCHEMA_2_SPEC)
-    return any(spec == _json(version) for version in versions)
+    return is_campaign_spec(spec) or any(spec == _json(version) for version in versions)
 
 
 def _json(value):
@@ -225,8 +230,8 @@ class Checkpoints:
                 batches.append(cases)
                 history.append(winner)
             _require(modern == modern_spec)
-            _require(rotating == (spec in (_json(POOL_SPEC), _json(CAMPAIGN_SPEC))))
-            _require(campaign == (spec == _json(CAMPAIGN_SPEC)))
+            _require(campaign == is_campaign_spec(spec))
+            _require(rotating == (campaign or spec == _json(POOL_SPEC)))
             _require(len(batches) == gen)
             population = []
             for i, data, digest in db.execute("SELECT slot,model,digest FROM population ORDER BY slot"):

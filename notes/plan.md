@@ -251,6 +251,14 @@ common trials before breeding. Keep evaluation seeds separate.
    policies on held-out seeds. If all policies tie, investigate scenario
    coverage first.
 
+   **Dense Vegetation regression.** In a separate run, generation 348
+   exhausted all four draws on this event. After adding campaign support,
+   restricted workers completed both draws 20348 and 23348 on SPIRETRAIN02
+   and SPIRETRAIN15. Draw 20348 took 5.33 s cold. A warm training pass
+   on a disposable copy matched all 50 cases and traces in 2.31 s including
+   breeding and save, with zero retries. Generation 348 reloaded successfully.
+   Other nested events remain unsupported.
+
 6. **Frozen holdout baseline at generation 399.** Ten distinct champions,
    50 maps each, draw 71001. After sharing the campaign transform preview
    guard with Act 1, 18 wins in 480 completed attempts. 20 invalid trials
