@@ -428,28 +428,31 @@
   display: block;
   margin-block: 24px;
 }
-.act-history-heading {
-  flex-wrap: wrap;
-  gap: 0 16px;
+#actHistoryHead th {
+  padding-block: 0;
 }
-#actTrend {
-  display: flex;
+#actHistoryHead button {
+  display: inline-flex;
   align-items: center;
-  gap: 12px;
-  margin-bottom: 9px;
-  color: var(--sky);
-  font-size: 12px;
-  --tone: var(--sky);
+  min-height: 40px;
+  gap: 3px;
+  outline-offset: -2px;
 }
-#actTrendRange {
-  display: block;
-  color: var(--sub);
+#actHistoryHead .icon {
+  width: 13px;
+  height: 13px;
+  color: var(--dim);
 }
-#actSpark .mini {
-  display: block;
-  position: static;
-  width: 112px;
-  height: 36px;
+#actHistoryHead :is([aria-sort], button:hover, button:focus-visible),
+#actHistoryHead :is([aria-sort], button:hover, button:focus-visible) .icon {
+  color: var(--accent);
+}
+#actHistoryHead [aria-sort="ascending"] .icon {
+  transform: rotate(180deg);
+}
+#actTraining .generation-scroll {
+  overflow-anchor: none;
+  max-height: 300px;
 }
 #actTraining #actLegacy {
   color: var(--gold);

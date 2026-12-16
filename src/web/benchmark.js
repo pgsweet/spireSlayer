@@ -498,17 +498,6 @@ function actScore(trial) {
   return `${fitnessLabel(trial.fitness)} fitness · ${kills} · ${elites} · +${fitnessLabel(trial.damage_bonus)} damage bonus`;
 }
 
-function actTrend(history) {
-  const scored = history.filter((h) => Number.isFinite(h.avg_fitness));
-  show("#actTrend", scored.length >= 2);
-  if (scored.length < 2) return;
-  const first = scored[0];
-  const last = scored.at(-1);
-  $("#actTrendRange").textContent = `Gen ${first.generation}–${last.generation} · ` +
-    `${fitnessLabel(first.avg_fitness, 2)} → ${fitnessLabel(last.avg_fitness, 2)}`;
-  $("#actSpark").innerHTML = spark(scored.map((h) => h.avg_fitness / 10), "ActFitness");
-}
-
 function actStats(h) {
   show("#actStats", h?.fitness != null);
   if (h?.fitness == null) return;
@@ -582,6 +571,20 @@ function actInventory(trial) {
 }
 
 const actView = {
+  sortKey: "generation",
+  descending: true,
+  sortBy(key) {
+    this.descending = key !== this.sortKey || !this.descending;
+    this.sortKey = key;
+  },
+  champions(history) {
+    // Keep the underlying history chronological for the selector and latest stats.
+    return [...history].sort((a, b) => {
+      const x = a[this.sortKey], y = b[this.sortKey];
+      if (Number.isFinite(x) !== Number.isFinite(y)) return Number.isFinite(x) ? -1 : 1;
+      return (this.descending ? y - x : x - y) || b.generation - a.generation;
+    });
+  },
   generation: null,
   network: null,
   cell: null,
@@ -627,10 +630,15 @@ const actView = {
   },
   history(t) {
     // Committed champions are immutable within a run.
-    const key = [t.generation, t.status].join(":");
+    const key = [t.generation, t.status, this.sortKey, this.descending].join(":");
     if (this.historyKey !== key) {
       this.historyKey = key;
-      actTrend(t.history);
+      for (const button of document.querySelectorAll("#actHistoryHead button")) {
+        const header = button.parentElement;
+        if (button.dataset.sort === this.sortKey)
+          header.setAttribute("aria-sort", this.descending ? "descending" : "ascending");
+        else header.removeAttribute("aria-sort");
+      }
       const body = $("#actHistory");
       const pick = $("#actGeneration");
       pick.replaceChildren(new Option(t.status === "running" ? "Follow live" : "Latest generation", ""));
@@ -644,24 +652,30 @@ const actView = {
         body.firstChild.append(empty);
       } else {
         body.querySelector("td[colspan]")?.parentElement.remove();
-        for (const h of t.history) {
+        for (const h of t.history)
           pick.add(new Option("Generation " + h.generation, h.generation), 1);
-          if (body.querySelector(`[data-generation="${h.generation}"]`)) continue;
+        const existing = new Map(Array.from(body.rows, (row) => [Number(row.dataset.generation), row]));
+        this.champions(t.history).forEach((h, index) => {
+          const prior = existing.get(h.generation);
+          if (prior) {
+            if (body.rows[index] !== prior) body.insertBefore(prior, body.rows[index]);
+            return;
+          }
           const row = actNode("tr");
           row.dataset.generation = h.generation;
           const name = actNode("td");
           name.append(actNode("button", slotLabel(h.network)));
-          row.append(actNode("th", h.generation), name, actNode("td", h.clears),
+          row.append(actNode("th", h.generation), name,
             actNode("td", h.fitness == null ? "Legacy" : fitnessLabel(h.fitness)),
-            actNode("td", fitnessLabel(h.avg_fitness, 2)),
-            actNode("td", h.points), actNode("td", h.furthest));
+            actNode("td", h.points), actNode("td", fitnessLabel(h.avg_fitness, 2)),
+            actNode("td", h.clears), actNode("td", h.furthest));
           t.seeds.forEach((seed, i) => {
             const cell = actNode("td");
             cell.append(actCell(seed, i, h.cases.find((r) => r.seed === seed)));
             row.append(cell);
           });
-          body.prepend(row);
-        }
+          body.insertBefore(row, body.rows[index] ?? null);
+        });
       }
     }
     $("#actGeneration").value = this.generation ?? "";
@@ -822,6 +836,13 @@ document.addEventListener("DOMContentLoaded", () => {
     refresh();
   }
   $("#actGeneration").onchange = (e) => pickGeneration(Number(e.target.value) || null);
+  $("#actHistoryHead").onclick = (event) => {
+    const button = event.target.closest("button[data-sort]");
+    if (!button || !simulator.data?.act) return;
+    actView.sortBy(button.dataset.sort);
+    actView.history(simulator.data.act);
+    $("#actTraining .generation-scroll").scrollTop = 0;
+  };
   $("#actHistory").onclick = (event) => {
     const row = event.target.closest("[data-generation]");
     if (!row) return;

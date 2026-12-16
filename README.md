@@ -51,7 +51,11 @@ acceptance of worse solutions. Diversity estimates variation in sampled
 weights; it doesn't measure how differently the networks actually play.
 Mean fitness and first-fight survival describe training trials, not holdouts.
 
-In **Champion history**, select a seed cell for that generation's winner.
+In **Champion history**, tap a column header to sort highest first, or
+tap it again to reverse. **Gen** restores newest first. **Fitness** and
+**Kills** are the champion's totals across seeds; **Mean fitness** covers
+the entire generation. Missing legacy scores sort last in either direction.
+Select a seed cell for that generation's winner.
 Switch seeds to compare the opener, route, final permanent deck (including
 counts and upgrades) and relics. A slot number is local to one generation.
 The population table also lets you inspect every other network. Descriptions

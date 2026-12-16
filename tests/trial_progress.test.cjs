@@ -18,11 +18,10 @@ function actFixture() {
   };
   $("#actHistory").rows = [];
   $("#actSort").value = "rank";
-  const view = vm.runInNewContext(source + "\n({ actView, actScore, actTrend, simulator })", {
+  const view = vm.runInNewContext(source + "\n({ actView, actScore, simulator })", {
     document: { addEventListener() {}, createElement: element },
     $, show(selector, visible) { $(selector).hidden = !visible; },
     pct: (n) => (100 * n).toFixed(1) + "%",
-    spark: (values) => values.join(","),
   });
   view.actView.matrix = (_, rows) => { view.rows = Array.from(rows); };
   view.actView.inspect = () => {};
@@ -49,7 +48,7 @@ test("Act 1 ranks clears before summed fitness, not kills, and leaves pending ne
   assert.deepEqual(view.rows.map((r) => r.id), [0, 1, 2, 3, 4]);
 });
 
-test("Legacy champions still rank by kills; only scored generations contribute to the mean trend", () => {
+test("Legacy champions still rank by kills", () => {
   const { view, $ } = actFixture();
   const cases = [{ network: 0, points: 1 }, { network: 1, points: 4 }];
   const history = [{ generation: 1, cases }, { generation: 2, fitness: 30, avg_fitness: 0 },
@@ -59,10 +58,33 @@ test("Legacy champions still rank by kills; only scored generations contribute t
   assert.deepEqual(view.rows.map((r) => r.id), [1, 0]);
   assert.equal(view.rows[0].fitness, null);
   assert.match($("#actRank").textContent, /kills/);
-  view.actTrend(history);
-  assert.equal($("#actSpark").innerHTML, "0,31.25");
-  view.actTrend(history.slice(0, 1));
-  assert.equal($("#actTrend").hidden, true);
+});
+
+test("Champion sorts use numbers, break ties newest first and keep missing scores last", () => {
+  const { view: { actView } } = actFixture();
+  const history = [
+    { generation: 1, points: 11 },
+    { generation: 2, points: 3, fitness: 900, avg_fitness: 201.25 },
+    { generation: 3, points: 10, fitness: 1000, avg_fitness: 0 },
+    { generation: 4, points: 3, fitness: 900, avg_fitness: 201.75 },
+  ];
+  const order = () => Array.from(actView.champions(history), (h) => h.generation);
+  assert.deepEqual(order(), [4, 3, 2, 1]);
+  actView.sortBy("fitness");
+  assert.deepEqual(order(), [3, 4, 2, 1]);
+  actView.sortBy("fitness");
+  assert.deepEqual(order(), [4, 2, 3, 1]);
+  actView.sortBy("points");
+  assert.deepEqual(order(), [1, 3, 4, 2]);
+  actView.sortBy("avg_fitness");
+  assert.deepEqual(order(), [4, 2, 3, 1]);
+  actView.sortBy("avg_fitness");
+  assert.deepEqual(order(), [3, 2, 4, 1]);
+  history.push({ generation: 5, points: 1, fitness: 808, avg_fitness: 100 });
+  assert.deepEqual(order(), [3, 5, 2, 4, 1]);
+  assert.deepEqual(history.map((h) => h.generation), [1, 2, 3, 4, 5]);
+  actView.sortBy("generation");
+  assert.deepEqual(order(), [5, 4, 3, 2, 1]);
 });
 
 test("Trial scores distinguish missing fitness from zero and convert both tenths fields", () => {

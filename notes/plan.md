@@ -46,6 +46,10 @@ Let a human launch the game and start runs. No multiplayer or background play.
 Dashboard access: the optional [Tailscale route](../README.md#phone-access)
 returned the training page and generation 18 via Serve from the PC. Owner
 and origin checks are covered offline. Verify actual phone rendering separately.
+Champion history now has sortable numeric columns instead of the mean-fitness
+sparkline. Verified both sort directions and seed inspection with 100
+generations at 390 px and 1366 px in Chrome. Sorting never changes selection
+for breeding or the chronological generation picker.
 
 **Current objective:** defeat the Act 1 boss as Ironclad, Standard A0, from
 the opening offer in one continuous single-player run. The same policy owns
