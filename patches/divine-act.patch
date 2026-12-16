@@ -27,12 +27,11 @@ diff --git a/src/Sts2.NativeSim.Core/PersistentNativeCombatEnvironment.cs b/src/
 index 3101634..aaabe58 100644
 --- a/src/Sts2.NativeSim.Core/PersistentNativeCombatEnvironment.cs
 +++ b/src/Sts2.NativeSim.Core/PersistentNativeCombatEnvironment.cs
-@@ -47,5 +47,4 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
+@@ -45,3 +45,4 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
+     private string _hash = "";
++    private LegalAction[]? _combatMenu;
+     private bool _runServicesInitialized;
      private int _entered;
-     private int _trials;
--    private readonly Dictionary<string, (object Map, string Hash)> _layouts = new();
-     private bool _finished, _cardResolved;
-     private DefeatProbe.DeathProbe? _probe;
 @@ -100,5 +99,5 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
          game_build = new { version = _productVersion, assembly_sha256 = _assemblyHash, pck_sha256 = _pckHash },
          methods = new[] { "hello", "run_reset", "run_step", "close" },
@@ -40,14 +39,21 @@ index 3101634..aaabe58 100644
 +        supported_subset = "Ironclad A0 Act 1 pilot v1"
      };
 
-@@ -198,5 +197,5 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
-     {
-         ThrowIfPoisoned();
--        if ((_reset != null && !_finished) || _trials >= 64 || request.Character != "IRONCLAD" || request.Ascension != 0 ||
-+        if (_reset != null || _trials != 0 || request.Character != "IRONCLAD" || request.Ascension != 0 ||
-             !request.UseCharacterStartingLoadout || request.Seed is not ("SPIRETEST1" or "SPIRETEST2") ||
-             request.Encounter != "first" || request.Enemies != null || request.RngCounters != null ||
-@@ -218,21 +217,17 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
+@@ -209,4 +208,13 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
+         _trials++;
+         _entered = 0; _finished = false; _cardResolved = false;
++        _pendingRewardsSet = null; _pendingRewardSelection = null; _choiceBegun = null;
++        _restMode = false; _restSelectionStarted = false; _restOptions = [];
++        _treasureRoom = null; _treasureSynchronizer = null; _treasureOpened = false; _treasureResolved = false;
++        _merchantRoom = null; _merchantInventory = null; _merchantEntryIdentities.Clear();
++        _rewardMode = false; _cardReward = null; _rewardSelectionIndex = null; _rewardCompleted = false;
++        _rewardKind = "card"; _rewardModelId = null; _mapMode = false; _runWon = false;
++        _customRewardMode = false; _customRewardsLinked = false; _customRewardKinds = [];
++        _event = null; _eventMode = false; _eventId = null;
++        _combatMenu = null;
+         _runStage = "map"; _roomRewardsSet = null; _resolvedRoomRewards.Clear();
+         _pendingRoomRewardIndex = null; _combat = null; _pcs = null;
+@@ -218,21 +226,32 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
          object manager = ReflectionTools.GetStatic(T("MegaCrit.Sts2.Core.Runs.RunManager"), "Instance")!;
 +        ReflectionTools.Invoke(manager, "SetStartedWithNeowFlag");
          ReflectionTools.Invoke(manager, "GenerateRooms");
@@ -68,7 +74,22 @@ index 3101634..aaabe58 100644
 -        else if (_hash != layout.Hash)
 -            throw new InvalidOperationException("Map changed between trials");
 -        return initial;
-+        await ((Task)ReflectionTools.Invoke(manager, "GenerateMap")!).WaitAsync(TimeSpan.FromSeconds(5));
++        // Only the generated graph is shared. Visited coordinates belong to the new run.
++        bool known = _layouts.TryGetValue(request.Seed, out var layout);
++        if (known)
++            ReflectionTools.Set(_run!, "Map", layout.Map);
++        else
++        {
++            var before = RunRngCounters();
++            await ((Task)ReflectionTools.Invoke(manager, "GenerateMap")!).WaitAsync(TimeSpan.FromSeconds(5));
++            if (!before.SequenceEqual(RunRngCounters()))
++                throw new InvalidOperationException("Map generation advanced run RNG");
++        }
++        string graph = CaptureMap(null).StateHash;
++        if (!known)
++            _layouts.Add(request.Seed, (ReflectionTools.Get(_run!, "Map")!, graph));
++        else if (graph != layout.Hash)
++            throw new InvalidOperationException("Map changed between Act trials");
 +        object ancient = ReflectionTools.Get(ReflectionTools.Get(_run!, "Act")!, "AllAncients")!;
 +        object neow = ReflectionTools.Enumerate(ancient).First(a => a?.GetType().Name == "Neow")!;
 +        _event = ReflectionTools.Invoke(neow, "ToMutable")!;
@@ -92,8 +113,15 @@ index 3101634..aaabe58 100644
 +            throw new ProtocolException("invalid_state", "Outside Act 1 pilot");
          Stopwatch timer = Stopwatch.StartNew();
          // Validate legality before assigning _lastActionId so that a rejected
-@@ -296,10 +281,14 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
+@@ -293,3 +313,6 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
+-        LegalAction action = BuildActions().SingleOrDefault(x => x.ActionId == actionId)
++        // The RPC loop is synchronous. Consume the exact menu emitted for this
++        // combat step once, before the next native transition can run.
++        var menu = _combatMenu; _combatMenu = null;
++        LegalAction action = (menu ?? BuildActions()).SingleOrDefault(x => x.ActionId == actionId)
+             ?? throw new ProtocolException("invalid_action", $"Action '{actionId}' is not legal in state {_hash}.");
          bool allowed = action.Kind switch
+@@ -297,9 +281,13 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
          {
 -            "choose_map" => _entered < 2 && action.Parameters["point_type"] is "Monster",
 -            "play_card" or "end_turn" => _probe != null,
@@ -132,12 +160,13 @@ index 3101634..aaabe58 100644
 +                throw new ProtocolException("unsupported_choice", "Concurrent prompts");
              // Direct PlayCardAction execution bypasses the normal queue's result check.
              if (_runStage == "combat" && (!PlayerAlive() || !Alive("Enemies")))
-@@ -362,5 +351,5 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
+@@ -362,5 +351,6 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
                  result = result with { EnemyOutcomes = _probe.Finish() };
                  _probe = null;
 -                _finished = result.Terminated || _entered == 2;
 +                _finished = result.Terminated || IsActEndingBoss(ReflectionTools.Get(_run!, "CurrentRoom")!);
              }
++            else if (_runStage == "run_terminal" && !PlayerAlive()) _finished = true;
              return result;
 @@ -859,4 +848,5 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
              run = new { seed = ReflectionTools.Get(rng, "StringSeed"), ascension = _reset!.Ascension, gold = ReflectionTools.Get(_player!, "Gold"), rng_counters = counters },
@@ -145,6 +174,14 @@ index 3101634..aaabe58 100644
 +            visible = VisibleInventory(),
              inventory = new { relics = ReflectionTools.Enumerate(ReflectionTools.Get(_player!, "Relics")).Where(x => x is not null).Select(x => new { model_id = Entry(x!), counter = (bool)ReflectionTools.Get(x!, "ShowCounter")! ? ReflectionTools.Get(x!, "DisplayAmount") : null, native_state = SavedNativeState(x!) }).ToArray(), potions = ReflectionTools.Enumerate(ReflectionTools.Get(_player!, "PotionSlots")).Select((x, i) => x is null ? null : new { slot = i, model_id = Entry(x) }).ToArray() },
              outstanding_choice = choiceState,
+@@ -864,3 +898,7 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
+         _hash = ComputeStateHash(observation); string handle = GetOrAddCurrentBranch();
++        // Preserve the complete native fingerprint, but the policy only consumes
++        // the first (Hand) pile. Do not transmit hidden pile contents.
++        combatObservation["piles"] = new[] { piles[0] };
++        _combatMenu = actions;
+         return new(observation, _hash, actions, terminal, terminal && playerAlive, handle, transition, ScoringFeatures());
+     }
 @@ -929,4 +919,7 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
              object? potion = potionSlots[slot];
              if (potion is null) continue;
@@ -257,6 +294,19 @@ index 3101634..aaabe58 100644
 +
      private object RunInventorySnapshot(object deck) => new
      {
+@@ -1766,4 +1798,12 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
+         object? currentPoint = ReflectionTools.Get(_run!, "CurrentMapPoint"), currentCoord = currentPoint is null ? null : ReflectionTools.Get(currentPoint, "coord");
++        // Full observation and hash are unchanged. Don't duplicate every pile and
++        // creature in the auxiliary scoring payload for a live combat decision.
++        if (inCombat && PlayerAlive() && Alive("Enemies"))
++            return new {
++                character = Entry(ReflectionTools.Get(_player!, "Character")!),
++                act_index = ReflectionTools.Get(_run!, "CurrentActIndex"), act_floor = ReflectionTools.Get(_run!, "ActFloor"),
++                map_col = ReflectionTools.Get(currentCoord!, "col"), map_row = ReflectionTools.Get(currentCoord!, "row"),
++                current_hp = ReflectionTools.Get(creature, "CurrentHp") };
+         return new
+         {
+             schema_version = 3,
 @@ -1938,5 +1952,10 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
      {
          if (_pendingRewardsSet is null) return null;
@@ -289,3 +339,18 @@ index 3101634..aaabe58 100644
 +        P(tween, nameof(SkipVoid)); // Default ValueTuple: no tween, false.
          P(T("MegaCrit.Sts2.Core.Commands.CardCmd").GetMethod("PreviewInternal", BindingFlags.NonPublic | BindingFlags.Static)!, nameof(SkipObject));
          P(T("MegaCrit.Sts2.Core.Commands.ForgeCmd").GetMethod("PreviewSovereignBlade", BindingFlags.NonPublic | BindingFlags.Static)!, nameof(SkipVoid));
+diff --git a/src/Sts2.NativeSim.GodotHost/Main.cs b/src/Sts2.NativeSim.GodotHost/Main.cs
+--- a/src/Sts2.NativeSim.GodotHost/Main.cs
++++ b/src/Sts2.NativeSim.GodotHost/Main.cs
+@@ -199,3 +199,4 @@ public partial class Main : Node
+     {
++        using Stream output = Console.OpenStandardOutput();
+         // Read pipe requests synchronously so each RPC need not wait for a Godot frame.
+         while (Console.ReadLine() is { } line)
+@@ -251,2 +252,5 @@ public partial class Main : Node
+-            Console.WriteLine(JsonSerializer.Serialize(response, Json)); Console.Out.Flush();
++            byte[] payload = JsonSerializer.SerializeToUtf8Bytes(response, Json);
++            output.Write(payload);
++            output.WriteByte(10);
++            output.Flush();
+             if (!response.Ok) return 1;

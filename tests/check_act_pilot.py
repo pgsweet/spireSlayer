@@ -13,6 +13,7 @@ import numpy as np
 
 from src.training.act_one import _combat, _require, _same_json, boss_result
 from src.training.act_policy import encode_act, policy
+from src.training.act_reward import damage_bonus, fitness
 from src.training.rewards import ActOneTrial
 from src.training.room_choices import _coord
 from src.training.two_fights import _credit, _enemy_roster, _link, _name, _number
@@ -57,15 +58,18 @@ def play(call, model, seed, draw, *, verbose=False, limit=1600, network=None):
     frames, route, decisions = [], [], Counter()
     ledger = ActOneTrial()
     legal = choice = roster = boss_start = None
-    fights = 0
+    fights = elites = 0
+    fight_start = None
     trace = sha256()
     first = None
     opening = None
 
-    def finish(won):
+    def finish(won, damage=0):
         result = dict(seed=seed, draw=draw, opening=opening, outcome="boss_clear" if won else "death",
                       boss=first["boss"], fights=fights, points=ledger.enemy_points,
-                      route=route, steps=i, trace_sha256=trace.hexdigest())
+                      route=route, steps=i, trace_sha256=trace.hexdigest(),
+                      elites=elites, damage_bonus=damage)
+        result["fitness"] = fitness(result)
         if network is None:
             return dict(result, actions=decisions)
         return dict(result, network=network, **_terminal_inventory(frame, first["boss"], won))
@@ -122,20 +126,26 @@ def play(call, model, seed, draw, *, verbose=False, limit=1600, network=None):
                 roster = _enemy_roster(obs)
                 _require(roster, "Missing initial enemies")
                 fights += 1
+                fight_start = i
             for key, name in _enemy_roster(obs).items():
                 _require(roster.setdefault(key, name) == name, "Reused combat ID")
             won = None if obs.get("outstanding_choice") else _combat(obs, legal)
             if won is not None:
+                previous_points = ledger.enemy_points
                 _credit(ledger, fights, roster, frame)
+                confirmed_kill = ledger.enemy_points > previous_points
                 _require((state["current_hp"] > 0) is won, "Inconsistent player result")
                 roster = None
                 if boss_start is not None:
                     _require(boss_result(frames[boss_start:], validate_prompt=encode_act) is won,
                              "Boss check disagrees")
-                    _require(not won or any(e["outcome"] == "defeated" for e in frame["enemy_outcomes"]),
-                             "No confirmed boss-room defeat")
-                if not won or boss_start is not None:
-                    return finish(won)
+                    _require(not won or confirmed_kill, "No confirmed boss-room defeat")
+                if not won:
+                    return finish(False, damage_bonus(frames, fight_start))
+                if boss_start is not None:
+                    return finish(True)
+                if route[-1]["point_type"] == "Elite" and confirmed_kill:
+                    elites += 1
                 choice = "generate_room_rewards"
                 if i == limit:
                     break

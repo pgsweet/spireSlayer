@@ -10,8 +10,7 @@ combat screen. It sends no game input.
 The [current goal](notes/plan.md#act-1-boss) is to defeat the Act 1 boss
 as Ironclad in one continuous Standard run from the opening choice. The
 first fight is a regression test. [Act 1 selection](CODE_BIBLE.md#what-evolves)
-ranks networks by boss clears, then awards one point per confirmed enemy
-defeat, including on lost runs. [Two-room diagnostics](notes/divine-two-fights.md#measured-runs)
+ranks networks by boss clears, then progress fitness. [Two-room diagnostics](notes/divine-two-fights.md#measured-runs)
 verified the points on simulated wins and a loss. [Act 1 training](#act-1-training)
 is experimental. No native boss clear has been observed yet.
 
@@ -36,9 +35,21 @@ per run). **Stop** discards the incomplete generation. A restart never starts wo
 The same network chooses at Neow, navigates the map, plays fights and makes
 room and reward choices. Each network plays both development seeds with a
 shared action draw that changes each generation. Stop at death or the boss
-result before boss rewards. Boss clears outrank points; one confirmed enemy
-defeat earns one point, even on losses. The top three survive, and 22 mutated
-copies come from the top six. Row reached affects color, not selection.
+result before boss rewards. Boss clears outrank all other results. Then
+compare total fitness: +10 per completed floor, +3 per confirmed kill,
++15 per won elite node, +30 on boss entry, +200 for a clear. A lost
+fight earns up to 10 more for the fraction of initial HP removed from
+surviving enemies. Kills don't also earn damage credit. No points for
+individual actions. Old generations retain their original kill ranking.
+
+Three elites survive unchanged. From the top six, create ten small
+mutations, five large mutations and four two-parent crossovers. Three
+completely new networks enter every generation. A record cools mutation
+strength by 20%; five generations without a record raise it by 50%
+(range 0.5 to 2 times normal). This is adaptive mutation, not probabilistic
+acceptance of worse solutions. Diversity estimates variation in sampled
+weights; it doesn't measure how differently the networks actually play.
+Mean fitness and first-fight survival describe training trials, not holdouts.
 
 In **Champion history**, select a seed cell for that generation's winner.
 Switch seeds to compare the opener, route, final permanent deck (including
@@ -58,8 +69,28 @@ old population resumable. Two-fight checkpoints are independent.
 
 Unsupported decisions (including nested event combat) or missing evidence
 stop training without scoring the partial generation. There is no held-out
-evaluation yet. The first 100 Neow-start trials reached row 8 at best; boss
-results have synthetic tests but still need confirmation in the simulator.
+evaluation yet. A 17-generation continuation on an isolated checkpoint copy
+reached Vantom on SPIRETEST2 and lost. Boss victory is still synthetic-only.
+
+### Act 1 performance
+
+Run the matched speed check outside a training job. It builds a temporary
+host, checks 50 fresh-process trials against the original 3,751-step digest,
+then compares every result to cold and repeated warm evaluations. Five more
+generations breed and save into a temporary directory. Nothing is added to
+the dashboard. Close training before updating the game: the job holds the
+verified runtime files read-only until its workers exit.
+
+```powershell
+.\.venv\Scripts\python.exe -B -W error -m tests.check_act_speed --isolated-simulator "D:\Steam\steamapps\common\Slay the Spire 2"
+```
+
+The default 50x target applies to median warm **evaluation**, not overall
+training. A 16-thread Windows check measured 38.005 s fresh, 4.623 s
+first pooled batch and 0.776 s warm (48.97x, just below the target).
+Build and verification took 5.18 s separately. Median warm generation
+including breeding and persistence: 1.315 s. Longer paths and periodic
+host replacement add time. The check exits nonzero below its target.
 
 ## Act 1 pilot
 

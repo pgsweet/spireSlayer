@@ -50,9 +50,10 @@ defeat before boss rewards or Act 2. A standalone boss fight is not a clear.
 The first fight is now a regression check: all five untrained networks
 won both tested seeds, so that sample could not distinguish them by wins.
 
-Rank by total Act 1 clears first, then award **+1 for each confirmed enemy
-defeat** across all runs, even on losses. Never reward floors, surviving
-HP, reaching the boss or a particular choice. Missing evidence, unsupported
+Rank by total Act 1 clears first, then [progress fitness](../README.md#act-1-training)
+for completed floors, enemy kills, elite wins, boss entry and victory,
+and partial damage in the losing fight. Keep raw kills as a separate count.
+Never reward a particular choice. Missing evidence, unsupported
 prompts, crashes and timeouts are invalid trials, not losses. Require complete
 common trials before breeding. Keep evaluation seeds separate.
 
@@ -104,7 +105,11 @@ common trials before breeding. Keep evaluation seeds separate.
    scored 11 points across two seeds, maximum row 8. Three different
    opening choices were observed. Verified champion and trial inventories
    in a browser after restart. Not evidence of learning or boss handling.
-   Verify additional opening follow-ups. Expand coverage of branching paths, new cards,
+   [Adaptive training and performance](../README.md#act-1-performance):
+   verified two-seed replay after process reuse. Matched 50-trial evaluation
+   took 0.776 s warm vs 38.005 s fresh, not a 50x end-to-end speedup.
+   Compare the new scoring and breeding mix on held-out seeds before
+   claiming improvement. Verify additional opening follow-ups. Expand coverage of branching paths, new cards,
    targets, potions, statuses, events, shops, rest sites, chests and elites.
    Keep the input and action layouts versioned. No scripted
    choices on missing decisions. Keep all simulator and live evidence separate.
@@ -112,7 +117,9 @@ common trials before breeding. Keep evaluation seeds separate.
    through the first confirmed result. Verify room identity, multi-phase
    endings and deaths against independent traces. No advancing the act.
    [Offline segment checks](../src/training/act_one.py) cover synthetic
-   evidence only. They cannot prove the earlier route or game parity.
+   evidence only. A separate 17-generation isolated continuation (850
+   trials, generations 21-37) observed one Vantom boss entry, generation
+   36 slot 15, SPIRETEST2, death on step 176. No boss clear or live parity.
 4. **Evaluate.** Report starts, valid clears, enemy defeats, deaths, invalid trials with
    reasons, boss encounters and time per run. Compare untrained and evolved
    policies on held-out seeds. If all policies tie, investigate scenario
@@ -392,7 +399,7 @@ player. Do not hide advice in features, masks or rewards.
   selection until every policy has completed the same set of trials.
 - [ ] Evaluate on unseen seeds without updating weights. Compare win rates
   to uniform sampling over the same legal actions. Track intervention and
-  coverage separately. Never reward damage, blocking, speed or specific plays.
+  coverage separately. Never reward individual actions, blocking or speed.
 
 ### Input and recovery
 

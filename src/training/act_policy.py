@@ -1,6 +1,7 @@
 """Act 1 pilot v1. One categorical network, disjoint outputs for each prompt."""
 
 from dataclasses import dataclass
+from functools import lru_cache
 from hashlib import sha256
 
 import numpy as np
@@ -44,10 +45,13 @@ def policy(seed, parent=None):
     return model
 
 
+@lru_cache(maxsize=1024)
 def _identity(name):
     # Fixed-width encoding of a visible name. No effect text, rankings or RPC IDs.
     data = sha256(_name(name).encode()).digest()[:BITS // 8]
-    return np.unpackbits(np.frombuffer(data, np.uint8)).astype(np.float32) * 2 - 1
+    code = np.unpackbits(np.frombuffer(data, np.uint8)).astype(np.float32) * 2 - 1
+    code.flags.writeable = False
+    return code
 
 
 def _context(state):
@@ -150,6 +154,10 @@ class Decision:
         return np.array([s is not None for s in self.slots])
 
     def sample(self, model, rng):
+        if self.slots.count(None) == ACTIONS - 1:
+            # Categorical sampling still consumes a draw for a forced action.
+            rng.random()
+            return next(slot for slot in self.slots if slot is not None)
         return self.slots[rng.choice(ACTIONS, p=model.probabilities(self.vector, self.mask))]
 
 

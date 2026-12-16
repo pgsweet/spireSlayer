@@ -12,7 +12,7 @@ from tests.check_divine_catalog import RUNS, VENDOR
 
 
 ROOT = RUNS.parent
-ACT_PIN = "04191F0176B49402710DA87184012108D2DAC8AE8DFA0A75515E38B2E39890B8"
+ACT_PIN = "95C949B9ED2BC2DA630F1A3C9AD08A6587CCD614992A528669014AA485FE7848"
 PINS = {
     "Core/PersistentNativeCombatEnvironment.cs":
         "1043393789A95779ADA2D3B6B009438B550B761A66B59852C264C2BF0D44EA0E",
@@ -29,10 +29,12 @@ def verify_sources(directory, *, act=False):
     for name, expected in PINS.items():
         if act and name == "Core/PersistentNativeCombatEnvironment.cs":
             expected = ACT_PIN
+        if act and name == "GodotHost/Main.cs":
+            expected = "E5D2F8725D967B5D084CD99A9A6A7384BC00C8ED502D6E40F0820C12C9084D73"
         path = directory / "src" / f"Sts2.NativeSim.{name}"
         data = path.read_bytes().replace(b"\r\n", b"\n")
         if hashlib.sha256(data).hexdigest().upper() != expected:
-            raise ValueError(f"Unreviewed linked diagnostic source: {name}")
+            raise ValueError(f"Unreviewed linked diagnostic source: {name} {hashlib.sha256(data).hexdigest().upper()}")
 
 
 def build(directory, *, act=False):

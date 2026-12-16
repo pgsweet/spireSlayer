@@ -71,10 +71,11 @@ separate from measured results.
   prompt context. It accepts external verified state, not inferred legality.
   Do not send its indices as keys. Record every branch and feed the resulting
   state back to the same network. Reject unrepresentable actions and prompts.
-- [Evolution](src/training/evolution.py) ranks complete common Act 1 trials
-  by clears, then +1 per confirmed enemy defeat even on losses. Use the
+- [Act training](src/act_training.py) ranks complete common Act 1 trials
+  by clears, then [outcome fitness](src/training/act_reward.py) in tenths.
+  Retain original kill counts and legacy rankings. Use the
   [trial ledger](src/training/rewards.py), never changes in visible enemy
-  count. No other shaping. Synthetic trials still use boolean wins.
+  count. No action preferences. Synthetic trials still use boolean wins.
   Never coerce missing results to false. No gradient updates
   during evolution. The older one-step REINFORCE demo is independent.
   The two-room pilot is separate from synthetic checks and Act 1 selection.
@@ -155,6 +156,11 @@ diagnostic. Use the restricted worker, not an unprotected game process.
 It begins at Neow and stops at death or the first boss result. No boss
 rewards, act advance or live input. See [policy and checks](CODE_BIBLE.md#act-1-pilot).
 The [dashboard](CODE_BIBLE.md#act-1-training) uses the same pilot with real
+weights in bounded, restricted process pools. For host or training changes
+run the [matched benchmark](README.md#act-1-performance) and report cold,
+warm and full training timings separately. Never lower the speed gate to
+mask a miss. Verify cold vs reused trace equality and checkpoint reload.
+Do not apply adaptive breeding or fitness to two-room or synthetic
 population weights. Test in a separate runs directory. Preserve the active
 `act-training.sqlite3` and two-room checkpoints. Verify native boss entry and
 outcomes, additional opening choices, nested event combat, menu legality and

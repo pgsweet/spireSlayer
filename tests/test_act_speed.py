@@ -1,0 +1,75 @@
+"""Deterministic regression tests for the optimized Act path without native dependencies."""
+
+from contextlib import contextmanager
+from copy import deepcopy
+from io import BytesIO
+import json
+from threading import Event
+from unittest import TestCase
+from unittest.mock import patch
+
+from src import act_worker as worker
+from tests.check_act_speed import compare
+from tests.test_act_training import batch
+from tests.test_act_worker import result
+
+
+class SpeedTests(TestCase):
+    def test_comparison_rejects_result_or_trace_changes_and_incomplete_work(self):
+        rows = batch(20001)
+        compare(rows, rows[::-1])
+        for changes in (dict(trace_sha256="b" * 64), dict(relics=["DIFFERENT"]),
+                        dict(fitness=300), dict(steps=30)):
+            other = deepcopy(rows)
+            other[0].update(changes)
+            with self.assertRaises(ValueError):
+                compare(rows, other)
+        for other in (rows[:-1], rows[:-1] + [rows[0]]):
+            with self.assertRaises(ValueError):
+                compare(rows, other)
+
+    def test_binary_transport_has_exact_boundaries(self):
+        header = [worker.SEEDS[0], 7, 1, worker.act.VERSION, "a" * 64]
+        payload = b"\n" * worker.POLICY_BYTES
+        encoded = json.dumps(header).encode() + b"\n" + payload
+        stream = BytesIO(encoded * 2)
+        for _ in range(2):
+            self.assertEqual(worker.read_request(stream), [*header, payload])
+        self.assertIsNone(worker.read_request(stream))
+        for invalid in (encoded[:-1], b" " * 512 + encoded, b"{}\n"):
+            with self.assertRaises(ValueError):
+                worker.read_request(BytesIO(invalid))
+
+    def test_reuse_rollover_and_cancellation(self):
+        counts, closed = [], []
+
+        @contextmanager
+        def launch(root, directory, *, act, pooled):
+            self.assertTrue(act and pooled)
+            index = len(counts)
+            counts.append(0)
+
+            def send(message):
+                seed, draw, network, _, digest, data = message
+                self.assertIsInstance(data, bytes)
+                counts[index] += 1
+                return [result(seed, draw, network), digest]
+
+            yield send
+            closed.append(index)
+
+        self.enterContext(patch.object(worker.bridge, "_lane", launch))
+        self.enterContext(patch.object(worker.bridge, "verify_sources"))
+        self.enterContext(patch.object(worker.bridge, "_host_digest", return_value="pin"))
+        self.enterContext(patch.object(worker, "pack_policy", return_value=b"test"))
+        stop = Event()
+        with worker._Lanes(("root", "build", "pin"), 1) as runtime:
+            for draw in (1, 2):
+                cases = worker.run_population(runtime, [None] * 25, draw, lambda *_: None, stop)
+                self.assertEqual(len({(c["network"], c["seed"]) for c in cases}), 50)
+            self.assertEqual(counts, [64, 36])
+            self.assertEqual(closed, [0])
+            with self.assertRaises(InterruptedError):
+                worker.run_population(runtime, [None] * 25, 3, lambda *_: stop.set(), stop)
+        self.assertEqual(counts, [64, 37])
+        self.assertEqual(closed, [0, 1])

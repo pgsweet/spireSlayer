@@ -42,6 +42,25 @@ class NeuralPolicy:
     def _parameters(self) -> tuple[np.ndarray, ...]:
         return self._w1, self._b1, self._w2, self._b2
 
+    @classmethod
+    def from_flat(cls, values, inputs, hidden, actions):
+        """Restore owned float64 parameters without drawing a throwaway random network."""
+        if not all(_integer(n) and n > 0 for n in (inputs, hidden, actions)):
+            raise ValueError("Invalid layer dimensions")
+        a = inputs * hidden
+        b = a + hidden
+        c = b + actions * hidden
+        if (type(values) is not np.ndarray or values.dtype != np.dtype("<f8")
+                or values.shape != (c + actions,) or not np.isfinite(values).all()):
+            raise ValueError("Invalid flat policy")
+        data = values.astype(np.float64, copy=True)
+        model = cls.__new__(cls)
+        model._w1 = data[:a].reshape(hidden, inputs)
+        model._b1 = data[a:b]
+        model._w2 = data[b:c].reshape(actions, hidden)
+        model._b2 = data[c:]
+        return model
+
     def _topology(self) -> tuple[int, int, int]:
         for p in self._parameters():
             if (

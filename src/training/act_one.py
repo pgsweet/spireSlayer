@@ -9,7 +9,16 @@ def _require(condition, message):
 
 
 def _same_json(left, right):
-    # Python equality otherwise treats boolean and integer indices as equal.
+    # Compare decoded native structures directly. Never equate True with 1.
+    if type(left) is not type(right):
+        return False
+    if type(left) is dict:
+        return (left.keys() == right.keys()
+                and all(type(k) is str and _same_json(v, right[k]) for k, v in left.items()))
+    if type(left) is list:
+        return len(left) == len(right) and all(_same_json(a, b) for a, b in zip(left, right))
+    if left is None or type(left) in (str, bool, int):
+        return left == right
     return json.dumps(left, sort_keys=True, allow_nan=False) == json.dumps(
         right, sort_keys=True, allow_nan=False)
 

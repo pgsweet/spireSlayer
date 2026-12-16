@@ -157,20 +157,28 @@ def execute(engine, dll, reference=None, **options):
                       lambda call: battle(call, reference, **options))
 
 
-def run_worker(engine, dll, project, diagnostic, *, scratch=RUNS, batch=False):
+def run_worker(engine, dll, project, diagnostic, *, scratch=RUNS, batch=False, act=False):
     with TemporaryDirectory(dir=scratch) as temp:
         cmd = [engine, "--headless", "--log-file", Path(temp) / "godot.log",
                "--path", project, "--", "--server", dll]
         env = worker_env(temp)
         if batch:
             env["DOTNET_TieredPGO"] = "0"
+        if act:
+            # Prompt provenance contains native stacks. Don't change inlining mid-batch.
+            env["DOTNET_TC_CallCountThreshold"] = "30000"
         with subprocess.Popen(cmd, cwd=temp, env=env, stdin=subprocess.PIPE,
                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                               text=True, encoding="utf-8", errors="replace") as worker:
             serial = 0
 
             def call(method, params=None):
-                nonlocal serial
+                nonlocal serial, deadline
+                if act and method == "hello" and serial:
+                    # Keep the timeout per trial even when reusing a host.
+                    deadline.cancel()
+                    deadline = Timer(30, worker.kill)
+                    deadline.start()
                 serial += 1
                 request = dict(id=str(serial), method=method, params=params or {})
                 worker.stdin.write(json.dumps(request) + "\n")

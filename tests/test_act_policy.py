@@ -27,6 +27,14 @@ def visible(frame):
 
 
 class PolicyTests(unittest.TestCase):
+    def test_forced_action_preserves_random_stream(self):
+        model = act.policy(22)
+        forced = act.Decision(np.zeros(act.INPUTS), (None,) * (act.ACTIONS - 1) + ("only",))
+        a, b = np.random.default_rng(7), np.random.default_rng(7)
+        self.assertEqual(forced.sample(model, a), "only")
+        b.choice(act.ACTIONS, p=model.probabilities(forced.vector, forced.mask))
+        self.assertEqual(a.random(), b.random())
+
     def test_warm_start_preserves_combat_without_sharing_weights(self):
         parent = NeuralPolicy(linked.INPUTS, linked.ACTIONS, seed=53)
         model = act.policy(11, parent)
@@ -169,9 +177,56 @@ class PilotTests(unittest.TestCase):
             result = self.attempt(boss_trace(loss=loss))
             self.assertEqual(result["outcome"], "death" if loss else "boss_clear")
             self.assertEqual(result["points"], 0 if loss else 2)
+            self.assertEqual(result["fitness"], 300 if loss else 2460)
+            self.assertEqual((result["elites"], result["damage_bonus"]), (0, 0))
             self.assertEqual(result["opening"], "TEST")
             self.assertEqual(self.calls, [None, "choose_event:0:NEOW.pages.INITIAL.options.TEST",
                                           "leave_event", "choose_map:3:1", "end"])
+
+    def test_elite_then_boss_loss_scores_each_fight_once(self):
+        points = [point(3, 1, "Elite", 3), point(3, 2, "Boss")]
+        opening, elite, win = boss_trace()
+        opening["observation"]["map"]["points"] = points
+        opening["legal_actions"][0]["parameters"]["point_type"] = "Elite"
+        rewards = visible(menu("room_reward_choice", [action("leave_room_rewards", "leave_room_rewards")],
+                               room_rewards=dict(rewards=[], current_hp=70)))
+        returned = visible(frame_for(3, points=points))
+        _, boss, death = boss_trace(loss=True)
+        # Same combat IDs as the elite. One confirmed kill and 10 of 25 HP off the survivor.
+        death["enemy_outcomes"][1]["outcome"] = "defeated"
+        creatures = death["observation"]["combat"]["creatures"]
+        creatures.pop()
+        creatures[1]["hp"] = 15
+        frames = [opening, elite, win, rewards, returned, boss, death]
+        for i in range(3, len(frames)):
+            frame = frames[i]
+            previous = frames[i - 1]["legal_actions"][0]
+            frame["state_hash"] = str(i)
+            frame["transition"] = dict(kind=previous["kind"], action_id=previous["action_id"], history_length=i)
+            frame["observation"]["game_build"] = BUILD
+            frame["observation"]["run"].update(seed="test", rng_counters={"x": i})
+            row = 2 if i >= 5 else 1
+            frame["scoring_features"] = dict(win["scoring_features"], map_row=row, act_floor=row + 1,
+                                             current_hp=0 if frame is death else 70)
+        for outcome, wins in (("defeated", 1), ("escaped", 0)):
+            for event in win["enemy_outcomes"]:
+                event["outcome"] = outcome
+            case = self.attempt(frames)
+            self.assertEqual((case["elites"], case["points"], case["damage_bonus"]), (wins, 1 + 2 * wins, 40))
+            self.assertEqual(case["fitness"], 680 if wins else 470)
+
+    def test_elite_loss_with_a_kill_and_escape_is_not_a_win(self):
+        start, battle, end = boss_trace(loss=True)
+        start["observation"]["map"]["points"] = [point(3, 1, "Elite", 3), point(3, 2, "Boss")]
+        start["legal_actions"][0]["parameters"]["point_type"] = "Elite"
+        end["enemy_outcomes"][0]["outcome"] = "defeated"
+        end["enemy_outcomes"][1]["outcome"] = "escaped"
+        del end["observation"]["combat"]["creatures"][1:]
+        case = self.attempt([start, battle, end])
+        self.assertEqual((case["elites"], case["points"], case["damage_bonus"], case["fitness"]), (0, 1, 0, 30))
+        end["enemy_outcomes"][1]["outcome"] = "alive"
+        with self.assertRaisesRegex(ValueError, "Conflicting enemy"):
+            self.attempt([start, battle, end])
 
     def test_wrong_room_missing_evidence_and_limit_are_not_losses(self):
         with self.assertRaisesRegex(ValueError, "budget"):
@@ -195,7 +250,9 @@ class PilotTests(unittest.TestCase):
         terminal["observation"].pop("combat")
         terminal["observation"]["decision"]["kind"] = "run_terminal"
         terminal["scoring_features"]["current_hp"] = 0
-        self.assertEqual(self.attempt([start, terminal])["outcome"], "death")
+        result = self.attempt([start, terminal])
+        self.assertEqual(result["outcome"], "death")
+        self.assertEqual((result["fitness"], result["damage_bonus"], result["elites"]), (0, 0, 0))
         terminal["scoring_features"]["current_hp"] = 1
         with self.assertRaises(ValueError):
             self.attempt([start, terminal])

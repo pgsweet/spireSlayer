@@ -155,6 +155,7 @@ const simulator = {
         "Start with a fresh population? The generation " + t.generation +
         " checkpoint will be archived when the new baseline is saved.";
     else if (fresh) summary.textContent = "Start with a fresh population.";
+    else if (act && t.legacy) summary.textContent = legacyContinuation;
     else summary.textContent = "Add generations to the checkpoint at generation " + t.generation + ".";
     $("#trainingRange").textContent = "(1 to " + max + ")";
     const input = $("#trainingGenerations");
@@ -487,6 +488,45 @@ function actNode(tag, text, className) {
 }
 
 const slotLabel = (id) => "#" + String(id).padStart(2, "0");
+const legacyContinuation = "Continue uses the saved offspring with new fitness scoring. Earlier generations keep their original kill totals.";
+const fitnessLabel = (tenths, digits = 1) => Number.isFinite(tenths) ? (tenths / 10).toFixed(digits) : "–";
+
+function actScore(trial) {
+  const kills = trial.points + (trial.points === 1 ? " kill" : " kills");
+  if (trial.fitness == null) return kills;
+  const elites = trial.elites + (trial.elites === 1 ? " elite win" : " elite wins");
+  return `${fitnessLabel(trial.fitness)} fitness · ${kills} · ${elites} · +${fitnessLabel(trial.damage_bonus)} damage bonus`;
+}
+
+function actTrend(history) {
+  const scored = history.filter((h) => Number.isFinite(h.avg_fitness));
+  show("#actTrend", scored.length >= 2);
+  if (scored.length < 2) return;
+  const first = scored[0];
+  const last = scored.at(-1);
+  $("#actTrendRange").textContent = `Gen ${first.generation}–${last.generation} · ` +
+    `${fitnessLabel(first.avg_fitness, 2)} → ${fitnessLabel(last.avg_fitness, 2)}`;
+  $("#actSpark").innerHTML = spark(scored.map((h) => h.avg_fitness / 10), "ActFitness");
+}
+
+function actStats(h) {
+  show("#actStats", h?.fitness != null);
+  if (h?.fitness == null) return;
+  const stats = [
+    [`Gen ${h.generation} · ${slotLabel(h.network)}`, h.origin],
+    ["Champion / mean fitness", `${fitnessLabel(h.fitness)} / ${fitnessLabel(h.avg_fitness, 2)}`],
+    ["Max / mean row", `${h.max_row} / ${h.avg_row.toFixed(2)}`],
+    ["First fight survival", pct(h.survival)],
+    ["Diversity", pct(h.diversity)],
+    ["Next breeding temp.", h.temperature + "×"],
+    ["Stagnation", h.stagnation],
+  ];
+  $("#actStats").replaceChildren(...stats.map(([label, value]) => {
+    const metric = actNode("div");
+    metric.append(actNode("dt", label), actNode("dd", value));
+    return metric;
+  }));
+}
 
 function actCell(seed, index, trial) {
   const value = trialProgress(trial);
@@ -496,7 +536,7 @@ function actCell(seed, index, trial) {
   button.disabled = !trial;
   if (value != null) button.style.setProperty("--progress-color", progressColor(value));
   button.title = trial
-    ? `${seed}, draw ${trial.draw}: ${outcome(trial)}, ${trial.points} pts, ${trial.fights} fights, ${trial.hp}/${trial.max_hp} HP`
+    ? `${seed}, draw ${trial.draw}: ${outcome(trial)}, ${actScore(trial)}, ${trial.fights} fights, ${trial.hp}/${trial.max_hp} HP`
     : seed + ": Pending";
   button.setAttribute("aria-label", button.title);
   return button;
@@ -511,7 +551,8 @@ function actInventory(trial) {
   const { hp, max_hp, boss, fights, steps, route, deck, relics } = trial;
   panel.replaceChildren(
     actNode("strong", trial.seed + " · Draw " + trial.draw),
-    actNode("p", `${outcome(trial)} · ${hp} / ${max_hp} HP · ${trial.points} pts`),
+    actNode("p", `${outcome(trial)} · ${hp} / ${max_hp} HP`),
+    actNode("p", actScore(trial), "act-score"),
     actNode("p", "Neow: " + itemName(trial.opening)),
     actNode("p", `Boss: ${itemName(boss.replace(/_BOSS$/, ""))} · ${fights} fights · ${steps} steps`),
     actNode("h3", "Route"),
@@ -546,7 +587,7 @@ const actView = {
   cell: null,
   reset() {
     this.generation = this.network = this.cell = null;
-    this.historyKey = this.gridKey = this.trialKey = null;
+    this.historyKey = this.summaryGeneration = this.gridKey = this.trialKey = null;
     $("#actHistory").replaceChildren();
   },
   render(t) {
@@ -579,6 +620,8 @@ const actView = {
     show("#actProgress", running);
     $("#actProgress").max = t.total;
     $("#actProgress").value = t.done;
+    show("#actLegacy", t.legacy && !running && !limit);
+    $("#actLegacy").textContent = legacyContinuation;
     this.history(t);
     this.population(t);
   },
@@ -587,6 +630,7 @@ const actView = {
     const key = [t.generation, t.status].join(":");
     if (this.historyKey !== key) {
       this.historyKey = key;
+      actTrend(t.history);
       const body = $("#actHistory");
       const pick = $("#actGeneration");
       pick.replaceChildren(new Option(t.status === "running" ? "Follow live" : "Latest generation", ""));
@@ -595,7 +639,7 @@ const actView = {
       });
       if (!t.history.length) {
         const empty = actNode("td", "No completed generations");
-        empty.colSpan = 7;
+        empty.colSpan = 9;
         body.replaceChildren(actNode("tr"));
         body.firstChild.append(empty);
       } else {
@@ -608,6 +652,8 @@ const actView = {
           const name = actNode("td");
           name.append(actNode("button", slotLabel(h.network)));
           row.append(actNode("th", h.generation), name, actNode("td", h.clears),
+            actNode("td", h.fitness == null ? "Legacy" : fitnessLabel(h.fitness)),
+            actNode("td", fitnessLabel(h.avg_fitness, 2)),
             actNode("td", h.points), actNode("td", h.furthest));
           t.seeds.forEach((seed, i) => {
             const cell = actNode("td");
@@ -624,6 +670,12 @@ const actView = {
     const d = this.generation && this.generation !== t.detail?.generation ? null : t.detail;
     const generation = this.generation ?? d?.generation ?? t.generation;
     const champion = t.history.find((h) => h.generation === generation);
+    // During a live batch, only the last committed generation has population statistics.
+    const summary = champion ?? t.history.at(-1);
+    if (this.summaryGeneration !== summary?.generation) {
+      this.summaryGeneration = summary?.generation;
+      actStats(summary);
+    }
     show("#actPopulation", !!(d || champion));
     if (!d && !champion) return;
     $("#actPopulationTitle").textContent = "Generation " + generation +
@@ -639,6 +691,8 @@ const actView = {
         results,
         cells: t.seeds.map((seed) => results.find((r) => r.seed === seed)),
         clears: results.filter((r) => r.outcome === "boss_clear").length,
+        fitness: results.length && results.every((r) => Number.isFinite(r.fitness))
+          ? results.reduce((sum, r) => sum + r.fitness, 0) : null,
         points: results.reduce((sum, r) => sum + r.points, 0),
       };
     });
@@ -649,9 +703,11 @@ const actView = {
       ...cases.map((r) => r.trace_sha256)].join(":");
     if (key === this.gridKey) return;
     this.gridKey = key;
+    const legacy = champion != null && champion.fitness == null;
+    $("#actRank").textContent = legacy ? "Clears, then kills" : "Clears, then fitness";
     if (order === "rank")
       rows.sort((a, b) => Number(!a.results.length) - Number(!b.results.length) ||
-        b.clears - a.clears || b.points - a.points);
+        b.clears - a.clears || (legacy ? b.points - a.points : b.fitness - a.fitness));
     this.matrix(t.seeds, rows, selected, active, champion);
     this.inspect(t.seeds, selected, active, champion, generation);
   },
@@ -672,7 +728,9 @@ const actView = {
         const button = actCell(seeds[i], i, trial);
         button.ariaPressed = String(row === selected && i === active);
         return button;
-      }), actNode("b", row.results.length ? row.clears : "–"), actNode("b", row.results.length ? row.points : "–"));
+      }));
+      line.append(actNode("b", row.results.length ? row.clears : "–"),
+        actNode("b", fitnessLabel(row.fitness)), actNode("b", row.results.length ? row.points : "–"));
       return line;
     }));
     if (focused) {

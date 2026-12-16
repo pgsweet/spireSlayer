@@ -1,9 +1,12 @@
-"""Act 1 population bridge. Each trial owns a fresh restricted pilot process."""
+"""Act 1 population bridge. Only finished trials can reset a restricted host."""
 
 import base64
+from contextlib import ExitStack, contextmanager
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from hashlib import sha256
 from itertools import product
+import json
+import os
 import re
 
 import numpy as np
@@ -12,19 +15,80 @@ from src import benchmark_worker as bridge
 from src.training import act_map, act_policy as act
 from src.training.act_one import _require
 from src.training.room_choices import _coord
+from src.training.storage import unique_fields
 from src.training.two_fights import _name, _number
 from tests.linked_diagnostic import SEEDS
 
 
 NETWORKS = 25
 _WORKERS = 4
+POOL_SIZE = max(1, min(12, (os.cpu_count() or 2) - 2))
 _HIDDEN = 48
 POLICY_BYTES = 8 * ((act.INPUTS + 1) * _HIDDEN + (_HIDDEN + 1) * act.ACTIONS)
 ENCODED_SIZE = 4 * ((POLICY_BYTES + 2) // 3)
 
 
+class _Lanes:
+    """Own the restricted hosts for a bounded block of generations."""
+
+    def __init__(self, runtime, workers):
+        self.runtime = runtime
+        self.workers = workers
+        self.lanes = []
+        self.stack = ExitStack()
+
+    def send(self, index, request):
+        # One task per lane at a time, even when trials finish out of order.
+        lane = self.lanes[index]
+        if lane["count"] == 64:
+            lane["stack"].close()
+            lane["count"] = 0
+        if not lane["count"]:
+            root, directory, _ = self.runtime
+            lane["send"] = lane["stack"].enter_context(bridge._lane(root, directory, act=True, pooled=True))
+        lane["count"] += 1
+        return lane["send"](request)
+
+    def __enter__(self):
+        self.lanes = [dict(count=0, stack=self.stack.enter_context(ExitStack())) for _ in range(self.workers)]
+        return self
+
+    def __exit__(self, *exc):
+        return self.stack.__exit__(*exc)
+
+
+@contextmanager
 def prepared(root):
-    return bridge.prepared(root, act=True)
+    with _read_lease(root), bridge.prepared(root, act=True) as runtime, _Lanes(runtime, POOL_SIZE) as lanes:
+        yield lanes
+
+
+@contextmanager
+def _read_lease(root):
+    """Windows: deny writes and replacement before hashing and until the last trial exits."""
+    import win32file
+    import win32con
+
+    paths = (*bridge.runtime_paths(root), root / "SlayTheSpire2.pck")
+    with ExitStack() as stack:
+        for path in paths:
+            handle = win32file.CreateFile(str(path), win32con.GENERIC_READ, win32con.FILE_SHARE_READ,
+                                          None, win32con.OPEN_EXISTING, 0, None)
+            stack.callback(handle.Close)
+        yield
+
+
+def read_request(stream):
+    """Bound both the metadata and the exact binary payload; no pickle or file paths."""
+    line = stream.readline(512)
+    if not line:
+        return None
+    _require(line.endswith(b"\n"), "Invalid Act header length")
+    header = json.loads(line, object_pairs_hook=unique_fields)
+    _require(isinstance(header, list) and len(header) == 5, "Invalid Act header")
+    data = stream.read(POLICY_BYTES)
+    _require(len(data) == POLICY_BYTES, "Truncated Act policy")
+    return [*header, data]
 
 
 def pack_policy(model: act.NeuralPolicy) -> bytes:
@@ -33,29 +97,25 @@ def pack_policy(model: act.NeuralPolicy) -> bytes:
              and model._topology() == (act.INPUTS, _HIDDEN, act.ACTIONS)
              and all(type(p) is np.ndarray and p.dtype == np.float64 for p in model._parameters()),
              "Expected a finite float64 Act policy with 48 hidden units")
-    return b"".join(p.astype("<f8", copy=False).tobytes() for p in model._parameters())
+    return b"".join(memoryview(p.astype("<f8", order="C", copy=False)) for p in model._parameters())
 
 
 def unpack_policy(data: bytes) -> act.NeuralPolicy:
     _require(type(data) is bytes and len(data) == POLICY_BYTES, "Invalid Act weight size")
     values = np.frombuffer(data, dtype="<f8")
-    _require(np.isfinite(values).all(), "Nonfinite Act weights")
-    model = act.policy(0)
-    offset = 0
-    for p in model._parameters():
-        p[:] = values[offset:offset + p.size].reshape(p.shape)
-        offset += p.size
-    _require(offset == values.size, "Incompatible Act policy layout")
-    return model
+    return act.NeuralPolicy.from_flat(values, act.INPUTS, _HIDDEN, act.ACTIONS)
 
 
 def _trial(play, call, request):
     seed, draw, network, version, digest, payload = request
     _require(seed in SEEDS and type(draw) is int and 0 <= draw < 2**32
              and type(network) is int and 0 <= network < NETWORKS
-             and type(version) is int and version == act.VERSION
-             and isinstance(payload, str) and len(payload) == ENCODED_SIZE, "Invalid Act request")
-    data = base64.b64decode(payload, validate=True)
+             and type(version) is int and version == act.VERSION, "Invalid Act request")
+    if isinstance(payload, bytes):
+        data = payload
+    else:
+        _require(isinstance(payload, str) and len(payload) == ENCODED_SIZE, "Invalid Act request")
+        data = base64.b64decode(payload, validate=True)
     _require(sha256(data).hexdigest() == digest, "Act weight digest mismatch")
     model = unpack_policy(data)
     case = play(call, model, seed, draw, network=network)
@@ -66,10 +126,14 @@ def _model_id(value):
     return re.fullmatch("[A-Za-z0-9_.-]{1,128}", _name(value))
 
 
-def validate_case(case):
+def validate_case(case, *, legacy=False):
     """Reject incomplete or contradictory results before publishing progress."""
+    from .training.act_reward import validate_reward
+
     fields = {"network", "seed", "draw", "opening", "outcome", "boss", "fights", "points", "steps",
               "route", "hp", "max_hp", "deck", "relics", "trace_sha256"}
+    if not legacy:
+        fields.update(("fitness", "elites", "damage_bonus"))
     _require(isinstance(case, dict) and case.keys() == fields, "Invalid Act case fields")
     _require(_number(case["network"]) < NETWORKS and case["seed"] in SEEDS
              and _number(case["draw"]) < 2**32 and _model_id(case["boss"]) and _model_id(case["opening"])
@@ -93,6 +157,8 @@ def validate_case(case):
              and (not won or (route[-1]["point_type"] == "Boss" and points > 0))
              and _number(case["hp"]) <= _number(case["max_hp"]) > 0
              and (case["hp"] > 0) is won, "Invalid Act outcome")
+    if not legacy:
+        validate_reward(case)
     _require(isinstance(case["deck"], list) and case["deck"] and isinstance(case["relics"], list)
              and all(_model_id(r) for r in case["relics"]),
              "Invalid Act inventory")
@@ -108,21 +174,32 @@ def run_population(runtime, population, draw, progress, cancelled):
     _require(type(draw) is int and 0 <= draw < 2**32, "Expected an unsigned 32-bit draw")
     if cancelled.is_set():
         raise InterruptedError
-    root, directory, digest = runtime
+    lanes = runtime if isinstance(runtime, _Lanes) else None
+    root, directory, digest = lanes.runtime if lanes else runtime
     bridge.verify_sources(directory, act=True)
     _require(bridge._host_digest(directory) == digest, "Act host changed after startup")
-    bridge.verified_runtime(root)
-    weights = []
-    for model in population:
+    if not lanes:
+        bridge.verified_runtime(root)
+    def snapshot(model):
         data = pack_policy(model)
-        weights.append((sha256(data).hexdigest(), base64.b64encode(data).decode("ascii")))
+        return sha256(data).hexdigest(), data if lanes else base64.b64encode(data).decode("ascii")
 
-    def execute(seed, network):
+    if lanes:
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            weights = list(pool.map(snapshot, population))
+    else:
+        weights = [snapshot(model) for model in population]
+
+    def execute(index, seed, network):
         if cancelled.is_set():
             raise InterruptedError
         expected, payload = weights[network]
-        with bridge._lane(root, directory, act=True) as send:
-            reply = send([seed, draw, network, act.VERSION, expected, payload])
+        request = [seed, draw, network, act.VERSION, expected, payload]
+        if lanes:
+            reply = lanes.send(index, request)
+        else:
+            with bridge._lane(root, directory, act=True) as send:
+                reply = send(request)
         _require(isinstance(reply, list) and len(reply) == 2 and reply[1] == expected,
                  "Wrong Act weight digest returned by restricted worker")
         case = reply[0]
@@ -131,18 +208,23 @@ def run_population(runtime, population, draw, progress, cancelled):
                  "Wrong Act case returned by restricted worker")
         return case
 
-    schedule = product(SEEDS, range(NETWORKS))
+    # Interleave seeds to spread costly maps and reduce the tail of each batch.
+    schedule = ((seed, slot) for slot, seed in product(range(NETWORKS), SEEDS)) if lanes else product(SEEDS, range(NETWORKS))
     total = len(SEEDS) * NETWORKS
     cases = []
-    with ThreadPoolExecutor(max_workers=_WORKERS) as pool:
-        pending = set()
+    workers = lanes.workers if lanes else _WORKERS
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        pending = {}
+        available = list(range(workers))
         while len(cases) < total:
             if cancelled.is_set():
                 raise InterruptedError
-            while len(pending) < _WORKERS and len(cases) + len(pending) < total:
-                pending.add(pool.submit(execute, *next(schedule)))
-            done, pending = wait(pending, return_when=FIRST_COMPLETED)
+            while available and len(cases) + len(pending) < total:
+                index = available.pop()
+                pending[pool.submit(execute, index, *next(schedule))] = index
+            done, _ = wait(pending, return_when=FIRST_COMPLETED)
             for future in done:
+                available.append(pending.pop(future))
                 case = future.result()
                 if cancelled.is_set():
                     raise InterruptedError

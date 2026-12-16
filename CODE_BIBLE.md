@@ -299,7 +299,7 @@ the isolated patched host deliberately cannot serve run-mode requests.
 
 `tests/check_act_pilot.py` uses `build(act=True)` and a separate pinned
 `patches/divine-act.patch` on top of the linked build. One attempt per
-restricted worker. The host appends the actual BossMapPoint (absent from
+restricted worker for CLI checks. The host appends the actual BossMapPoint (absent from
 GetAllMapPoints), exposes the public boss encounter and visible inventory,
 and rejects act advance. The upstream reset starts at the map; this host
 explicitly starts the native Neow event before returning that map. The
@@ -318,7 +318,8 @@ including skips and all offered combinations. The network chooses every
 branch, including leaving rewards. Only the exclusive non-boss transition
 to generate rewards is automatic. Stop on unsupported menus, more than
 128 options, nested event battles, timeouts or 1600 steps. A failed or
-partial trace is never a loss. Boss checking remains synthetic only.
+partial trace is never a loss. A native Vantom defeat (player loss) has been
+observed; boss victory still needs a native example.
 
 Offline: `tests.test_act_map`, `tests.test_act_menus`, `tests.test_act_policy`,
 `tests.test_act_one`, `tests.check_defeat_probe`. [Native command](README.md#act-1-pilot)
@@ -334,21 +335,32 @@ GET `/api/benchmarks` returns `act.history` for the active run and one
 boolean `fresh` and integer `generations`. Send only the current IDs to
 `/api/act-training/cancel`. All jobs share one worker slot.
 
-`src/act_worker.py` sends exact weights to four restricted lanes, one process
-per trial. Verify the model digest and terminal evidence before publishing.
+`src/act_worker.py` sends exact weights to up to 12 restricted lanes. The
+read lease precedes build verification and lasts through worker shutdown.
+Pooled requests use a bounded header then exactly POLICY_BYTES raw bytes.
+Reset only after confirmed end, at most 64 trials per host. Only the initial
+map graph is reused: verify its hash, fresh player, path and RNG. Hash the
+full native observation before sending just the hand from the combat piles.
+Verify the model digest and terminal evidence before publishing.
 The pilot cross-checks permanent deck, upgrades, relics and HP against the
 terminal observation. Never reconstruct inventory from starter cards.
 All 25 parents play both seeds on action draw 20000 + generation. Rank
-by (boss clears, confirmed enemy points), using the same seeded tie shuffle
-for history and breeding. Record the actual winning parent, not its child.
+by (boss clears, fitness in tenths), using the same seeded tie shuffle for
+history and breeding. See [reward evidence](src/training/act_reward.py) and
+[breeding](src/training/act_genetics.py). Record the winning parent, not its child.
 Only complete matrices can breed; held-out evaluation is still needed.
 
 `Checkpoints` commits champion weights, trial summaries and the active
 offspring in one local SQLite transaction. Only the active population is
-resumable. A failed fresh run before its first commit restores the previous
+resumable. Schema 1 cases are bare lists, ranked by kills only. Schema 2
+stores cases and diversity in the checksummed payload. Legacy rows may
+precede modern rows, never follow them. The first modern score starts
+the temperature schedule. A failed fresh run before its first commit restores the previous
 run. Do not change `SPEC` or the host pin without a checkpoint migration
 or an explicit backup and fresh start. Test with `tests.test_act_worker`,
-`tests.test_act_training` and `node --test tests/trial_progress.test.cjs`.
+`tests.test_act_training`, `tests.test_act_genetics`, `tests.test_act_reward`,
+`tests.test_act_speed` and `node --test tests/trial_progress.test.cjs`.
+Run the [native A/B](README.md#act-1-performance) separately.
 
 ### What evolves
 
@@ -392,7 +404,7 @@ subset are supported; never apply that shortcut to Act 1 or screenshots.
 Generation rows evaluate parents, not their offspring. Test with
 `tests.test_dashboard`, `tests.test_linked_training` and `tests.test_worker_weights`.
 
-For Act 1, create a fresh `ActOneTrial` per policy and scenario. On each
+For the original offline Act 1 scoring contract, create a fresh `ActOneTrial` per policy and scenario. On each
 verified final enemy death, call `confirm_enemy_defeat(fight=..., combat_id=...)`.
 Use a run-local fight ordinal and that enemy's numeric ID, not its model
 name. New defeats give +1, duplicate reports give 0. Set `boss=True` only
@@ -409,7 +421,7 @@ per policy mapping the same scenario IDs to completed trials. More total
 clears always wins; with equal clears, more total enemy points wins. Exact
 ties use the seeded shuffle. Neither score is a policy input. These are
 offline contracts; the dashboard uses the pilot's linked boss check,
-enemy ledger and the same ranking and breeding helpers directly.
+enemy ledger, progress fitness and a separate adaptive breeder.
 
 `evolution_smoke.run_experiment()` uses a synthetic hidden pair of choices.
 It does not simulate card effects. Every network faces the same trials in a

@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 from src import act_training as training
 from src.dashboard import Runs
+from src.training.act_reward import fitness
 from tests import test_dashboard
 from tests.test_act_worker import result
 
@@ -28,6 +29,7 @@ def batch(draw, winner=4):
                                for i in range(1, 17)])
             case["deck"].append(dict(model_id="BASH", upgrades=1))
             case["relics"].append("OTHER")
+        case["fitness"] = fitness(case)
         cases.append(case)
     return cases
 
@@ -41,8 +43,9 @@ class RankingTests(TestCase):
     def test_boss_before_points_and_distinct_champion_inventories(self):
         cases = batch(20001)
         scores, best = training.evaluate(7, 1, cases)
-        self.assertEqual(scores[0], (0, 6))
-        self.assertEqual(scores[4], (1, 5))
+        self.assertEqual(scores[0], (0, 180))
+        self.assertEqual(scores[4], (1, 4050))
+        self.assertEqual(best["points"], 5)
         self.assertEqual((best["network"], best["furthest"]), (4, 16))
         first, second = best["cases"]
         self.assertEqual(first["deck"][-1], dict(model_id="BASH", upgrades=1))
@@ -54,6 +57,7 @@ class RankingTests(TestCase):
         cases = batch(20001, winner=None)
         for case in cases:
             case.update(points=1)
+            case["fitness"] = fitness(case)
         scores, best = training.evaluate(7, 1, cases)
         self.assertEqual(best["network"], training._rank(scores, training._rng(7, 1))[0])
         for invalid in (cases[:-1], cases[:-1] + [cases[0]],
@@ -63,7 +67,45 @@ class RankingTests(TestCase):
                 training.evaluate(7, 1, invalid)
 
 
+    def test_progress_can_beat_more_kills(self):
+        cases = batch(20001, winner=None)
+        cases[1]["route"].extend(dict(row=i, col=4, point_type="Monster") for i in (2, 3))
+        cases[1].update(fights=3, damage_bonus=80)
+        cases[1]["fitness"] = fitness(cases[1])
+        _, best = training.evaluate(7, 1, cases)
+        self.assertEqual((best["network"], best["points"], best["fitness"]), (1, 2, 340))
+        self.assertEqual(best["survival"], 1 / 50)
+
+
 class PersistenceTests(TestCase):
+    def test_legacy_continuation_keeps_scores_and_restarts_schedule(self):
+        folder = Path(self.enterContext(TemporaryDirectory()))
+        store = training.Checkpoints(folder)
+        parents = [training.act_policy.policy(13)] * 25
+        cases = batch(20001, winner=None)
+        store.save(7, 1, cases, parents[0], parents, diversity=0)
+        for case in cases:
+            for key in ("fitness", "elites", "damage_bonus"):
+                del case[key]
+        raw = training._json(cases)
+        digest = training.sha256(raw.encode() + training.act_worker.pack_policy(parents[0])).digest()
+        with closing(sqlite3.connect(store.path)) as db, db:
+            db.execute("UPDATE champions SET cases=?, digest=?", (raw, digest))
+            db.execute("UPDATE active SET spec=?", (training._json(training.LEGACY_SPEC),))
+        job = training.ActTraining(Runs(folder), ("root",))
+        self.assertTrue(job.view()["legacy"])
+        self.assertNotIn("fitness", job.history[0])
+        self.assertEqual(job.history[0]["points"], 6)
+        job.live = []
+        with patch.object(training.act_worker, "run_population", run):
+            job._generation(None)
+        restored = training.ActTraining(Runs(folder), ("root",))
+        self.assertFalse(restored.view()["legacy"])
+        self.assertEqual(restored.history, job.history)
+        self.assertEqual(restored.batches[0], cases)
+        self.assertEqual(restored.history[1]["temperature"], 1)
+        self.assertEqual(restored.history[1]["origin"], "legacy mutation")
+
     def test_atomic_failure_recovery_and_exact_parent(self):
         folder = Path(self.enterContext(TemporaryDirectory()))
         job = training.ActTraining(Runs(folder), ("root",))
@@ -80,13 +122,13 @@ class PersistenceTests(TestCase):
         self.assertEqual(model, training.act_worker.pack_policy(training.act_policy.policy(job.run_id * 25 + 4)))
 
         with self.assertRaises(ValueError):
-            job.store.save(job.run_id, 2, batch(20002), job.population[0], job.population[:-1])
+            job.store.save(job.run_id, 2, batch(20002), job.population[0], job.population[:-1], diversity=0.5)
         self.assertEqual(training.ActTraining(Runs(folder), ("root",)).view(), restored.view())
 
         # Fail after the champion insert, not before the transaction.
         with patch.object(training.act_worker, "pack_policy", side_effect=[model, OSError("full disk")]):
             with self.assertRaises(OSError):
-                job.store.save(job.run_id, 2, batch(20002), job.population[0], job.population)
+                job.store.save(job.run_id, 2, batch(20002), job.population[0], job.population, diversity=0.5)
         self.assertEqual(training.ActTraining(Runs(folder), ("root",)).view(), restored.view())
         with closing(sqlite3.connect(job.store.path)) as db, db:
             db.execute("UPDATE champions SET cases = '[]'")

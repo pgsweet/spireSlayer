@@ -11,8 +11,8 @@ from threading import Event, Thread
 import numpy as np
 
 from . import act_worker
-from .training import act_policy
-from .training.evolution import _breed, _rank
+from .training import act_genetics, act_policy
+from .training.evolution import _rank
 from .training.storage import unique_fields
 from tests.check_divine_catalog import BUILD
 from tests.check_linked_build import ACT_PIN
@@ -22,9 +22,12 @@ LOG = logging.getLogger(__name__)
 SIZE = act_worker.NETWORKS
 TOTAL = SIZE * len(SEEDS)
 LIMIT = 100
-GENETICS = dict(elites=3, parents=6, mutation_rate=0.05, mutation_strength=0.02)
-SPEC = dict(schema=1, host=ACT_PIN, policy=act_policy.VERSION, inputs=act_policy.INPUTS, actions=act_policy.ACTIONS,
-            build=BUILD, seeds=list(SEEDS), networks=SIZE, genetics=GENETICS, draw_start=20000)
+SPEC = dict(schema=2, host=ACT_PIN, policy=act_policy.VERSION, inputs=act_policy.INPUTS, actions=act_policy.ACTIONS,
+            build=BUILD, seeds=list(SEEDS), networks=SIZE, genetics="adaptive-v1", reward="progress-v1", draw_start=20000)
+LEGACY_SPEC = dict(schema=1, host="04191F0176B49402710DA87184012108D2DAC8AE8DFA0A75515E38B2E39890B8",
+                   policy=1, inputs=act_policy.INPUTS, actions=act_policy.ACTIONS, build=BUILD, seeds=list(SEEDS),
+                   networks=SIZE, genetics=dict(elites=3, parents=6, mutation_rate=0.05, mutation_strength=0.02),
+                   draw_start=20000)
 
 
 def _require(valid):
@@ -32,8 +35,8 @@ def _require(valid):
         raise ValueError("Invalid Act 1 training result")
 
 
-def _validate(case, draw):
-    act_worker.validate_case(case)
+def _validate(case, draw, *, legacy=False):
+    act_worker.validate_case(case, legacy=legacy)
     _require(case["draw"] == draw)
 
 
@@ -41,22 +44,38 @@ def _rng(run_id, generation):
     return np.random.default_rng([run_id, generation])
 
 
-def evaluate(run_id, generation, cases):
+def evaluate(run_id, generation, cases, *, legacy=False):
     """The isolated pilot verifies deaths and boss evidence; require a complete common matrix."""
     _require(isinstance(cases, list) and len(cases) == TOTAL)
     groups = [{} for _ in range(SIZE)]
     for case in cases:
-        _validate(case, SPEC["draw_start"] + generation)
+        _validate(case, SPEC["draw_start"] + generation, legacy=legacy)
         row = groups[case["network"]]
         _require(case["seed"] not in row)
         row[case["seed"]] = case
     scores = [(sum(c["outcome"] == "boss_clear" for c in row.values()),
-               sum(c["points"] for c in row.values())) for row in groups]
+               sum(c["points" if legacy else "fitness"] for c in row.values())) for row in groups]
     # Use exactly the same permutation as breeding, without consuming its RNG.
     best = int(_rank(scores, _rng(run_id, generation))[0])
     trials = [groups[best][seed] for seed in SEEDS]
-    return scores, dict(generation=generation, network=best, clears=scores[best][0],
-                        points=scores[best][1], furthest=max(len(c["route"]) for c in trials), cases=trials)
+    winner = dict(generation=generation, network=best, clears=scores[best][0],
+                  points=sum(c["points"] for c in trials), furthest=max(len(c["route"]) for c in trials), cases=trials)
+    if not legacy:
+        rows = [len(c["route"]) for c in cases]
+        winner.update(fitness=scores[best][1], avg_fitness=sum(s[1] for s in scores) / SIZE,
+                      avg_row=sum(rows) / TOTAL, max_row=max(rows), survival=sum(r > 1 for r in rows) / TOTAL)
+    return scores, winner
+
+
+def _metrics(history, winner, diversity):
+    # Only compare generations ranked under the same objective.
+    scored = [h for h in history if "fitness" in h]
+    temperature, stagnant = act_genetics.schedule([*scored, winner], start=len(history) - len(scored) + 1)
+    if history and not scored:
+        origin = "legacy elite" if winner["network"] < 3 else "legacy mutation"
+    else:
+        origin = act_genetics.origin(winner["generation"], winner["network"])
+    winner.update(temperature=round(temperature, 6), stagnation=stagnant, origin=origin, diversity=diversity)
 
 
 def _json(value):
@@ -76,9 +95,9 @@ class Checkpoints:
         db.execute("PRAGMA trusted_schema=OFF")
         return db
 
-    def save(self, run_id, generation, cases, parent, children):
+    def save(self, run_id, generation, cases, parent, children, *, diversity):
         _require(len(children) == SIZE)
-        raw = _json(cases)
+        raw = _json(dict(cases=cases, diversity=diversity))
         champion = act_worker.pack_policy(parent)
         checksum = sha256(raw.encode() + champion).digest()
         with closing(self._connect()) as db, db:
@@ -97,26 +116,40 @@ class Checkpoints:
 
     def load(self):
         if not self.path.exists():
-            return 0, [], None
+            return 0, [], None, []
         with closing(self._connect()) as db:
             current = db.execute("SELECT run,gen,spec FROM active WHERE id=1").fetchone()
             if current is None:
-                return 0, [], None
+                return 0, [], None, []
             run_id, gen, spec = current
-            _require(spec == _json(SPEC) and 0 < run_id < 2**52 and 1 <= gen <= LIMIT)
-            batches = []
+            _require(spec in (_json(SPEC), _json(LEGACY_SPEC)) and 0 < run_id < 2**52 and 1 <= gen <= LIMIT)
+            batches, history = [], []
+            modern = False
             for n, raw, champion, digest in db.execute(
                     "SELECT gen,cases,model,digest FROM champions WHERE run=? ORDER BY gen", (run_id,)):
                 _require(n == len(batches) + 1 and sha256(raw.encode() + champion).digest() == digest)
                 act_worker.unpack_policy(champion)
-                batches.append(json.loads(raw, object_pairs_hook=unique_fields))
+                record = json.loads(raw, object_pairs_hook=unique_fields)
+                legacy = isinstance(record, list)
+                _require(not (modern and legacy))
+                if not legacy:
+                    modern = True
+                    _require(isinstance(record, dict) and set(record) == {"cases", "diversity"}
+                             and type(record["diversity"]) in (int, float) and 0 <= record["diversity"] <= 1)
+                cases = record if legacy else record["cases"]
+                _, winner = evaluate(run_id, n, cases, legacy=legacy)
+                if not legacy:
+                    _metrics(history, winner, record["diversity"])
+                batches.append(cases)
+                history.append(winner)
+            _require(modern == (spec == _json(SPEC)))
             _require(len(batches) == gen)
             population = []
             for i, data, digest in db.execute("SELECT slot,model,digest FROM population ORDER BY slot"):
                 _require(i == len(population) and sha256(data).digest() == digest)
                 population.append(act_worker.unpack_policy(data))
             _require(len(population) == SIZE)
-            return run_id, batches, population
+            return run_id, batches, population, history
 
 
 class ActTraining:
@@ -126,8 +159,7 @@ class ActTraining:
         self.runs = runs
         self.runtime = runtime
         self.store = Checkpoints(runs.directory)
-        self.run_id, self.batches, self.population = self.store.load()
-        self.history = [evaluate(self.run_id, i, cases)[1] for i, cases in enumerate(self.batches, 1)]
+        self.run_id, self.batches, self.population, self.history = self.store.load()
         self.target = self.generation
         self.status = "completed" if self.batches else "ready"
         self.error = None
@@ -146,6 +178,7 @@ class ActTraining:
         elif 0 < (n := selection or self.generation) <= self.generation:
             detail = dict(generation=n, complete=True, cases=self.batches[n - 1])
         return dict(run_id=self.run_id, status=self.status, generation=self.generation,
+                    legacy=bool(self.history and "fitness" not in self.history[-1]),
                     target=self.target, limit=LIMIT, error=self.error, seeds=list(SEEDS), networks=SIZE,
                     cancelling=self.status == "running" and self.cancelled.is_set(),
                     done=len(self.live) if self.live is not None else TOTAL if self.generation else 0,
@@ -216,10 +249,11 @@ class ActTraining:
         self._check_stop()
         cases = sorted(self.live, key=lambda c: (c["network"], c["seed"]))
         scores, best = evaluate(self.run_id, n, cases)
-        children = _breed(parents, scores, rng=_rng(self.run_id, n), **GENETICS)
+        _metrics(self.history, best, act_genetics.diversity(parents))
+        children = act_genetics.breed(parents, scores, rng=_rng(self.run_id, n), temperature=best["temperature"])
         with self.runs.lock:
             self._check_stop()
-            self.store.save(self.run_id, n, cases, parents[best["network"]], children)
+            self.store.save(self.run_id, n, cases, parents[best["network"]], children, diversity=best["diversity"])
             self.population, self.previous = children, None
             self.history = [*self.history, best]
             self.batches.append(cases)

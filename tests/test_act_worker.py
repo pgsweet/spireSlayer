@@ -66,6 +66,7 @@ class PilotTests(unittest.TestCase):
             self.assertEqual(case, dict(network=3, seed=SEEDS[0], draw=42,
                                         outcome="death" if loss else "boss_clear", boss="A",
                                         opening="TEST", fights=1, points=0 if loss else 2, steps=4,
+                                        fitness=300 if loss else 2460, elites=0, damage_bonus=0,
                                         route=[dict(row=1, col=3, point_type="Boss")],
                                         hp=hp, max_hp=80, deck=deck, relics=["R"]))
 
@@ -156,6 +157,7 @@ class PilotTests(unittest.TestCase):
 def result(seed, draw, network):
     return dict(network=network, seed=seed, draw=draw, outcome="death", boss="BOSS", opening="TEST",
                 fights=1, points=1, steps=7, route=[dict(row=1, col=4, point_type="Monster")],
+                fitness=30, elites=0, damage_bonus=0,
                 hp=0, max_hp=80, deck=[dict(model_id="X", upgrades=0)], relics=["R"],
                 trace_sha256="a" * 64)
 
@@ -259,8 +261,18 @@ class PopulationTests(unittest.TestCase):
         valid = result(SEEDS[0], 0, 0)
         route = [dict(row=i, col=4, point_type="Monster") for i in range(1, 16)]
         route.append(dict(row=16, col=2, point_type="Boss"))
-        clear = dict(valid, outcome="boss_clear", route=route, hp=1, steps=190, fights=16)
+        clear = dict(valid, outcome="boss_clear", route=route, hp=1, steps=190, fights=16, fitness=3930)
         worker.validate_case(clear)
+        worker.validate_case(dict(valid, damage_bonus=50, fitness=80))
+        for key in ("fitness", "elites", "damage_bonus"):
+            incomplete = valid.copy()
+            del incomplete[key]
+            with self.assertRaises(ValueError):
+                worker.validate_case(incomplete)
+        for change in (dict(fitness=31), dict(points=2), dict(damage_bonus=50),
+                       dict(elites=1, fitness=180), dict(damage_bonus=101, fitness=131)):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                worker.validate_case(dict(valid, **change))
         with self.assertRaises(ValueError):
             worker.validate_case(dict(clear, points=0))
         for change in (dict(hp=1), dict(points=True), dict(steps=0), dict(trace_sha256="short"),
