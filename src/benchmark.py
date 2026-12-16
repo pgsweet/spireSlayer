@@ -116,6 +116,7 @@ class Benchmarks:
             draw = secrets.randbelow(2**32) if fresh_draw else champion["cases"][0]["draw"]
             previous = self.evaluation
             self.evaluation = dict(run_id=run_id, generation=generation, network=champion["network"],
+                                   seeds=[case["seed"] for case in champion["cases"]],
                                    draw=draw, status="running", results=[])
             self.runs.worker = Thread(target=self._evaluate, args=(self.evaluation,), daemon=True)
             try:
@@ -131,7 +132,7 @@ class Benchmarks:
             model, info = campaign.load_champion(self.runs.directory, job["generation"])
             _check((info["run_id"], info["network"]) == (job["run_id"], job["network"]))
             with campaign.prepared(self.root[0]) as runtime:
-                for seed in SEEDS:
+                for seed in job["seeds"]:
                     if self.runs.closed:
                         return
                     trial = campaign.evaluate(runtime, model, info, seed, job["draw"])

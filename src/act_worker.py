@@ -20,6 +20,9 @@ from src.training.two_fights import _name, _number
 from tests.linked_diagnostic import SEEDS
 
 HOLDOUTS = tuple(f"SPIREVAL{i:02d}" for i in range(50))
+TRAINING_POOL = SEEDS + tuple(f"SPIRETRAIN{i:02d}" for i in (
+    0, 1, 2, 3, 5, 6, 7, 8, 11, 12, 13, 14, 15, 18, 19, 21, 23, 25,
+))
 
 
 NETWORKS = 25
@@ -41,7 +44,8 @@ class TrialFailure(RuntimeError):
 class _Lanes:
     """Own the restricted hosts for a bounded block of generations."""
 
-    def __init__(self, runtime, workers):
+    def __init__(self, runtime, workers, *, campaign=False):
+        self.campaign = campaign
         self.runtime = runtime
         self.workers = workers
         self.lanes = []
@@ -63,7 +67,8 @@ class _Lanes:
             self.recycle(index)
         if not lane["count"]:
             root, directory, _ = self.runtime
-            lane["send"] = lane["stack"].enter_context(bridge._lane(root, directory, act=True, pooled=True))
+            lane["send"] = lane["stack"].enter_context(
+                bridge._lane(root, directory, act=True, pooled=True, campaign=self.campaign))
         lane["count"] += 1
         return lane["send"](request)
 
@@ -76,8 +81,9 @@ class _Lanes:
 
 
 @contextmanager
-def prepared(root):
-    with _read_lease(root), bridge.prepared(root, act=True) as runtime, _Lanes(runtime, POOL_SIZE) as lanes:
+def prepared(root, *, campaign=False):
+    with (_read_lease(root), bridge.prepared(root, act=True, campaign=campaign) as runtime,
+          _Lanes(runtime, POOL_SIZE, campaign=campaign) as lanes):
         yield lanes
 
 
@@ -126,7 +132,7 @@ def unpack_policy(data: bytes) -> act.NeuralPolicy:
 
 def _trial(play, call, request, *, holdout=False):
     seed, draw, network, version, digest, payload = request
-    _require(seed in (HOLDOUTS if holdout else SEEDS) and type(draw) is int and 0 <= draw < 2**32
+    _require(seed in (HOLDOUTS if holdout else TRAINING_POOL) and type(draw) is int and 0 <= draw < 2**32
              and type(network) is int and 0 <= network < NETWORKS
              and type(version) is int and version == act.VERSION, "Invalid Act request")
     if isinstance(payload, bytes):
@@ -148,12 +154,16 @@ def validate_case(case, *, legacy=False, holdout=False):
     """Reject incomplete or contradictory results before publishing progress."""
     from .training.act_reward import validate_reward
 
+    if not legacy and not holdout and isinstance(case, dict) and "acts" in case:
+        from .campaign import validate_training
+        return validate_training(case)
+
     fields = {"network", "seed", "draw", "opening", "outcome", "boss", "fights", "points", "steps",
               "route", "hp", "max_hp", "deck", "relics", "trace_sha256"}
     if not legacy:
         fields.update(("fitness", "elites", "damage_bonus"))
     _require(isinstance(case, dict) and case.keys() == fields, "Invalid Act case fields")
-    _require(_number(case["network"]) < NETWORKS and case["seed"] in (HOLDOUTS if holdout else SEEDS)
+    _require(_number(case["network"]) < NETWORKS and case["seed"] in (HOLDOUTS if holdout else TRAINING_POOL)
              and _number(case["draw"]) < 2**32 and _model_id(case["boss"]) and _model_id(case["opening"])
              and re.fullmatch("[0-9a-f]{64}", _name(case["trace_sha256"])), "Invalid Act case identity")
     route = case["route"]
@@ -186,15 +196,17 @@ def validate_case(case, *, legacy=False, holdout=False):
                  "Invalid Act deck card")
 
 
-def run_population(runtime, population, draw, progress, cancelled):
+def run_population(runtime, population, draw, progress, cancelled, *, seeds=SEEDS):
     """Snapshot all weights, then publish each verified result on the caller thread."""
     _require(isinstance(population, list) and len(population) == NETWORKS, "Expected 25 Act policies")
     _require(type(draw) is int and 0 <= draw < 2**32, "Expected an unsigned 32-bit draw")
+    _require(len(seeds) == len(set(seeds)) == 2 and set(seeds) <= set(TRAINING_POOL),
+             "Expected two distinct training maps")
     if cancelled.is_set():
         raise InterruptedError
     lanes = runtime if isinstance(runtime, _Lanes) else None
     root, directory, digest = lanes.runtime if lanes else runtime
-    bridge.verify_sources(directory, act=True)
+    bridge.verify_sources(directory, act=True, campaign=bool(lanes and lanes.campaign))
     _require(bridge._host_digest(directory) == digest, "Act host changed after startup")
     if not lanes:
         bridge.verified_runtime(root)
@@ -222,18 +234,22 @@ def run_population(runtime, population, draw, progress, cancelled):
         except InterruptedError:
             raise
         except (RuntimeError, OSError) as exc:
+            if lanes and lanes.campaign:
+                lanes.recycle(index, exc)
             raise TrialFailure(seed, draw, network) from exc
         _require(isinstance(reply, list) and len(reply) == 2 and reply[1] == expected,
                  "Wrong Act weight digest returned by restricted worker")
         case = reply[0]
+        _require(isinstance(case, dict) and ("acts" in case) == bool(lanes and lanes.campaign),
+                 "Unexpected training horizon")
         validate_case(case)
         _require((case["seed"], case["draw"], case["network"]) == (seed, draw, network),
                  "Wrong Act case returned by restricted worker")
         return case
 
     # Interleave seeds to spread costly maps and reduce the tail of each batch.
-    schedule = ((seed, slot) for slot, seed in product(range(NETWORKS), SEEDS)) if lanes else product(SEEDS, range(NETWORKS))
-    total = len(SEEDS) * NETWORKS
+    schedule = ((seed, slot) for slot, seed in product(range(NETWORKS), seeds)) if lanes else product(seeds, range(NETWORKS))
+    total = len(seeds) * NETWORKS
     cases = []
     workers = lanes.workers if lanes else _WORKERS
     with ThreadPoolExecutor(max_workers=workers) as pool:

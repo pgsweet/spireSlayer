@@ -354,7 +354,21 @@ new campaign menus. Stop at death or the Act 3 boss result, never take final
 rewards. Check with tests.test_campaign and tests.test_frozen_champion;
 see [measured coverage](notes/plan.md#act-1-boss) before claiming parity.
 
-### Act 1 training
+### Campaign training
+
+The historical act API now trains through Act 3. `seed_pair` sorts the
+20-map pool by a run/block-specific digest; ten generations cover every map
+once. Keep the pool and schedule version pinned for checkpoint replay.
+Use each saved pair and draw, never the next pair, for frozen replays.
+History polls include compact champion cases; fetch the generation detail
+for decks, routes and relics. Keep full cases in the store.
+
+Only restricted pooled campaign trial failures get bounded retries (three).
+Discard the whole matrix, recycle the failed lane and change the draw for
+all networks together. Retried samples can bias results; inspect retries
+before treating a long run as evidence of generalization. Never rank errors
+as deaths. Test with tests.test_campaign, tests.test_act_training,
+tests.test_act_speed and tests.test_inference_speed.
 
 `src/act_training.py` owns the genetic job, separately from two-room training.
 GET `/api/benchmarks` returns `act.history` for the active run and one

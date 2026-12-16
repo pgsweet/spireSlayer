@@ -121,7 +121,7 @@ def _child(root, directory, scratch, *, act=False, pooled=False, campaign=False)
     engine, dll = runtime_paths(root)
 
     def process(call):
-        if campaign:
+        if campaign and not pooled:
             from src.act_worker import read_request
             from src.campaign import frozen_request
             request = read_request(sys.stdin.buffer)
@@ -130,9 +130,11 @@ def _child(root, directory, scratch, *, act=False, pooled=False, campaign=False)
             return
         if pooled:
             from src.act_worker import HOLDOUTS, _trial, read_request
+            from src.campaign import training_request
             from tests.check_act_pilot import play
             while (request := read_request(sys.stdin.buffer)) is not None:
-                result = _trial(play, call, request, holdout=request[0] in HOLDOUTS)
+                result = (training_request(call, request) if campaign else
+                          _trial(play, call, request, holdout=request[0] in HOLDOUTS))
                 print(json.dumps(result, allow_nan=False), flush=True)
             return
         if act:
@@ -190,7 +192,7 @@ def _lane(root, directory, *, act=False, pooled=False, campaign=False):
         command = [sys.executable, "-B", "-m", "src.benchmark_worker", str(root.resolve()),
                    str(directory), scratch]
         if campaign:
-            command.append("--campaign")
+            command.append("--campaign-pool" if pooled else "--campaign")
         elif act:
             command.append("--act-pool" if pooled else "--act")
         env = os.environ.copy()
@@ -313,5 +315,7 @@ def run_population(runtime, population, draws, progress, cancelled):
 
 if __name__ == "__main__":
     mode = sys.argv[4:]
-    _child(*(Path(arg) for arg in sys.argv[1:4]), act=mode in (["--act"], ["--act-pool"], ["--campaign"]),
-           pooled=mode == ["--act-pool"], campaign=mode == ["--campaign"])
+    _child(*(Path(arg) for arg in sys.argv[1:4]),
+           act=mode in (["--act"], ["--act-pool"], ["--campaign"], ["--campaign-pool"]),
+           pooled=mode in (["--act-pool"], ["--campaign-pool"]),
+           campaign=mode in (["--campaign"], ["--campaign-pool"]))

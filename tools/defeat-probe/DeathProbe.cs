@@ -121,10 +121,10 @@ public sealed class DeathProbe : IDisposable
     {
         var present = ReadSet("Creatures");
         var escaped = ReadSet("EscapedCreatures");
-        // Only a live enemy first seen at a roster notification can be tracked.
+        // Track allied summons too, but Finish emits only enemy outcomes.
         if (trackSummons && !settled)
             foreach (var creature in present)
-                if (!roster.ContainsKey(creature) && Identify(creature).Side == "Enemy")
+                if (!roster.ContainsKey(creature))
                     Attach(creature);
         if (present.Concat(escaped).Any(c => !roster.ContainsKey(c)))
             throw new InvalidOperationException("Encountered unknown creature or reused ID");

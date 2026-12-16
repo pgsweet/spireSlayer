@@ -108,7 +108,13 @@ common trials before breeding. Keep evaluation seeds separate.
    boss. These are diagnostic samples, not independent map tests or
    full-act training.
 
-   [Act 1 training](../README.md#act-1-training) now starts at Neow. Two
+   [Campaign training](../README.md#act-1-training) now supports continuous
+   trials to death or Act 3 victory. Native evidence through Act 2; synthetic
+   victory checks only for Act 3. Fresh runs use two shared maps per generation
+   from a shuffled 20-map pool. Verify progress on separate holdout maps;
+   training scores alone do not establish improved play.
+
+   Historical Act 1 training started at Neow. Two
    generations of 25 random-start networks on two development maps (100
    attempts, draws 20001 and 20002) ended in 100 deaths. Both winners
    scored 11 points across two seeds, maximum row 8. Three different

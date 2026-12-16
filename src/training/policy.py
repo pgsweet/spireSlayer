@@ -1,10 +1,22 @@
 """Offline categorical policy with independent cloning and REINFORCE updates."""
 
 from copy import deepcopy
+from functools import lru_cache
 from math import isfinite, sqrt
 from numbers import Integral, Real
 
 import numpy as np
+
+
+@lru_cache(maxsize=8)
+def _same_reduction(rows, width, stop):
+    # BLAS kernels can change accumulation order with the matrix width.
+    # Fall back to dense inference on runtimes where padding changes rounding.
+    rng = np.random.default_rng(0)
+    matrix = rng.standard_normal((rows, width))
+    vector = np.zeros(width, dtype=np.float32)
+    vector[:stop] = rng.standard_normal(stop)
+    return np.array_equal(matrix @ vector, matrix[:, :stop] @ vector[:stop])
 
 
 def _integer(value: int) -> bool:
@@ -91,7 +103,7 @@ class NeuralPolicy:
         return child
 
     def _forward(
-        self, observation: np.ndarray, legal_mask: np.ndarray
+        self, observation: np.ndarray, legal_mask: np.ndarray, *, prefix=None
     ) -> tuple[np.ndarray, np.ndarray]:
         if (
             not isinstance(observation, np.ndarray)
@@ -108,8 +120,18 @@ class NeuralPolicy:
         ):
             raise ValueError("Expected a boolean vector with at least one legal action")
 
+        matrix = self._w1
+        if prefix is not None:
+            # Leave a full SIMD block boundary before the omitted zero tail.
+            stop = (prefix + 63) // 64 * 64
+            if (0 < stop < observation.size and observation.dtype == np.float32
+                    and matrix.dtype == np.float64 and matrix.flags.c_contiguous
+                    and not observation[stop:].any()
+                    and _same_reduction(*matrix.shape, stop)):
+                matrix = matrix[:, :stop]
+                observation = observation[:stop]
         with np.errstate(over="ignore", invalid="ignore", under="ignore"):
-            hidden = np.tanh(self._w1 @ observation + self._b1)
+            hidden = np.tanh(matrix @ observation + self._b1)
             logits = self._w2[legal_mask] @ hidden + self._b2[legal_mask]
             if not np.isfinite(logits).all():
                 raise ValueError("Nonfinite legal logits")
@@ -118,8 +140,11 @@ class NeuralPolicy:
             probs[legal_mask] = weights / weights.sum()
         return hidden, probs
 
-    def probabilities(self, observation: np.ndarray, legal_mask: np.ndarray) -> np.ndarray:
-        return self._forward(observation, legal_mask)[1]
+    def probabilities(
+        self, observation: np.ndarray, legal_mask: np.ndarray, *, prefix=None
+    ) -> np.ndarray:
+        """A prefix hints where zero padding begins; never assume it is empty."""
+        return self._forward(observation, legal_mask, prefix=prefix)[1]
 
     def update(
         self,

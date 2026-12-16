@@ -44,7 +44,8 @@ class SpeedTests(TestCase):
         counts, closed = [], []
 
         @contextmanager
-        def launch(root, directory, *, act, pooled):
+        def launch(root, directory, *, act, pooled, campaign):
+            self.assertFalse(campaign)
             self.assertTrue(act and pooled)
             index = len(counts)
             counts.append(0)

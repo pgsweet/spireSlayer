@@ -116,6 +116,18 @@ Reject(() => new DeathProbe(new State(new Creature(2, " "))), "identity");
 var summonState = new State(new Creature(1, "A"));
 using (var probe = new DeathProbe(summonState, trackSummons: true))
 {
+    var ally = new Creature(3, "ALLY", Side.Player);
+    summonState.Creatures.Add(ally);
+    summonState.Changed();
+    Check(ally.Hooked, "ally not tracked");
+    ally.Die();
+    summonState.Creatures.Remove(ally);
+    summonState.Changed();
+    Check(probe.Finish().SequenceEqual([new DeathProbe.Result(1, "A", "alive")]), "ally counted as kill");
+    Check(!ally.Hooked, "ally leak");
+}
+using (var probe = new DeathProbe(summonState, trackSummons: true))
+{
     var spawn = new Creature(2, "B");
     summonState.Creatures.Add(spawn);
     summonState.Changed();

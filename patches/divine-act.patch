@@ -44,7 +44,7 @@ index 3101634..aaabe58 100644
 -            !request.UseCharacterStartingLoadout || request.Seed is not ("SPIRETEST1" or "SPIRETEST2") ||
 +            !request.UseCharacterStartingLoadout || request.Seed is null ||
 +            (request.Seed is not ("SPIRETEST1" or "SPIRETEST2") &&
-+             !System.Text.RegularExpressions.Regex.IsMatch(request.Seed, @"\ASPIREVAL[0-4][0-9]\z")) ||
++             !System.Text.RegularExpressions.Regex.IsMatch(request.Seed, @"\ASPIRE(?:VAL[0-4][0-9]|TRAIN(?:0[0-35-8]|1[1-58-9]|2[135]))\z")) ||
              request.Encounter != "first" || request.Enemies != null || request.RngCounters != null ||
 @@ -209,4 +208,13 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
          _trials++;

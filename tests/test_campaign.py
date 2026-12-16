@@ -6,6 +6,7 @@ import unittest
 from unittest.mock import patch
 
 from src import campaign as evaluator
+from src import act_training as training
 from src.training.act_policy import encode_act, policy
 from tests.check_act_pilot import BUILD, play
 from tests.test_act_policy import boss_trace, visible, with_neow
@@ -63,6 +64,29 @@ class CampaignTests(unittest.TestCase):
 
         with patch("tests.check_act_pilot.verify_decision"):
             return play(call, policy(0), "test", 42, network=0, campaign=True)
+
+    def test_three_bosses_and_kills_score_once_across_acts(self):
+        result = self.attempt(campaign())
+        seeds = training.seed_pair(7, 1)
+        result.update(seed=seeds[0], draw=20001, steps=300)
+        for a in result["acts"]:
+            a.update(steps=100 * a["act"], route=[
+                dict(row=i, col=3, point_type="Boss" if i == 16 else "Monster") for i in range(1, 17)])
+        case = evaluator.training_case(result)
+        evaluator.validate_training(case)
+        self.assertEqual((case["clears"], case["points"], case["fitness"]), (3, 6, 3 * 3960))
+        cells = [dict(case, seed=s, network=i) for s in seeds for i in range(training.SIZE)]
+        scores, winner = training.evaluate(7, 1, cells, seeds=seeds)
+        self.assertEqual(scores[0], (6, 23760))
+        self.assertEqual((winner["furthest"], winner["victories"], winner["reached"]), (48, 50, [50, 50]))
+        for key in ("points", "clears", "fitness"):
+            with self.assertRaises(ValueError):
+                evaluator.validate_training(dict(case, **{key: case[key] + 1}))
+        with self.assertRaises(ValueError):
+            evaluator.validate_training(dict(case, acts=case["acts"][:2]))
+        cells[0]["draw"] += training.LIMIT
+        with self.assertRaises(ValueError):
+            training.evaluate(7, 1, cells, seeds=seeds)
 
     def test_same_policy_chooses_at_each_opening_and_stops_at_final_clear(self):
         result = self.attempt(campaign())

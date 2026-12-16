@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 
 import numpy as np
 
-from src.training.act_one import _combat, _require, _same_json, boss_result
+from src.training.act_one import _combat, _pilot_view, _require, _same_json, boss_result
 from src.training.act_policy import encode_act, policy
 from src.training.act_prompts import check_card_transition
 from src.training.act_reward import damage_bonus, fitness
@@ -36,7 +36,7 @@ def _terminal_inventory(frame, boss, won):
     deck = [dict(model_id=_name(c["model_id"]), upgrades=_number(c["upgrades"])) for c in state["deck"]]
     relics = [_name(r) for r in state["relics"]]
     if "combat" in obs:
-        player, = [c for c in obs["combat"]["creatures"] if c["side"] == "Player"]
+        _, player = _pilot_view(obs)
         source = obs["visible"]
         _require(source["boss"] == boss and _number(source["current_hp"]) == _number(player["hp"]) == hp
                  and _number(source["max_hp"]) == _number(player["max_hp"]) == maximum,
@@ -74,7 +74,7 @@ def play(call, model, seed, draw, *, verbose=False, limit=1600, network=None, ca
         if campaign:
             inventory = _terminal_inventory(frame, first["boss"], won)
             if not won:
-                acts.append(segment(False, inventory["hp"]))
+                acts.append(segment(False, inventory["hp"], damage))
             return dict(seed=seed, draw=draw, network=network, acts=acts, steps=i,
                         outcome="victory" if won else "death", trace_sha256=trace.hexdigest(), **inventory)
         result = dict(seed=seed, draw=draw, opening=opening, outcome="boss_clear" if won else "death",
@@ -86,9 +86,10 @@ def play(call, model, seed, draw, *, verbose=False, limit=1600, network=None, ca
             return dict(result, actions=decisions)
         return dict(result, network=network, **_terminal_inventory(frame, first["boss"], won))
 
-    def segment(won, hp):
+    def segment(won, hp, damage=0):
         return dict(act=act_index + 1, ancient=ancient, opening=opening, boss=first["boss"],
                     cleared=won, hp=hp, route=route, fights=fights, kills=ledger.enemy_points,
+                    elites=elites, damage_bonus=damage,
                     steps=i, trace_sha256=trace.hexdigest())
 
     for i in range(limit + 1):
@@ -113,6 +114,7 @@ def play(call, model, seed, draw, *, verbose=False, limit=1600, network=None, ca
             act_index += 1
             first = opening = None
             route, fights, ledger = [], 0, ActOneTrial()
+            elites = 0
             cleared = False
         action, legal = _link(frames, i, legal, allow_prompt=True, act_index=act_index)
         obs = frame["observation"]
@@ -174,7 +176,8 @@ def play(call, model, seed, draw, *, verbose=False, limit=1600, network=None, ca
                 fight_start = i
             for key, name in _enemy_roster(obs).items():
                 _require(roster.setdefault(key, name) == name, "Reused combat ID")
-            won = None if obs.get("outstanding_choice") else _combat(obs, legal)
+            view, _ = _pilot_view(obs)
+            won = None if obs.get("outstanding_choice") else _combat(view, legal)
             if won is not None:
                 previous_points = ledger.enemy_points
                 _credit(ledger, fights, roster, frame)

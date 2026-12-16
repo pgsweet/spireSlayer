@@ -10,9 +10,9 @@ from src import act_worker, benchmark_worker
 from src.frozen_champion import load_champion
 from src.training import act_policy
 from src.training.act_one import _require
+from src.training.act_reward import fitness
 from tests.check_divine_catalog import RUNS
 from tests.check_linked_build import verify_sources
-from tests.linked_diagnostic import SEEDS
 
 
 @contextmanager
@@ -28,6 +28,49 @@ def frozen_request(call, request):
         return play(*args, **kwargs, campaign=True, limit=4800)
 
     return act_worker._trial(campaign, call, request)
+
+
+def training_request(call, request):
+    result, digest = frozen_request(call, request)
+    return training_case(result), digest
+
+
+def training_case(result):
+    """Preserve compact summaries for the dashboard and score every finished act once."""
+    acts = result["acts"]
+    last = acts[-1]
+    score = sum(fitness(dict(route=a["route"], points=a["kills"], elites=a["elites"],
+                             outcome="boss_clear" if a["cleared"] else "death",
+                             damage_bonus=a["damage_bonus"])) for a in acts)
+    return dict(result, fitness=score, opening=acts[0]["opening"], boss=last["boss"], route=last["route"],
+                clears=sum(a["cleared"] for a in acts), points=sum(a["kills"] for a in acts),
+                fights=sum(a["fights"] for a in acts), elites=sum(a["elites"] for a in acts),
+                damage_bonus=last["damage_bonus"])
+
+
+def validate_training(case):
+    acts = case["acts"]
+    _require(isinstance(acts, list) and 1 <= len(acts) <= 3, "Invalid act count")
+    won = case["outcome"] == "victory"
+    _require(case["outcome"] in ("death", "victory") and (not won or len(acts) == 3)
+             and acts[0]["ancient"] == "NEOW" and acts[-1]["hp"] == case["hp"]
+             and acts[-1]["trace_sha256"] == case["trace_sha256"]
+             and acts[-1]["steps"] == case["steps"], "Invalid campaign ending")
+    prior = 0
+    for index, a in enumerate(acts, 1):
+        _require(a["act"] == index and a["cleared"] is (index < len(acts) or won)
+                 and act_worker._model_id(a["ancient"]), "Out of order campaign")
+        # Reuse the single-act evidence checks. Earlier acts may have a different max HP.
+        stage = {key: case[key] for key in ("seed", "network", "draw", "deck", "relics")}
+        stage.update(route=a["route"], boss=a["boss"], opening=a["opening"], fights=a["fights"],
+                     steps=a["steps"] - prior, trace_sha256=a["trace_sha256"], hp=a["hp"],
+                     max_hp=case["max_hp"] if index == len(acts) else a["hp"],
+                     outcome="boss_clear" if a["cleared"] else "death", points=a["kills"],
+                     elites=a["elites"], damage_bonus=a["damage_bonus"])
+        stage["fitness"] = fitness(stage)
+        act_worker.validate_case(stage)
+        prior = a["steps"]
+    _require(case == training_case(case), "Campaign totals do not match")
 
 
 def evaluate(runtime, model, info, seed, draw):
@@ -50,7 +93,10 @@ def evaluate(runtime, model, info, seed, draw):
              and (not won or len(acts) == 3) and (result["hp"] > 0) is won, "Invalid campaign result")
     for case in info["cases"]:
         if (seed, draw) == (case["seed"], case["draw"]):
-            _require(acts[0]["trace_sha256"] == case["trace_sha256"], "Saved Act 1 trace did not match")
+            if "acts" in case:
+                _require(training_case(result) == case, "Saved campaign did not match")
+            else:
+                _require(acts[0]["trace_sha256"] == case["trace_sha256"], "Saved Act 1 trace did not match")
     return dict(result, generation=info["generation"], policy_sha256=fingerprint)
 
 
@@ -59,7 +105,7 @@ def main():
     parser.add_argument("--isolated-simulator", type=Path, required=True)
     parser.add_argument("--history", type=Path, default=RUNS / "simulator-dashboard")
     parser.add_argument("--generation", type=int)
-    parser.add_argument("--seeds", nargs="+", choices=SEEDS, default=SEEDS)
+    parser.add_argument("--seeds", nargs="+", choices=act_worker.TRAINING_POOL)
     parser.add_argument("--draw", type=int, help="override the recorded action draw")
     parser.add_argument("--repeat", action="store_true")
     args = parser.parse_args()
@@ -68,7 +114,7 @@ def main():
     if not 0 <= draw < 2**32:
         parser.error("Expected an unsigned 32-bit draw")
     with prepared(args.isolated_simulator) as runtime:
-        for seed in args.seeds:
+        for seed in args.seeds or [case["seed"] for case in info["cases"]]:
             result = evaluate(runtime, model, info, seed, draw)
             if args.repeat:
                 _require(result == evaluate(runtime, model, info, seed, draw), "Campaign replay diverged")

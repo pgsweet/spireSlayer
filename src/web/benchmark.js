@@ -14,6 +14,9 @@ const progressStops = [
 
 function trialProgress(r) {
   if (!r) return null;
+  if (r.outcome === "victory") return 100;
+  if (r.act_count) return 100 * (r.depth - 1) / 48;
+  if (r.acts) return 100 * (r.acts.reduce((n, a) => n + a.route.length, 0) - 1) / 48;
   if (r.outcome === "boss_clear") return 100;
   if (r.outcome === "death") {
     const row = r.route?.at(-1)?.row;
@@ -35,6 +38,9 @@ function progressColor(value) {
 }
 
 function outcome(r) {
+  const act = r?.acts?.length ?? r?.act_count;
+  if (act) return r.outcome === "victory" ? "Act 3 boss defeated"
+    : "Lost in Act " + act + " · Row " + r.route.at(-1).row;
   const value = trialProgress(r);
   if (value == null) return "Pending";
   if (value === 100) return "Act 1 boss defeated";
@@ -146,11 +152,11 @@ const simulator = {
     const max = fresh ? t.limit : t.limit - t.generation;
     this.launch = { training: t, fresh, kind };
     $("#trainingLaunchTitle").textContent = act
-      ? fresh ? "New Act 1 run" : "Continue Act 1 training"
+      ? fresh ? "New campaign" : "Continue campaign"
       : fresh ? "New simulator run" : "Continue training";
     const summary = $("#trainingSummary");
     if (act && replacing)
-      summary.textContent = "Replace the current Act 1 run at generation " + t.generation + " with a fresh population?";
+      summary.textContent = "Replace generation " + t.generation + " with a fresh population of 25 networks? Two maps per generation from a pool of " + t.pool_size + ".";
     else if (replacing)
       summary.textContent =
         "Start with a fresh population? The generation " + t.generation +
@@ -158,15 +164,17 @@ const simulator = {
     else if (fresh) summary.textContent = "Start with a fresh population.";
     else if (act && t.legacy) summary.textContent = legacyContinuation;
     else summary.textContent = "Add generations to the checkpoint at generation " + t.generation + ".";
+    if (act && !fresh && t.upcoming)
+      summary.textContent += " Next maps: " + t.upcoming.join(" and ") + ".";
     $("#trainingRange").textContent = "(1 to " + max + ")";
     const input = $("#trainingGenerations");
     input.max = max;
     input.value = Math.min(5, max);
-    show("#continuationOptions", act && !fresh);
+    show("#continuationOptions", act);
     $("#add400").disabled = max < 400;
     input.oninput = () => {
       $("#trainingTarget").textContent = input.validity.valid
-        ? "Target: " + (t.generation + input.valueAsNumber) : "";
+        ? "Target: " + ((fresh ? 0 : t.generation) + input.valueAsNumber) : "";
     };
     $("#add400").onclick = () => {
       input.value = 400;
@@ -307,7 +315,7 @@ const simulator = {
     $("#twoFightMode").ariaPressed = String(!act);
     this.updateLaunch();
     if (act) {
-      $("#context").innerHTML = icon("cpu") + "Ironclad &middot; A0 &middot; Act 1 training &middot; Act 3 test";
+      $("#context").innerHTML = icon("cpu") + "Ironclad &middot; A0 &middot; Neow to Act 3";
       return actView.render(this.data.act);
     }
     const { config: c, run, active, ids, busy, cancelling } = this.data;
@@ -566,6 +574,8 @@ function actStats(h) {
     ["Next breeding temp.", h.temperature + "×"],
     ["Stagnation", h.stagnation],
   ];
+  if (h.reached) stats.push(["Reached Act 2", h.reached[0]], ["Reached Act 3", h.reached[1]],
+    ["Campaign wins", h.victories], ["Retries", h.retries]);
   $("#actStats").replaceChildren(...stats.map(([label, value]) => {
     const metric = actNode("div");
     metric.append(actNode("dt", label), actNode("dd", value));
@@ -576,7 +586,8 @@ function actStats(h) {
 function actCell(seed, index, trial) {
   const value = trialProgress(trial);
   const label = value == null ? "Pending" : value === 100 ? "Cleared" : "Row " + trial.route.at(-1).row;
-  const button = actNode("button", label, "act-cell");
+  const act = trial?.acts?.length ?? trial?.act_count;
+  const button = actNode("button", act ? "Act " + act + " · " + label : label, "act-cell");
   button.dataset.cell = index;
   button.disabled = !trial;
   button.title = trial
@@ -592,6 +603,10 @@ function actInventory(trial) {
     panel.textContent = "Awaiting trial results";
     return;
   }
+  if (!trial.deck) {
+    panel.textContent = "Loading generation...";
+    return;
+  }
   const { hp, max_hp, boss, fights, steps, route, deck, relics } = trial;
   panel.replaceChildren(
     actNode("strong", trial.seed + " · Draw " + trial.draw),
@@ -599,12 +614,16 @@ function actInventory(trial) {
     actNode("p", actScore(trial), "act-score"),
     actNode("p", "Neow: " + itemName(trial.opening)),
     actNode("p", `Boss: ${itemName(boss.replace(/_BOSS$/, ""))} · ${fights} fights · ${steps} steps`),
-    actNode("h3", "Route"),
   );
-  const path = actNode("ol");
-  for (const { row, col, point_type } of route)
-    path.append(actNode("li", `${row}. ${point_type} (col ${col})`));
-  panel.append(path);
+  for (const a of trial.acts ?? [{ route }]) {
+    panel.append(actNode("h3", a.act ? "Act " + a.act + " · " + itemName(a.boss.replace(/_BOSS$/, "")) : "Route"));
+    if (a.act) panel.append(actNode("p", itemName(a.ancient) + ": " + itemName(a.opening) +
+      " · " + a.kills + " kills · " + a.hp + " HP"));
+    const path = actNode("ol");
+    for (const { row, col, point_type } of a.route)
+      path.append(actNode("li", `${row}. ${point_type} (col ${col})`));
+    panel.append(path);
+  }
 
   function entry(id, upgrades, count) {
     const el = actNode("div", null, "item");
@@ -671,10 +690,11 @@ const actView = {
     $("#actError").textContent = t.error || "";
     show("#actError", !!t.error);
     $("#actStage").textContent = running
-      ? `Generation ${Math.min(t.generation + 1, t.target)} / ${t.target} · ${t.generation} committed`
+      ? `Generation ${Math.min(t.generation + 1, t.target)} / ${t.target} · ${t.generation} committed` +
+        (t.retry ? " · Retry " + t.retry : "")
       : `Generation ${t.generation} / ${t.limit}`;
-    $("#actCount").textContent = running ? `${t.done} / ${t.total} trials`
-      : simulator.data.busy ? "Another job is running" : `${t.networks} networks · ${t.total} trials per generation`;
+    $("#actCount").textContent = running ? `${t.done} / ${t.total} trials · ${t.upcoming.join(" + ")}`
+      : simulator.data.busy ? "Another job is running" : `${t.networks} networks · ${t.total} trials · 2 of ${t.pool_size} seeds`;
     show("#actProgress", running);
     $("#actProgress").max = t.total;
     $("#actProgress").value = t.done;
@@ -710,7 +730,7 @@ const actView = {
       const pick = $("#actGeneration");
       pick.replaceChildren(new Option(t.status === "running" ? "Follow live" : "Latest generation", ""));
       document.querySelectorAll("#actTraining .act-seed").forEach((el, i) => {
-        el.textContent = t.seeds[i % t.seeds.length];
+        el.textContent = "Map " + (i + 1);
       });
       if (!t.history.length) {
         const empty = actNode("td", "No completed generations");
@@ -736,9 +756,11 @@ const actView = {
             actNode("td", h.fitness == null ? "Legacy" : fitnessLabel(h.fitness)),
             actNode("td", h.points), actNode("td", fitnessLabel(h.avg_fitness, 2)),
             actNode("td", h.clears), actNode("td", h.furthest));
-          t.seeds.forEach((seed, i) => {
+          h.cases.forEach((trial, i) => {
             const cell = actNode("td");
-            cell.append(actCell(seed, i, h.cases.find((r) => r.seed === seed)));
+            const button = actCell(trial.seed, i, trial);
+            button.textContent = trial.seed + " · " + button.textContent;
+            cell.append(button);
             row.append(cell);
           });
           body.insertBefore(row, body.rows[index] ?? null);
@@ -765,13 +787,14 @@ const actView = {
       row.classList.toggle("selected", Number(row.dataset.generation) === generation);
 
     const cases = d?.cases ?? champion.cases;
+    const seeds = champion ? champion.cases.map((c) => c.seed) : t.seeds;
     const rows = Array.from({ length: t.networks }, (_, id) => {
       const results = cases.filter((r) => r.network === id);
       return {
         id,
         results,
-        cells: t.seeds.map((seed) => results.find((r) => r.seed === seed)),
-        clears: results.filter((r) => r.outcome === "boss_clear").length,
+        cells: seeds.map((seed) => results.find((r) => r.seed === seed)),
+        clears: results.reduce((total, r) => total + (r.clears ?? Number(r.outcome === "boss_clear")), 0),
         fitness: results.length && results.every((r) => Number.isFinite(r.fitness))
           ? results.reduce((sum, r) => sum + r.fitness, 0) : null,
         points: results.reduce((sum, r) => sum + r.points, 0),
@@ -789,8 +812,8 @@ const actView = {
     if (order === "rank")
       rows.sort((a, b) => Number(!a.results.length) - Number(!b.results.length) ||
         b.clears - a.clears || (legacy ? b.points - a.points : b.fitness - a.fitness));
-    this.networkOptions(rows, selected, t.seeds.length);
-    this.inspect(t.seeds, selected, active, champion, generation);
+    this.networkOptions(rows, selected, seeds.length);
+    this.inspect(seeds, selected, active, champion, generation);
   },
   networkOptions(rows, selected, count) {
     const pick = $("#actNetworkPick");

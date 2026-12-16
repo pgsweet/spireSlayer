@@ -60,12 +60,46 @@ def _boss_node(obs, action, act_index):
              "Expected the single mapped boss node")
 
 
-def _combat(obs, actions):
-    creatures = obs["combat"]["creatures"]
-    player, = [c for c in creatures if c["side"] == "Player"]
-    _require(player["model_id"] == "IRONCLAD" and all(
+def _check_status(creatures):
+    _require(all(
         c["side"] in ("Player", "Enemy") and type(c["hp"]) is int and c["hp"] >= 0
         and c["alive"] is (c["hp"] > 0) for c in creatures), "Unclear combatant status")
+
+
+def _pilot_view(obs):
+    """Resolve the owner before using the single-player linked combat layout."""
+    combat = obs["combat"]
+    creatures = combat["creatures"]
+    players = [c for c in creatures if c["side"] == "Player"]
+    owners = [c for c in players if c["model_id"] == "IRONCLAD"]
+    _require(len(owners) == 1, "Missing or ambiguous Ironclad")
+    owner = owners[0]
+    if len(players) == 1:
+        return obs, owner
+
+    _check_status(creatures)
+    ids = [c.get("combat_id") for c in creatures]
+    _require(all(type(i) is int and i >= 0 for i in ids) and len(set(ids)) == len(ids),
+             "Ambiguous combat IDs")
+    # Native VisibleInventory reads both values directly from _player.Creature.
+    visible = obs.get("visible") or {}
+    hp, maximum = visible.get("current_hp"), visible.get("max_hp")
+    _require(type(hp) is int and type(maximum) is int and 0 <= hp <= maximum > 0
+             and all(type(c.get("max_hp")) is int and c["hp"] <= c["max_hp"] > 0 for c in players),
+             "Invalid player-side HP")
+    matches = [c for c in players if (c["hp"], c["max_hp"]) == (hp, maximum)]
+    _require(len(matches) == 1 and matches[0] is owner, "Ambiguous combat owner")
+    # Keep native target lists and actions intact: unsupported targets must fail.
+    rows = [c for c in creatures if c is owner or c["side"] == "Enemy"]
+    return dict(obs, combat=dict(combat, creatures=rows)), owner
+
+
+def _combat(obs, actions):
+    creatures = obs["combat"]["creatures"]
+    players = [c for c in creatures if c["side"] == "Player"]
+    _require(len(players) == 1 and players[0]["model_id"] == "IRONCLAD", "Unexpected combat owner")
+    player = players[0]
+    _check_status(creatures)
     enemy_alive = any(c["alive"] for c in creatures if c["side"] == "Enemy")
     kind = obs["decision"]["kind"]
     if not player["alive"]:
@@ -117,7 +151,7 @@ def boss_result(frames: list[dict], *, validate_prompt=None, act_index=0) -> boo
                          "Unexpected boss prompt")
                 validate_prompt(frame)
                 continue
-            outcome = _combat(obs, legal)
+            outcome = _combat(_pilot_view(obs)[0], legal)
             if outcome is not None:
                 _require(i == len(frames) - 1 and i > 1, "Unexpected boss result boundary")
                 return outcome

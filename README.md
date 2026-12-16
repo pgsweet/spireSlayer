@@ -11,7 +11,7 @@ The [current goal](notes/plan.md#act-1-boss) is to defeat the Act 1 boss
 as Ironclad in one continuous Standard run from the opening choice. The
 first fight is a regression test. [Act 1 selection](CODE_BIBLE.md#what-evolves)
 ranks networks by boss clears, then progress fitness. [Two-room diagnostics](notes/divine-two-fights.md#measured-runs)
-verified the points on simulated wins and a loss. [Act 1 training](#act-1-training)
+verified the points on simulated wins and a loss. [Campaign training](#act-1-training)
 is experimental. A native simulator clear has been observed on a training seed.
 
 ## Setup on Windows
@@ -24,23 +24,27 @@ py -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
 
-## Act 1 training
+<a id="act-1-training"></a>
+## Three-act training
 
 Open [Simulator](http://127.0.0.1:8766/#simulator) using the
-[Windows simulator setup](#simulator-benchmark). **Act 1** is the default.
+[Windows simulator setup](#simulator-benchmark). **Campaign** is the default.
 Choose **Start training** or **New run** for 25 random Ironclad A0 networks.
 **Continue** uses the saved offspring. Enter up to 1,000 generations total
-per Act 1 run. At generation 100 you can add up to 900 more. Allow about
+per run. At generation 100 you can add up to 900 more. Allow about
 4 GB of disk space per 1,000 generations for champion weights and trial history.
 **Stop** discards the incomplete generation. A restart never starts work.
 For a longer continuation choose **Continue > 400 generations**, check the
 target, then **Continue training**. This adds 400 to the saved generation
-without replacing the population or changing the two training seeds.
+without replacing the population. For a clean experiment choose **New run**
+and the **400 generations** preset.
 
 The same network chooses at Neow, navigates the map, plays fights and makes
-room and reward choices. Each network plays both development seeds with a
-shared action draw that changes each generation. Stop at death or the boss
-result before boss rewards. Boss clears outrank all other results. Then
+room and reward choices. All 25 play the same two maps with a common draw.
+Each ten-generation block shuffles 20 training seeds without replacement.
+Compare whole blocks: a single jump in fitness may reflect easier maps.
+Each trial continues until death or the Act 3 boss result. Total boss clears
+across both maps outrank all other results. Sum fitness across acts, then
 compare total fitness: +10 per completed floor, +3 per confirmed kill,
 +15 per won elite node, +30 on boss entry, +200 for a clear. A lost
 fight earns up to 10 more for the fraction of initial HP removed from
@@ -109,13 +113,13 @@ same maps are reused for comparisons, not as fresh evidence on every run.
 
 ### Frozen champion test
 
-With training idle, open **Simulator > Act 1** and scroll just below
+With training idle, open **Simulator > Campaign** and scroll just below
 **Champion history**. The selected generation's champion is shown next to
 **Frozen champion test**. Select another generation in the table or picker,
 then press **Test through Act 3**. This runs both training maps separately.
 
-- **Recorded draw** checks that Act 1 matches the saved trace, then continues
-  after a win. A recorded loss should end at the same place.
+- **Recorded draw** checks the saved campaign result. For older champions
+  it checks the Act 1 trace, then continues after a win.
 - **Fresh draw** samples new decisions with the same weights on the same
   maps. It is not a test on unseen seeds.
 

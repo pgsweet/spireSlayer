@@ -149,7 +149,10 @@ test("Act 1 preset adds 400 without submitting and respects remaining capacity",
   simulator.openLaunch(false, "act");
   assert.equal($("#add400").disabled, true);
   simulator.openLaunch(true, "act");
-  assert.equal($("#continuationOptions").hidden, true);
+  assert.equal($("#continuationOptions").hidden, false);
+  assert.equal($("#add400").disabled, false);
+  $("#add400").onclick();
+  assert.equal($("#trainingTarget").textContent, "Target: 400");
 });
 
 test("Legacy Continue explains the saved offspring and scoring change only when resuming", () => {
@@ -165,6 +168,15 @@ test("Legacy Continue explains the saved offspring and scoring change only when 
   simulator.data.act.legacy = false;
   simulator.openLaunch(false, "act");
   assert.doesNotMatch($("#trainingSummary").textContent, /new fitness/);
+});
+
+test("Campaign progress reserves 100 for Act 3 victory", () => {
+  const route = Array.from({ length: 16 }, (_, i) => ({ row: i + 1 }));
+  const acts = [{ route }, { route }, { route }];
+  assert.equal(progress({ outcome: "victory", acts, route }), 100);
+  const loss = progress({ outcome: "death", acts, route });
+  assert.ok(loss > 95 && loss < 100);
+  assert.ok(progress({ outcome: "death", acts: acts.slice(0, 2), route }) < loss);
 });
 
 test("two-room outcomes use progress, never enemy points or remaining HP", () => {

@@ -8,6 +8,7 @@ from statistics import median
 from tempfile import TemporaryDirectory
 from threading import Event
 from time import perf_counter
+from unittest.mock import patch
 
 from src import act_training as training, act_worker as worker
 from src.dashboard import Runs
@@ -62,7 +63,8 @@ def check(root, repeats, target):
               f"median {median(times):.3f}s ({speedup:.2f}x)", flush=True)
 
         # Also measure the real training path, including new weights and disk writes.
-        with TemporaryDirectory(dir=RUNS) as temp:
+        # Pin only the benchmark schedule to the same maps as the reference traces.
+        with TemporaryDirectory(dir=RUNS) as temp, patch.object(training, "seed_pair", return_value=training.SEEDS):
             job = training.ActTraining(Runs(Path(temp)), (root,))
             job.run_id, job.live, job.target = RUN_ID, [], repeats
             elapsed = []

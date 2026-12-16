@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 from src import act_training as training
 from src.dashboard import Runs
+from src.frozen_champion import load_champion
 from src.training.act_reward import fitness
 from tests import test_dashboard
 from tests.test_act_worker import result
@@ -22,13 +23,13 @@ SCHEMA_2 = dict(training.SPEC, schema=2, policy=1, inputs=9741, actions=247,
                 genetics="adaptive-v1", reward="progress-v1")
 
 
-def batch(draw, winner=4):
+def batch(draw, winner=4, *, seeds=training.SEEDS):
     cases = []
-    for seed, slot in product(training.SEEDS, range(training.SIZE)):
+    for seed, slot in product(seeds, range(training.SIZE)):
         case = result(seed, draw, slot)
         if slot == 0:
             case["points"] = 3
-        if slot == winner and seed == training.SEEDS[0]:
+        if slot == winner and seed == seeds[0]:
             case.update(outcome="boss_clear", hp=2, steps=150, fights=8, points=4,
                         route=[dict(col=3, row=i, point_type="Monster" if i < 16 else "Boss")
                                for i in range(1, 17)])
@@ -39,12 +40,31 @@ def batch(draw, winner=4):
     return cases
 
 
-def run(runtime, models, draw, progress, cancelled):
-    for i, case in enumerate(batch(draw), 1):
+def run(runtime, models, draw, progress, cancelled, *, seeds):
+    for i, case in enumerate(batch(draw, seeds=seeds), 1):
         progress(i, training.TOTAL, case)
 
 
 class RankingTests(TestCase):
+    def test_shuffled_pairs_cover_the_pool_and_retry_exactly(self):
+        pool = training.act_worker.TRAINING_POOL
+        self.assertEqual(len(set(pool)), 20)
+        self.assertTrue(set(pool).isdisjoint(training.act_worker.HOLDOUTS))
+        def block(run, start):
+            return [training.seed_pair(run, n) for n in range(start, start + 10)]
+        pairs = block(7, 441)
+        self.assertEqual(pairs, block(7, 441))
+        self.assertNotEqual(pairs, block(7, 451))
+        self.assertNotEqual(pairs, block(8, 441))
+        self.assertCountEqual([seed for pair in pairs for seed in pair], pool)
+        cases = batch(20445, seeds=pairs[4])
+        scores, best = training.evaluate(7, 445, cases, seeds=pairs[4])
+        self.assertEqual(len(scores), 25)
+        self.assertEqual(tuple(c["seed"] for c in best["cases"]), pairs[4])
+        cases[0]["seed"] = pairs[5][0]
+        with self.assertRaises(ValueError):
+            training.evaluate(7, 445, cases, seeds=pairs[4])
+
     def test_boss_before_points_and_distinct_champion_inventories(self):
         cases = batch(20001)
         scores, best = training.evaluate(7, 1, cases)
@@ -97,6 +117,43 @@ class RankingTests(TestCase):
 
 
 class PersistenceTests(TestCase):
+    def test_retry_discards_all_partial_scores_and_reloads_same_pair(self):
+        from src.campaign import training_case
+        folder = Path(self.enterContext(TemporaryDirectory()))
+        job = training.ActTraining(Runs(folder), ("root",))
+        job.run_id = 9
+        attempts = []
+
+        def simulate(runtime, parents, draw, progress, cancelled, *, seeds):
+            attempts.append((id(parents), draw, seeds))
+            for i, c in enumerate(batch(draw, seeds=seeds), 1):
+                c["acts"] = [dict(act=1, ancient="NEOW", cleared=c["outcome"] == "boss_clear",
+                                  kills=c["points"], **{k: c[k] for k in (
+                                      "fights", "hp", "steps", "opening", "boss", "route",
+                                      "elites", "damage_bonus", "trace_sha256")})]
+                if c["acts"][0]["cleared"]:
+                    c.update(outcome="death", hp=0)
+                    c["acts"][0].update(cleared=False, hp=0)
+                progress(i, 50, training_case(c))
+                if len(attempts) == 1:
+                    raise training.act_worker.TrialFailure(seeds[0], draw, 0)
+
+        with patch.object(training.act_worker, "run_population", simulate), self.assertLogs(training.LOG):
+            job._generation(training.act_worker._Lanes(None, 1, campaign=True))
+        self.assertEqual(attempts, [(attempts[0][0], draw, training.seed_pair(9, 1)) for draw in (20001, 21001)])
+        restored = training.ActTraining(Runs(folder), ("root",))
+        self.assertEqual(restored.history, job.history)
+        self.assertEqual(restored.history[0]["retries"], 1)
+        view = restored.view(1)
+        for short in view["history"][0]["cases"]:
+            full = next(c for c in view["detail"]["cases"]
+                        if (c["network"], c["seed"]) == (short["network"], short["seed"]))
+            self.assertNotIn("deck", short)
+            self.assertIn("deck", full)
+            self.assertEqual(short["act_count"], len(full["acts"]))
+            self.assertEqual(short["route"], full["route"][-1:])
+        self.assertEqual([c["draw"] for c in restored.batches[0]], [21001] * 50)
+
     def test_schema_2_reload_and_continue_with_schema_3(self):
         store = training.Checkpoints(Path(self.enterContext(TemporaryDirectory())))
         parents = [training.act_policy.policy(13)] * training.SIZE
@@ -189,6 +246,12 @@ class PersistenceTests(TestCase):
         restored = training.ActTraining(Runs(folder), ("root",))
         self.assertFalse(restored.view()["legacy"])
         self.assertEqual(restored.history, job.history)
+        self.assertEqual(restored.view()["seeds"], list(training.seed_pair(job.run_id, 2)))
+        self.assertEqual(restored.view(1)["seeds"], list(training.SEEDS))
+        _, info = load_champion(folder, 2)
+        self.assertEqual([c["seed"] for c in info["cases"]], restored.view(2)["seeds"])
+        _, old = load_champion(folder, 1)
+        self.assertEqual([c["seed"] for c in old["cases"]], list(training.SEEDS))
         self.assertEqual(restored.batches[0], cases)
         self.assertEqual(restored.history[1]["temperature"], 1)
         self.assertEqual(restored.history[1]["origin"], "legacy mutation")
@@ -281,9 +344,12 @@ class DashboardTests(TestCase):
         self.enterContext(patch.object(training.act_worker, "prepared", return_value=nullcontext()))
         job = self.server.benchmarks.act
 
-        def fail(runtime, models, draw, progress, cancelled):
-            progress(1, 50, batch(draw)[0])
-            raise training.act_worker.TrialFailure(training.SEEDS[0], draw, 3) from RuntimeError("private path")
+        attempted = []
+
+        def fail(runtime, models, draw, progress, cancelled, *, seeds):
+            attempted.extend(seeds)
+            progress(1, 50, batch(draw, seeds=seeds)[0])
+            raise training.act_worker.TrialFailure(seeds[0], draw, 3) from RuntimeError("private path")
 
         for runner, expected in [(fail, "network #03"), (run, "checkpoint")]:
             with self.subTest(expected=expected), self.assertLogs(training.LOG), \
@@ -298,7 +364,7 @@ class DashboardTests(TestCase):
                 self.assertNotIn("private path", view["error"])
                 if runner is fail:
                     save.assert_not_called()
-                    self.assertIn(training.SEEDS[0], view["error"])
+                    self.assertIn(attempted[0], view["error"])
                     self.assertIn("20001", view["error"])
                 else:
                     save.assert_called_once()
@@ -360,10 +426,10 @@ class DashboardTests(TestCase):
 
         ready = Event()
 
-        def pause(runtime, models, draw, progress, cancelled):
+        def pause(runtime, models, draw, progress, cancelled, *, seeds):
             if draw == 20001:
-                return run(runtime, models, draw, progress, cancelled)
-            progress(1, 50, batch(draw)[0])
+                return run(runtime, models, draw, progress, cancelled, seeds=seeds)
+            progress(1, 50, batch(draw, seeds=seeds)[0])
             ready.set()
             cancelled.wait(10)
             raise InterruptedError
@@ -375,6 +441,9 @@ class DashboardTests(TestCase):
             self.assertTrue(ready.wait(10))
             live = view()
             self.assertEqual((live["generation"], live["done"]), (1, 1))
+            self.assertEqual(live["upcoming"], live["seeds"])
+            self.assertEqual(live["seeds"], list(training.seed_pair(live["run_id"], 2)))
+            self.assertEqual(view("?act_generation=1")["upcoming"], live["seeds"])
             self.assertFalse(live["detail"]["complete"])
             self.assertEqual(len(view("?act_generation=1")["detail"]["cases"]), 50)
             self.assertEqual(self.post("{}", "/api/benchmarks")[0], 409)

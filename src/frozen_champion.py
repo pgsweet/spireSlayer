@@ -16,12 +16,17 @@ def _winner(run_id, gen, raw):
         raise ValueError("Invalid Act 1 trial payload")
     record = json.loads(raw, object_pairs_hook=unique_fields)
     legacy = isinstance(record, list)
+    seeds = training.SEEDS
+    if isinstance(record, dict) and "seeds" in record:
+        seeds = training.seed_pair(run_id, gen)
+        if record.pop("seeds") != list(seeds):
+            raise ValueError("Unexpected Act 1 map pair")
     if not legacy:
         if not (isinstance(record, dict) and record.keys() == {"cases", "diversity"}
                 and type(record["diversity"]) in (int, float) and 0 <= record["diversity"] <= 1):
             raise ValueError("Invalid Act 1 champion record")
     cases = record if legacy else record["cases"]
-    _, winner = training.evaluate(run_id, gen, cases, legacy=legacy)
+    _, winner = training.evaluate(run_id, gen, cases, legacy=legacy, seeds=seeds)
     return winner
 
 
@@ -48,7 +53,7 @@ def _select(db, run_id, last, generation, modern):
             if best is not None:
                 raise ValueError("Legacy generation after scored Act 1 generation")
             continue
-        rank = winner["clears"], winner["fitness"], gen
+        rank = "acts" in winner["cases"][0], winner["clears"], winner["fitness"], gen
         if best is None or rank > best[0]:
             best = rank, winner, raw
     if previous != last or not modern or best is None:

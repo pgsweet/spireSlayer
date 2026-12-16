@@ -9,7 +9,7 @@ import numpy as np
 from . import act_map, linked_policy as linked
 from .act_menus import KINDS as ROOM_KINDS, menu_options
 from .act_prompts import KINDS as PROMPTS, card_picks, follow_up
-from .act_one import _decision, _require
+from .act_one import _decision, _pilot_view, _require
 from .observations import MAX_CARDS, MAX_ENEMIES
 from .policy import NeuralPolicy
 from .two_fights import _name, _number
@@ -86,18 +86,20 @@ def _potions(obs, slots, creatures):
         offset = 0
         if kind == "use_potion":
             target = params["target_id"]
-            offset = 1 if target is None else targets[_number(target)]
+            _require(target is None or _number(target) in targets, "Unsupported potion target")
+            offset = 1 if target is None else targets[target]
         index = POTION + i * POTION_STRIDE + offset
         _require(slots[index] is None, "Ambiguous potion action")
         slots[index] = action["action_id"]
 
 
 def _combat_features(frame, prefix, extra, slots, act_index):
-    obs = frame["observation"]
+    obs, player = _pilot_view(frame["observation"])
+    if obs is not frame["observation"]:
+        frame = dict(frame, observation=obs)
     hand, enemies, plays = linked.combat_slots(frame, potions=True, act_index=act_index)
     slots[:linked.ACTIONS] = plays
     combat = obs["combat"]
-    player, = [c for c in combat["creatures"] if c["side"] == "Player"]
     _potions(obs, slots, [player, *enemies])
     prefix[2:6] = [_number(obs["run"]["gold"]) / 100,
                    *(_number(combat[k]) / 10 for k in ("energy", "max_energy", "turn"))]
@@ -158,7 +160,14 @@ class Decision:
             # Categorical sampling still consumes a draw for a forced action.
             rng.random()
             return next(slot for slot in self.slots if slot is not None)
-        return self.slots[rng.choice(ACTIONS, p=model.probabilities(self.vector, self.mask))]
+        mask = self.mask
+        prefix = None
+        if not mask[MENU:].any():
+            prefix = linked.INPUTS + _CONTEXT + _COMBAT
+            if mask[MAP:MENU].any():
+                prefix += act_map.INPUTS
+        probs = model.probabilities(self.vector, mask, prefix=prefix)
+        return self.slots[rng.choice(ACTIONS, p=probs)]
 
 
 def encode_act(frame, *, act_index=0):
