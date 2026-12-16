@@ -106,6 +106,43 @@ its own process and temporary profile. Parallel completions are serialized
 for progress; the CLI report preserves schedule order. The website stores
 cells by completion with explicit network, game and draw identifiers.
 
+### Genetic training
+
+The first [dashboard training](../README.md#simulator-training) session used
+25 policies initialized from seeds 0-24. Generation N scores the parents
+on both maps with four unique phased draws, beginning at 1000 + 4(N-1).
+All 200 trials must be complete; never reuse frozen history for selection.
+Rank only by total confirmed enemy defeats, shuffle exact ties, keep three
+elites and sample 22 parents with replacement from the top six. Each weight
+or bias independently has a 5% chance of Gaussian noise with sigma 0.1.
+No selection pressure for HP, speed, loot, room clears or holdout scores.
+
+| Generation | Enemy points / 800 | Both fights won / 200 |
+| --- | ---: | ---: |
+| 1 | 726 | 144 |
+| 2 | 739 | 139 |
+| 3 | 772 | 172 |
+| 4 | 761 | 161 |
+| 5 | 781 | 181 |
+
+Use matched draws to compare populations. These are population totals,
+not independent samples of unseen maps. Draws affect policy sampling, not
+the game seed. Neither holdout nor audit enters fitness.
+
+| Phased draws | Initial points | Generation 5 points | Initial double wins | Generation 5 double wins |
+| --- | ---: | ---: | ---: | ---: |
+| 9000-9003 | 700 | 769 | 107 | 169 |
+| 10000-10003 | 721 | 770 | 126 | 170 |
+| 10004-10007 | 737 | 796 | 138 | 196 |
+
+The last two rows reloaded the checkpoint after training. To audit the
+latest validated population read-only on those draws, use the same Windows
+environment and isolation requirements as the dashboard:
+
+```powershell
+.\.venv\Scripts\python.exe -B -W error -m tests.check_linked_training --isolated-simulator "D:\Steam\steamapps\common\Slay the Spire 2"
+```
+
 ### Dashboard speed
 
 The original local dashboard batch (8edb2f0) took 141.814 s. Using

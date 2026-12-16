@@ -77,7 +77,8 @@ separate from measured results.
   count. No other shaping. Synthetic trials still use boolean wins.
   Never coerce missing results to false. No gradient updates
   during evolution. The older one-step REINFORCE demo is independent.
-  Both learning checks are synthetic. Do not deploy test weights.
+  The two-room pilot is separate from synthetic checks and Act 1 selection.
+  Do not deploy test weights.
 - See [resume instructions](README.md#save-and-resume) and the
   [offline trace example](README.md#offline-decision-traces). Keep both
   under `runs/`. A checkpoint is not a game save; a trace is not a simulator.
@@ -156,18 +157,22 @@ compiles a temporary linked host only. Use `tests.test_linked_diagnostic`
 for fake requests. The user approved as many isolated simulator sessions
 as necessary for the two-fight diagnostic, first rewards and replays.
 Use `tests.check_linked` without elevation only in verified OS isolation.
-No live input, training, second rewards or act advance. See the [frozen
+No live input, second rewards or act advance. See the [frozen
 network cases](notes/divine-two-fights.md#frozen-neural-decisions) and run
 `tests.test_linked_policy` and `tests.test_linked_population` offline.
 The [population comparison](notes/divine-two-fights.md#population-comparison)
 uses the same isolation boundary. Reproduce individual cells with `--phased`.
-Next: inspect the user's first complete 200-trial snapshot for failures,
-score ties and differences by seed and draw. Do not count cancelled or
-interrupted batches. Investigate additional two-room scenarios and their unsupported
+The user requested [genetic training](notes/divine-two-fights.md#genetic-training).
+Only the isolated two-room dashboard trains on simulator outcomes. Five
+generations are saved locally. Do not overwrite or advance that checkpoint
+for tests. Run `tests.test_linked_training`, `tests.test_worker_weights`
+and `tests.test_dashboard`; use the read-only checkpoint audit for native
+validation. Never select on validation scores or score partial generations.
+Next: investigate additional two-room scenarios and their unsupported
 cards, powers, intents or menus before widening the seed allowlist.
-Only one of eight common scenarios separated candidates. Keep early deaths
+Keep early deaths
 distinct from invalid trials. Do not change the reward to break ties,
-treat two-room results as act clears or evolve weights. Keep the existing
+treat two-room results as act clears or assume generalization. Keep the existing
 combat host restricted. The following
 capture backlog remains useful for independent evidence.
 

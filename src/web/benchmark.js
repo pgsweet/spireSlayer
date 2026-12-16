@@ -9,8 +9,66 @@ const simulator = {
   url() {
     return "/api/benchmarks" + (this.selected ? "/" + this.selected : "");
   },
+  renderTraining(t) {
+    show("#nativeTraining", !!t);
+    if (!t) return;
+    const running = t.status === "running";
+    const stopping = running && t.cancelling;
+    const validationDue = t.validated_generation < t.generation;
+    const limit = t.generation >= t.limit && !validationDue;
+    const button = $("#startTraining");
+    button.disabled = this.sending || !$("#problem").hidden || (running ? stopping : this.data.busy || limit);
+    button.classList.toggle("stop", running);
+    if (running) button.innerHTML = icon("square") + (stopping ? "Stopping" : "Stop");
+    else if (limit) button.textContent = "Limit reached";
+    else if (validationDue) button.innerHTML = icon("play") + "Run holdout";
+    else button.innerHTML = t.generation
+      ? icon("plus") + "Continue +" + Math.min(5, t.limit - t.generation)
+      : icon("play") + "Start training";
+    const status = stopping ? "stopping" : t.status;
+    if ($("#trainingStatus").dataset.status !== status) {
+      $("#trainingStatus").dataset.status = status;
+      $("#trainingStatus").innerHTML = statusBadge(status);
+    }
+
+    const phase = { baseline: "Baseline holdout", training: "Training", validation: "Latest holdout" };
+    const generation = "Generation " + t.generation;
+    $("#trainingStage").textContent = running
+      ? generation + " / " + t.target + " · " + (phase[t.phase] ?? "Preparing simulator")
+      : generation + (limit ? " · Limit reached" : " · 5 generations per batch");
+    $("#trainingCount").textContent = running
+      ? t.done + " / " + t.total + " trials"
+      : this.data.busy ? "Another job is running" : "Outcome-based evolution";
+    show("#trainingProgress", running);
+    $("#trainingProgress").max = t.total;
+    $("#trainingProgress").value = t.done;
+
+    const bar = (value, max) =>
+      `<td><div class="training-score" style="--score:${pct(value / max)}">${value}</div></td>`;
+    const history = t.history
+      .slice()
+      .reverse()
+      .map((row) =>
+        `<tr><th scope="row">${row.generation}</th>${bar(row.points, 800)}${bar(row.wins, 200)}<td>${row.best}</td></tr>`,
+      )
+      .join("") || '<tr><td colspan="4">No completed generations</td></tr>';
+    if (history !== this.lastHistory) {
+      $("#trainingHistory").innerHTML = history;
+      this.lastHistory = history;
+    }
+
+    $("#holdoutLatest").textContent = t.after ? "Latest · Gen " + t.validated_generation : "Latest";
+    const metrics = [["points", "Points / 800"], ["wins", "Both won / 200"], ["best", "Best / 32"]];
+    $("#trainingHoldout tbody").innerHTML = metrics.map(([key, name]) => {
+      const change = t.before && t.after ? t.after[key] - t.before[key] : null;
+      const tone = change > 0 ? "gain" : change < 0 ? "loss" : "";
+      return `<tr><th scope="row">${name}</th><td>${t.before?.[key] ?? "–"}</td>
+        <td>${t.after?.[key] ?? "–"}</td><td class="${tone}">${change > 0 ? "+" : ""}${change ?? "–"}</td></tr>`;
+    }).join("");
+  },
   render() {
     const { config: c, run, active, ids, busy, cancelling } = this.data;
+    this.renderTraining(this.data.training);
     const cases = run?.cases || [];
     const done = cases.length;
     const running = run?.status === "running";
@@ -35,10 +93,8 @@ const simulator = {
         <div class="value">${value}</div><div class="note">${note}</div></div>`,
       )
       .join("");
-    $("#context").innerHTML =
-      icon("cpu") +
-      "Ironclad &middot; A0 &middot; Two fights " +
-      statusBadge(running && cancelling ? "stopping" : (run?.status ?? "ready"));
+    $("#context").innerHTML = icon("cpu") + "Ironclad &middot; A0 &middot; Two fights";
+    $("#benchStatus").innerHTML = statusBadge(running && cancelling ? "stopping" : (run?.status ?? "ready"));
     show("#benchMenu", ids.length > 0);
     const menu = $("#benchPick");
     if (menu.options.length !== ids.length) {
@@ -64,7 +120,7 @@ const simulator = {
           : run.status === "failed"
             ? "Benchmark failed · Partial results"
             : title(run.status) + " · Partial results";
-    if (busy && !running) stage = active ? "Batch #" + active + " running" : "Synthetic run in progress";
+    if (busy && !running) stage = active ? "Batch #" + active + " running" : "Another job is running";
     $("#benchStage").textContent = stage;
     const eta =
       running && !cancelling && done >= c.workers && done < c.target
@@ -174,6 +230,33 @@ const simulator = {
 };
 
 document.addEventListener("DOMContentLoaded", () => {
+  $("#startTraining").onclick = async () => {
+    const { generation, status } = simulator.data.training;
+    const stop = status === "running";
+    simulator.sending = true;
+    $("#startTraining").disabled = true;
+    $("#startBench").disabled = true;
+    show("#trainingError", false);
+    try {
+      const response = await fetch(stop ? "/api/training/cancel" : "/api/training", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ generation }),
+      });
+      if (response.status !== 201)
+        throw new Error(
+          response.status === 409
+            ? "Generation changed or another job is running. Check the current status before retrying."
+            : "Training request failed.",
+        );
+    } catch (error) {
+      $("#trainingError").textContent = error.message;
+      show("#trainingError", true);
+    } finally {
+      simulator.sending = false;
+      refresh();
+    }
+  };
   $("#benchSort").onchange = () => simulator.render();
   $("#networks").onclick = (e) => {
     const row = e.target.closest("[data-network]");
@@ -203,6 +286,7 @@ document.addEventListener("DOMContentLoaded", () => {
     if (stop && !confirm("Stop this benchmark? Completed trials will be kept.")) return;
     simulator.sending = true;
     $("#startBench").disabled = true;
+    $("#startTraining").disabled = true;
     show("#benchError", false);
     try {
       const response = await fetch("/api/benchmarks" + (stop ? "/" + run.id + "/cancel" : ""), {

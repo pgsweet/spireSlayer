@@ -46,18 +46,65 @@
             ><i data-icon="chevron-down"></i>
           </label>
           <button id="new" class="primary" disabled><i data-icon="plus"></i>New run</button>
-          <label class="select" id="benchMenu" hidden>
-            <select id="benchPick" aria-label="Benchmark history"></select>
-            <i data-icon="chevron-down"></i>
-          </label>
-          <button class="plain" id="download" title="Download results" aria-label="Download results" hidden>
-            <i data-icon="download"></i>
-          </button>
-          <button class="primary" id="startBench" hidden></button>
         </div>
       </div>
       <p id="problem" role="alert" hidden></p>
       <section id="benchmarkPanel" hidden>
+        <section id="nativeTraining" aria-labelledby="trainingTitle" hidden>
+          <div class="row sim-heading">
+            <div class="sim-title">
+              <h2 id="trainingTitle">Native training</h2>
+              <span id="trainingStatus" role="status"></span>
+            </div>
+            <button class="primary" id="startTraining" disabled>Start training</button>
+          </div>
+          <p id="trainingError" role="alert" hidden></p>
+          <div class="row training-stage">
+            <strong id="trainingStage"></strong>
+            <span id="trainingCount"></span>
+          </div>
+          <progress id="trainingProgress" aria-labelledby="trainingStage trainingCount" value="0" max="200"></progress>
+          <div class="training-results">
+            <div>
+              <h3 id="generationTitle">Generation history</h3>
+              <p>Population totals per 200 trials &middot; Best network out of 32 points</p>
+              <div class="generation-scroll" tabindex="0" role="region" aria-labelledby="generationTitle">
+                <table aria-labelledby="generationTitle">
+                  <thead>
+                    <tr><th>Gen</th><th>Points / 800</th><th>Both won / 200</th><th>Best</th></tr>
+                  </thead>
+                  <tbody id="trainingHistory"></tbody>
+                </table>
+              </div>
+            </div>
+            <div>
+              <h3 id="holdoutTitle">Holdout comparison</h3>
+              <p>Same two game seeds &middot; Unseen action draws</p>
+              <table id="trainingHoldout" aria-labelledby="holdoutTitle">
+                <thead>
+                  <tr><th>Metric</th><th>Before</th><th id="holdoutLatest">Latest</th><th>Change</th></tr>
+                </thead>
+                <tbody></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+        <div class="row sim-heading">
+          <div class="sim-title">
+            <h2>Frozen benchmark</h2>
+            <span id="benchStatus"></span>
+          </div>
+          <div class="actions">
+            <label class="select" id="benchMenu" hidden>
+              <select id="benchPick" aria-label="Benchmark history"></select>
+              <i data-icon="chevron-down"></i>
+            </label>
+            <button class="plain" id="download" title="Download results" aria-label="Download results" hidden>
+              <i data-icon="download"></i>
+            </button>
+            <button class="primary" id="startBench" hidden></button>
+          </div>
+        </div>
         <p id="benchError" role="alert" hidden></p>
         <div id="benchStats"></div>
         <div id="benchProgress">

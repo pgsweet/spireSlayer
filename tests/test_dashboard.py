@@ -229,6 +229,36 @@ class DashboardTests(unittest.TestCase):
             self.assertEqual(self.request(path)[1]["ids"], [])
             runner.assert_not_called()
 
+    def test_native_training_explicit_start_cancel_and_exclusion(self):
+        path = "/api/training"
+        body = '{"generation":0}'
+        self.assertEqual(self.post(body, path)[0], 404)
+        self.restart(Path("fake"))
+        ready = Event()
+
+        def waiting(runtime, population, draws, progress, cancelled):
+            ready.set()
+            cancelled.wait(5)
+            raise InterruptedError
+
+        with patch("src.benchmark_worker.run_population", side_effect=waiting) as worker:
+            self.assertEqual(self.request("/api/benchmarks")[1]["training"]["status"], "ready")
+            for bad in ('{}', '{"generation":false}', '{"generation":0,"workers":2}', 'null'):
+                self.assertEqual(self.post(bad, path)[0], 400)
+            self.assertEqual(self.post(body, path, Origin="null")[0], 403)
+            self.assertEqual(self.post('{"generation":1}', path)[0], 409)
+            worker.assert_not_called()
+            self.assertEqual(self.post(body, path)[0], 201)
+            self.assertTrue(ready.wait(5))
+            self.assertEqual(self.request("/api/benchmarks")[1]["training"]["phase"], "baseline")
+            self.assertEqual(self.post(body, path)[0], 409)
+            self.assertEqual(self.post("{}", "/api/benchmarks")[0], 409)
+            self.assertEqual(self.post('{"seed":1,"generations":1}')[0], 409)
+            self.assertEqual(self.post(body, path + "/cancel")[0], 201)
+            self.wait_for_worker()
+            self.assertEqual(self.request("/api/benchmarks")[1]["training"]["status"], "cancelled")
+            self.assertFalse((self.directory / "linked-training.bin").exists())
+
     def test_benchmark_progress_cancel_exclusion_and_history(self):
         path = "/api/benchmarks"
         self.restart(Path("fake"))

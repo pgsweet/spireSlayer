@@ -1,9 +1,11 @@
-"""Windows dashboard bridge: build normally, run native simulations at low integrity only."""
+"""Windows linked bridge: build normally, run native simulations at low integrity only."""
 
-import json
+import base64
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 import hashlib
+from itertools import product
+import json
 import os
 from pathlib import Path
 from queue import SimpleQueue
@@ -12,11 +14,72 @@ import sys
 from tempfile import TemporaryDirectory
 from threading import Event
 
+import numpy as np
+
+from src.training.linked_policy import ACTIONS, INPUTS, VERSION
+from src.training.policy import NeuralPolicy
+from src.training.storage import unique_fields
 from tests.check_divine_catalog import RUNS, runtime_paths, verified_runtime
 from tests.check_divine_battle import run_worker
 from tests.check_linked import diagnostic, run_case
 from tests.check_linked_build import build, verify_sources
-from tests.check_linked_population import _opening, _schedule
+from tests.check_linked_population import MAX_WORKERS, _opening, _schedule
+from tests.linked_diagnostic import LINKED_HIDDEN, SEEDS, validate_policy
+
+
+POLICY_BYTES = 8 * ((INPUTS + 1) * LINKED_HIDDEN + (LINKED_HIDDEN + 1) * ACTIONS)
+_ENCODED_SIZE = 4 * ((POLICY_BYTES + 2) // 3)
+_POPULATION = 25
+
+
+def pack_policy(policy: NeuralPolicy) -> bytes:
+    """Canonical linked weights: w1, b1, w2, b2, C order, little-endian float64."""
+    validate_policy(policy)
+    return b"".join(p.astype("<f8", copy=False).tobytes() for p in policy._parameters())
+
+
+def unpack_policy(data: bytes) -> NeuralPolicy:
+    """Restore independent writable arrays; the caller owns the policy version."""
+    if type(data) is not bytes or len(data) != POLICY_BYTES:
+        raise ValueError("Invalid linked weight size")
+    values = np.frombuffer(data, dtype="<f8")
+    if not np.isfinite(values).all():
+        raise ValueError("Nonfinite linked weights")
+    # As in checkpoint loading, replace every initialized parameter before use.
+    policy = NeuralPolicy(INPUTS, ACTIONS, seed=0, hidden_size=LINKED_HIDDEN)
+    offset = 0
+    for array in policy._parameters():
+        array[:] = values[offset:offset + array.size].reshape(array.shape)
+        offset += array.size
+    validate_policy(policy)
+    return policy
+
+
+def _trial(execute, request):
+    """Decode only fixed-size numeric weights, never executable objects or paths."""
+    if not isinstance(request, list) or len(request) not in (3, 6):
+        raise ValueError("Invalid trial request")
+    seed, draw, network = request[:3]
+    if (seed not in SEEDS or type(draw) is not int or not 0 <= draw < 2**32
+            or type(network) is not int or not 0 <= network < 2**32):
+        raise ValueError("Invalid trial key")
+    policy = None
+    if len(request) == 6:
+        version, digest, payload = request[3:]
+        if (network >= _POPULATION or type(version) is not int or version != VERSION
+                or not isinstance(payload, str) or len(payload) != _ENCODED_SIZE):
+            raise ValueError("Invalid linked weight envelope")
+        data = base64.b64decode(payload, validate=True)
+        if hashlib.sha256(data).hexdigest() != digest:
+            raise ValueError("Linked weight digest mismatch")
+        policy = unpack_policy(data)
+    case, frames = run_case(execute, seed=seed, draw_seed=draw, network=network,
+                            repeat=False, phased=True, policy=policy)
+    reply = [case, _opening(frames, seed)]
+    if policy is not None:
+        # Confirm the policy used for this trial, not the request's claimed hash.
+        reply.append(hashlib.sha256(pack_policy(policy)).hexdigest())
+    return reply
 
 
 def _restrict(root, scratch):
@@ -61,11 +124,11 @@ def _child(root, directory, scratch):
         def execute(**options):
             return diagnostic(call, **options)
 
-        for line in sys.stdin:
-            seed, draw, network = json.loads(line)
-            case, frames = run_case(execute, seed=seed, draw_seed=draw, network=network,
-                                    repeat=False, phased=True)
-            print(json.dumps([case, _opening(frames, seed)], allow_nan=False), flush=True)
+        while line := sys.stdin.readline(_ENCODED_SIZE + 512):
+            if not line.endswith("\n"):
+                raise ValueError("Invalid trial request length")
+            result = _trial(execute, json.loads(line))
+            print(json.dumps(result, allow_nan=False), flush=True)
 
     run_worker(engine, dll, directory / "src/Sts2.NativeSim.GodotHost", process,
                scratch=scratch, batch=True)
@@ -106,10 +169,10 @@ def _lane(root, directory):
             def execute(key):
                 child.stdin.write(json.dumps(key).encode() + b"\n")
                 child.stdin.flush()
-                line = child.stdout.readline()
-                if not line:
+                line = child.stdout.readline(65536)
+                if not line.endswith(b"\n"):
                     raise RuntimeError("Restricted worker closed before trial result")
-                return json.loads(line)
+                return json.loads(line, object_pairs_hook=unique_fields)
 
             try:
                 yield execute
@@ -125,7 +188,7 @@ def _lane(root, directory):
                 raise RuntimeError("Restricted worker shutdown failed")
 
 
-def _batch(schedule, workers, launch, progress, cancelled):
+def _batch(schedule, workers, launch, progress, cancelled, *, weights=None):
     """Each lane owns one host. Publish validated cases on the caller thread."""
     queue = SimpleQueue()
     stopped = Event()
@@ -138,8 +201,15 @@ def _batch(schedule, workers, launch, progress, cancelled):
                         raise InterruptedError
                     if stopped.is_set():
                         break
-                    case, opening = execute(key)
-                    if (case["seed"], case["draw_seed"], case["network"]) != key:
+                    if weights is None:
+                        case, opening = execute(key)
+                    else:
+                        digest, payload = weights[key[2]]
+                        case, opening, actual = execute((*key, VERSION, digest, payload))
+                        if actual != digest:
+                            raise ValueError("Wrong weight digest returned by restricted worker")
+                    if (type(case["draw_seed"]) is not int or type(case["network"]) is not int
+                            or (case["seed"], case["draw_seed"], case["network"]) != key):
                         raise ValueError("Wrong case returned by restricted worker")
                     queue.put((case, opening))
         except Exception as error:
@@ -169,17 +239,39 @@ def _batch(schedule, workers, launch, progress, cancelled):
     return openings
 
 
-def run_isolated(runtime, config, progress, cancelled):
+def _run_verified(runtime, schedule, workers, progress, cancelled, *, weights=None):
     root, directory, digest = runtime
-    workers = config["workers"]
-    schedule = _schedule(config["networks"], config["draws"], workers=workers, dashboard=True)
     verify_sources(directory)
     if _host_digest(directory) != digest:
         raise ValueError("Linked host changed after startup")
     verified_runtime(root)
     if cancelled.is_set():
         raise InterruptedError
-    return _batch(schedule, workers, lambda: _lane(root, directory), progress, cancelled)
+    return _batch(schedule, workers, lambda: _lane(root, directory), progress, cancelled,
+                  weights=weights)
+
+
+def run_isolated(runtime, config, progress, cancelled):
+    workers = config["workers"]
+    schedule = _schedule(config["networks"], config["draws"], workers=workers, dashboard=True)
+    return _run_verified(runtime, schedule, workers, progress, cancelled)
+
+
+def run_population(runtime, population, draws, progress, cancelled):
+    """Snapshot 25 policies, then evaluate the same eight trials per slot in four lanes."""
+    if not isinstance(population, list) or len(population) != _POPULATION:
+        raise ValueError("Expected 25 linked policies")
+    if (not isinstance(draws, list) or len(draws) != 4
+            or not all(type(d) is int and 0 <= d < 2**32 for d in draws) or len(set(draws)) != 4):
+        raise ValueError("Expected four unique unsigned 32-bit draws")
+    if cancelled.is_set():
+        raise InterruptedError
+    schedule = list(product(SEEDS, draws, range(_POPULATION)))
+    weights = []
+    for policy in population:
+        data = pack_policy(policy)
+        weights.append((hashlib.sha256(data).hexdigest(), base64.b64encode(data).decode("ascii")))
+    return _run_verified(runtime, schedule, MAX_WORKERS, progress, cancelled, weights=weights)
 
 
 if __name__ == "__main__":

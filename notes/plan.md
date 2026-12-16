@@ -74,7 +74,11 @@ common trials before breeding. Keep evaluation seeds separate.
    [Website benchmark](divine-two-fights.md#dashboard-speed): 25 frozen
    networks x 8 common trials. 194 first wins, 130 double wins, 720 enemy
    points. Three 200-trial batches matched every saved cell and opening,
-   taking 6.978-7.951 s vs 141.814 s locally. No training or held-out trials.
+   taking 6.978-7.951 s vs 141.814 s locally. No training in this benchmark.
+   [Genetic pilot](divine-two-fights.md#genetic-training): five generations,
+   25 networks, 1,000 training trials. Both fights won on 107/200 before
+   vs 169/200 after on held-out draws; reloaded weights improved on two
+   additional draw sets. Still missing independent game seeds and a full act.
 2. **One continuous act.** Verify the opener and its follow-ups (upstream
    run reset begins on the map). Support branching paths, new cards, multiple
    targets, potions, statuses, events, shops, rest sites, chests and elites.

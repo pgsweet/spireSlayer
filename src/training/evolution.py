@@ -1,4 +1,4 @@
-"""Offline selection from completed synthetic or Act 1 trials."""
+"""Selection from completed synthetic, linked two-room or Act 1 trials."""
 
 import numpy as np
 
@@ -44,6 +44,15 @@ def next_generation(
         raise ValueError("Expected one complete boolean row per policy and at least one trial")
     else:
         scores = [(int(count), 0) for count in np.count_nonzero(wins, axis=1)]
+    return _breed(population, scores, rng=rng, elites=elites, parents=parents,
+                  mutation_rate=mutation_rate, mutation_strength=mutation_strength)
+
+
+def _breed(population, scores, *, rng, elites, parents, mutation_rate, mutation_strength):
+    """Clone by verified fitness. Callers own scenario completeness and scoring."""
+    size = len(population)
+    if len(scores) != size:
+        raise ValueError("Expected one score per network")
     if (not _integer(elites) or not _integer(parents)
             or not 0 <= elites <= parents <= size or parents == 0):
         raise ValueError("Expected 0 <= elites <= parents <= population size and parents > 0")

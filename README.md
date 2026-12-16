@@ -25,6 +25,28 @@ py -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
 
+## Simulator training
+
+Open [Simulator](http://127.0.0.1:8766/#simulator). Use the [launch command](#simulator-benchmark)
+below if it is offline. **Start training** evaluates 25 Ironclad networks,
+then evolves them for five generations. **Continue +5** uses the saved weights,
+up to 100 generations. **Stop** discards only the unfinished batch. If a
+holdout is pending, select **Run holdout** before continuing.
+
+Each generation uses eight common trials per network: two fixed game maps
+and four new action draws. Each confirmed enemy defeat earns one point,
+including on losses. The three highest scorers survive unchanged; the other
+22 are mutated copies drawn from the top six. No scripted card preferences.
+Generation rows describe the parents; the holdout compares the initial
+population to the actual offspring on the same separate action draws.
+
+The [first five generations](notes/divine-two-fights.md#genetic-training)
+raised both-fight wins from 107 to 169 of 200 on that holdout. This tests
+the two supported routes only. The latest population and metrics live in
+`runs/simulator-dashboard/linked-training.bin`. Keep it local. Server restart
+loads but never starts training. The frozen benchmark below always uses the
+original untrained weights, not the checkpoint.
+
 ## Simulator benchmark
 
 Open [Simulator](http://127.0.0.1:8766/#simulator) and select **Start benchmark**.
@@ -365,7 +387,7 @@ The [encoder](src/training/observations.py) accepts a decoded `--json`
 combat record and uses only visible readings and card identities. The
 [network](src/training/policy.py) needs a separate list of which actions
 are legal (a boolean mask). Screenshots do not establish that list or what
-happens after a choice. There is no game-trained model or live control yet.
+happens after a choice. Simulator-trained weights are separate; no live control.
 
 ## Keyboard-only mode
 

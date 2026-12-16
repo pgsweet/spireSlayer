@@ -1,3 +1,111 @@
+.sim-heading,
+.sim-title,
+.training-stage {
+  flex-wrap: wrap;
+}
+.sim-heading {
+  margin-bottom: 16px;
+}
+.sim-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+#nativeTraining {
+  padding: 20px 0 24px;
+  margin-bottom: 20px;
+  border-block: 1px solid var(--line);
+}
+#startTraining {
+  min-width: 155px;
+}
+.training-stage {
+  font-size: 13px;
+  gap: 5px 12px;
+}
+.training-stage strong {
+  font-weight: 560;
+}
+#trainingCount,
+.training-results p {
+  color: var(--sub);
+  font-size: 12px;
+}
+.training-results {
+  display: grid;
+  grid-template-columns: 1.15fr 1fr;
+  gap: 18px 4%;
+  margin-top: 18px;
+}
+.training-results h3 {
+  font-size: 14px;
+  font-weight: 600;
+  margin: 0 0 3px;
+}
+.training-results p {
+  margin-bottom: 9px;
+}
+.generation-scroll {
+  max-height: 204px;
+  overflow: auto;
+}
+.generation-scroll:focus-visible {
+  outline: 2px solid var(--accent);
+}
+.training-results table {
+  white-space: normal;
+  border-collapse: separate;
+  border-spacing: 0;
+}
+.training-results :is(td, th) {
+  padding: 7px 6px;
+  text-align: right;
+  font-size: 12px;
+  background: none;
+}
+.training-results thead th {
+  background: var(--bg);
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+.training-results tbody th,
+.training-results td {
+  color: var(--text);
+}
+.training-results tr > :first-child {
+  text-align: left;
+  padding-left: 0;
+}
+.training-results td[colspan] {
+  color: var(--dim);
+  font-weight: 400;
+  padding-block: 16px;
+}
+.training-score {
+  display: grid;
+  grid-template-columns: 1fr 3ch;
+  align-items: center;
+  gap: 8px;
+  --tone: var(--sky);
+}
+.training-score::before {
+  content: "";
+  height: 5px;
+  background: linear-gradient(to right, var(--tone) var(--score), var(--line) var(--score));
+}
+#trainingHistory td:nth-child(3) .training-score {
+  --tone: var(--accent);
+}
+#trainingHoldout td:nth-child(3) {
+  font-weight: 650;
+}
+#trainingHoldout .gain {
+  color: var(--success);
+}
+#trainingHoldout .loss {
+  color: var(--red);
+}
 #benchStats {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
@@ -33,6 +141,7 @@
   color: var(--sub);
   font-size: 12px;
 }
+#trainingProgress,
 #completion {
   width: 100%;
   height: 6px;
@@ -42,9 +151,11 @@
   background: var(--line);
   accent-color: var(--accent);
 }
+#trainingProgress::-webkit-progress-bar,
 #completion::-webkit-progress-bar {
   background: var(--line);
 }
+#trainingProgress::-webkit-progress-value,
 #completion::-webkit-progress-value {
   background: var(--accent);
 }
@@ -193,6 +304,7 @@
 #benchDetails b {
   color: var(--text);
 }
+#startTraining.stop,
 #startBench.stop {
   color: var(--red);
   background: var(--hover);
@@ -210,6 +322,9 @@
   }
 }
 @media (max-width: 900px) {
+  .training-results {
+    grid-template-columns: minmax(0, 1fr);
+  }
   .bench-layout {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -231,6 +346,10 @@
   }
 }
 @media (max-width: 740px) {
+  .sim-heading .actions {
+    width: 100%;
+    margin-top: 0;
+  }
   .bar {
     gap: 0;
   }
@@ -284,6 +403,18 @@
   }
   .actions {
     gap: 6px;
+  }
+}
+@media (max-width: 440px) {
+  #startTraining {
+    width: 100%;
+  }
+  .training-results :is(td, th) {
+    padding-inline: 3px;
+    font-size: 11px;
+  }
+  .training-score {
+    gap: 4px;
   }
 }
 @media (max-width: 390px) {

@@ -63,6 +63,7 @@ under `tests/`. Start at the first point where the observed value is wrong.
 | Linked fights and enemy evidence | `training/two_fights.py`, `tools/defeat-probe/` | `test_two_fights`, opt-in `check_defeat_probe` |
 | Frozen linked neural decisions | `training/linked_policy.py` | `test_linked_policy`, opt-in `check_linked --network 0` |
 | Frozen population comparison | `tests/check_linked_population.py` | `test_linked_population`, opt-in `check_linked_population` |
+| Two-room genetic training | `linked_training.py`, `linked_cases.py`, `benchmark_worker.py` | `test_linked_training`, `test_worker_weights`, opt-in `check_linked_training` |
 | Linked host and diagnostic requests | `patches/divine-linked.patch`, `tests/linked_diagnostic.py` | `test_linked_diagnostic`, build-only `check_linked_build`, native `check_linked` |
 
 ## Dashboard contract
@@ -296,6 +297,25 @@ the isolated patched host deliberately cannot serve run-mode requests.
 
 ### What evolves
 
+[Two-room training](README.md#simulator-training) is a separate experiment
+from Act 1 and the synthetic demo. POST `/api/training` or
+`/api/training/cancel` with the current integer `generation` only. GET
+`/api/benchmarks` includes `training`; all three job types share one slot.
+The server passes actual weights to restricted workers; the network ID
+is now a slot, not an initialization seed, for training cases. Each worker
+confirms a digest of the policy used. The parent checks event counts,
+opening hashes and a complete matrix before calling `evolution._breed`.
+Only enemy points rank these policies. The holdout never selects parents.
+
+The single local binary checkpoint contains a SHA-256 checksum, canonical
+JSON header (schema, build, policy version, settings, metrics and openings),
+then 25 fixed-size little-endian float64 policies. No pickle. Only replace
+it atomically on complete batches. Treat incompatible data as an error,
+never as a new population. Mutation and draw streams derive from generation;
+an interrupted block retains the last committed offspring. A pending
+validation takes priority over more breeding. Bump the schema for changes
+to layouts, selection, RNG or experiment semantics.
+
 For Act 1, create a fresh `ActOneTrial` per policy and scenario. On each
 verified final enemy death, call `confirm_enemy_defeat(fight=..., combat_id=...)`.
 Use a run-local fight ordinal and that enemy's numeric ID, not its model
@@ -305,7 +325,7 @@ The flag is required for a clear but cannot prove act history by itself.
 Call `finish(cleared=True)` for a verified full clear or `finish(cleared=False)`
 on confirmed player death. Death preserves earned points. Never close a
 trial with missing evidence. The caller must verify the entire death feed;
-the linked probe is not verified for training. A disappearance, escape, temporary death,
+the linked probe is verified only for the two fixed routes. A disappearance, escape, temporary death,
 phase change or room clear is not evidence of a final enemy defeat.
 
 Pass `next_generation(population, act_trials=rows, rng=rng)` one dictionary

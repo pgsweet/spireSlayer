@@ -1,4 +1,4 @@
-"""Opt-in isolated linked simulator diagnostic. Never use results for training."""
+"""Opt-in isolated linked simulator diagnostics and shared two-room case execution."""
 
 import argparse
 from collections import Counter
@@ -41,7 +41,8 @@ def diagnostic(call, **options):
             and all(hello["game_build"][k] == v for k, v in BUILD.items()), "Wrong linked worker")
     def checked_call(method, params):
         frame = call(method, params)
-        verify_decision(frame, neural=options.get("network") is not None)
+        neural = options.get("network") is not None or options.get("policy") is not None
+        verify_decision(frame, neural=neural)
         return frame
 
     return collect(checked_call, **options)
@@ -63,8 +64,13 @@ def linked_workers(root):
         yield execute
 
 
-def run_case(execute, *, seed, draw_seed, repeat, card=None, network=None, phased=False):
-    options = dict(seed=seed, card=card, draw_seed=draw_seed, network=network, phased=phased)
+def run_case(execute, *, seed, draw_seed, repeat, card=None, network=None, phased=False, policy=None):
+    options = dict(seed=seed, card=card, draw_seed=draw_seed, phased=phased)
+    if policy is None:
+        options["network"] = network
+    else:
+        # For an injected population, network is a reporting slot, never an RNG seed.
+        options["policy"] = policy
     frames = execute(**options)
     result = (verify_replay(frames, execute(**options, reference=frames))
               if repeat else check_two_fights(frames))
@@ -75,7 +81,7 @@ def run_case(execute, *, seed, draw_seed, repeat, card=None, network=None, phase
     )
     summary = dict(seed=seed, draw_seed=draw_seed, replay=repeat, steps=len(frames) - 1, **asdict(result),
                    targeted_plays=targeted_plays, phased=phased,
-                   network=network, policy_version=VERSION if network is not None else None,
+                   network=network, policy_version=VERSION if network is not None or policy is not None else None,
                    fights=[dict(hp=f["scoring_features"]["current_hp"],
                                 deck=len(f["scoring_features"]["deck"]),
                                 gold=f["scoring_features"]["gold"], outcomes=f["enemy_outcomes"])

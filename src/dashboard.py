@@ -284,7 +284,8 @@ class Handler(BaseHTTPRequestHandler):
         if not self._trusted():
             return self._error(403)
         bench = re.fullmatch(r"/api/benchmarks(?:/([1-9][0-9]{0,9})/cancel)?", self.path)
-        if self.path != "/api/runs" and not (bench and self.server.benchmarks):
+        training = self.path in ("/api/training", "/api/training/cancel")
+        if self.path != "/api/runs" and not ((bench or training) and self.server.benchmarks):
             return self._error(404)
         if (len(self.headers.get_all("Content-Type", [])) != 1
                 or self.headers.get_content_type() != "application/json"):
@@ -300,7 +301,12 @@ class Handler(BaseHTTPRequestHandler):
             if len(body) != int(length):
                 return self._error(400)
             args = json.loads(body.decode("utf-8"), object_pairs_hook=unique_fields)
-            if bench:
+            if training:
+                if not isinstance(args, dict) or set(args) != {"generation"}:
+                    return self._error(400)
+                number = self.server.benchmarks.training.request(
+                    args["generation"], stop=self.path.endswith("/cancel"))
+            elif bench:
                 if args != {}:
                     return self._error(400)
                 number = (self.server.benchmarks.cancel(int(bench[1])) if bench[1]
@@ -349,6 +355,7 @@ class DashboardServer(ThreadingHTTPServer):
                 self.runs.closed = True
                 if self.benchmarks:
                     self.benchmarks.cancelled.set()
+                    self.benchmarks.training.cancelled.set()
             if self.benchmarks and self.runs.worker:
                 self.runs.worker.join()
         if self.owner:

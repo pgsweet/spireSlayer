@@ -16,6 +16,14 @@ from tests.check_divine_catalog import BUILD
 
 
 SEEDS = ("SPIRETEST1", "SPIRETEST2")
+LINKED_HIDDEN = 32
+
+
+def validate_policy(policy):
+    _require(type(policy) is NeuralPolicy
+             and policy._topology() == (INPUTS, LINKED_HIDDEN, ACTIONS)
+             and all(type(p) is np.ndarray and p.dtype == np.float64 for p in policy._parameters()),
+             "Expected a finite float64 linked policy with 32 hidden units")
 
 
 def _route(obs, legal):
@@ -46,20 +54,24 @@ def _draws(draw_seed, phased):
 
 
 def collect(call, *, card=None, network=None, seed=SEEDS[0], draw_seed=42, reference=None,
-            phased=False):
-    """Run one bounded diagnostic. Without a network, use uniform combat and fixed take/skip."""
+            phased=False, policy=None):
+    """Use supplied weights, a frozen seed, or uniform combat and fixed take/skip."""
     _require(seed in SEEDS
-             and type(phased) is bool and (not phased or network is not None)
+             and type(phased) is bool and (not phased or network is not None or policy is not None)
              and type(draw_seed) is int and 0 <= draw_seed < 2**32
              and (card is None or type(card) is int and card >= 0)
+             and (policy is None or network is None and card is None)
              and (network is None or card is None and type(network) is int and network >= 0),
              "Invalid diagnostic")
+    if policy is not None:
+        validate_policy(policy)
     if reference is not None:
         check_two_fights(reference)
     frames = []
     legal = None
     sampler = random.Random(draw_seed)
-    policy = None if network is None else NeuralPolicy(INPUTS, ACTIONS, seed=network)
+    if network is not None:
+        policy = NeuralPolicy(INPUTS, ACTIONS, seed=network)
     first_draws, offer_draws, second_draws = _draws(draw_seed, phased)
     evidence = ActOneTrial()
 

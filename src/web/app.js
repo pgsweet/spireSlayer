@@ -21,7 +21,7 @@ const pages = {
   overview: "Training overview",
   runs: "Training runs",
   model: "Model details",
-  simulator: "Simulator benchmark",
+  simulator: "Simulator",
 };
 let page,
   runs = [],
@@ -78,7 +78,7 @@ function table() {
   show("#filter", !short);
   const filter = $("#filter select").value.toLowerCase();
   const rows = short ? runs.slice(0, 5) : runs.filter((r) => !filter || r.status === filter);
-  $("tbody").innerHTML =
+  $("#history tbody").innerHTML =
     rows
       .map(
         (r) => `<tr data-run="${r.id}">
@@ -91,7 +91,7 @@ function table() {
       )
       .join("") || '<tr><td colspan="9">No matching runs</td></tr>';
 }
-$("tbody").onclick = (event) => {
+$("#history tbody").onclick = (event) => {
   const row = event.target.closest("[data-run]");
   if (row) selectRun(Number(row.dataset.run));
 };
@@ -100,6 +100,7 @@ function render() {
   if (!config) return;
   const native = page === "simulator";
   show("#new", !native);
+  show(".heading .actions", !native);
   show("#benchmarkPanel", native);
   show("#startBench", native);
   show("#benchMenu", false);
@@ -451,7 +452,10 @@ async function refresh() {
     const active = list.some((r) => r.status === "running");
     $("#new").disabled = active || !!benchmark?.busy;
     $("#new").title = $("#new").disabled ? "Run in progress" : "";
-    $("#connection").textContent = active ? "Training" : benchmark?.active ? "Simulating" : "Connected";
+    $("#connection").textContent =
+      active || benchmark?.training?.status === "running"
+        ? "Training"
+        : benchmark?.busy ? "Simulating" : "Connected";
     $("#connection").className = "online";
     show("#problem", false);
     if (first) route();
@@ -463,6 +467,7 @@ async function refresh() {
     $("#connection").className = "off";
     $("#new").disabled = true;
     $("#startBench").disabled = true;
+    $("#startTraining").disabled = true;
     $("#problem").textContent = "Update unavailable. Retrying automatically.";
     show("#problem", true);
     console.error(error);

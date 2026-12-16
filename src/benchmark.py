@@ -6,7 +6,9 @@ import re
 import time
 from threading import Event, Thread
 
-from .training.linked_policy import CARDS, VERSION
+from .training.linked_policy import VERSION
+from .linked_cases import compact, validate_cases
+from .linked_training import Training
 from .training.storage import atomic_output, unique_fields
 from .benchmark_worker import run_isolated
 from tests.check_linked_population import BENCHMARK_DRAWS as DRAWS, BENCHMARK_NETWORKS as NETWORKS, MAX_WORKERS
@@ -34,41 +36,7 @@ def _validate(run, number):
            and json.dumps(run["config"], sort_keys=True) == json.dumps(config(), sort_keys=True))
     _check(run["status"] in ("running", "cancelled", "interrupted", "failed", "completed"))
     _check(all(type(run[k]) in (int, float) and 0 <= run[k] < 10**12 for k in ("started", "elapsed")))
-    seen = set()
-    _check(isinstance(run["cases"], list))
-    for case in run["cases"]:
-        _check(isinstance(case, dict) and set(case) == {
-            "network", "seed", "draw_seed", "steps", "targeted_plays", "card_taken",
-            "enemy_points", "first_won", "second_won", "hp"})
-        _check(all(type(case[k]) is int for k in (
-            "network", "draw_seed", "steps", "targeted_plays", "enemy_points")))
-        cell = (case["network"], case["seed"], case["draw_seed"])
-        _check(cell[0] in NETWORKS and cell[1] in SEEDS and cell[2] in DRAWS and cell not in seen)
-        seen.add(cell)
-        _check(0 <= case["targeted_plays"] <= case["steps"] <= 170
-               and case["card_taken"] in (None, *CARDS) and type(case["first_won"]) is bool)
-        first, second, hp = case["first_won"], case["second_won"], case["hp"]
-        _check(isinstance(hp, list) and len(hp) == 1 + first
-               and all(type(n) is int and 0 <= n <= 80 for n in hp)
-               and (hp[0] > 0) == first and 0 <= case["enemy_points"] <= (4 if first else 3))
-        if first:
-            _check(type(second) is bool and (hp[1] > 0) == second)
-        else:
-            _check(second is None and case["card_taken"] is None)
-
-    hashes = run["opening_sha256"]
-    if run["status"] == "completed":
-        _check(len(seen) == config()["target"] and isinstance(hashes, dict)
-               and set(hashes) == set(SEEDS) and all(isinstance(v, str) and re.fullmatch(
-                   "[a-f0-9]{64}", v) for v in hashes.values()))
-    else:
-        _check(hashes is None)
-
-
-def _compact(case):
-    keys = ("network", "seed", "draw_seed", "steps", "targeted_plays", "card_taken",
-            "enemy_points", "first_won", "second_won")
-    return {k: case[k] for k in keys} | {"hp": [f["hp"] for f in case["fights"]]}
+    validate_cases(run["cases"], run["opening_sha256"], DRAWS, run["status"] == "completed")
 
 
 class Benchmarks:
@@ -80,6 +48,7 @@ class Benchmarks:
         self.cancelled = Event()
         self.records = {}
         self.last_id = 0
+        self.training = Training(runs, root, read)
         for path in runs.directory.glob("benchmark-*.json"):
             match = re.fullmatch(r"benchmark-([1-9][0-9]{0,9})", path.stem)
             if not match:
@@ -115,7 +84,7 @@ class Benchmarks:
             if run and run["status"] == "running":
                 run = run | {"elapsed": time.monotonic() - self.started}
             active = next((i for i in ids if self.records[i]["status"] == "running"), None)
-            return dict(config=config(), ids=ids, run=run, active=active,
+            return dict(config=config(), ids=ids, run=run, active=active, training=self.training.view(),
                         cancelling=bool(active and self.cancelled.is_set()),
                         busy=bool(self.runs.worker and self.runs.worker.is_alive()))
 
@@ -163,7 +132,7 @@ class Benchmarks:
 
         def progress(index, total, case):
             _check(index == len(run["cases"]) + 1 and total == run["config"]["target"])
-            publish(cases=[*run["cases"], _compact(case)])
+            publish(cases=[*run["cases"], compact(case)])
 
         try:
             hashes = run_isolated(self.root, config(), progress, self.cancelled)
