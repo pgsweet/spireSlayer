@@ -335,6 +335,25 @@ Offline: `tests.test_act_map`, `tests.test_act_menus`, `tests.test_act_policy`,
 compares a digest of step IDs, state hashes and enemy reports with a
 fresh process on `--repeat`. It is not an independent check of engine parity.
 
+### Frozen campaign
+
+[src/frozen_champion.py](src/frozen_champion.py) opens the active Act 1
+history read-only and verifies the selected winner and weight digest.
+[src/campaign.py](src/campaign.py) sends those weights to a fresh restricted
+worker per seed. The dashboard shares the simulator job lock with training.
+Only the in-memory evaluation changes. The CLI can repeat the entire result;
+recorded draws must reproduce the saved Act 1 trace digest.
+
+The campaign host applies [a separate patch](patches/divine-campaign.patch)
+after the Act 1 patch, with its own build pins and handshake. In campaign
+mode only, [play](tests/check_act_pilot.py) continues a verified first or
+second boss win through rewards, a unique advance and the next Ancient
+prompt. Keep the network, draw stream and native run intact. The training
+encoder still defaults to Act 1. Do not relax the ordinary pilot to support
+new campaign menus. Stop at death or the Act 3 boss result, never take final
+rewards. Check with tests.test_campaign and tests.test_frozen_champion;
+see [measured coverage](notes/plan.md#act-1-boss) before claiming parity.
+
 ### Act 1 training
 
 `src/act_training.py` owns the genetic job, separately from two-room training.

@@ -338,7 +338,8 @@ class Handler(BaseHTTPRequestHandler):
         bench = re.fullmatch(r"/api/benchmarks(?:/([1-9][0-9]{0,9})/cancel)?", self.path)
         training = self.path in ("/api/training", "/api/training/cancel")
         act = self.path in ("/api/act-training", "/api/act-training/cancel")
-        if self.path != "/api/runs" and not ((bench or training or act) and self.server.benchmarks):
+        evaluation = self.path == "/api/campaign"
+        if self.path != "/api/runs" and not ((bench or training or act or evaluation) and self.server.benchmarks):
             return self._error(404)
         if (len(self.headers.get_all("Content-Type", [])) != 1
                 or self.headers.get_content_type() != "application/json"):
@@ -354,7 +355,11 @@ class Handler(BaseHTTPRequestHandler):
             if len(body) != int(length):
                 return self._error(400)
             args = json.loads(body.decode("utf-8"), object_pairs_hook=unique_fields)
-            if act:
+            if evaluation:
+                if not isinstance(args, dict) or set(args) != {"run_id", "generation", "fresh_draw"}:
+                    return self._error(400)
+                number = self.server.benchmarks.test_champion(**args)
+            elif act:
                 stop = self.path.endswith("/cancel")
                 expected = {"generation", "run_id"} if stop else {"generation", "run_id", "fresh", "generations"}
                 if not isinstance(args, dict) or set(args) != expected:

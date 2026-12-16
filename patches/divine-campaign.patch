@@ -1,0 +1,106 @@
+Frozen three-act evaluation only. Apply after divine-act.patch.
+Upstream license for included context:
+
+MIT License
+
+Copyright (c) 2026 divine-sts2 contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+
+diff --git a/src/Sts2.NativeSim.Core/PersistentNativeCombatEnvironment.cs b/src/Sts2.NativeSim.Core/PersistentNativeCombatEnvironment.cs
+--- a/src/Sts2.NativeSim.Core/PersistentNativeCombatEnvironment.cs
++++ b/src/Sts2.NativeSim.Core/PersistentNativeCombatEnvironment.cs
+@@ -102,3 +102,3 @@
+         methods = new[] { "hello", "run_reset", "run_step", "close" },
+-        supported_subset = "Ironclad A0 Act 1 pilot v2"
++        supported_subset = "Ironclad A0 frozen campaign v1"
+     };
+@@ -309,5 +309,5 @@
+         ThrowIfPoisoned();
+-        if (!_runMode || _finished || _history.Count >= 1600 ||
+-            ReflectionTools.Get(_run!, "CurrentActIndex") is not 0)
+-            throw new ProtocolException("invalid_state", "Outside Act 1 pilot");
++        if (!_runMode || _finished || _history.Count >= 4800 ||
++            ReflectionTools.Get(_run!, "CurrentActIndex") is not (0 or 1 or 2))
++            throw new ProtocolException("invalid_state", "Outside frozen campaign");
+         Stopwatch timer = Stopwatch.StartNew();
+@@ -323,2 +323,3 @@
+             "choose_map" => _runStage == "map",
++            "advance_act" => _runStage == "act_transition" && ReflectionTools.Get(_run!, "CurrentActIndex") is 0 or 1,
+             "play_card" or "end_turn" or "use_potion" or "discard_potion" => _probe != null,
+@@ -397,3 +398,4 @@
+                 _probe = null;
+-                _finished = result.Terminated || IsActEndingBoss(ReflectionTools.Get(_run!, "CurrentRoom")!);
++                _finished = result.Terminated || (ReflectionTools.Get(_run!, "CurrentActIndex") is 2 &&
++                    IsActEndingBoss(ReflectionTools.Get(_run!, "CurrentRoom")!));
+             }
+@@ -1565,3 +1567,4 @@
+             throw new InvalidOperationException("Not in one normal reward room");
++        bool boss = IsActEndingBoss(ReflectionTools.Get(_run!, "CurrentRoom")!);
+         object runManager = ReflectionTools.GetStatic(T("MegaCrit.Sts2.Core.Runs.RunManager"), "Instance")!;
+         await (Task)ReflectionTools.Invoke(runManager, "ExitCurrentRoom")!;
+@@ -1574,3 +1577,3 @@
+         _cardInstanceIds.Clear();
+-        _runStage = "map";
++        _runStage = boss ? "act_transition" : "map";
+     }
+@@ -1601,5 +1604,17 @@
+             if (ReflectionTools.Invoke(runManager, "ExitCurrentRooms") is Task exit) await exit.ConfigureAwait(false);
+             if (ReflectionTools.Invoke(runManager, "SetActInternal", priorAct + 1) is Task setAct) await setAct.ConfigureAwait(false);
++            if (actCount != 3 || !Equals(ReflectionTools.Get(_run!, "CurrentActIndex"), priorAct + 1))
++                throw new InvalidOperationException("Unexpected act sequence");
++            object map = ReflectionTools.Get(_run!, "Map")!;
++            object starting = ReflectionTools.Get(map, "StartingMapPoint")!;
++            object pointType = ReflectionTools.Get(starting, "PointType")!;
++            if (pointType.ToString() != "Ancient")
++                throw new InvalidOperationException("Expected an Ancient");
++            await (Task)ReflectionTools.Invoke(runManager, "EnterMapPointInternal", 1, pointType, null, false)!;
++            object ancientRoom = ReflectionTools.Get(_run!, "CurrentRoom")!;
++            _event = ReflectionTools.Get(ancientRoom, "LocalMutableEvent")!;
++            _eventId = Entry(_event);
++            _eventMode = true;
+             if (ReflectionTools.InvokeStatic(T("MegaCrit.Sts2.Core.Hooks.Hook"), "AfterActEntered", _run!) is Task hook) await hook.ConfigureAwait(false);
+-            _runStage = "map";
++            _runStage = "event";
+             return;
+@@ -2505,3 +2520,8 @@
+-        // None of the presentation-only callers below occur on the two pinned routes.
++        // Primal Force: retain native pile changes and hooks, skip only the transform preview.
++        if (_activeEnvironment?._runMode == true && IsTransformPreview())
++        {
++            __result = false;
++            return false;
++        }
+         if (_activeEnvironment?._runMode == true) return true;
+         string[] guardedCallers =
+@@ -2531,4 +2551,13 @@
++    private static bool IsTransformPreview() => new StackTrace().GetFrames()
++        .Any(f => f.GetMethod()?.DeclaringType?.FullName?.StartsWith(
++            "MegaCrit.Sts2.Core.Commands.CardCmd+<Transform>", StringComparison.Ordinal) == true);
++
+     private static bool EnableTransformPresentationGuard(ref bool __result)
+     {
++        if (_activeEnvironment?._runMode == true && IsTransformPreview())
++        {
++            __result = true;
++            return false;
++        }
+         if (_activeEnvironment?._runMode == true) return true;
+         string[] testModeCallers =

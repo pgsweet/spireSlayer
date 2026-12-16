@@ -48,11 +48,12 @@ def _terminal_inventory(frame, boss, won):
     return dict(hp=hp, max_hp=maximum, deck=deck, relics=relics)
 
 
-def play(call, model, seed, draw, *, verbose=False, limit=1600, network=None):
+def play(call, model, seed, draw, *, verbose=False, limit=1600, network=None, campaign=False):
     hello = call("hello")
+    subset = "Ironclad A0 frozen campaign v1" if campaign else "Ironclad A0 Act 1 pilot v2"
     _require(hello["server"] == "sts2-native-sim-godot" and hello["protocol_version"] == 1
              and hello["observation_schema_version"] == 2 and hello["certifying"] is False
-             and hello["supported_subset"] == "Ironclad A0 Act 1 pilot v2"
+             and hello["supported_subset"] == subset
              and hello["methods"] == ["hello", "run_reset", "run_step", "close"]
              and all(hello["game_build"][k] == v for k, v in BUILD.items()), "Wrong pilot host")
     rng = np.random.default_rng(draw)
@@ -64,8 +65,18 @@ def play(call, model, seed, draw, *, verbose=False, limit=1600, network=None):
     trace = sha256()
     first = None
     opening = None
+    acts = []
+    act_index = 0
+    cleared = False
+    ancient = "NEOW"
 
     def finish(won, damage=0):
+        if campaign:
+            inventory = _terminal_inventory(frame, first["boss"], won)
+            if not won:
+                acts.append(segment(False, inventory["hp"]))
+            return dict(seed=seed, draw=draw, network=network, acts=acts, steps=i,
+                        outcome="victory" if won else "death", trace_sha256=trace.hexdigest(), **inventory)
         result = dict(seed=seed, draw=draw, opening=opening, outcome="boss_clear" if won else "death",
                       boss=first["boss"], fights=fights, points=ledger.enemy_points,
                       route=route, steps=i, trace_sha256=trace.hexdigest(),
@@ -74,6 +85,11 @@ def play(call, model, seed, draw, *, verbose=False, limit=1600, network=None):
         if network is None:
             return dict(result, actions=decisions)
         return dict(result, network=network, **_terminal_inventory(frame, first["boss"], won))
+
+    def segment(won, hp):
+        return dict(act=act_index + 1, ancient=ancient, opening=opening, boss=first["boss"],
+                    cleared=won, hp=hp, route=route, fights=fights, kills=ledger.enemy_points,
+                    steps=i, trace_sha256=trace.hexdigest())
 
     for i in range(limit + 1):
         if not i:
@@ -87,18 +103,30 @@ def play(call, model, seed, draw, *, verbose=False, limit=1600, network=None):
         frames.append(frame)
         trace.update(json.dumps([choice, frame["state_hash"], frame.get("enemy_outcomes")],
                                 sort_keys=True, allow_nan=False).encode())
-        action, legal = _link(frames, i, legal, allow_prompt=True)
+        advancing = choice == "advance_act"
+        if advancing:
+            _require(campaign and cleared and act_index < 2, "Unverified act advance")
+            act_index += 1
+            first = opening = None
+            route, fights, ledger = [], 0, ActOneTrial()
+            cleared = False
+        action, legal = _link(frames, i, legal, allow_prompt=True, act_index=act_index)
         obs = frame["observation"]
         kind = obs["decision"]["kind"]
         if i:
             check_card_transition(frames[i - 1]["observation"], action, obs)
         state = frame["scoring_features"]
         _require(obs["run"]["seed"] == seed and all(obs["game_build"][k] == v for k, v in BUILD.items())
-                 and type(state["act_index"]) is int and state["act_index"] == 0
+                 and type(state["act_index"]) is int and state["act_index"] == act_index
                  and state["character"] == "IRONCLAD", "Wrong run")
         if not i:
             _require(kind == "event_choice" and obs["event"]["model_id"] == "NEOW"
                      and obs["visible"]["floor"] == 0, "Missing Neow opening")
+        if advancing:
+            ancient = _name(obs["event"]["model_id"])
+            _require(kind == "event_choice" and obs["visible"]["floor"] == 1, "Missing Ancient")
+            if verbose:
+                print("Act", act_index + 1, ancient, "HP", state["current_hp"], file=sys.stderr)
         if first is None and kind == "map_choice":
             _require(opening and action["kind"] == "leave_event", "Invalid opening exit")
             first = obs["map"]
@@ -113,7 +141,16 @@ def play(call, model, seed, draw, *, verbose=False, limit=1600, network=None):
         if route:
             _require((state["map_col"], state["map_row"]) == _coord(route[-1])
                      and state["act_floor"] == route[-1]["row"] + 1, "Wrong room")
+        if kind == "act_transition":
+            _require(campaign and cleared and act_index < 2 and action["kind"] == "leave_room_rewards"
+                     and not obs["terminal"] and not obs.get("outstanding_choice")
+                     and not obs.get("outstanding_rewards") and _same_json(frame["legal_actions"], [
+                         dict(action_id="advance_act", kind="advance_act", parameters={})]),
+                     "Invalid act transition")
+            choice = "advance_act"
+            continue
         if kind == "map_choice":
+            _require(not cleared, "Unexpected map after boss")
             path = obs["map"]
             _require([_coord(p) for p in path["visited"]] == list(map(_coord, route))
                      and path["points"] == first["points"] and path["boss"] == first["boss"],
@@ -140,13 +177,19 @@ def play(call, model, seed, draw, *, verbose=False, limit=1600, network=None):
                 _require((state["current_hp"] > 0) is won, "Inconsistent player result")
                 roster = None
                 if boss_start is not None:
-                    _require(boss_result(frames[boss_start:], validate_prompt=encode_act) is won,
+                    _require(boss_result(frames[boss_start:], act_index=act_index,
+                                         validate_prompt=lambda f: encode_act(f, act_index=act_index)) is won,
                              "Boss check disagrees")
                     _require(not won or confirmed_kill, "No confirmed boss-room defeat")
                 if not won:
                     return finish(False, damage_bonus(frames, fight_start))
                 if boss_start is not None:
-                    return finish(True)
+                    if not campaign:
+                        return finish(True)
+                    acts.append(segment(True, _terminal_inventory(frame, first["boss"], True)["hp"]))
+                    if act_index == 2:
+                        return finish(True)
+                    cleared, boss_start = True, None
                 if route[-1]["point_type"] == "Elite" and confirmed_kill:
                     elites += 1
                 choice = "generate_room_rewards"
@@ -158,9 +201,9 @@ def play(call, model, seed, draw, *, verbose=False, limit=1600, network=None):
             _require(roster is None and boss_start is None, "Abandoned combat")
         if i == limit:
             break
-        choice = encode_act(frame).sample(model, rng)
+        choice = encode_act(frame, act_index=act_index).sample(model, rng)
         selected = legal[choice]
-        if not i and kind == "event_choice":
+        if (not i or advancing) and kind == "event_choice":
             opening = selected["parameters"]["text_key"].split(".")[-1]
         decisions[selected["kind"]] += 1
         if verbose and kind != "combat_action":

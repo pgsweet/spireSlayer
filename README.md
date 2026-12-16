@@ -89,6 +89,31 @@ reached Vantom on SPIRETEST2 and lost. In a later run, a continuation from
 generation 100 beat Vantom on SPIRETEST2 at generation 102, network #17,
 with 8 HP remaining. This was reproduced in isolation, not in the live game.
 
+### Frozen champion test
+
+With training idle, open **Simulator > Act 1** and scroll just below
+**Champion history**. The selected generation's champion is shown next to
+**Frozen champion test**. Select another generation in the table or picker,
+then press **Test through Act 3**. This runs both training maps separately.
+
+- **Recorded draw** checks that Act 1 matches the saved trace, then continues
+  after a win. A recorded loss should end at the same place.
+- **Fresh draw** samples new decisions with the same weights on the same
+  maps. It is not a test on unseen seeds.
+
+Each attempt starts at Neow and stops at death or the Act 3 boss result.
+No retraining, checkpoint changes or extra fitness. The dashboard keeps the
+last test in memory until another test or server restart. An unsupported
+choice stops evaluation as an error, not a death. Native runs have reached
+Act 2; the Act 3 ending has only been tested with synthetic transitions.
+
+To repeat a recorded test from the repository root (omit --generation for
+the best ranked champion, or add --draw 42 for a different action draw):
+
+~~~powershell
+.\.venv\Scripts\python.exe -B -W error -m src.campaign --isolated-simulator "D:\Steam\steamapps\common\Slay the Spire 2" --generation 100 --repeat
+~~~
+
 ### Act 1 performance
 
 Run the matched speed check outside a training job. It builds a temporary

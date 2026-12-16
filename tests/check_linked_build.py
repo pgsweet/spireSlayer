@@ -12,6 +12,7 @@ from tests.check_divine_catalog import RUNS, VENDOR
 
 
 ROOT = RUNS.parent
+CAMPAIGN_PIN = "434EC1DBB53BFAAC3F4E4B4CE145AA0078CB557C17BF78F7078BB19779E78780"
 ACT_PIN = "E4DBA218CAABC628E02FDC113B5FF5279015D26F83469A4841D61F0CAE7C9CDC"
 PINS = {
     "Core/PersistentNativeCombatEnvironment.cs":
@@ -25,10 +26,12 @@ PINS = {
 }
 
 
-def verify_sources(directory, *, act=False):
+def verify_sources(directory, *, act=False, campaign=False):
+    if campaign and not act:
+        raise ValueError("Campaign requires the Act host")
     for name, expected in PINS.items():
         if act and name == "Core/PersistentNativeCombatEnvironment.cs":
-            expected = ACT_PIN
+            expected = CAMPAIGN_PIN if campaign else ACT_PIN
         if act and name == "GodotHost/Main.cs":
             expected = "E5D2F8725D967B5D084CD99A9A6A7384BC00C8ED502D6E40F0820C12C9084D73"
         path = directory / "src" / f"Sts2.NativeSim.{name}"
@@ -37,7 +40,7 @@ def verify_sources(directory, *, act=False):
             raise ValueError(f"Unreviewed linked diagnostic source: {name} {hashlib.sha256(data).hexdigest().upper()}")
 
 
-def build(directory, *, act=False):
+def build(directory, *, act=False, campaign=False):
     archive = directory / "sources.zip"
     subprocess.run(["git", "archive", "--format=zip", f"--output={archive}", REVISION,
                     "LICENSE", "NOTICE.md", ".gitattributes", "global.json", "Directory.Build.props",
@@ -55,6 +58,9 @@ def build(directory, *, act=False):
     if act:
         subprocess.run(["git", "apply", ROOT / "patches/divine-act.patch"], cwd=directory, check=True)
         verify_sources(directory, act=True)
+    if campaign:
+        subprocess.run(["git", "apply", ROOT / "patches/divine-campaign.patch"], cwd=directory, check=True)
+        verify_sources(directory, act=act, campaign=True)
     project = "src/Sts2.NativeSim.GodotHost/Sts2.NativeSim.GodotHost.csproj"
     subprocess.run(["dotnet", "build", project, "-c", "Debug", "-m:1",
                     "-p:UseSharedCompilation=false", "-p:Optimize=true"], cwd=directory, check=True, timeout=120)

@@ -23,13 +23,13 @@ def _same_json(left, right):
         right, sort_keys=True, allow_nan=False)
 
 
-def _decision(frame, *, allow_prompt=False):
+def _decision(frame, *, allow_prompt=False, act_index=0):
     obs = frame["observation"]
     actions = frame["legal_actions"]
     # Native combat observations can omit the index after map entry.
     if "act_index" in obs["run"]:
         act = obs["run"]["act_index"]
-        _require(type(act) is int and act == 0, "Expected Act 1")
+        _require(type(act) is int and act == act_index and 0 <= act <= 2, "Unexpected act")
     _require(type(obs["schema_version"]) is int and obs["schema_version"] == 2
              and type(obs["run"]["ascension"]) is int and obs["run"]["ascension"] == 0
              and type(frame["terminated"]) is bool and frame["terminated"] is obs["terminal"]
@@ -45,10 +45,10 @@ def _decision(frame, *, allow_prompt=False):
     return by_id
 
 
-def _boss_node(obs, action):
+def _boss_node(obs, action, act_index):
     _require(obs["decision"]["kind"] == "map_choice" and obs["terminal"] is False
-             and obs["run"]["act_index"] == 0,
-             "Expected an Act 1 map choice")
+             and obs["run"]["act_index"] == act_index,
+             "Expected a map choice in the current act")
     params = action["parameters"]
     points = obs["map"]["points"]
     bosses = [p["coord"] for p in points if p["point_type"] == "Boss"]
@@ -84,7 +84,7 @@ def _combat(obs, actions):
     return True
 
 
-def boss_result(frames: list[dict], *, validate_prompt=None) -> bool:
+def boss_result(frames: list[dict], *, validate_prompt=None, act_index=0) -> bool:
     """Classify a contiguous boss segment, not an entire act or an isolated fight.
 
     Start at the map immediately before entering the boss. Include each subsequent
@@ -97,7 +97,7 @@ def boss_result(frames: list[dict], *, validate_prompt=None) -> bool:
         build, seed = first["game_build"], first["run"]["seed"]
         _require(all(isinstance(x, str) and x.strip() for x in
                      (seed, build["assembly_sha256"], build["pck_sha256"])), "Missing run identity")
-        legal = _decision(frames[0])
+        legal = _decision(frames[0], act_index=act_index)
         count = None
         for i, frame in enumerate(frames[1:], 1):
             obs, edge = frame["observation"], frame["transition"]
@@ -108,8 +108,8 @@ def boss_result(frames: list[dict], *, validate_prompt=None) -> bool:
                      and (count is None or edge["history_length"] == count + 1), "Broken transition")
             count = edge["history_length"]
             if i == 1:
-                _boss_node(first, action)
-            legal = _decision(frame, allow_prompt=validate_prompt is not None)
+                _boss_node(first, action, act_index)
+            legal = _decision(frame, allow_prompt=validate_prompt is not None, act_index=act_index)
             if obs.get("outstanding_choice") is not None or obs.get("outstanding_rewards") is not None:
                 _require(not obs["terminal"] and "combat" in obs and i > 1, "Unexpected boss prompt")
                 validate_prompt(frame)

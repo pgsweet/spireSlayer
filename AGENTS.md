@@ -165,7 +165,14 @@ population weights. Test in a separate runs directory. Preserve the active
 `act-training.sqlite3` and two-room checkpoints. Verify native boss entry and
 outcomes, additional opening choices, nested event combat, menu legality and
 summon evidence. Add independent evaluation seeds. Do not score partial
-traces. The restrictions below describe the older two-room host.
+traces.
+
+The separate [frozen campaign](CODE_BIBLE.md#frozen-campaign) can continue
+through boss rewards and the next Ancient in Acts 1 and 2 for simulator
+evaluation only. Stop at death or the Act 3 boss result. Do not change
+the training horizon, checkpoint or selection using these results. Keep
+the campaign host pins separate and verify recorded Act 1 trace equality.
+No live input. The restrictions below describe the older two-room host.
 
 Review the [two-fight results](notes/divine-two-fights.md#measured-runs). Run
 `python -B -W error -m tests.check_defeat_probe` for fake .NET 9 events

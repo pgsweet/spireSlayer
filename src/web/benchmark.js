@@ -120,6 +120,7 @@ const simulator = {
   },
   beginRequest() {
     this.sending = true;
+    $("#testChampion").disabled = true;
     $("#startAct").disabled = true;
     $("#newAct").disabled = true;
     $("#startTraining").disabled = true;
@@ -295,7 +296,7 @@ const simulator = {
     $("#twoFightMode").ariaPressed = String(!act);
     this.updateLaunch();
     if (act) {
-      $("#context").innerHTML = icon("cpu") + "Ironclad &middot; A0 &middot; Neow to Act 1 boss &middot; Experimental";
+      $("#context").innerHTML = icon("cpu") + "Ironclad &middot; A0 &middot; Act 1 training &middot; Act 3 test";
       return actView.render(this.data.act);
     }
     const { config: c, run, active, ids, busy, cancelling } = this.data;
@@ -515,6 +516,33 @@ function actTrends(history) {
   });
 }
 
+function campaignPanel(t, champion) {
+  show("#campaign", !!champion);
+  if (!champion) return;
+  $("#campaignModel").textContent = `Generation ${champion.generation} · ${slotLabel(champion.network)}`;
+  $("#testChampion").disabled = simulator.locked || simulator.data.busy;
+  const job = simulator.data.evaluation;
+  const results = $("#campaignResults");
+  if (!job || job.run_id !== t.run_id) {
+    results.replaceChildren();
+    return;
+  }
+  const status = job.status === "failed" ? "Stopped · Incomplete test" : title(job.status);
+  const heading = `${status} · Gen ${job.generation} · ${slotLabel(job.network)} · Draw ${job.draw}`;
+  if (results.dataset.state === heading + job.results.length && results.childElementCount) return;
+  results.dataset.state = heading + job.results.length;
+  results.replaceChildren(actNode("strong", heading));
+  for (const trial of job.results) {
+    const stages = trial.acts.map((a) => {
+      const boss = itemName(a.boss.replace(/_BOSS$/, ""));
+      const result = a.cleared ? `Beat ${boss} (${a.hp} HP)`
+        : a.route.at(-1).point_type === "Boss" ? "Lost to " + boss : "Lost on row " + a.route.length;
+      return `Act ${a.act}: ${result}`;
+    });
+    results.append(actNode("div", trial.seed + " · " + stages.join(" · ")));
+  }
+}
+
 function actStats(h) {
   show("#actStats", h?.fitness != null);
   if (h?.fitness == null) return;
@@ -642,6 +670,7 @@ const actView = {
     show("#actLegacy", t.legacy && !running && !limit);
     $("#actLegacy").textContent = legacyContinuation;
     this.history(t);
+    campaignPanel(t, t.history.find((h) => h.generation === this.generation) ?? t.history.at(-1));
     this.population(t);
   },
   history(t) {
@@ -830,11 +859,31 @@ document.addEventListener("DOMContentLoaded", () => {
     actView.generation = generation;
     actView.network = network;
     actView.cell = cell;
+    const t = simulator.data.act;
+    campaignPanel(t, t.history.find((h) => h.generation === generation) ?? t.history.at(-1));
     actView.population(simulator.data.act);
     $("#actGeneration").value = generation ?? "";
     refresh();
   }
   $("#actGeneration").onchange = (e) => pickGeneration(Number(e.target.value) || null);
+  $("#testChampion").onclick = async () => {
+    const t = simulator.data.act;
+    const generation = actView.generation ?? t.generation;
+    simulator.beginRequest();
+    show("#campaignError", false);
+    try {
+      const response = await fetch("/api/campaign", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ run_id: t.run_id, generation, fresh_draw: $("#campaignDraw").value === "fresh" }),
+      });
+      if (!response.ok) throw new Error("Test unavailable. Check the selected generation and active job.");
+    } catch (error) {
+      $("#campaignError").textContent = error.message;
+      show("#campaignError", true);
+    } finally {
+      simulator.finishRequest();
+    }
+  };
   $("#actHistoryHead").onclick = (event) => {
     const button = event.target.closest("button[data-sort]");
     if (!button || !simulator.data?.act) return;

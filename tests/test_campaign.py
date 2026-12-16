@@ -1,0 +1,117 @@
+"""Synthetic transitions for frozen evaluation. No game or saved run needed."""
+
+from contextlib import nullcontext
+from hashlib import sha256
+import unittest
+from unittest.mock import patch
+
+from src import campaign as evaluator
+from src.training.act_policy import encode_act, policy
+from tests.check_act_pilot import BUILD, play
+from tests.test_act_policy import boss_trace, visible, with_neow
+from tests.test_room_choices import action, menu
+
+
+def campaign(loss=None):
+    frames = []
+    for index in range(3):
+        segment = with_neow(boss_trace(loss=index == loss))
+        if index:
+            for opener in segment[:2]:
+                opener["observation"]["event"]["model_id"] = f"ANCIENT_{index}"
+                opener["observation"]["visible"]["floor"] = 1
+                opener["observation"]["run"]["act_floor"] = 1
+            segment[2]["observation"]["run"]["act_floor"] = 1
+        if index != loss and index < 2:
+            segment.append(visible(menu("room_reward_choice", [action("leave_room_rewards", "leave_room_rewards")],
+                                        room_rewards=dict(rewards=[], current_hp=70))))
+            segment.append(menu("act_transition", [action("advance_act", "advance_act")]))
+        for frame in segment:
+            obs = frame["observation"]
+            obs["game_build"] = BUILD
+            obs["run"] = dict(obs["run"], seed="test", act_index=index, rng_counters={"x": len(frames)})
+            hp = 0 if frame["terminated"] else 70
+            if "visible" in obs:
+                obs["visible"]["current_hp"] = hp
+            frame["scoring_features"] = dict(character="IRONCLAD", act_index=index, act_floor=2,
+                map_col=3, map_row=1, schema_version=3, ascension=0, current_hp=hp, max_hp=80,
+                deck=[dict(model_id="BASH", upgrades=1)], relics=["BURNING_BLOOD"])
+            frame["state_hash"] = str(len(frames))
+            if frames:
+                prior = frames[-1]["legal_actions"][0]
+                frame["transition"] = dict(action_id=prior["action_id"], kind=prior["kind"],
+                                            history_length=len(frames))
+            frames.append(frame)
+        if index == loss:
+            break
+    return frames
+
+
+class CampaignTests(unittest.TestCase):
+    def attempt(self, frames):
+        steps = iter(frames)
+        self.calls = []
+
+        def call(method, params=None):
+            if method == "hello":
+                return dict(supported_subset="Ironclad A0 frozen campaign v1", game_build=BUILD,
+                            server="sts2-native-sim-godot", protocol_version=1,
+                            observation_schema_version=2, certifying=False,
+                            methods=["hello", "run_reset", "run_step", "close"])
+            self.calls.append(params.get("action_id"))
+            return next(steps)
+
+        with patch("tests.check_act_pilot.verify_decision"):
+            return play(call, policy(0), "test", 42, network=0, campaign=True)
+
+    def test_same_policy_chooses_at_each_opening_and_stops_at_final_clear(self):
+        result = self.attempt(campaign())
+        self.assertEqual(result["outcome"], "victory")
+        self.assertEqual([a["ancient"] for a in result["acts"]], ["NEOW", "ANCIENT_1", "ANCIENT_2"])
+        self.assertEqual([a["kills"] for a in result["acts"]], [2, 2, 2])
+        self.assertEqual(self.calls.count("advance_act"), 2)
+        self.assertEqual(self.calls.count("generate_room_rewards"), 2)
+        self.assertEqual(self.calls[-1], "end")
+
+    def test_recorded_draw_requires_saved_trace_but_fresh_draw_can_diverge(self):
+        result = self.attempt(campaign())
+        model = policy(0)
+        fingerprint = sha256(evaluator.act_worker.pack_policy(model)).hexdigest()
+        case = dict(seed="test", draw=42, trace_sha256=result["acts"][0]["trace_sha256"])
+        info = dict(generation=1, network=0, cases=[case])
+
+        def send(request):
+            return dict(result, draw=request[1]), fingerprint
+
+        with (patch.object(evaluator, "verify_sources"),
+              patch.object(evaluator.benchmark_worker, "_host_digest", return_value="digest"),
+              patch.object(evaluator.benchmark_worker, "_lane", return_value=nullcontext(send))):
+            args = ((None, None, "digest"), model, info, "test")
+            self.assertEqual(evaluator.evaluate(*args, 42)["outcome"], "victory")
+            case["trace_sha256"] = "0" * 64
+            with self.assertRaisesRegex(ValueError, "Saved Act 1 trace did not match"):
+                evaluator.evaluate(*args, 42)
+            self.assertEqual(evaluator.evaluate(*args, 43)["draw"], 43)
+
+    def test_death_in_each_act_is_terminal(self):
+        for loss in range(3):
+            result = self.attempt(campaign(loss))
+            self.assertEqual(result["outcome"], "death")
+            self.assertEqual([a["cleared"] for a in result["acts"]], [True] * loss + [False])
+            self.assertEqual(self.calls.count("advance_act"), loss)
+
+    def test_reject_skipped_act_missing_opening_and_ambiguous_advance(self):
+        frames = campaign()
+        frames[7]["scoring_features"]["act_index"] = 2
+        with self.assertRaises(ValueError):
+            self.attempt(frames)
+        frames = campaign()
+        frames[7]["observation"]["visible"]["floor"] = 0
+        with self.assertRaises(ValueError):
+            self.attempt(frames)
+        frames = campaign()
+        frames[6]["legal_actions"].append(action("skip", "skip"))
+        with self.assertRaisesRegex(ValueError, "Invalid act transition"):
+            self.attempt(frames)
+        with self.assertRaises(ValueError):
+            encode_act(frames[9])

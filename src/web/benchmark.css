@@ -424,6 +424,30 @@
   color: var(--accent);
   background: var(--grid);
 }
+#campaign {
+  margin-bottom: 22px;
+  padding-bottom: 18px;
+  border-bottom: 1px solid var(--line);
+}
+#campaign .row {
+  flex-wrap: wrap;
+  gap: 12px;
+}
+#campaignModel, #campaignResults {
+  color: var(--sub);
+  font-size: 13px;
+}
+#campaignResults:not(:empty) {
+  margin-top: 12px;
+  display: grid;
+  gap: 6px;
+}
+#campaignResults strong {
+  color: var(--sky);
+}
+#campaignError {
+  color: var(--red);
+}
 #actTrends {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

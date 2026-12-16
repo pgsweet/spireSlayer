@@ -218,6 +218,50 @@ class DashboardTests(TestCase):
     post = test_dashboard.DashboardTests.post
     wait_for_worker = test_dashboard.DashboardTests.wait_for_worker
 
+    def test_campaign_uses_selected_checkpoint_and_shared_job_slot(self):
+        path = "/api/campaign"
+        params = dict(run_id=7, generation=1, fresh_draw=False)
+        self.assertEqual(self.post(json.dumps(params), path)[0], 404)
+        self.restart((Path("fake"),))
+        job = self.server.benchmarks.act
+        job.run_id = 7
+        job.history = [training.evaluate(7, i, batch(20000 + i))[1] for i in (1, 2)]
+        job.batches = [batch(20001), batch(20002)]
+        before = job.view()
+        self.assertEqual(self.post(json.dumps(params), path, Origin="null")[0], 403)
+        for invalid in ({"generation": True}, {"fresh_draw": 1}, {"root": "other"}, {"draw": 0}):
+            self.assertEqual(self.post(json.dumps(params | invalid), path)[0], 400)
+        for stale in ({"run_id": 8}, {"generation": 3}):
+            self.assertEqual(self.post(json.dumps(params | stale), path)[0], 409)
+        self.assertIsNone(self.server.runs.worker)
+        load = self.enterContext(patch("src.campaign.load_champion", return_value=(None, dict(run_id=7, network=4))))
+        self.enterContext(patch("src.campaign.prepared", side_effect=lambda root: nullcontext()))
+        release = Event()
+
+        def trial(runtime, model, info, seed, draw):
+            release.wait(5)
+            return dict(seed=seed, draw=draw)
+
+        with patch("src.campaign.evaluate", trial):
+            self.assertEqual(self.post(json.dumps(params), path)[0], 201)
+            self.assertEqual(self.post(json.dumps(params), path)[0], 409)
+            self.assertEqual(self.post("{}", "/api/benchmarks")[0], 409)
+            release.set()
+            self.wait_for_worker()
+        load.assert_called_once_with(self.directory, 1)
+        result = self.request("/api/benchmarks")[1]["evaluation"]
+        self.assertEqual(result["status"], "completed")
+        self.assertEqual(result["results"], [dict(seed=s, draw=20001) for s in training.SEEDS])
+        with patch("src.benchmark.secrets.randbelow", return_value=55), self.assertLogs("src.benchmark"), \
+                patch("src.campaign.evaluate", side_effect=RuntimeError("private")):
+            self.assertEqual(self.post(json.dumps(params | {"fresh_draw": True}), path)[0], 201)
+            self.wait_for_worker()
+        result = self.request("/api/benchmarks")[1]["evaluation"]
+        self.assertEqual((result["status"], result["results"], result["draw"]), ("failed", [], 55))
+        self.assertNotIn("private", str(result))
+        self.assertEqual(job.view(), before)
+        self.assertFalse(job.store.path.exists())
+
     def test_failed_trial_and_save_report_stage_without_exposing_exception(self):
         self.restart((Path("fake"),))
         self.enterContext(patch.object(training.act_worker, "prepared", return_value=nullcontext()))

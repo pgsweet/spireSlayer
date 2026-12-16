@@ -62,20 +62,24 @@ def _history(path, floor, edges, starts):
     return seen, current, choices
 
 
-def encode_map(frame: dict) -> tuple[np.ndarray, tuple[str | None, ...]]:
+def encode_map(frame: dict, *, act_index=0) -> tuple[np.ndarray, tuple[str | None, ...]]:
     """Return a flat float32 vector and seven legal IDs or None, columns 0..6.
 
     Row-major cells (rows 1..16) contain room one-hot, outgoing columns,
     visited and current. Empty cells are zero. Seven legal column bits follow.
     """
     try:
-        legal = _decision(frame)
+        legal = _decision(frame, act_index=act_index)
         obs = frame["observation"]
         _require(obs["decision"]["kind"] == "map_choice" and not obs["terminal"]
-                 and obs["run"]["act_index"] == 0, "Expected an Act 1 map choice")
+                 and obs["run"]["act_index"] == act_index, "Expected a current act map choice")
         path = obs["map"]
         rooms, edges, starts = _graph(path["points"])
-        seen, current, choices = _history(path, obs["run"]["act_floor"], edges, starts)
+        floor = obs["run"]["act_floor"]
+        if act_index and not path["visited"]:
+            _require(type(floor) is int and floor == 1, "Expected the Ancient floor")
+            floor = 0
+        seen, current, choices = _history(path, floor, edges, starts)
 
         slots = [None] * ACTIONS
         _require(len(legal) == len(choices), "Incomplete or extra map choices")

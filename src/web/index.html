@@ -111,6 +111,27 @@
             </div>
             <dl id="actStats" hidden></dl>
           </section>
+          <section id="campaign" aria-labelledby="campaignTitle" hidden>
+            <div class="row">
+              <div>
+                <h2 id="campaignTitle">Frozen champion test</h2>
+                <span id="campaignModel"></span>
+              </div>
+              <div class="actions">
+                <label class="select small">
+                  <select id="campaignDraw" aria-label="Action sampling">
+                    <option value="original">Recorded draw</option>
+                    <option value="fresh">Fresh draw</option>
+                  </select><i data-icon="chevron-down"></i>
+                </label>
+                <button id="testChampion" class="primary" disabled>
+                  <i data-icon="flask-conical"></i>Test through Act 3
+                </button>
+              </div>
+            </div>
+            <p id="campaignError" role="alert" hidden></p>
+            <div id="campaignResults" role="status"></div>
+          </section>
           <section id="actPopulation" aria-labelledby="actPopulationTitle" hidden>
             <div class="row sim-heading">
               <h2 id="actPopulationTitle">Population</h2>

@@ -115,12 +115,19 @@ def _restrict(root, scratch):
         raise RuntimeError("Unexpected simulator directory permissions")
 
 
-def _child(root, directory, scratch, *, act=False, pooled=False):
+def _child(root, directory, scratch, *, act=False, pooled=False, campaign=False):
     _restrict(root, scratch)
-    verify_sources(directory, act=act)
+    verify_sources(directory, act=act, campaign=campaign)
     engine, dll = runtime_paths(root)
 
     def process(call):
+        if campaign:
+            from src.act_worker import read_request
+            from src.campaign import frozen_request
+            request = read_request(sys.stdin.buffer)
+            if request is not None:
+                print(json.dumps(frozen_request(call, request), allow_nan=False), flush=True)
+            return
         if pooled:
             from src.act_worker import read_request
             from tests.check_act_pilot import pilot_request
@@ -152,7 +159,7 @@ def _child(root, directory, scratch, *, act=False, pooled=False):
 
 
 @contextmanager
-def prepared(root, *, act=False):
+def prepared(root, *, act=False, campaign=False):
     """Keep one verified, temporary build for the lifetime of this dashboard."""
     if os.name != "nt":
         raise RuntimeError("Benchmark requires Windows")
@@ -160,7 +167,7 @@ def prepared(root, *, act=False):
         directory = Path(temp)
         with ThreadPoolExecutor(max_workers=1) as pool:
             check = pool.submit(verified_runtime, root)
-            build(directory, act=act)
+            build(directory, act=act, campaign=campaign)
             check.result()
         yield root, directory, _host_digest(directory)
 
@@ -174,23 +181,25 @@ def _host_digest(directory):
 
 
 @contextmanager
-def _lane(root, directory, *, act=False, pooled=False):
+def _lane(root, directory, *, act=False, pooled=False, campaign=False):
     with TemporaryDirectory(dir=RUNS, prefix="profiles-") as scratch:
         subprocess.run([str(Path(os.environ["SystemRoot"]) / "System32/icacls.exe"),
                         scratch, "/setintegritylevel", "(OI)(CI)L"], check=True,
                        stdout=subprocess.DEVNULL, timeout=10)
         command = [sys.executable, "-B", "-m", "src.benchmark_worker", str(root.resolve()),
                    str(directory), scratch]
-        if act:
+        if campaign:
+            command.append("--campaign")
+        elif act:
             command.append("--act-pool" if pooled else "--act")
         env = os.environ.copy()
-        if pooled:
+        if pooled or campaign:
             env["OPENBLAS_NUM_THREADS"] = "1"
             env["MKL_NUM_THREADS"] = "1"
         with subprocess.Popen(command, cwd=RUNS.parent, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                               env=env, creationflags=subprocess.CREATE_NO_WINDOW) as child:
             def execute(key):
-                if pooled:
+                if pooled or campaign:
                     child.stdin.write(json.dumps(key[:5]).encode() + b"\n")
                     child.stdin.write(key[5])
                 else:
@@ -302,5 +311,6 @@ def run_population(runtime, population, draws, progress, cancelled):
 
 
 if __name__ == "__main__":
-    _child(*(Path(arg) for arg in sys.argv[1:4]), act=sys.argv[4:] in (["--act"], ["--act-pool"]),
-           pooled=sys.argv[4:] == ["--act-pool"])
+    mode = sys.argv[4:]
+    _child(*(Path(arg) for arg in sys.argv[1:4]), act=mode in (["--act"], ["--act-pool"], ["--campaign"]),
+           pooled=mode == ["--act-pool"], campaign=mode == ["--campaign"])

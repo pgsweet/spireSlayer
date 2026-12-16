@@ -480,6 +480,7 @@ async function refresh() {
     $("#startBench").disabled = true;
     $("#startTraining").disabled = true;
     $("#startAct").disabled = true;
+    $("#testChampion").disabled = true;
     $("#newAct").disabled = true;
     $("#problem").textContent = "Update unavailable. Retrying automatically.";
     show("#problem", true);

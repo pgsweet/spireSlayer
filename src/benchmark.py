@@ -3,6 +3,7 @@
 import json
 import logging
 import re
+import secrets
 import time
 from threading import Event, Thread
 
@@ -10,6 +11,7 @@ from .training.linked_policy import VERSION
 from .linked_cases import compact, validate_cases
 from .linked_training import Training
 from .act_training import ActTraining
+from . import campaign
 from .training.storage import atomic_output, unique_fields
 from .benchmark_worker import run_isolated
 from tests.check_linked_population import BENCHMARK_DRAWS as DRAWS, BENCHMARK_NETWORKS as NETWORKS, MAX_WORKERS
@@ -51,6 +53,7 @@ class Benchmarks:
         self.last_id = 0
         self.training = Training(runs, root, read)
         self.act = ActTraining(runs, root)
+        self.evaluation = None
         for path in runs.directory.glob("benchmark-*.json"):
             match = re.fullmatch(r"benchmark-([1-9][0-9]{0,9})", path.stem)
             if not match:
@@ -87,9 +90,50 @@ class Benchmarks:
                 run = run | {"elapsed": time.monotonic() - self.started}
             active = next((i for i in ids if self.records[i]["status"] == "running"), None)
             return dict(config=config(), ids=ids, run=run, active=active, training=self.training.view(generation),
-                        act=self.act.view(act_generation),
+                        act=self.act.view(act_generation), evaluation=self.evaluation,
                         cancelling=bool(active and self.cancelled.is_set()),
                         busy=bool(self.runs.worker and self.runs.worker.is_alive()))
+
+    def test_champion(self, run_id, generation, fresh_draw):
+        if (type(run_id) is not int or run_id <= 0 or type(generation) is not int
+                or generation < 1 or type(fresh_draw) is not bool):
+            raise ValueError("Invalid evaluation")
+        with self.runs.lock:
+            if (self.runs.closed or (self.runs.worker and self.runs.worker.is_alive())
+                    or self.act.run_id != run_id or generation > self.act.generation):
+                return None
+            champion = self.act.history[generation - 1]
+            draw = secrets.randbelow(2**32) if fresh_draw else champion["cases"][0]["draw"]
+            previous = self.evaluation
+            self.evaluation = dict(run_id=run_id, generation=generation, network=champion["network"],
+                                   draw=draw, status="running", results=[])
+            self.runs.worker = Thread(target=self._evaluate, args=(self.evaluation,), daemon=True)
+            try:
+                self.runs.worker.start()
+            except RuntimeError:
+                self.evaluation = previous
+                raise
+            return generation
+
+    def _evaluate(self, job):
+        status = "failed"
+        try:
+            model, info = campaign.load_champion(self.runs.directory, job["generation"])
+            _check((info["run_id"], info["network"]) == (job["run_id"], job["network"]))
+            with campaign.prepared(self.root[0]) as runtime:
+                for seed in SEEDS:
+                    if self.runs.closed:
+                        return
+                    trial = campaign.evaluate(runtime, model, info, seed, job["draw"])
+                    with self.runs.lock:
+                        job = job | {"results": [*job["results"], trial]}
+                        self.evaluation = job
+            status = "completed"
+        except Exception:
+            LOG.exception("Frozen evaluation failed: generation %s draw %s", job["generation"], job["draw"])
+        finally:
+            with self.runs.lock:
+                self.evaluation = job | {"status": status}
 
     def start(self):
         with self.runs.lock:

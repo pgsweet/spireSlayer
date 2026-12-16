@@ -98,7 +98,7 @@ _BUILDERS = {"rest_site": _rest, "shop": _shop, "event": _event, "treasure": _tr
 _ROOM_FIELDS = (*_BUILDERS, "room_rewards", "map", "combat", "reward", "custom_rewards")
 
 
-def _checked_actions(frame):
+def _checked_actions(frame, act_index):
     obs = frame["observation"]
     prompt = obs["decision"]["kind"]
     rooms = [key for key in _ROOM_FIELDS if obs.get(key) is not None]
@@ -106,12 +106,12 @@ def _checked_actions(frame):
     room = rooms[0]
     if room == "room_rewards":
         _require(prompt == "room_reward_choice", "Expected room rewards")
-        room_action_ids(frame)
+        room_action_ids(frame, act_index=act_index)
         # The validator returns wire order; use its independent offer order for slots.
         yield from _reward_actions(obs)
         return
 
-    remaining = _decision(frame)
+    remaining = _decision(frame, act_index=act_index)
     _require(not obs["terminal"] and remaining and room in _BUILDERS, "Unsupported or empty menu")
     for key, kind, params in _BUILDERS[room](obs[room], prompt):
         action = remaining.pop(key)
@@ -121,11 +121,11 @@ def _checked_actions(frame):
     _require(not remaining, "Extra menu actions")
 
 
-def menu_options(frame: dict) -> tuple[tuple[str, str, str, int], ...]:
+def menu_options(frame: dict, *, act_index=0) -> tuple[tuple[str, str, str, int], ...]:
     """Return (RPC ID, kind, visible option identity, cost) in native builder order."""
     try:
         return tuple((key, kind, params.get("model_id") or params.get("text_key")
-                      or params.get("option_id") or "", params.get("cost", 0))
-                     for key, kind, params in _checked_actions(frame))
+                     or params.get("option_id") or "", params.get("cost", 0))
+                     for key, kind, params in _checked_actions(frame, act_index))
     except (KeyError, TypeError, AttributeError) as exc:
         raise ValueError("Malformed or incomplete Act 1 menu") from exc

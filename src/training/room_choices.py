@@ -57,14 +57,14 @@ def _reward_actions(obs):
     yield "leave_room_rewards", "leave_room_rewards", {}
 
 
-def room_action_ids(frame: dict) -> tuple[str, ...]:
+def room_action_ids(frame: dict, *, act_index=0) -> tuple[str, ...]:
     """Return the original menu order only after checking both copies and the offers.
 
     No action execution or recommendation. This checks one decision, not whether
     the run reached this room legitimately or applied a previous choice.
     """
     try:
-        legal = _decision(frame)
+        legal = _decision(frame, act_index=act_index)
         obs = frame["observation"]
         kind = obs["decision"]["kind"]
         _require(not obs["terminal"] and kind in ("room_reward_choice", "map_choice"),

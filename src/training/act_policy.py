@@ -92,9 +92,9 @@ def _potions(obs, slots, creatures):
         slots[index] = action["action_id"]
 
 
-def _combat_features(frame, prefix, extra, slots):
+def _combat_features(frame, prefix, extra, slots, act_index):
     obs = frame["observation"]
-    hand, enemies, plays = linked.combat_slots(frame, potions=True)
+    hand, enemies, plays = linked.combat_slots(frame, potions=True, act_index=act_index)
     slots[:linked.ACTIONS] = plays
     combat = obs["combat"]
     player, = [c for c in combat["creatures"] if c["side"] == "Player"]
@@ -161,10 +161,10 @@ class Decision:
         return self.slots[rng.choice(ACTIONS, p=model.probabilities(self.vector, self.mask))]
 
 
-def encode_act(frame):
+def encode_act(frame, *, act_index=0):
     try:
         obs = frame["observation"]
-        legal = _decision(frame, allow_prompt=True)
+        legal = _decision(frame, allow_prompt=True, act_index=act_index)
         _require(legal and not obs["terminal"], "Expected a live decision")
         vector = np.zeros(INPUTS, dtype=np.float32)
         slots = [None] * ACTIONS
@@ -173,10 +173,10 @@ def encode_act(frame):
         offset += _CONTEXT
         kind = obs["decision"]["kind"]
         if kind == "combat_action":
-            _combat_features(frame, vector[:linked.INPUTS], vector[offset:offset + _COMBAT], slots)
+            _combat_features(frame, vector[:linked.INPUTS], vector[offset:offset + _COMBAT], slots, act_index)
         elif kind == "map_choice":
             _require(obs["map"]["boss"] == obs["visible"]["boss"], "Conflicting boss")
-            values, choices = act_map.encode_map(frame)
+            values, choices = act_map.encode_map(frame, act_index=act_index)
             offset += _COMBAT
             vector[offset:offset + act_map.INPUTS] = values
             slots[MAP:MENU] = choices
@@ -194,7 +194,7 @@ def encode_act(frame):
                 rows[i, -1] = picks[i] is None
         else:
             nested = obs.get("outstanding_choice") is not None or obs.get("outstanding_rewards") is not None
-            options = follow_up(obs, legal, MAX_MENU) if nested else menu_options(frame)
+            options = follow_up(obs, legal, MAX_MENU) if nested else menu_options(frame, act_index=act_index)
             _require(len(options) <= MAX_MENU, "Too many menu choices")
             rows = vector[-MAX_MENU * _OPTION:].reshape(MAX_MENU, _OPTION)
             for i, (key, action, identity, cost) in enumerate(options):

@@ -138,7 +138,7 @@ common trials before breeding. Keep evaluation seeds separate.
    choices on missing decisions. Keep all simulator and live evidence separate.
 3. **Boss result.** Check the Act 1 map choice and the entire boss combat
    through the first confirmed result. Verify room identity, multi-phase
-   endings and deaths against independent traces. No advancing the act.
+   endings and deaths against independent traces. Training stops here.
    [Boss segment checks](../src/training/act_one.py) run offline and in
    the simulator. An earlier 17-generation isolated continuation (850
    trials, generations 21-37) observed one Vantom boss entry, generation
@@ -149,7 +149,18 @@ common trials before breeding. Keep evaluation seeds separate.
    SPIRETEST2 (draw 20102, 224 steps, 15 kills, two elite wins, 8/80 HP)
    and died on row 11 of SPIRETEST1. Combined fitness 585.4. This is one
    repeated result on a training seed, not independent wins or live parity.
-4. **Evaluate.** Report starts, valid clears, enemy defeats, deaths, invalid trials with
+4. **[Frozen campaign](../README.md#frozen-champion-test).** On the saved
+   generation 100 run, slot 09 lost on row 13 and at Vantom on the recorded
+   draw. Generation 76 slot 19 lost at both bosses. On draws 0..11 across
+   the same two training seeds, generation 100 entered 4/24 first bosses
+   and generation 76 entered 2/24. Neither cleared. These are correlated
+   trials, not a generalization estimate.
+   The separate generation 102 copy above repeated its SPIRETEST2 clear,
+   chose Pael's Eye in Act 2 and died on row 3 there (296 steps total).
+   The repeated evaluation matched exactly. Act 3 entry and final victory
+   have synthetic coverage only. Next: verify more transitions with native
+   traces and retain unsupported decisions as errors, never losses.
+5. **Evaluate.** Report starts, valid clears, enemy defeats, deaths, invalid trials with
    reasons, boss encounters and time per run. Compare untrained and evolved
    policies on held-out seeds. If all policies tie, investigate scenario
    coverage first.
