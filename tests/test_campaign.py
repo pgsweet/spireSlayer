@@ -74,6 +74,20 @@ class CampaignTests(unittest.TestCase):
                 dict(row=i, col=3, point_type="Boss" if i == 16 else "Monster") for i in range(1, 17)])
         case = evaluator.training_case(result)
         evaluator.validate_training(case)
+        # Generation 515: Vantom on 16, then Kaiser Crab on 15.
+        second = case["acts"][1]
+        short = [*second["route"][:14], dict(second["route"][-1], row=15)]
+        def shortened(index, route):
+            stages = case["acts"].copy()
+            stages[index] = dict(stages[index], route=route)
+            return evaluator.training_case(dict(case, acts=stages))
+        evaluator.validate_training(shortened(1, short))
+        with self.assertRaises(ValueError):
+            evaluator.validate_training(shortened(0, short))
+        with self.assertRaises(ValueError):
+            evaluator.validate_training(shortened(1, [*short[:-2], dict(short[-1], row=14)]))
+        with self.assertRaises(ValueError):
+            evaluator.validate_training(shortened(1, [*short, second["route"][-1]]))
         for invalid in (dict(case, extra=0), dict(case, fitness=float(case["fitness"])),
                         dict(case, acts=[dict(case["acts"][0], act=True), *case["acts"][1:]])):
             with self.assertRaises(ValueError):

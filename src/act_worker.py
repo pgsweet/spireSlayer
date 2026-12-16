@@ -28,6 +28,7 @@ TRAINING_POOL = SEEDS + tuple(f"SPIRETRAIN{i:02d}" for i in (
 NETWORKS = 25
 _WORKERS = 4
 POOL_SIZE = max(1, min(12, (os.cpu_count() or 2) - 2))
+LANE_LIMIT = 64
 _HIDDEN = 48
 POLICY_BYTES = 8 * ((act.INPUTS + 1) * _HIDDEN + (_HIDDEN + 1) * act.ACTIONS)
 ENCODED_SIZE = 4 * ((POLICY_BYTES + 2) // 3)
@@ -63,7 +64,7 @@ class _Lanes:
     def send(self, index, request):
         # One task per lane at a time, even when trials finish out of order.
         lane = self.lanes[index]
-        if lane["count"] == 64:
+        if lane["count"] == LANE_LIMIT:
             self.recycle(index)
         if not lane["count"]:
             root, directory, _ = self.runtime
@@ -150,7 +151,7 @@ def _model_id(value):
     return re.fullmatch("[A-Za-z0-9_.-]{1,128}", _name(value))
 
 
-def validate_case(case, *, legacy=False, holdout=False):
+def validate_case(case, *, legacy=False, holdout=False, stage_number=1):
     """Reject incomplete or contradictory results before publishing progress."""
     from .training.act_reward import validate_reward
 
@@ -170,13 +171,19 @@ def validate_case(case, *, legacy=False, holdout=False):
     _require(isinstance(route, list) and 1 <= len(route) <= act_map._ROWS
              and len(route) <= _number(case["steps"]) <= 1600
              and 1 <= _number(case["fights"]) <= len(route), "Invalid Act route")
+    # The pilot checks the boss against the native graph before reporting it.
+    # Later acts can end one row before the input grid's maximum height.
+    boss_row = act_map._ROWS
+    if (stage_number in (2, 3) and len(route) == boss_row - 1
+            and isinstance(route[-1], dict) and route[-1].get("point_type") == "Boss"):
+        boss_row -= 1
     for i, node in enumerate(route, 1):
         _require(isinstance(node, dict) and node.keys() == {"row", "col", "point_type"},
                  "Invalid route node")
         col, row = _coord(node)
         kind = node["point_type"]
         _require(row == i and 0 <= col < act_map.ACTIONS and kind in act_map._ROOMS
-                 and (kind == "Boss") == (row == act_map._ROWS), "Invalid route step")
+                 and (kind == "Boss") == (row == boss_row), "Invalid route step")
         if i > 1 and kind != "Boss":
             _require(abs(col - route[i - 2]["col"]) <= 1, "Disconnected route step")
     points = _number(case["points"])
@@ -253,6 +260,12 @@ def run_population(runtime, population, draw, progress, cancelled, *, seeds=SEED
     cases = []
     workers = lanes.workers if lanes else _WORKERS
     with ThreadPoolExecutor(max_workers=workers) as pool:
+        # A cold host costs more than a warm generation. Keep exhausted lanes
+        # parked and restart the group together when capacity runs low.
+        grouped = lanes is not None and lanes.campaign and workers > 1
+        if grouped and any(lane["count"] >= LANE_LIMIT for lane in lanes.lanes):
+            for future in [pool.submit(lanes.recycle, i) for i in range(workers)]:
+                future.result()
         pending = {}
         available = list(range(workers))
         while len(cases) < total:
@@ -263,12 +276,17 @@ def run_population(runtime, population, draw, progress, cancelled, *, seeds=SEED
                 pending[pool.submit(execute, index, *next(schedule))] = index
             done, _ = wait(pending, return_when=FIRST_COMPLETED)
             for future in done:
-                available.append(pending.pop(future))
+                index = pending.pop(future)
+                if not grouped or lanes.lanes[index]["count"] < LANE_LIMIT:
+                    available.append(index)
                 case = future.result()
                 if cancelled.is_set():
                     raise InterruptedError
                 cases.append(case)
                 progress(len(cases), total, case)
+            if not pending and not available and len(cases) < total:
+                # Unusually uneven trials can exhaust every lane mid-batch.
+                available = list(range(workers))
     if cancelled.is_set():
         raise InterruptedError
     return cases

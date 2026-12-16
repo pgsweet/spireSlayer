@@ -377,6 +377,15 @@ comparison. Keep exact RNG and weight parity tests when changing sparse
 mutation. Inventory caching must key on every card, upgrade and relic;
 HP, gold, potions, floor and boss remain live.
 
+To time an unchanged next generation without scoring or saving, use
+`tests.check_act_speed --isolated-simulator <game-root> --replay-next runs/simulator-dashboard`.
+Repeat with `--expect-digest <printed-hash>` on the same checkpoint. The
+24 batches include startup and lane recycling. Campaign lanes park at 64
+trials and reset together between batches. Never skip boss_result: the
+parent accepts terminal row 15 or 16 for later acts, but only the pilot
+has the actual map graph. Keep frame zero, the preceding transition,
+current fight and boss entry alive until their checks finish.
+
 `src/act_training.py` owns the genetic job, separately from two-room training.
 GET `/api/benchmarks` returns `act.history` for the active run and one
 `act.detail` matrix (live or latest, or pin `?act_generation=1`). POST

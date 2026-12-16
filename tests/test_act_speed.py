@@ -9,12 +9,48 @@ from unittest import TestCase
 from unittest.mock import patch
 
 from src import act_worker as worker
-from tests.check_act_speed import compare
+from tests.check_act_speed import campaign_digest, compare
+from src.act_training import seed_pair
 from tests.test_act_training import batch
 from tests.test_act_worker import result
 
 
 class SpeedTests(TestCase):
+    def test_grouped_rollover_parks_full_lane_and_preserves_all_trials(self):
+        seeds = seed_pair(7, 1)
+        self.enterContext(patch.object(worker.bridge, "verify_sources"))
+        self.enterContext(patch.object(worker.bridge, "_host_digest", return_value="pin"))
+        self.enterContext(patch.object(worker, "pack_policy", return_value=b"test"))
+        with worker._Lanes(("root", "build", "pin"), 2, campaign=True) as lanes:
+            calls = []
+            def send(index, request):
+                seed, draw, network, _, digest, _ = request
+                calls.append(index)
+                lanes.lanes[index]["count"] += 1
+                case = result(seed, draw, network)
+                stage = {k: case[k] for k in ("opening", "boss", "steps", "route", "hp",
+                                              "elites", "damage_bonus", "trace_sha256", "fights")}
+                case.update(clears=0, acts=[dict(stage, ancient="NEOW", act=1, kills=1, cleared=False)])
+                return [case, digest]
+
+            def batch_run():
+                return worker.run_population(lanes, [None] * 25, 20001, lambda *_: None,
+                                             Event(), seeds=seeds)
+
+            lanes.lanes[1]["count"] = worker.LANE_LIMIT - 1
+            with patch.object(lanes, "send", send), patch.object(lanes, "recycle", wraps=lanes.recycle) as recycle:
+                first = batch_run()
+                self.assertEqual(calls.count(1), 1)
+                recycle.assert_not_called()
+                second = batch_run()
+                self.assertEqual(sorted(c.args[0] for c in recycle.call_args_list), [0, 1])
+                expected = campaign_digest(7, 1, first)
+                self.assertEqual(campaign_digest(7, 1, second[::-1]), expected)
+                second[0]["trace_sha256"] = second[0]["acts"][0]["trace_sha256"] = "b" * 64
+                self.assertNotEqual(campaign_digest(7, 1, second), expected)
+                with self.assertRaises(ValueError):
+                    campaign_digest(7, 1, second[:-1])
+
     def test_comparison_rejects_result_or_trace_changes_and_incomplete_work(self):
         rows = batch(20001)
         compare(rows, rows[::-1])

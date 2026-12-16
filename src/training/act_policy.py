@@ -101,11 +101,11 @@ def _potions(obs, slots, creatures):
         slots[index] = action["action_id"]
 
 
-def _combat_features(frame, prefix, extra, slots, act_index):
+def _combat_features(frame, prefix, extra, slots, legal):
     obs, player = _pilot_view(frame["observation"])
-    if obs is not frame["observation"]:
-        frame = dict(frame, observation=obs)
-    hand, enemies, plays = linked.combat_slots(frame, potions=True, act_index=act_index)
+    _require(obs.get("outstanding_choice") is None and obs.get("outstanding_rewards") is None,
+             "Unexpected combat prompt")
+    hand, enemies, plays = linked._combat_slots(obs, legal, potions=True)
     slots[:linked.ACTIONS] = plays
     combat = obs["combat"]
     _potions(obs, slots, [player, *enemies])
@@ -179,9 +179,15 @@ class Decision:
 
 
 def encode_act(frame, *, act_index=0):
+    return _encode_decision(frame, None, act_index)
+
+
+def _encode_decision(frame, legal, act_index):
+    """The simulator's transition check already validates both legal-action copies."""
     try:
         obs = frame["observation"]
-        legal = _decision(frame, allow_prompt=True, act_index=act_index)
+        if legal is None:
+            legal = _decision(frame, allow_prompt=True, act_index=act_index)
         _require(legal and not obs["terminal"], "Expected a live decision")
         vector = np.zeros(INPUTS, dtype=np.float32)
         slots = [None] * ACTIONS
@@ -190,7 +196,7 @@ def encode_act(frame, *, act_index=0):
         offset += _CONTEXT
         kind = obs["decision"]["kind"]
         if kind == "combat_action":
-            _combat_features(frame, vector[:linked.INPUTS], vector[offset:offset + _COMBAT], slots, act_index)
+            _combat_features(frame, vector[:linked.INPUTS], vector[offset:offset + _COMBAT], slots, legal)
         elif kind == "map_choice":
             _require(obs["map"]["boss"] == obs["visible"]["boss"], "Conflicting boss")
             values, choices = act_map.encode_map(frame, act_index=act_index)

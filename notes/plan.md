@@ -218,6 +218,19 @@ common trials before breeding. Keep evaluation seeds separate.
    specific training change. An exhausted action budget at generation 496
    was retried, not scored. Browser checks on this test database opened
    both routes for generation 494 at 390 and 1366 px.
+
+   **Generation 515 regression.** Network 02 on SPIRETRAIN02 reached
+   Kaiser Crab on Act 2 row 15 after Vantom on Act 1 row 16. The pilot
+   verified the mapped boss but the parent assumed all bosses were on 16.
+   A disposable copy of generation 514 now saved 515 and 516 and reloaded.
+   Repeated population: SPIRETRAIN12 and SPIRETRAIN02, draw 20515,
+   50 trials / 8,141 steps. All result hashes matched
+   `92a281a0b875e64c184319c38e8dddc077e887e8e094718c5365b687cbbce636`.
+   Five warm batches: median 1.877 s before (diagnostic collected the
+   rejected result without scoring), 1.770 s after frame and menu reuse.
+   With those optimizations, 24 batches including startup took 58.835 s
+   with individual restarts, 50.342 s grouped, 51.137 s grouped on repeat.
+   Evaluation only, not breeding or saving. No claim about unseen routes.
 4. **[Frozen campaign](../README.md#frozen-champion-test).** On the saved
    generation 100 run, slot 09 lost on row 13 and at Vantom on the recorded
    draw. Generation 76 slot 19 lost at both bosses. On draws 0..11 across

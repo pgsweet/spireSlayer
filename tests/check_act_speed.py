@@ -1,10 +1,13 @@
 """Opt-in Windows A/B: fixed parents, real restricted trials, disposable checkpoints."""
 
 import argparse
+from contextlib import closing
 from hashlib import sha256
+import json
 import math
 from pathlib import Path
 from statistics import median
+import sqlite3
 from tempfile import TemporaryDirectory
 from threading import Event
 from time import perf_counter
@@ -41,6 +44,45 @@ def measure(runtime, parents):
     if (sum(r["steps"] for r in rows), digest) != REFERENCES[training.act_policy.VERSION]:
         raise ValueError("Changed Act evidence for this policy version")
     return rows, seconds
+
+
+def campaign_digest(run, generation, cases):
+    training.evaluate(run, generation, cases, seeds=training.seed_pair(run, generation))
+    ordered = sorted(cases, key=lambda c: (c["seed"], c["network"]))
+    return sha256(json.dumps(ordered, sort_keys=True, allow_nan=False).encode()).hexdigest()
+
+
+def replay_next(root, directory, repeats, expected):
+    """Time identical full batches from a read-only snapshot, including host rollovers."""
+    path = training.Checkpoints(directory).path
+    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+        db.execute("BEGIN")
+        run, last, spec = db.execute("SELECT run,gen,spec FROM active WHERE id=1").fetchone()
+        if spec != training._json(training.CAMPAIGN_SPEC) or not 1 <= last < training.LIMIT:
+            raise ValueError("Expected a resumable campaign")
+        parents = []
+        for slot, data, checksum in db.execute("SELECT slot,model,digest FROM population ORDER BY slot"):
+            if slot != len(parents) or sha256(data).digest() != checksum:
+                raise ValueError("Invalid population")
+            parents.append(worker.unpack_policy(data))
+    n = last + 1
+    seeds = training.seed_pair(run, n)
+    elapsed = []
+    with worker.prepared(root, campaign=True) as lanes:
+        for i in range(repeats):
+            start = perf_counter()
+            rows = worker.run_population(lanes, parents, training.SPEC["draw_start"] + n,
+                                         lambda *_: None, Event(), seeds=seeds)
+            elapsed.append(perf_counter() - start)
+            digest = campaign_digest(run, n, rows)
+            if expected is None:
+                expected = digest
+            if expected != digest:
+                raise ValueError("Campaign result or trace changed")
+            if not i:
+                print(f"Generation {n}: {seeds}, {sum(c['steps'] for c in rows)} steps, {digest}", flush=True)
+    print(f"{repeats} batches: {sum(elapsed):.3f}s total, {elapsed[0]:.3f}s first, "
+          f"{median(elapsed[1:]):.3f}s median after startup")
 
 
 def campaign_check(root, generations):
@@ -116,10 +158,17 @@ if __name__ == "__main__":
     parser.add_argument("--target", type=float, default=50)
     parser.add_argument("--campaign-generations", type=int,
                         help="Measure fresh campaign training instead of the fixed Act 1 speed ratio")
+    parser.add_argument("--replay-next", type=Path, help="Read-only campaign checkpoint directory")
+    parser.add_argument("--batches", type=int, default=24)
+    parser.add_argument("--expect-digest")
     args = parser.parse_args()
     if not math.isfinite(args.target) or args.target <= 0:
         parser.error("Expected positive speedup")
-    if args.campaign_generations is None:
+    if args.replay_next is not None:
+        if args.campaign_generations is not None or not 2 <= args.batches <= 100:
+            parser.error("Replay needs 2..100 batches and cannot train")
+        replay_next(args.isolated_simulator, args.replay_next, args.batches, args.expect_digest)
+    elif args.campaign_generations is None:
         check(args.isolated_simulator, args.repeats, args.target)
     elif 1 <= args.campaign_generations <= training.LIMIT:
         campaign_check(args.isolated_simulator, args.campaign_generations)

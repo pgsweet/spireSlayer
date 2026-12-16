@@ -12,7 +12,7 @@ from tempfile import TemporaryDirectory
 import numpy as np
 
 from src.training.act_one import _combat, _pilot_view, _require, _same_json, boss_result
-from src.training.act_policy import encode_act, policy
+from src.training.act_policy import _encode_decision, encode_act, policy
 from src.training.act_prompts import check_card_transition
 from src.training.act_reward import damage_bonus, fitness
 from src.training.rewards import ActOneTrial
@@ -121,6 +121,11 @@ def play(call, model, seed, draw, *, verbose=False, limit=1600, network=None, ca
         kind = obs["decision"]["kind"]
         if i:
             check_card_transition(frames[i - 1]["observation"], action, obs)
+        # Retain the initial identity and the current fight (including boss entry).
+        # Older observations are large and no longer needed for transition checks.
+        if i > 1 and roster is None and not (action and action["kind"] == "choose_map"
+                                              and action["parameters"]["point_type"] == "Boss"):
+            frames[i - 1] = None
         state = frame["scoring_features"]
         _require(obs["run"]["seed"] == seed and all(obs["game_build"][k] == v for k, v in BUILD.items())
                  and type(state["act_index"]) is int and state["act_index"] == act_index
@@ -198,6 +203,8 @@ def play(call, model, seed, draw, *, verbose=False, limit=1600, network=None, ca
                     if act_index == 2:
                         return finish(True)
                     cleared, boss_start = True, None
+                for j in range(fight_start, i):
+                    frames[j] = None
                 if route[-1]["point_type"] == "Elite" and confirmed_kill:
                     elites += 1
                 choice = "generate_room_rewards"
@@ -209,7 +216,7 @@ def play(call, model, seed, draw, *, verbose=False, limit=1600, network=None, ca
             _require(roster is None and boss_start is None, "Abandoned combat")
         if i == limit:
             break
-        choice = encode_act(frame, act_index=act_index).sample(model, rng)
+        choice = _encode_decision(frame, legal, act_index).sample(model, rng)
         selected = legal[choice]
         if (not i or advancing) and kind == "event_choice":
             opening = selected["parameters"]["text_key"].split(".")[-1]

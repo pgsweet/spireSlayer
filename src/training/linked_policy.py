@@ -50,8 +50,10 @@ class LinkedDecision:
 
 def combat_slots(frame, *, potions=False, act_index=0):
     """Match the complete native action set against an independent hand query."""
-    legal = _decision(frame, act_index=act_index)
-    obs = frame["observation"]
+    return _combat_slots(frame["observation"], _decision(frame, act_index=act_index), potions)
+
+
+def _combat_slots(obs, legal, potions):
     combat = obs["combat"]
     _require(_combat(obs, legal) is None and combat["phase"] == "Play", "Not a player decision")
     roster = _enemy_roster(obs)

@@ -80,7 +80,7 @@ def validate_training(case):
                      outcome="boss_clear" if a["cleared"] else "death", points=a["kills"],
                      elites=a["elites"], damage_bonus=a["damage_bonus"])
         stage["fitness"] = fitness(stage)
-        act_worker.validate_case(stage)
+        act_worker.validate_case(stage, stage_number=index)
         prior = a["steps"]
     _require(case == training_case(case), "Campaign totals do not match")
 
