@@ -205,6 +205,19 @@ common trials before breeding. Keep evaluation seeds separate.
    Fixed Act 1 check: matched all 50 traces, 3,738 steps, 36.995 s fresh
    vs 0.860 s median warm (43.03x, below the 50x threshold), 1.487 s
    median with breeding and saves. This ratio is not a campaign speedup.
+
+   **Continuation through generation 500.** Another 328.9 s for generations
+   401-500. Reload confirmed 25,000 scored campaigns, 3,269,241 steps,
+   126 Act 2 entries, none into Act 3. The deepest result remained Act 2
+   row 9. On the same 50 held-out Act 1 seeds, draws 71001..71005 inclusive
+   (overlaps the table above), generation 400 reached 50 bosses and won 4
+   of 239 valid trials (mean row 10.62). Generation 500 reached 43 bosses
+   and won 2 of 244 valid trials (mean row 10.07). No evidence here that
+   another 100 generations improved generalization. Compare several fresh
+   populations before changing breeding or attributing differences to a
+   specific training change. An exhausted action budget at generation 496
+   was retried, not scored. Browser checks on this test database opened
+   both routes for generation 494 at 390 and 1366 px.
 4. **[Frozen campaign](../README.md#frozen-champion-test).** On the saved
    generation 100 run, slot 09 lost on row 13 and at Vantom on the recorded
    draw. Generation 76 slot 19 lost at both bosses. On draws 0..11 across
