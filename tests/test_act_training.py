@@ -58,6 +58,20 @@ class RankingTests(TestCase):
         self.assertNotEqual(first["relics"], second["relics"])
         self.assertEqual(training.evaluate(7, 1, cases[::-1]), (scores, best))
 
+    def test_highest_fitness_is_not_necessarily_the_champion(self):
+        cases = batch(20001)
+        for case in cases:
+            if case["network"] == 1:
+                case["route"] = [dict(row=i, col=3, point_type="Monster" if i < 16 else "Boss")
+                                 for i in range(1, 17)]
+                case.update(fights=8, steps=150, points=10)
+                case["fitness"] = fitness(case)
+        scores, best = training.evaluate(7, 1, cases)
+        self.assertEqual(best["network"], 4)
+        self.assertGreater(scores[1][1], best["fitness"])
+        self.assertEqual(best["max_fitness"], scores[1][1])
+        self.assertEqual(best["avg_fitness"], sum(score for _, score in scores) / len(scores))
+
     def test_tie_matches_first_elite_and_bad_evidence_never_ranks(self):
         cases = batch(20001, winner=None)
         for case in cases:
@@ -153,6 +167,7 @@ class PersistenceTests(TestCase):
         job = training.ActTraining(Runs(folder), ("root",))
         self.assertTrue(job.view()["legacy"])
         self.assertNotIn("fitness", job.history[0])
+        self.assertNotIn("max_fitness", job.history[0])
         self.assertEqual(job.history[0]["points"], 6)
         job.live = []
         with patch.object(training.act_worker, "run_population", run):

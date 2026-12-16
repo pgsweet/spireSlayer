@@ -344,6 +344,11 @@ GET `/api/benchmarks` returns `act.history` for the active run and one
 boolean `fresh` and integer `generations`. Send only the current IDs to
 `/api/act-training/cancel`. All jobs share one worker slot.
 
+Graph `avg_fitness` and `max_fitness` in chronological order, in displayed
+points (divide by ten). Both are derived from all completed network totals
+on load or commit. Champion `fitness` is not necessarily the maximum because
+clears rank first. Never fill legacy scores with zero or graph partial batches.
+
 `src/act_worker.py` sends exact weights to up to 12 restricted lanes. The
 read lease precedes build verification and lasts through worker shutdown.
 Pooled requests use a bounded header then exactly POLICY_BYTES raw bytes.

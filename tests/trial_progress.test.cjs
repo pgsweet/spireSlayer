@@ -18,12 +18,13 @@ function actFixture() {
   };
   $("#actHistory").rows = [];
   $("#actSort").value = "rank";
-  const view = vm.runInNewContext(source + "\n({ actView, actScore, simulator })", {
-    document: { addEventListener() {}, createElement: element },
+  const view = vm.runInNewContext(source + "\n({ actView, actScore, actTrends, simulator })", {
+    document: { addEventListener() {}, createElement: element, querySelectorAll: () => [] },
     $, show(selector, visible) { $(selector).hidden = !visible; },
     pct: (n) => (100 * n).toFixed(1) + "%",
+    spark: (values) => values.join(","),
   });
-  view.actView.matrix = (_, rows) => { view.rows = Array.from(rows); };
+  view.actView.networkOptions = (rows) => { view.rows = Array.from(rows); };
   view.actView.inspect = () => {};
   return { $, view };
 }
@@ -85,6 +86,22 @@ test("Champion sorts use numbers, break ties newest first and keep missing score
   assert.deepEqual(history.map((h) => h.generation), [1, 2, 3, 4, 5]);
   actView.sortBy("generation");
   assert.deepEqual(order(), [5, 4, 3, 2, 1]);
+});
+
+test("Fitness charts use complete population statistics, not champion rank or historical records", () => {
+  const { view, $ } = actFixture();
+  const history = [
+    { generation: 1, points: 8 },
+    { generation: 2, fitness: 900, avg_fitness: 312.5, max_fitness: 1000 },
+    { generation: 3, fitness: 0, avg_fitness: 0, max_fitness: 0 },
+  ];
+  view.actTrends(history);
+  assert.equal($("#actTrends").hidden, false);
+  assert.equal($("#actMeanSpark").innerHTML, "31.25,0");
+  assert.equal($("#actMaxSpark").innerHTML, "100,0");
+  assert.equal($("#actMaxPeak").textContent, "Peak 100.0 · Gen 2");
+  view.actTrends(history.slice(0, 2));
+  assert.equal($("#actTrends").hidden, true);
 });
 
 test("Trial scores distinguish missing fitness from zero and convert both tenths fields", () => {

@@ -67,7 +67,8 @@ def evaluate(run_id, generation, cases, *, legacy=False):
                   points=sum(c["points"] for c in trials), furthest=max(len(c["route"]) for c in trials), cases=trials)
     if not legacy:
         rows = [len(c["route"]) for c in cases]
-        winner.update(fitness=scores[best][1], avg_fitness=sum(s[1] for s in scores) / SIZE,
+        winner.update(fitness=scores[best][1], max_fitness=max(s[1] for s in scores),
+                      avg_fitness=sum(s[1] for s in scores) / SIZE,
                       avg_row=sum(rows) / TOTAL, max_row=max(rows), survival=sum(r > 1 for r in rows) / TOTAL)
     return scores, winner
 

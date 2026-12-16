@@ -498,6 +498,23 @@ function actScore(trial) {
   return `${fitnessLabel(trial.fitness)} fitness · ${kills} · ${elites} · +${fitnessLabel(trial.damage_bonus)} damage bonus`;
 }
 
+function actTrends(history) {
+  const scored = history.filter((h) => Number.isFinite(h.avg_fitness) && Number.isFinite(h.max_fitness));
+  show("#actTrends", scored.length >= 2);
+  if (scored.length < 2) return;
+  const last = scored.at(-1);
+  for (const [name, key, digits] of [["Mean", "avg_fitness", 2], ["Max", "max_fitness", 1]]) {
+    const id = "#act" + name;
+    const peak = scored.reduce((a, b) => a[key] > b[key] ? a : b);
+    $(id + "Value").textContent = fitnessLabel(last[key], digits);
+    $(id + "Peak").textContent = "Peak " + fitnessLabel(peak[key], digits) + " · Gen " + peak.generation;
+    $(id + "Spark").innerHTML = spark(scored.map((h) => h[key] / 10), "Act" + name);
+  }
+  document.querySelectorAll("#actTrends .act-range").forEach((label) => {
+    label.textContent = `Gen ${scored[0].generation}–${last.generation}`;
+  });
+}
+
 function actStats(h) {
   show("#actStats", h?.fitness != null);
   if (h?.fitness == null) return;
@@ -523,7 +540,6 @@ function actCell(seed, index, trial) {
   const button = actNode("button", label, "act-cell");
   button.dataset.cell = index;
   button.disabled = !trial;
-  if (value != null) button.style.setProperty("--progress-color", progressColor(value));
   button.title = trial
     ? `${seed}, draw ${trial.draw}: ${outcome(trial)}, ${actScore(trial)}, ${trial.fights} fights, ${trial.hp}/${trial.max_hp} HP`
     : seed + ": Pending";
@@ -590,7 +606,7 @@ const actView = {
   cell: null,
   reset() {
     this.generation = this.network = this.cell = null;
-    this.historyKey = this.summaryGeneration = this.gridKey = this.trialKey = null;
+    this.historyKey = this.summaryGeneration = this.optionsKey = this.trialKey = null;
     $("#actHistory").replaceChildren();
   },
   render(t) {
@@ -633,6 +649,7 @@ const actView = {
     const key = [t.generation, t.status, this.sortKey, this.descending].join(":");
     if (this.historyKey !== key) {
       this.historyKey = key;
+      actTrends(t.history);
       for (const button of document.querySelectorAll("#actHistoryHead button")) {
         const header = button.parentElement;
         if (button.dataset.sort === this.sortKey)
@@ -715,42 +732,25 @@ const actView = {
     const order = $("#actSort").value;
     const key = [generation, d?.complete, champion?.network, order, selected.id, active,
       ...cases.map((r) => r.trace_sha256)].join(":");
-    if (key === this.gridKey) return;
-    this.gridKey = key;
+    if (key === this.optionsKey) return;
+    this.optionsKey = key;
     const legacy = champion != null && champion.fitness == null;
     $("#actRank").textContent = legacy ? "Clears, then kills" : "Clears, then fitness";
     if (order === "rank")
       rows.sort((a, b) => Number(!a.results.length) - Number(!b.results.length) ||
         b.clears - a.clears || (legacy ? b.points - a.points : b.fitness - a.fitness));
-    this.matrix(t.seeds, rows, selected, active, champion);
+    this.networkOptions(rows, selected, t.seeds.length);
     this.inspect(t.seeds, selected, active, champion, generation);
   },
-  matrix(seeds, rows, selected, active, champion) {
-    const grid = $("#actNetworks");
-    const focus = document.activeElement;
-    const focused = focus.closest("#actNetworks [data-network]");
-    grid.replaceChildren(...rows.map((row) => {
-      const line = actNode("div", null, "bench-row");
-      line.dataset.network = row.id;
-      line.classList.toggle("selected", row === selected);
-      const name = actNode("button", slotLabel(row.id));
-      if (row.id === champion?.network) {
-        name.className = "champion";
-        name.title = "Generation champion";
-      }
-      line.append(name, ...row.cells.map((trial, i) => {
-        const button = actCell(seeds[i], i, trial);
-        button.ariaPressed = String(row === selected && i === active);
-        return button;
-      }));
-      line.append(actNode("b", row.results.length ? row.clears : "–"),
-        actNode("b", fitnessLabel(row.fitness)), actNode("b", row.results.length ? row.points : "–"));
-      return line;
+  networkOptions(rows, selected, count) {
+    const pick = $("#actNetworkPick");
+    pick.replaceChildren(...rows.map((row) => {
+      const score = row.results.length === count
+        ? (row.fitness == null ? "" : fitnessLabel(row.fitness) + " fitness · ") + row.points + " kills"
+        : row.results.length + " / " + count + " trials";
+      return new Option(slotLabel(row.id) + " · " + score, row.id);
     }));
-    if (focused) {
-      const selector = focus.dataset.cell == null ? "button" : `[data-cell="${focus.dataset.cell}"]`;
-      grid.querySelector(`[data-network="${focused.dataset.network}"] ${selector}`)?.focus({ preventScroll: true });
-    }
+    pick.value = selected.id;
   },
   inspect(seeds, selected, active, champion, generation) {
     $("#actNetwork").textContent = (selected.id === champion?.network ? "Champion " : "Network ") + slotLabel(selected.id);
@@ -773,7 +773,6 @@ const actView = {
 
 document.addEventListener("DOMContentLoaded", () => {
   const ramp = progressStops.map(([stop, color]) => color + " " + stop + "%").join(", ");
-  $("#actLayout .progress-ramp").style.background = `linear-gradient(to right, ${ramp})`;
   document.querySelectorAll("#twoFights .bench-key").forEach((key) => {
     key.innerHTML = `<div class="progress-scale"><span>Lost fight 1</span><span>Act 1 boss defeated</span></div>
       <div class="progress-ramp" style="background:linear-gradient(to right, ${ramp})"></div>
@@ -853,14 +852,10 @@ document.addEventListener("DOMContentLoaded", () => {
     $("#actInspector").scrollIntoView({ block: "start" });
   };
   $("#actSort").onchange = () => actView.population(simulator.data.act);
-  $("#actNetworks").onclick = (event) => {
-    const row = event.target.closest("[data-network]");
-    if (!row) return;
-    actView.network = Number(row.dataset.network);
-    actView.cell = event.target.dataset.cell == null ? null : Number(event.target.dataset.cell);
+  $("#actNetworkPick").onchange = (event) => {
+    actView.network = Number(event.target.value);
+    actView.cell = null;
     actView.population(simulator.data.act);
-    if (matchMedia("(max-width: 900px)").matches)
-      $("#actInspector").scrollIntoView({ block: "start" });
   };
   $("#actTrials").onclick = (event) => {
     const cell = event.target.dataset.cell;

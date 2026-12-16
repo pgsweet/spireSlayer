@@ -49,7 +49,11 @@ strength by 20%; five generations without a record raise it by 50%
 (range 0.5 to 2 times normal). This is adaptive mutation, not probabilistic
 acceptance of worse solutions. Diversity estimates variation in sampled
 weights; it doesn't measure how differently the networks actually play.
-Mean fitness and first-fight survival describe training trials, not holdouts.
+After two scored generations, **Mean fitness** and **Highest fitness** plot
+the average and maximum network totals for each generation. The large
+number is the latest value; the peak label marks the best value across the
+run. These are training results, not holdouts. The highest-scoring network
+can differ from the champion because boss clears take priority.
 
 In **Champion history**, tap a column header to sort highest first, or
 tap it again to reverse. **Gen** restores newest first. **Fitness** and
@@ -58,7 +62,7 @@ the entire generation. Missing legacy scores sort last in either direction.
 Select a seed cell for that generation's winner.
 Switch seeds to compare the opener, route, final permanent deck (including
 counts and upgrades) and relics. A slot number is local to one generation.
-The population table also lets you inspect every other network. Descriptions
+The network picker also lets you inspect every other network. Descriptions
 are display-only summaries, not game text or policy inputs. Unknown effects
 stay unavailable. References: [Neow](https://slaythespire.wiki.gg/wiki/Slay_the_Spire_2%3ANeow),
 [Guilty](https://sts.wiki/cards/guilty), [Neow's Fury](https://sts.wiki/relics/neows-torment),

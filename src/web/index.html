@@ -74,6 +74,18 @@
             <span id="actCount"></span>
           </div>
           <progress id="actProgress" aria-labelledby="actStage actCount" value="0" max="50" hidden></progress>
+          <div id="actTrends" hidden>
+            <figure>
+              <figcaption>Mean fitness <strong id="actMeanValue"></strong></figcaption>
+              <div id="actMeanSpark"></div>
+              <div class="trend-range"><span id="actMeanPeak"></span><span class="act-range"></span></div>
+            </figure>
+            <figure>
+              <figcaption>Highest fitness <strong id="actMaxValue"></strong></figcaption>
+              <div id="actMaxSpark"></div>
+              <div class="trend-range"><span id="actMaxPeak"></span><span class="act-range"></span></div>
+            </figure>
+          </div>
           <section class="training-results" aria-labelledby="actHistoryTitle">
             <h3 id="actHistoryTitle">Champion history</h3>
             <p>Champions are selected by boss clears, then fitness. Legacy generations use kills after clears.</p>
@@ -107,37 +119,23 @@
                 <i data-icon="chevron-down"></i>
               </label>
             </div>
-            <div class="bench-layout" id="actLayout">
-              <article class="frame">
-                <div class="row">
-                  <h2>Networks</h2>
-                  <label class="select small">
-                    <select id="actSort" aria-label="Order Act 1 networks">
-                      <option id="actRank" value="rank">Clears, then fitness</option>
-                      <option value="id">Network ID</option>
-                    </select><i data-icon="chevron-down"></i>
-                  </label>
-                </div>
-                <div class="bench-key">
-                  <div class="progress-scale"><span>Lost on row 1</span><span>Act 1 boss defeated</span></div>
-                  <div class="progress-ramp"></div>
-                  <div class="progress-key"><span>Pending</span></div>
-                </div>
-                <div class="training-grid">
-                  <div class="matrix-header bench-row">
-                    <b>Network</b><b class="act-seed"></b><b class="act-seed"></b><b>Clears</b><b>Fitness</b><b>Kills</b>
-                  </div>
-                  <div id="actNetworks" class="networks"></div>
-                </div>
-              </article>
-              <article class="frame inspector" id="actInspector" aria-labelledby="actNetwork">
-                <div class="row">
-                  <h2 id="actNetwork"></h2>
-                  <span class="network-count"></span>
-                </div>
-                <div id="actTrials"></div>
-                <div id="actInventory" aria-live="polite"></div>
-              </article>
+            <div id="actInspector">
+              <div class="row act-controls">
+                <h2 id="actNetwork"></h2>
+                <span class="network-count"></span>
+                <label class="select small">
+                  <select id="actNetworkPick" aria-label="Inspect network"></select>
+                  <i data-icon="chevron-down"></i>
+                </label>
+                <label class="select small">
+                  <select id="actSort" aria-label="Order Act 1 networks">
+                    <option id="actRank" value="rank">Clears, then fitness</option>
+                    <option value="id">Network ID</option>
+                  </select><i data-icon="chevron-down"></i>
+                </label>
+              </div>
+              <div id="actTrials"></div>
+              <div id="actInventory" aria-live="polite"></div>
             </div>
           </section>
         </section>
