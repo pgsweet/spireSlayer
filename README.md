@@ -12,8 +12,8 @@ as Ironclad in one continuous Standard run from the opening choice. The
 first fight is a regression test. [Act 1 selection](CODE_BIBLE.md#what-evolves)
 ranks networks by boss clears, then awards one point per confirmed enemy
 defeat, including on lost runs. [Two-room diagnostics](notes/divine-two-fights.md#measured-runs)
-verified the points on simulated wins and a loss. No full act
-has been simulated or trained.
+verified the points on simulated wins and a loss. [Act 1 training](#act-1-training)
+is experimental. No native boss clear has been observed yet.
 
 ## Setup on Windows
 
@@ -25,9 +25,45 @@ py -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
 
+## Act 1 training
+
+Open [Simulator](http://127.0.0.1:8766/#simulator) using the
+[Windows simulator setup](#simulator-benchmark). **Act 1** is the default.
+Choose **Start training** or **New run** for 25 random Ironclad A0 networks.
+**Continue** uses the saved offspring. Enter 1 to 100 generations (100 total
+per run). **Stop** discards the incomplete generation. A restart never starts work.
+
+The same network chooses at Neow, navigates the map, plays fights and makes
+room and reward choices. Each network plays both development seeds with a
+shared action draw that changes each generation. Stop at death or the boss
+result before boss rewards. Boss clears outrank points; one confirmed enemy
+defeat earns one point, even on losses. The top three survive, and 22 mutated
+copies come from the top six. Row reached affects color, not selection.
+
+In **Champion history**, select a seed cell for that generation's winner.
+Switch seeds to compare the opener, route, final permanent deck (including
+counts and upgrades) and relics. A slot number is local to one generation.
+The population table also lets you inspect every other network. Descriptions
+are display-only summaries, not game text or policy inputs. Unknown effects
+stay unavailable. References: [Neow](https://slaythespire.wiki.gg/wiki/Slay_the_Spire_2%3ANeow),
+[Guilty](https://sts.wiki/cards/guilty), [Neow's Fury](https://sts.wiki/relics/neows-torment),
+[relics](https://teemo.dev/game-design/slay-the-spire-2/wiki/relics/) and the card sources below.
+
+The local `runs/simulator-dashboard/act-training.sqlite3` stores the winning
+weights and all 50 trial summaries per completed generation, plus the active
+offspring. Starting a new run switches the visible history and replaces the
+resumable population on its first successful commit. Older champions remain
+in the database. Back up the database with the server stopped to keep an
+old population resumable. Two-fight checkpoints are independent.
+
+Unsupported decisions (including nested event combat) or missing evidence
+stop training without scoring the partial generation. There is no held-out
+evaluation yet. The first 100 Neow-start trials reached row 8 at best; boss
+results have synthetic tests but still need confirmation in the simulator.
+
 ## Act 1 pilot
 
-From the first map, one Ironclad A0 network picks the route and plays until
+From Neow, one Ironclad A0 network picks the route and plays until
 death or the Act 1 boss result. No boss rewards, Act 2 or live inputs. This
 is a separate diagnostic, not a full-act training mode. Requires the Windows
 [simulator setup](#simulator-benchmark) and a saved two-room population:
@@ -39,13 +75,13 @@ is a separate diagnostic, not a full-act training mode. Requires the Windows
 Use `--fresh` for random weights without a checkpoint. Omit `--seeds` for
 both development maps. Each attempt runs in a fresh low-integrity worker.
 The command reads but never updates weights. Combat weights can transfer;
-new navigation, menu and potion outputs are untrained. The opening event
-is still missing. [Scope and evidence](CODE_BIBLE.md#act-1-pilot).
+new navigation, menu and potion outputs are untrained.
+[Scope and evidence](CODE_BIBLE.md#act-1-pilot).
 
 ## Simulator training
 
 Open [Simulator](http://127.0.0.1:8766/#simulator). Use the [launch command](#simulator-benchmark)
-below if it is offline. Under **Native training** (two fights, not the Act 1 pilot):
+below if it is offline. Select **Two fights** for the older **Native training** experiment:
 
 - **New run** (or **Start training** on first use) starts 25 newly randomized
   Ironclad networks. Enter **1 to 100 generations** and confirm. The old
@@ -88,7 +124,7 @@ original untrained weights, not the checkpoint.
 
 ## Simulator benchmark
 
-Open [Simulator](http://127.0.0.1:8766/#simulator) and select **Start benchmark**.
+Open [Simulator](http://127.0.0.1:8766/#simulator) and select **Two fights**, then **Start benchmark**.
 If the server has stopped, use the Windows project environment from the repo root:
 
 ```powershell

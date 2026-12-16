@@ -11,26 +11,32 @@
   align-items: center;
   gap: 10px;
 }
-#nativeTraining {
+#nativeTraining,
+#actTraining {
   padding: 20px 0 24px;
   margin-bottom: 20px;
   border-block: 1px solid var(--line);
 }
-#newTraining {
+#newTraining,
+#newAct {
   background: var(--panel);
   color: var(--text);
   border: 1px solid var(--line);
 }
-#newTraining:hover:not(:disabled) {
+#newTraining:hover:not(:disabled),
+#newAct:hover:not(:disabled) {
   background: var(--hover);
 }
-#nativeTraining .actions {
+#nativeTraining .actions,
+#actTraining .actions {
   flex-wrap: wrap;
 }
-#nativeTraining button {
+#nativeTraining button,
+#actTraining .actions button {
   white-space: nowrap;
 }
-#startTraining {
+#startTraining,
+#startAct {
   min-width: 155px;
 }
 #trainingLaunch .close {
@@ -81,12 +87,12 @@
   box-shadow: inset 3px 0 var(--outcome);
 }
 #trainingLayout .trials h3,
-#inventory h3 {
+:is(#inventory, #actInventory) h3 {
   font-size: 13px;
   margin: 13px 0 5px;
   font-weight: 600;
 }
-#inventory {
+:is(#inventory, #actInventory) {
   border-top: 1px solid var(--line);
   padding-top: 12px;
   margin-top: 12px;
@@ -98,19 +104,21 @@
   gap: 4px 10px;
   color: var(--sky);
 }
-#inventory .item {
+:is(#inventory, #actInventory) .item {
   display: grid;
   grid-template-columns: minmax(100px, 30%) 1fr;
   gap: 8px;
   padding-block: 3px;
 }
-#inventory .item span {
+:is(#inventory, #actInventory) .item span {
   color: var(--sub);
 }
-#inventory .reward b {
+#inventory .reward b,
+#actInventory .upgraded {
   color: var(--accent);
 }
 #trainingCount,
+#actCount,
 .training-results p {
   color: var(--sub);
   font-size: 12px;
@@ -226,6 +234,7 @@
   font-size: 12px;
 }
 #trainingProgress,
+#actProgress,
 #completion {
   width: 100%;
   height: 6px;
@@ -236,10 +245,12 @@
   accent-color: var(--accent);
 }
 #trainingProgress::-webkit-progress-bar,
+#actProgress::-webkit-progress-bar,
 #completion::-webkit-progress-bar {
   background: var(--line);
 }
 #trainingProgress::-webkit-progress-value,
+#actProgress::-webkit-progress-value,
 #completion::-webkit-progress-value {
   background: var(--accent);
 }
@@ -382,6 +393,7 @@
   color: var(--text);
 }
 #startTraining.stop,
+#startAct.stop,
 #startBench.stop {
   color: var(--red);
   background: var(--hover);
@@ -389,6 +401,112 @@
 .status.cancelled,
 .status.stopping {
   color: var(--gold);
+}
+#simMode {
+  display: flex;
+  width: fit-content;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--panel);
+}
+#simMode button {
+  padding: 7px 18px;
+  border-radius: 4px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--sub);
+}
+#simMode button:hover {
+  color: var(--text);
+}
+#simMode [aria-pressed="true"] {
+  color: var(--accent);
+  background: var(--grid);
+}
+#actTraining .training-results {
+  display: block;
+  margin-block: 24px;
+}
+#actTraining table {
+  min-width: 570px;
+}
+#actHistory tr[data-generation],
+#actNetworks .bench-row {
+  cursor: pointer;
+}
+#actHistory tr[data-generation]:hover,
+#actNetworks .bench-row:hover {
+  background: var(--hover);
+}
+#actHistory .selected,
+#actNetworks .selected {
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+#actHistory button:not(.act-cell),
+#actNetworks .champion {
+  color: var(--accent);
+  font-weight: 650;
+}
+#actHistory td:has(button) {
+  padding-block: 4px;
+}
+#actLayout .row {
+  flex-wrap: wrap;
+}
+#actLayout .bench-row {
+  grid-template-columns: 64px repeat(2, minmax(84px, 1fr)) 44px 28px;
+  min-width: 335px;
+}
+#actLayout .matrix-header {
+  padding-block: 10px;
+}
+#actTraining .act-cell {
+  width: 100%;
+  padding: 5px;
+  border-radius: 4px;
+  font-size: 12px;
+  font-weight: 620;
+  color: #111;
+  background: var(--progress-color, var(--grid));
+}
+#actTraining .act-cell:disabled {
+  opacity: 1;
+  color: var(--dim);
+}
+#actTraining .act-cell:hover:not(:disabled) {
+  filter: brightness(1.1);
+}
+#actTraining .act-cell[aria-pressed="true"] {
+  box-shadow: inset 0 0 0 2px var(--panel), 0 0 0 1px var(--text);
+}
+#actTrials {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 14px;
+}
+#actTraining {
+  overflow-wrap: anywhere;
+}
+#actInventory strong {
+  color: var(--sky);
+}
+#actInventory ol {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px 12px;
+  padding: 0;
+  margin: 0;
+  color: var(--sub);
+  list-style: none;
+}
+@media (min-width: 901px) {
+  #actInspector {
+    max-height: min(820px, 90vh);
+    overflow: auto;
+    scrollbar-width: thin;
+  }
 }
 @media (max-width: 1020px) {
   .bar {
@@ -423,6 +541,16 @@
   }
 }
 @media (max-width: 740px) {
+  #simMode {
+    margin-top: 14px;
+  }
+  #actLayout .bench-row {
+    grid-template-columns: 46px repeat(2, minmax(66px, 1fr)) 34px 20px;
+    min-width: 250px;
+  }
+  #actLayout .training-grid {
+    max-height: 420px;
+  }
   #trainingLayout .bench-row {
     grid-template-columns: 30px repeat(calc(2 * var(--draws)), minmax(30px, 1fr)) 21px;
     min-width: 317px;
@@ -510,7 +638,8 @@
   }
 }
 @media (max-width: 440px) {
-  #nativeTraining button {
+  #nativeTraining button,
+  #actTraining .actions button {
     flex: 1 0 auto;
   }
   .training-results :is(td, th) {

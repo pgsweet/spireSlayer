@@ -152,12 +152,14 @@ It cannot validate a particular game's rendering, scaling or overlays.
 
 The [Act 1 pilot](README.md#act-1-pilot) is a separate opt-in Windows
 diagnostic. Use the restricted worker, not an unprotected game process.
-It begins at the map and stops at death or the first boss result. No boss
+It begins at Neow and stops at death or the first boss result. No boss
 rewards, act advance or live input. See [policy and checks](CODE_BIBLE.md#act-1-pilot).
-Next: verify a native boss entry and outcome, opening choices, nested event
-combat, menu legality and summon evidence before full-act selection. Do not
-mix pilot weights with the two-room checkpoint. The website still trains
-only the two-room experiment. The restrictions below describe that older host.
+The [dashboard](CODE_BIBLE.md#act-1-training) uses the same pilot with real
+population weights. Test in a separate runs directory. Preserve the active
+`act-training.sqlite3` and two-room checkpoints. Verify native boss entry and
+outcomes, additional opening choices, nested event combat, menu legality and
+summon evidence. Add independent evaluation seeds. Do not score partial
+traces. The restrictions below describe the older two-room host.
 
 Review the [two-fight results](notes/divine-two-fights.md#measured-runs). Run
 `python -B -W error -m tests.check_defeat_probe` for fake .NET 9 events
@@ -172,8 +174,8 @@ network cases](notes/divine-two-fights.md#frozen-neural-decisions) and run
 The [population comparison](notes/divine-two-fights.md#population-comparison)
 uses the same isolation boundary. Reproduce individual cells with `--phased`.
 The user requested [genetic training](notes/divine-two-fights.md#genetic-training).
-Only the isolated two-room dashboard trains on simulator outcomes. Five
-generations are saved locally. Do not overwrite or advance that checkpoint
+The isolated two-room dashboard has a separate population.
+Do not overwrite or advance that checkpoint
 for tests. Run `tests.test_linked_training`, `tests.test_worker_weights`
 and `tests.test_dashboard`; use the read-only checkpoint audit for native
 validation. Never select on validation scores or score partial generations.

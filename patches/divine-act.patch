@@ -47,8 +47,9 @@ index 3101634..aaabe58 100644
 +        if (_reset != null || _trials != 0 || request.Character != "IRONCLAD" || request.Ascension != 0 ||
              !request.UseCharacterStartingLoadout || request.Seed is not ("SPIRETEST1" or "SPIRETEST2") ||
              request.Encounter != "first" || request.Enemies != null || request.RngCounters != null ||
-@@ -218,21 +217,6 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
+@@ -218,21 +217,17 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
          object manager = ReflectionTools.GetStatic(T("MegaCrit.Sts2.Core.Runs.RunManager"), "Instance")!;
++        ReflectionTools.Invoke(manager, "SetStartedWithNeowFlag");
          ReflectionTools.Invoke(manager, "GenerateRooms");
 -        // Fixed Monster routes only: visited coordinates belong to the new run, not the map.
 -        bool known = _layouts.TryGetValue(request.Seed, out var layout);
@@ -68,6 +69,16 @@ index 3101634..aaabe58 100644
 -            throw new InvalidOperationException("Map changed between trials");
 -        return initial;
 +        await ((Task)ReflectionTools.Invoke(manager, "GenerateMap")!).WaitAsync(TimeSpan.FromSeconds(5));
++        object ancient = ReflectionTools.Get(ReflectionTools.Get(_run!, "Act")!, "AllAncients")!;
++        object neow = ReflectionTools.Enumerate(ancient).First(a => a?.GetType().Name == "Neow")!;
++        _event = ReflectionTools.Invoke(neow, "ToMutable")!;
++        _eventId = Entry(_event);
++        _eventMode = true;
++        _runStage = "event";
++        object type = Enum.Parse(T("MegaCrit.Sts2.Core.Map.MapPointType"), "Ancient");
++        object roomType = Enum.Parse(T("MegaCrit.Sts2.Core.Rooms.RoomType"), "Event");
++        ReflectionTools.Invoke(_run!, "AppendToMapPointHistory", type, roomType, ReflectionTools.Get(_event, "Id"));
++        await (Task)ReflectionTools.Invoke(_event, "BeginEvent", _player!, null, false)!;
 +        return Capture(new { kind = "run_reset", replayed_actions = 0 });
      }
 
@@ -102,6 +113,16 @@ index 3101634..aaabe58 100644
 +            "open_treasure" or "choose_treasure" or "skip_treasure" or "leave_treasure" => _runStage == "treasure",
              _ => false
          };
+@@ -326,4 +326,9 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
+         else if (action.Kind == "leave_room_rewards") await LeaveRoomRewardsAsync();
+         else if (action.Kind == "advance_act") await AdvanceActAsync();
++        else if (action.Kind == "leave_event" && _eventId == "NEOW" && _entered == 0)
++        {
++            // The opening event runs before the first map room is entered.
++            _eventMode = false; _event = null; _eventId = null; _runStage = "map";
++        }
+         else if (action.Kind == "leave_event") await LeaveCurrentRunRoomAsync("event");
+         else if (action.Kind == "leave_rest") await LeaveCurrentRunRoomAsync("rest");
 @@ -344,6 +333,6 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
          try
          {

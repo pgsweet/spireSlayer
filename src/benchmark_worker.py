@@ -122,8 +122,12 @@ def _child(root, directory, scratch, *, act=False):
 
     def process(call):
         if act:
+            from src.act_worker import ENCODED_SIZE
             from tests.check_act_pilot import pilot_request
-            request = json.loads(sys.stdin.readline(_ENCODED_SIZE + 512), object_pairs_hook=unique_fields)
+            line = sys.stdin.readline(max(ENCODED_SIZE, _ENCODED_SIZE) + 512)
+            if not line.endswith("\n"):
+                raise ValueError("Invalid pilot request length")
+            request = json.loads(line, object_pairs_hook=unique_fields)
             print(json.dumps(pilot_request(call, request), allow_nan=False), flush=True)
             return
 
@@ -141,15 +145,15 @@ def _child(root, directory, scratch, *, act=False):
 
 
 @contextmanager
-def prepared(root):
+def prepared(root, *, act=False):
     """Keep one verified, temporary build for the lifetime of this dashboard."""
     if os.name != "nt":
         raise RuntimeError("Benchmark requires Windows")
-    with TemporaryDirectory(dir=RUNS, prefix="linked-") as temp:
+    with TemporaryDirectory(dir=RUNS, prefix="act-" if act else "linked-") as temp:
         directory = Path(temp)
         with ThreadPoolExecutor(max_workers=1) as pool:
             check = pool.submit(verified_runtime, root)
-            build(directory)
+            build(directory, act=act)
             check.result()
         yield root, directory, _host_digest(directory)
 

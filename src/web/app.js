@@ -101,6 +101,7 @@ function render() {
   const native = page === "simulator";
   show("#new", !native);
   show(".heading .actions", !native);
+  show("#simMode", native && simulator.data?.act);
   show("#benchmarkPanel", native);
   show("#startBench", native);
   show("#benchMenu", false);
@@ -442,6 +443,11 @@ async function refresh() {
     const idsChanged = runs[0]?.id !== list[0]?.id;
     runs = list;
     config = snapshot.config;
+    if (simulator.data?.act?.run_id !== benchmark?.act?.run_id) {
+      const pinned = actView.generation;
+      actView.reset();
+      if (pinned) return refresh();
+    }
     if (simulator.generation && simulator.data?.training?.run_id !== benchmark?.training?.run_id) {
       simulator.generation = "";
       simulator.trial = null;
@@ -458,7 +464,7 @@ async function refresh() {
     $("#new").disabled = active || !!benchmark?.busy;
     $("#new").title = $("#new").disabled ? "Run in progress" : "";
     $("#connection").textContent =
-      active || benchmark?.training?.status === "running"
+      active || benchmark?.training?.status === "running" || benchmark?.act?.status === "running"
         ? "Training"
         : benchmark?.busy ? "Simulating" : "Connected";
     $("#connection").className = "online";
@@ -473,6 +479,8 @@ async function refresh() {
     $("#new").disabled = true;
     $("#startBench").disabled = true;
     $("#startTraining").disabled = true;
+    $("#startAct").disabled = true;
+    $("#newAct").disabled = true;
     $("#problem").textContent = "Update unavailable. Retrying automatically.";
     show("#problem", true);
     console.error(error);

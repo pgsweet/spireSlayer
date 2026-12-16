@@ -88,18 +88,25 @@ common trials before breeding. Keep evaluation seeds separate.
    A local 20-generation replay matched all summaries, opening hashes and
    final weights; the 4,000 training and 400 holdout cells are labeled as
    replays, not original trial logs. Still missing independent game
-   seeds and a full act.
-2. **One continuous act.** [Act 1 pilot](../README.md#act-1-pilot) from the
+   seeds and a boss clear.
+2. **One continuous act.** Original [Act 1 pilot](../README.md#act-1-pilot) from the
    map: 96 attempts using generation-five combat weights, draws 0-95,
    network slot draw modulo 25, alternating SPIRETEST1 and SPIRETEST2.
    All 96 died, furthest row 14 of 16. Slot 19, draw 94, SPIRETEST1:
    155 steps, six fights, nine enemy points. Matched a fresh restricted
    worker replay. A further 120 targeted attempts also died before the
    boss. These are diagnostic samples, not independent map tests or
-   full-act training. Verify the opener and its follow-ups (upstream
-   run reset begins on the map). Expand coverage of branching paths, new cards,
+   full-act training.
+
+   [Act 1 training](../README.md#act-1-training) now starts at Neow. Two
+   generations of 25 random-start networks on two development maps (100
+   attempts, draws 20001 and 20002) ended in 100 deaths. Both winners
+   scored 11 points across two seeds, maximum row 8. Three different
+   opening choices were observed. Verified champion and trial inventories
+   in a browser after restart. Not evidence of learning or boss handling.
+   Verify additional opening follow-ups. Expand coverage of branching paths, new cards,
    targets, potions, statuses, events, shops, rest sites, chests and elites.
-   Version the input and action layouts before training. No scripted
+   Keep the input and action layouts versioned. No scripted
    choices on missing decisions. Keep all simulator and live evidence separate.
 3. **Boss result.** Check the Act 1 map choice and the entire boss combat
    through the first confirmed result. Verify room identity, multi-phase

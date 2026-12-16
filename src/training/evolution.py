@@ -48,6 +48,11 @@ def next_generation(
                   mutation_rate=mutation_rate, mutation_strength=mutation_strength)
 
 
+def _rank(scores, rng):
+    # Stable sorting preserves the random order only for exact fitness ties.
+    return sorted(rng.permutation(len(scores)), key=scores.__getitem__, reverse=True)
+
+
 def _breed(population, scores, *, rng, elites, parents, mutation_rate, mutation_strength):
     """Clone by verified fitness. Callers own scenario completeness and scoring."""
     size = len(population)
@@ -60,8 +65,7 @@ def _breed(population, scores, *, rng, elites, parents, mutation_rate, mutation_
     if len({p._topology() for p in population}) != 1:
         raise ValueError("All policies must have the same topology")
 
-    # Stable sorting preserves the random order only for exact fitness ties.
-    ranked = sorted(rng.permutation(size), key=scores.__getitem__, reverse=True)
+    ranked = _rank(scores, rng)
     result = [population[i].clone(rng=rng) for i in ranked[:elites]]
     for i in rng.choice(ranked[:parents], size=size - int(elites)):
         result.append(population[i].clone(

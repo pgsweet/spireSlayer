@@ -301,7 +301,9 @@ the isolated patched host deliberately cannot serve run-mode requests.
 `patches/divine-act.patch` on top of the linked build. One attempt per
 restricted worker. The host appends the actual BossMapPoint (absent from
 GetAllMapPoints), exposes the public boss encounter and visible inventory,
-and rejects act advance. No continuous training, opening event or live parity.
+and rejects act advance. The upstream reset starts at the map; this host
+explicitly starts the native Neow event before returning that map. The
+policy must choose the opener and handle subsequent prompts. No live parity claim.
 The optional summon tracker attaches only to live newly reported enemies;
 ID reuse or disappearing without evidence invalidates the attempt.
 
@@ -323,11 +325,36 @@ Offline: `tests.test_act_map`, `tests.test_act_menus`, `tests.test_act_policy`,
 compares a digest of step IDs, state hashes and enemy reports with a
 fresh process on `--repeat`. It is not an independent check of engine parity.
 
+### Act 1 training
+
+`src/act_training.py` owns the genetic job, separately from two-room training.
+GET `/api/benchmarks` returns `act.history` for the active run and one
+`act.detail` matrix (live or latest, or pin `?act_generation=1`). POST
+`/api/act-training` with the current integer `run_id` and `generation`,
+boolean `fresh` and integer `generations`. Send only the current IDs to
+`/api/act-training/cancel`. All jobs share one worker slot.
+
+`src/act_worker.py` sends exact weights to four restricted lanes, one process
+per trial. Verify the model digest and terminal evidence before publishing.
+The pilot cross-checks permanent deck, upgrades, relics and HP against the
+terminal observation. Never reconstruct inventory from starter cards.
+All 25 parents play both seeds on action draw 20000 + generation. Rank
+by (boss clears, confirmed enemy points), using the same seeded tie shuffle
+for history and breeding. Record the actual winning parent, not its child.
+Only complete matrices can breed; held-out evaluation is still needed.
+
+`Checkpoints` commits champion weights, trial summaries and the active
+offspring in one local SQLite transaction. Only the active population is
+resumable. A failed fresh run before its first commit restores the previous
+run. Do not change `SPEC` or the host pin without a checkpoint migration
+or an explicit backup and fresh start. Test with `tests.test_act_worker`,
+`tests.test_act_training` and `node --test tests/trial_progress.test.cjs`.
+
 ### What evolves
 
 [Two-room training](README.md#simulator-training) is a separate experiment
 from Act 1 and the synthetic demo. GET `/api/benchmarks` includes `training`;
-all three job types share one slot. POST `/api/training` with the current
+all job types share one slot. POST `/api/training` with the current
 `run_id` and `generation`, boolean `fresh`, and integer `generations` (1-100,
 or the remaining capacity if continuing). For a pending holdout or
 `/api/training/cancel`, send only `run_id` and `generation`. Stale IDs or
@@ -381,7 +408,8 @@ Pass `next_generation(population, act_trials=rows, rng=rng)` one dictionary
 per policy mapping the same scenario IDs to completed trials. More total
 clears always wins; with equal clears, more total enemy points wins. Exact
 ties use the seeded shuffle. Neither score is a policy input. These are
-offline contracts, not a runnable Act 1 experiment.
+offline contracts; the dashboard uses the pilot's linked boss check,
+enemy ledger and the same ranking and breeding helpers directly.
 
 `evolution_smoke.run_experiment()` uses a synthetic hidden pair of choices.
 It does not simulate card effects. Every network faces the same trials in a

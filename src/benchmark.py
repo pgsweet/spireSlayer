@@ -9,6 +9,7 @@ from threading import Event, Thread
 from .training.linked_policy import VERSION
 from .linked_cases import compact, validate_cases
 from .linked_training import Training
+from .act_training import ActTraining
 from .training.storage import atomic_output, unique_fields
 from .benchmark_worker import run_isolated
 from tests.check_linked_population import BENCHMARK_DRAWS as DRAWS, BENCHMARK_NETWORKS as NETWORKS, MAX_WORKERS
@@ -49,6 +50,7 @@ class Benchmarks:
         self.records = {}
         self.last_id = 0
         self.training = Training(runs, root, read)
+        self.act = ActTraining(runs, root)
         for path in runs.directory.glob("benchmark-*.json"):
             match = re.fullmatch(r"benchmark-([1-9][0-9]{0,9})", path.stem)
             if not match:
@@ -74,7 +76,7 @@ class Benchmarks:
             temp.write(json.dumps(run, allow_nan=False, separators=(",", ":")).encode())
         self.records[run["id"]] = run
 
-    def view(self, number=None, *, generation=None):
+    def view(self, number=None, *, generation=None, act_generation=None):
         with self.runs.lock:
             ids = sorted(self.records, reverse=True)
             selected = number if number is not None else (ids[0] if ids else None)
@@ -85,6 +87,7 @@ class Benchmarks:
                 run = run | {"elapsed": time.monotonic() - self.started}
             active = next((i for i in ids if self.records[i]["status"] == "running"), None)
             return dict(config=config(), ids=ids, run=run, active=active, training=self.training.view(generation),
+                        act=self.act.view(act_generation),
                         cancelling=bool(active and self.cancelled.is_set()),
                         busy=bool(self.runs.worker and self.runs.worker.is_alive()))
 

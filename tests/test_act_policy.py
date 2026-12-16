@@ -126,9 +126,30 @@ def boss_trace(*, loss=False):
     return frames
 
 
+def with_neow(frames):
+    frames = deepcopy(frames)
+    option = dict(option_index=0, text_key="NEOW.pages.INITIAL.options.TEST", is_proceed=False)
+    first = visible(menu("event_choice", [action("choose_event:0:" + option["text_key"], "choose_event", **option)],
+                         event=dict(model_id="NEOW", options=[dict(option, locked=False, chosen=False)], finished=False)))
+    leave = visible(menu("event_complete", [action("leave_event", "leave_event")],
+                         event=dict(model_id="NEOW", options=[], finished=True)))
+    for i, frame in enumerate((first, leave)):
+        frame["state_hash"] = f"opening-{i}"
+        frame["scoring_features"] = frames[0]["scoring_features"]
+        frame["observation"]["game_build"] = BUILD
+        frame["observation"]["run"] = frames[0]["observation"]["run"].copy()
+    first["transition"] = frames[0]["transition"]
+    leave["transition"] = dict(action_id=first["legal_actions"][0]["action_id"], kind="choose_event",
+                               history_length=1)
+    frames[0]["transition"] = dict(action_id="leave_event", kind="leave_event", history_length=0)
+    for frame in frames:
+        frame["transition"]["history_length"] += 2
+    return [first, leave, *frames]
+
+
 class PilotTests(unittest.TestCase):
     def attempt(self, frames, limit=10):
-        steps = iter(frames)
+        steps = iter(with_neow(frames))
         self.calls = []
 
         def call(method, params=None):
@@ -141,14 +162,16 @@ class PilotTests(unittest.TestCase):
             return next(steps)
 
         with patch("tests.check_act_pilot.verify_decision"):
-            return play(call, act.policy(0), "test", 42, limit=limit)
+            return play(call, act.policy(0), "test", 42, limit=limit + 2)
 
     def test_boss_stops_before_reward_even_without_terminal_flag(self):
         for loss in (False, True):
             result = self.attempt(boss_trace(loss=loss))
             self.assertEqual(result["outcome"], "death" if loss else "boss_clear")
             self.assertEqual(result["points"], 0 if loss else 2)
-            self.assertEqual(self.calls, [None, "choose_map:3:1", "end"])
+            self.assertEqual(result["opening"], "TEST")
+            self.assertEqual(self.calls, [None, "choose_event:0:NEOW.pages.INITIAL.options.TEST",
+                                          "leave_event", "choose_map:3:1", "end"])
 
     def test_wrong_room_missing_evidence_and_limit_are_not_losses(self):
         with self.assertRaisesRegex(ValueError, "budget"):

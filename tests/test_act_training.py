@@ -1,0 +1,155 @@
+"""Act 1 ranking, publication and checkpoint boundaries, with synthetic trial evidence."""
+
+from contextlib import closing, nullcontext
+from itertools import product
+import json
+from pathlib import Path
+import sqlite3
+from tempfile import TemporaryDirectory
+from threading import Event
+from unittest import TestCase
+from unittest.mock import patch
+
+from src import act_training as training
+from src.dashboard import Runs
+from tests import test_dashboard
+from tests.test_act_worker import result
+
+
+def batch(draw, winner=4):
+    cases = []
+    for seed, slot in product(training.SEEDS, range(training.SIZE)):
+        case = result(seed, draw, slot)
+        if slot == 0:
+            case["points"] = 3
+        if slot == winner and seed == training.SEEDS[0]:
+            case.update(outcome="boss_clear", hp=2, steps=150, fights=8, points=4,
+                        route=[dict(col=3, row=i, point_type="Monster" if i < 16 else "Boss")
+                               for i in range(1, 17)])
+            case["deck"].append(dict(model_id="BASH", upgrades=1))
+            case["relics"].append("OTHER")
+        cases.append(case)
+    return cases
+
+
+def run(runtime, models, draw, progress, cancelled):
+    for i, case in enumerate(batch(draw), 1):
+        progress(i, training.TOTAL, case)
+
+
+class RankingTests(TestCase):
+    def test_boss_before_points_and_distinct_champion_inventories(self):
+        cases = batch(20001)
+        scores, best = training.evaluate(7, 1, cases)
+        self.assertEqual(scores[0], (0, 6))
+        self.assertEqual(scores[4], (1, 5))
+        self.assertEqual((best["network"], best["furthest"]), (4, 16))
+        first, second = best["cases"]
+        self.assertEqual(first["deck"][-1], dict(model_id="BASH", upgrades=1))
+        self.assertEqual(second["relics"], ["R"])
+        self.assertNotEqual(first["relics"], second["relics"])
+        self.assertEqual(training.evaluate(7, 1, cases[::-1]), (scores, best))
+
+    def test_tie_matches_first_elite_and_bad_evidence_never_ranks(self):
+        cases = batch(20001, winner=None)
+        for case in cases:
+            case.update(points=1)
+        scores, best = training.evaluate(7, 1, cases)
+        self.assertEqual(best["network"], training._rank(scores, training._rng(7, 1))[0])
+        for invalid in (cases[:-1], cases[:-1] + [cases[0]],
+                        [cases[0] | {"draw": 17}, *cases[1:]],
+                        [cases[0] | {"outcome": "boss_clear", "hp": 1}, *cases[1:]]):
+            with self.assertRaises(ValueError):
+                training.evaluate(7, 1, invalid)
+
+
+class PersistenceTests(TestCase):
+    def test_atomic_failure_recovery_and_exact_parent(self):
+        folder = Path(self.enterContext(TemporaryDirectory()))
+        job = training.ActTraining(Runs(folder), ("root",))
+        self.enterContext(patch.object(training.act_worker, "prepared", return_value=nullcontext()))
+        self.enterContext(patch.object(training.act_worker, "run_population", run))
+        self.assertTrue(job.request(0, 0, fresh=True, generations=1))
+        job.runs.worker.join(20)
+        self.assertEqual(job.status, "completed")
+        restored = training.ActTraining(Runs(folder), ("root",))
+        self.assertEqual(job.view(), restored.view())
+        with closing(sqlite3.connect(job.store.path)) as db:
+            model, = db.execute("SELECT model FROM champions WHERE gen=1").fetchone()
+        self.assertEqual(model, training.act_worker.pack_policy(restored.population[0]))
+        self.assertEqual(model, training.act_worker.pack_policy(training.act_policy.policy(job.run_id * 25 + 4)))
+
+        with self.assertRaises(ValueError):
+            job.store.save(job.run_id, 2, batch(20002), job.population[0], job.population[:-1])
+        self.assertEqual(training.ActTraining(Runs(folder), ("root",)).view(), restored.view())
+
+        # Fail after the champion insert, not before the transaction.
+        with patch.object(training.act_worker, "pack_policy", side_effect=[model, OSError("full disk")]):
+            with self.assertRaises(OSError):
+                job.store.save(job.run_id, 2, batch(20002), job.population[0], job.population)
+        self.assertEqual(training.ActTraining(Runs(folder), ("root",)).view(), restored.view())
+        with closing(sqlite3.connect(job.store.path)) as db, db:
+            db.execute("UPDATE champions SET cases = '[]'")
+        with self.assertRaises(ValueError):
+            job.store.load()
+
+
+class DashboardTests(TestCase):
+    # Reuse the loopback fixture without inheriting every dashboard regression test.
+    setUp = test_dashboard.DashboardTests.setUp
+    start_server = test_dashboard.DashboardTests.start_server
+    restart = test_dashboard.DashboardTests.restart
+    request = test_dashboard.DashboardTests.request
+    post = test_dashboard.DashboardTests.post
+    wait_for_worker = test_dashboard.DashboardTests.wait_for_worker
+
+    def test_act_start_exclusion_cancel_and_resume(self):
+        path = "/api/act-training"
+        params = dict(generation=0, run_id=0, fresh=True, generations=2)
+        self.assertEqual(self.post(json.dumps(params), path)[0], 404)
+        self.restart((Path("fake"),))
+        self.enterContext(patch.object(training.act_worker, "prepared", return_value=nullcontext()))
+
+        def view(suffix=""):
+            return self.request("/api/benchmarks" + suffix)[1]["act"]
+
+        ready = Event()
+
+        def pause(runtime, models, draw, progress, cancelled):
+            if draw == 20001:
+                return run(runtime, models, draw, progress, cancelled)
+            progress(1, 50, batch(draw)[0])
+            ready.set()
+            cancelled.wait(10)
+            raise InterruptedError
+
+        with patch.object(training.act_worker, "run_population", pause):
+            for bad in ({"fresh": 1}, {"generations": True}, {"generations": 101}, {"seed": "foo"}):
+                self.assertEqual(self.post(json.dumps(params | bad), path)[0], 400)
+            self.assertEqual(self.post(json.dumps(params), path)[0], 201)
+            self.assertTrue(ready.wait(10))
+            live = view()
+            self.assertEqual((live["generation"], live["done"]), (1, 1))
+            self.assertFalse(live["detail"]["complete"])
+            self.assertEqual(len(view("?act_generation=1")["detail"]["cases"]), 50)
+            self.assertEqual(self.post("{}", "/api/benchmarks")[0], 409)
+            self.assertEqual(self.post('{"generation":0}', "/api/training")[0], 409)
+            current = dict(generation=1, run_id=live["run_id"])
+            self.assertEqual(self.post(json.dumps(current), path + "/cancel")[0], 201)
+            self.wait_for_worker()
+        self.assertEqual(view()["status"], "cancelled")
+        self.restart((Path("fake"),))
+        self.assertEqual(view()["history"], live["history"])
+        with patch.object(training.act_worker, "run_population", run):
+            self.assertEqual(self.post(json.dumps(params), path)[0], 409)
+            self.assertEqual(self.post(json.dumps(current | dict(generations=1, fresh=False)), path)[0], 201)
+            self.wait_for_worker()
+        self.assertEqual(view()["generation"], 2)
+        self.assertEqual(len(view()["history"]), 2)
+        self.assertFalse((self.directory / "linked-training.bin").exists())
+        with patch.object(training.act_worker, "run_population", return_value=[]), self.assertLogs(training.LOG):
+            self.assertEqual(self.post(json.dumps(params | current | {"generation": 2}), path)[0], 201)
+            self.wait_for_worker()
+        self.assertEqual(view()["status"], "failed")
+        self.assertEqual(view()["run_id"], current["run_id"])
+        self.assertEqual(view()["generation"], 2)

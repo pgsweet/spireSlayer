@@ -4,7 +4,8 @@
 // The baseline is a checkpoint even if generation one never finished.
 const hasCheckpoint = (t) => t.before != null || t.generation > 0;
 const holdoutDue = (t) => t.validated_generation < t.generation;
-const itemName = (id) => id.replace("_IRONCLAD", "").toLowerCase().split("_").map(title).join(" ");
+const itemName = (id) => id.replace(/_IRONCLAD$/, "").replace(/^NEOWS_/, "NEOW'S_")
+  .toLowerCase().split("_").filter(Boolean).map(title).join(" ") || id;
 // A nonlinear scale keeps the two-room milestones distinct on the full Act 1 ramp.
 const progressStops = [
   [0, "#f46469"], [20, "#fa904d"], [40, "#f4bd50"],
@@ -47,21 +48,54 @@ function trialStyle(r) {
 }
 
 // Display only. The policy never sees these descriptions or trial results.
-function inventory(t, trial) {
-  if (!trial) return "<p>Awaiting trial results</p>";
-  const plus = trial.card_upgrades > 0;
+function itemEffect(id, upgrades = 0) {
+  const plus = upgrades === 1;
   const effects = {
-    STRIKE_IRONCLAD: "Deals 6 damage.",
-    DEFEND_IRONCLAD: "Adds 5 Block.",
-    BASH: "Deals 8 damage and applies 2 Vulnerable.",
+    STRIKE_IRONCLAD: plus ? "Deals 9 damage." : "Deals 6 damage.",
+    DEFEND_IRONCLAD: plus ? "Adds 8 Block." : "Adds 5 Block.",
+    BASH: plus ? "Deals 10 damage and applies 3 Vulnerable." : "Deals 8 damage and applies 2 Vulnerable.",
     SETUP_STRIKE: plus ? "9 damage and 4 Strength this turn." : "7 damage and 3 Strength this turn.",
     BLOOD_WALL: plus ? "Trades 2 HP for 20 Block." : "Trades 2 HP for 16 Block.",
     TREMBLE: plus ? "Applies 4 Vulnerable." : "Applies 3 Vulnerable.",
     BURNING_BLOOD: "Restores 6 HP after combat.",
+    BRAND: plus ? "Lose 1 HP and exhaust a card for 2 Strength." : "Lose 1 HP and exhaust a card for 1 Strength.",
+    BREAKTHROUGH: plus ? "1 HP for 13 damage to all enemies." : "1 HP for 9 damage to all enemies.",
+    INFLAME: plus ? "Adds 3 Strength." : "Adds 2 Strength.",
+    ANGER: "Attacks and creates another copy in the discard pile.",
+    CINDER: "Attacks and exhausts a random card.",
+    POOR_SLEEP: "Unplayable curse that stays in hand.",
+    CLUMSY: "Unplayable curse with Ethereal.",
+    GUILTY: "Unplayable curse that leaves the deck after five combats.",
+    FASTEN: "Increases the Block granted by Defend cards.",
+    NEOWS_FURY: "Attacks and retrieves cards from the discard pile. Exhausts.",
+    NEOWS_TORMENT: "Adds Neow's Fury to the deck.",
+    NEOWS_SACRIFICE: "Grants Ambergris and adds the Guilty curse.",
+    ARCANE_SCROLL: "Grants a random rare card.",
+    DISMANTLE: "Attacks twice against a Vulnerable enemy.",
+    DARK_SHACKLES: plus ? "Reduces Strength by 15 for one turn." : "Reduces Strength by 9 for one turn.",
+    TAUNT: "Grants Block and inflicts Vulnerable.",
+    IRON_WAVE: "Blocks and deals damage.",
+    STOMP: "Hits all enemies. Costs less for each attack played this turn.",
+    HAVOC: "Plays the top card, then exhausts it.",
+    SHRUG_IT_OFF: "Grants Block and draws a card.",
+    THUNDERCLAP: "Damages all enemies and applies Vulnerable.",
+    BODY_SLAM: "Converts the current Block value into attack damage.",
+    HAPPY_FLOWER: "Provides an extra energy every third turn.",
+    GORGET: "Begins combat with 4 Plating.",
+    PETRIFIED_TOAD: "Provides a Potion-Shaped Rock at combat start.",
+    CLOAK_CLASP: "Adds 1 Block per remaining hand card at turn end.",
+    PEAR: "Increases maximum HP by 10.",
+    CHOSEN_CHEESE: "Adds 1 maximum HP after combat.",
   };
+  return upgrades <= 1 && Object.hasOwn(effects, id) ? effects[id] : "Effect unavailable";
+}
+
+function inventory(t, trial) {
+  if (!trial) return "<p>Awaiting trial results</p>";
+  const plus = trial.card_upgrades > 0;
   const entry = (id, count, reward = false) =>
     `<div class="item${reward ? " reward" : ""}"><b>${count > 1 ? count + " &times; " : ""}${itemName(id)}${reward && plus ? "+" : ""}</b>
-    <span>${effects[id] || "Effect unavailable"}</span></div>`;
+    <span>${itemEffect(id, reward ? trial.card_upgrades : 0)}</span></div>`;
   const cards = Object.entries(t.starter.cards);
   const size = cards.reduce((n, [, count]) => n + count, 0) + Number(!!trial.card_taken);
   return `<div class="row"><strong>${trial.seed} · Draw ${trial.draw_seed}</strong><span>${outcome(trial)}</span></div>
@@ -73,6 +107,7 @@ function inventory(t, trial) {
 
 const simulator = {
   data: null,
+  mode: "act",
   selected: null,
   network: 0,
   trainingNetwork: 0,
@@ -85,6 +120,8 @@ const simulator = {
   },
   beginRequest() {
     this.sending = true;
+    $("#startAct").disabled = true;
+    $("#newAct").disabled = true;
     $("#startTraining").disabled = true;
     $("#newTraining").disabled = true;
     $("#startBench").disabled = true;
@@ -96,17 +133,24 @@ const simulator = {
     refresh();
   },
   url() {
+    if (this.mode === "act" && this.data?.act)
+      return "/api/benchmarks" + (actView.generation ? "?act_generation=" + actView.generation : "");
     return "/api/benchmarks" + (this.selected ? "/" + this.selected : "") +
       (this.generation ? "?generation=" + this.generation : "");
   },
-  openLaunch(fresh) {
-    const t = this.data.training;
-    const replacing = fresh && hasCheckpoint(t);
+  openLaunch(fresh, kind = "training") {
+    const t = this.data[kind];
+    const act = kind === "act";
+    const replacing = fresh && (act ? t.run_id !== 0 : hasCheckpoint(t));
     const max = fresh ? t.limit : t.limit - t.generation;
-    this.launch = { training: t, fresh };
-    $("#trainingLaunchTitle").textContent = fresh ? "New simulator run" : "Continue training";
+    this.launch = { training: t, fresh, kind };
+    $("#trainingLaunchTitle").textContent = act
+      ? fresh ? "New Act 1 run" : "Continue Act 1 training"
+      : fresh ? "New simulator run" : "Continue training";
     const summary = $("#trainingSummary");
-    if (replacing)
+    if (act && replacing)
+      summary.textContent = "Replace the current Act 1 run at generation " + t.generation + " with a fresh population?";
+    else if (replacing)
       summary.textContent =
         "Start with a fresh population? The generation " + t.generation +
         " checkpoint will be archived when the new baseline is saved.";
@@ -122,16 +166,15 @@ const simulator = {
   },
   updateLaunch() {
     if (!$("#trainingLaunch").open) return;
-    const { training, fresh } = this.launch;
-    const t = this.data?.training;
+    const { training, fresh, kind } = this.launch;
+    const t = this.data?.[kind];
     let notice = "";
     if (!$("#problem").hidden) notice = "Disconnected. Waiting for an update.";
     else if (
       !t ||
       t.run_id !== training.run_id ||
       t.generation !== training.generation ||
-      hasCheckpoint(t) !== hasCheckpoint(training) ||
-      (!fresh && holdoutDue(t))
+      (kind === "training" && (hasCheckpoint(t) !== hasCheckpoint(training) || (!fresh && holdoutDue(t))))
     )
       notice = "The checkpoint changed. Close this dialog and review the current run.";
     else if (this.data.busy || t.status === "running") notice = "Another job is running.";
@@ -141,7 +184,6 @@ const simulator = {
   },
   renderTraining(t) {
     show("#nativeTraining", !!t);
-    this.updateLaunch();
     if (!t) return;
     const running = t.status === "running";
     const stopping = running && t.cancelling;
@@ -245,6 +287,16 @@ const simulator = {
     this.matrix({ ...this.data.config, draws: d.draws }, d.cases, true);
   },
   render() {
+    const act = this.mode === "act" && !!this.data.act;
+    show("#actTraining", act);
+    show("#twoFights", !act);
+    $("#actMode").ariaPressed = String(act);
+    $("#twoFightMode").ariaPressed = String(!act);
+    this.updateLaunch();
+    if (act) {
+      $("#context").innerHTML = icon("cpu") + "Ironclad &middot; A0 &middot; Neow to Act 1 boss &middot; Experimental";
+      return actView.render(this.data.act);
+    }
     const { config: c, run, active, ids, busy, cancelling } = this.data;
     this.renderTraining(this.data.training);
     const cases = run?.cases || [];
@@ -426,9 +478,231 @@ const simulator = {
   },
 };
 
+// Act 1 names and route labels come from the simulator, not the two-fight allowlist.
+function actNode(tag, text, className) {
+  const node = document.createElement(tag);
+  if (text != null) node.textContent = text;
+  if (className) node.className = className;
+  return node;
+}
+
+const slotLabel = (id) => "#" + String(id).padStart(2, "0");
+
+function actCell(seed, index, trial) {
+  const value = trialProgress(trial);
+  const label = value == null ? "Pending" : value === 100 ? "Cleared" : "Row " + trial.route.at(-1).row;
+  const button = actNode("button", label, "act-cell");
+  button.dataset.cell = index;
+  button.disabled = !trial;
+  if (value != null) button.style.setProperty("--progress-color", progressColor(value));
+  button.title = trial
+    ? `${seed}, draw ${trial.draw}: ${outcome(trial)}, ${trial.points} pts, ${trial.fights} fights, ${trial.hp}/${trial.max_hp} HP`
+    : seed + ": Pending";
+  button.setAttribute("aria-label", button.title);
+  return button;
+}
+
+function actInventory(trial) {
+  const panel = $("#actInventory");
+  if (!trial) {
+    panel.textContent = "Awaiting trial results";
+    return;
+  }
+  const { hp, max_hp, boss, fights, steps, route, deck, relics } = trial;
+  panel.replaceChildren(
+    actNode("strong", trial.seed + " · Draw " + trial.draw),
+    actNode("p", `${outcome(trial)} · ${hp} / ${max_hp} HP · ${trial.points} pts`),
+    actNode("p", "Neow: " + itemName(trial.opening)),
+    actNode("p", `Boss: ${itemName(boss.replace(/_BOSS$/, ""))} · ${fights} fights · ${steps} steps`),
+    actNode("h3", "Route"),
+  );
+  const path = actNode("ol");
+  for (const { row, col, point_type } of route)
+    path.append(actNode("li", `${row}. ${point_type} (col ${col})`));
+  panel.append(path);
+
+  function entry(id, upgrades, count) {
+    const el = actNode("div", null, "item");
+    el.title = id;
+    const suffix = upgrades > 1 ? "+" + upgrades : upgrades ? "+" : "";
+    el.append(
+      actNode("b", (count > 1 ? count + " × " : "") + itemName(id) + suffix, upgrades ? "upgraded" : ""),
+      actNode("span", itemEffect(id, upgrades)),
+    );
+    panel.append(el);
+  }
+  panel.append(actNode("h3", "Deck · " + deck.length + " cards"));
+  for (const [id, cards] of Map.groupBy(deck, (card) => card.model_id)) {
+    for (const [level, copies] of Map.groupBy(cards, (card) => card.upgrades))
+      entry(id, level, copies.length);
+  }
+  panel.append(actNode("h3", "Relics · " + relics.length));
+  for (const id of relics) entry(id, 0, 1);
+}
+
+const actView = {
+  generation: null,
+  network: null,
+  cell: null,
+  reset() {
+    this.generation = this.network = this.cell = null;
+    this.historyKey = this.gridKey = this.trialKey = null;
+    $("#actHistory").replaceChildren();
+  },
+  render(t) {
+    const running = t.status === "running";
+    const stopping = running && t.cancelling;
+    const limit = t.generation >= t.limit;
+    const status = stopping ? "stopping" : t.status;
+    const badge = $("#actStatus");
+    if (badge.dataset.status !== status) {
+      badge.dataset.status = status;
+      badge.replaceChildren(actNode("span", title(status), "status " + status));
+    }
+    show("#newAct", !running && t.run_id !== 0);
+    $("#newAct").disabled = simulator.locked || simulator.data.busy || running;
+    const start = $("#startAct");
+    start.disabled = simulator.locked || (running ? stopping : simulator.data.busy || limit);
+    start.classList.toggle("stop", running);
+    if (running || limit) start.removeAttribute("aria-haspopup");
+    else start.setAttribute("aria-haspopup", "dialog");
+    if (running) start.innerHTML = icon("square") + (stopping ? "Stopping" : "Stop");
+    else if (limit) start.textContent = "Limit reached";
+    else start.innerHTML = icon("play") + (t.run_id ? "Continue" : "Start training");
+    $("#actError").textContent = t.error || "";
+    show("#actError", !!t.error);
+    $("#actStage").textContent = running
+      ? `Generation ${Math.min(t.generation + 1, t.target)} / ${t.target} · ${t.generation} committed`
+      : `Generation ${t.generation} / ${t.limit}`;
+    $("#actCount").textContent = running ? `${t.done} / ${t.total} trials`
+      : simulator.data.busy ? "Another job is running" : `${t.networks} networks · ${t.total} trials per generation`;
+    show("#actProgress", running);
+    $("#actProgress").max = t.total;
+    $("#actProgress").value = t.done;
+    this.history(t);
+    this.population(t);
+  },
+  history(t) {
+    // Committed champions are immutable within a run.
+    const key = [t.generation, t.status].join(":");
+    if (this.historyKey !== key) {
+      this.historyKey = key;
+      const body = $("#actHistory");
+      const pick = $("#actGeneration");
+      pick.replaceChildren(new Option(t.status === "running" ? "Follow live" : "Latest generation", ""));
+      document.querySelectorAll("#actTraining .act-seed").forEach((el, i) => {
+        el.textContent = t.seeds[i % t.seeds.length];
+      });
+      if (!t.history.length) {
+        const empty = actNode("td", "No completed generations");
+        empty.colSpan = 7;
+        body.replaceChildren(actNode("tr"));
+        body.firstChild.append(empty);
+      } else {
+        body.querySelector("td[colspan]")?.parentElement.remove();
+        for (const h of t.history) {
+          pick.add(new Option("Generation " + h.generation, h.generation), 1);
+          if (body.querySelector(`[data-generation="${h.generation}"]`)) continue;
+          const row = actNode("tr");
+          row.dataset.generation = h.generation;
+          const name = actNode("td");
+          name.append(actNode("button", slotLabel(h.network)));
+          row.append(actNode("th", h.generation), name, actNode("td", h.clears),
+            actNode("td", h.points), actNode("td", h.furthest));
+          t.seeds.forEach((seed, i) => {
+            const cell = actNode("td");
+            cell.append(actCell(seed, i, h.cases.find((r) => r.seed === seed)));
+            row.append(cell);
+          });
+          body.prepend(row);
+        }
+      }
+    }
+    $("#actGeneration").value = this.generation ?? "";
+  },
+  population(t) {
+    const d = this.generation && this.generation !== t.detail?.generation ? null : t.detail;
+    const generation = this.generation ?? d?.generation ?? t.generation;
+    const champion = t.history.find((h) => h.generation === generation);
+    show("#actPopulation", !!(d || champion));
+    if (!d && !champion) return;
+    $("#actPopulationTitle").textContent = "Generation " + generation +
+      (!d ? " · Champion only" : d.complete ? " · Complete" : t.status === "running" ? " · Live" : " · Partial");
+    for (const row of $("#actHistory").rows)
+      row.classList.toggle("selected", Number(row.dataset.generation) === generation);
+
+    const cases = d?.cases ?? champion.cases;
+    const rows = Array.from({ length: t.networks }, (_, id) => {
+      const results = cases.filter((r) => r.network === id);
+      return {
+        id,
+        results,
+        cells: t.seeds.map((seed) => results.find((r) => r.seed === seed)),
+        clears: results.filter((r) => r.outcome === "boss_clear").length,
+        points: results.reduce((sum, r) => sum + r.points, 0),
+      };
+    });
+    const selected = rows[this.network ?? champion?.network] ?? rows.find((r) => r.results.length) ?? rows[0];
+    const active = this.cell ?? selected.cells.findIndex(Boolean);
+    const order = $("#actSort").value;
+    const key = [generation, d?.complete, champion?.network, order, selected.id, active,
+      ...cases.map((r) => r.trace_sha256)].join(":");
+    if (key === this.gridKey) return;
+    this.gridKey = key;
+    if (order === "rank")
+      rows.sort((a, b) => Number(!a.results.length) - Number(!b.results.length) ||
+        b.clears - a.clears || b.points - a.points);
+    this.matrix(t.seeds, rows, selected, active, champion);
+    this.inspect(t.seeds, selected, active, champion, generation);
+  },
+  matrix(seeds, rows, selected, active, champion) {
+    const grid = $("#actNetworks");
+    const focus = document.activeElement;
+    const focused = focus.closest("#actNetworks [data-network]");
+    grid.replaceChildren(...rows.map((row) => {
+      const line = actNode("div", null, "bench-row");
+      line.dataset.network = row.id;
+      line.classList.toggle("selected", row === selected);
+      const name = actNode("button", slotLabel(row.id));
+      if (row.id === champion?.network) {
+        name.className = "champion";
+        name.title = "Generation champion";
+      }
+      line.append(name, ...row.cells.map((trial, i) => {
+        const button = actCell(seeds[i], i, trial);
+        button.ariaPressed = String(row === selected && i === active);
+        return button;
+      }), actNode("b", row.results.length ? row.clears : "–"), actNode("b", row.results.length ? row.points : "–"));
+      return line;
+    }));
+    if (focused) {
+      const selector = focus.dataset.cell == null ? "button" : `[data-cell="${focus.dataset.cell}"]`;
+      grid.querySelector(`[data-network="${focused.dataset.network}"] ${selector}`)?.focus({ preventScroll: true });
+    }
+  },
+  inspect(seeds, selected, active, champion, generation) {
+    $("#actNetwork").textContent = (selected.id === champion?.network ? "Champion " : "Network ") + slotLabel(selected.id);
+    $("#actInspector .network-count").textContent = `${selected.results.length} / ${seeds.length} trials`;
+    const trial = selected.cells[active];
+    const trialKey = [generation, selected.id, active, ...selected.cells.map((r) => r?.trace_sha256)].join(":");
+    if (this.trialKey === trialKey) return;
+    this.trialKey = trialKey;
+    $("#actInspector").scrollTop = 0;
+    $("#actTrials").dataset.network = selected.id;
+    $("#actTrials").replaceChildren(...selected.cells.map((r, i) => {
+      const button = actCell(seeds[i], i, r);
+      button.textContent = seeds[i] + " · " + button.textContent;
+      button.ariaPressed = String(i === active);
+      return button;
+    }));
+    actInventory(trial);
+  },
+};
+
 document.addEventListener("DOMContentLoaded", () => {
   const ramp = progressStops.map(([stop, color]) => color + " " + stop + "%").join(", ");
-  document.querySelectorAll(".bench-key").forEach((key) => {
+  $("#actLayout .progress-ramp").style.background = `linear-gradient(to right, ${ramp})`;
+  document.querySelectorAll("#twoFights .bench-key").forEach((key) => {
     key.innerHTML = `<div class="progress-scale"><span>Lost fight 1</span><span>Act 1 boss defeated</span></div>
       <div class="progress-ramp" style="background:linear-gradient(to right, ${ramp})"></div>
       <div class="progress-key"><span style="--swatch:${progressColor(20)}">Lost fight 2</span>
@@ -442,31 +716,84 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   }).observe($("#problem"), { attributes: true, attributeFilter: ["hidden"] });
 
-  async function requestTraining({ generation, run_id }, options = {}, stop = false) {
+  async function requestTraining({ generation, run_id }, { kind, stop, ...options } = {}) {
+    const act = kind === "act";
+    const path = act ? "/api/act-training" : "/api/training";
+    const errorBox = act ? "#actRequestError" : "#trainingError";
     simulator.beginRequest();
-    show("#trainingError", false);
+    show(errorBox, false);
     try {
-      const response = await fetch(stop ? "/api/training/cancel" : "/api/training", {
+      const response = await fetch(path + (stop ? "/cancel" : ""), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ generation, run_id, ...options }),
       });
-      if (response.status !== 201)
+      if (!response.ok)
         throw new Error(
           response.status === 409
             ? "The checkpoint changed or another job is running. Check the current status before retrying."
             : "Training request failed.",
         );
     } catch (error) {
-      $("#trainingError").textContent = error.message;
-      show("#trainingError", true);
+      $(errorBox).textContent = error.message;
+      show(errorBox, true);
     } finally {
       simulator.finishRequest();
     }
   }
+  function switchMode(mode) {
+    if (simulator.mode === mode) return;
+    simulator.mode = mode;
+    simulator.render();
+    refresh();
+  }
+  $("#actMode").onclick = () => switchMode("act");
+  $("#twoFightMode").onclick = () => switchMode("two");
+  $("#startAct").onclick = () => {
+    const t = simulator.data.act;
+    if (t.status === "running") return requestTraining(t, { kind: "act", stop: true });
+    simulator.openLaunch(t.run_id === 0, "act");
+  };
+  $("#newAct").onclick = () => simulator.openLaunch(true, "act");
+  function pickGeneration(generation, network = null, cell = null) {
+    actView.generation = generation;
+    actView.network = network;
+    actView.cell = cell;
+    actView.population(simulator.data.act);
+    $("#actGeneration").value = generation ?? "";
+    refresh();
+  }
+  $("#actGeneration").onchange = (e) => pickGeneration(Number(e.target.value) || null);
+  $("#actHistory").onclick = (event) => {
+    const row = event.target.closest("[data-generation]");
+    if (!row) return;
+    const generation = Number(row.dataset.generation);
+    const champion = simulator.data.act.history.find((h) => h.generation === generation);
+    const cell = event.target.dataset.cell;
+    pickGeneration(generation, champion.network, cell == null ? null : Number(cell));
+    $("#actInspector").scrollIntoView({ block: "start" });
+  };
+  $("#actSort").onchange = () => actView.population(simulator.data.act);
+  $("#actNetworks").onclick = (event) => {
+    const row = event.target.closest("[data-network]");
+    if (!row) return;
+    actView.network = Number(row.dataset.network);
+    actView.cell = event.target.dataset.cell == null ? null : Number(event.target.dataset.cell);
+    actView.population(simulator.data.act);
+    if (matchMedia("(max-width: 900px)").matches)
+      $("#actInspector").scrollIntoView({ block: "start" });
+  };
+  $("#actTrials").onclick = (event) => {
+    const cell = event.target.dataset.cell;
+    if (cell == null) return;
+    actView.network = Number($("#actTrials").dataset.network);
+    actView.cell = Number(cell);
+    actView.population(simulator.data.act);
+    $("#actTrials").children[cell]?.focus({ preventScroll: true });
+  };
   $("#startTraining").onclick = () => {
     const t = simulator.data.training;
-    if (t.status === "running") return requestTraining(t, {}, true);
+    if (t.status === "running") return requestTraining(t, { stop: true });
     if (holdoutDue(t)) return requestTraining(t);
     simulator.openLaunch(!hasCheckpoint(t));
   };
@@ -475,10 +802,10 @@ document.addEventListener("DOMContentLoaded", () => {
     event.preventDefault();
     simulator.updateLaunch();
     if (!$("#trainingLaunch").open || $("#confirmTraining").disabled) return;
-    const { training, fresh } = simulator.launch;
+    const { training, fresh, kind } = simulator.launch;
     const generations = $("#trainingGenerations").valueAsNumber;
     $("#trainingLaunch").close();
-    return requestTraining(training, { fresh, generations });
+    return requestTraining(training, { fresh, generations, kind });
   };
   $("#generationPick").onchange = (e) => {
     simulator.generation = e.target.value;

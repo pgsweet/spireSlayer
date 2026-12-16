@@ -39,6 +39,10 @@
           <h1>Training overview</h1>
           <div class="context" id="context"></div>
         </div>
+        <div id="simMode" role="group" aria-label="Simulator mode" hidden>
+          <button id="actMode" aria-pressed="true" aria-controls="actTraining">Act 1</button>
+          <button id="twoFightMode" aria-pressed="false" aria-controls="twoFights">Two fights</button>
+        </div>
         <div class="actions">
           <label class="select" id="runMenu" hidden>
             <i data-icon="layers"></i
@@ -50,139 +54,218 @@
       </div>
       <p id="problem" role="alert" hidden></p>
       <section id="benchmarkPanel" hidden>
-        <section id="nativeTraining" aria-labelledby="trainingTitle" hidden>
+        <section id="actTraining" aria-labelledby="actTitle" hidden>
           <div class="row sim-heading">
             <div class="sim-title">
-              <h2 id="trainingTitle">Native training</h2>
-              <span id="trainingStatus" role="status"></span>
+              <h2 id="actTitle">Act 1 training</h2>
+              <span id="actStatus" role="status"></span>
             </div>
             <div class="actions">
-              <button class="primary" id="newTraining" aria-haspopup="dialog" hidden disabled>
+              <button class="primary" id="newAct" aria-haspopup="dialog" hidden disabled>
                 <i data-icon="plus"></i>New run
               </button>
-              <button class="primary" id="startTraining" disabled>Start training</button>
+              <button class="primary" id="startAct" disabled>Start training</button>
             </div>
           </div>
-          <p id="trainingError" role="alert" hidden></p>
+          <p id="actError" role="alert" hidden></p>
+          <p id="actRequestError" role="alert" hidden></p>
           <div class="row training-stage">
-            <strong id="trainingStage"></strong>
-            <span id="trainingCount"></span>
+            <strong id="actStage"></strong>
+            <span id="actCount"></span>
           </div>
-          <progress id="trainingProgress" aria-labelledby="trainingStage trainingCount" value="0" max="200"></progress>
-          <section id="populationPanel" aria-labelledby="populationTitle" hidden>
+          <progress id="actProgress" aria-labelledby="actStage actCount" value="0" max="50" hidden></progress>
+          <section class="training-results" aria-labelledby="actHistoryTitle">
+            <h3 id="actHistoryTitle">Champion history</h3>
+            <p>Best network per generation by boss clears, then points &middot; 1 point per confirmed enemy defeat</p>
+            <div class="generation-scroll" tabindex="0" role="region" aria-labelledby="actHistoryTitle">
+              <table aria-labelledby="actHistoryTitle">
+                <thead>
+                  <tr>
+                    <th>Gen</th><th>Champion</th><th>Clears</th><th>Points</th><th>Furthest row</th>
+                    <th class="act-seed"></th><th class="act-seed"></th>
+                  </tr>
+                </thead>
+                <tbody id="actHistory"></tbody>
+              </table>
+            </div>
+          </section>
+          <section id="actPopulation" aria-labelledby="actPopulationTitle" hidden>
             <div class="row sim-heading">
-              <h2 id="populationTitle">Training population</h2>
+              <h2 id="actPopulationTitle">Population</h2>
               <label class="select small">
-                <select id="generationPick" aria-label="Training results"></select>
+                <select id="actGeneration" aria-label="Act 1 results"></select>
                 <i data-icon="chevron-down"></i>
               </label>
             </div>
-            <p id="populationNotice" hidden></p>
-            <div id="populationResults">
-              <div id="populationStats" class="sim-stats"></div>
-              <div class="bench-layout" id="trainingLayout">
-                <article class="frame">
-                  <div class="row">
-                    <h2>Network slots</h2>
-                    <label class="select small">
-                      <select class="matrix-sort" aria-label="Order training networks">
-                        <option value="id">Network ID</option>
-                        <option value="points">Most points</option>
-                        <option value="wins">Most wins</option>
-                        <option value="reached">Most fight 2 entries</option>
-                      </select><i data-icon="chevron-down"></i>
-                    </label>
+            <div class="bench-layout" id="actLayout">
+              <article class="frame">
+                <div class="row">
+                  <h2>Networks</h2>
+                  <label class="select small">
+                    <select id="actSort" aria-label="Order Act 1 networks">
+                      <option value="rank">Clears, then points</option>
+                      <option value="id">Network ID</option>
+                    </select><i data-icon="chevron-down"></i>
+                  </label>
+                </div>
+                <div class="bench-key">
+                  <div class="progress-scale"><span>Lost on row 1</span><span>Act 1 boss defeated</span></div>
+                  <div class="progress-ramp"></div>
+                  <div class="progress-key"><span>Pending</span></div>
+                </div>
+                <div class="training-grid">
+                  <div class="matrix-header bench-row">
+                    <b>Network</b><b class="act-seed"></b><b class="act-seed"></b><b>Clears</b><b>Pts</b>
                   </div>
-                  <div class="bench-key"></div>
-                  <div class="training-grid">
-                    <div class="matrix-header"></div>
-                    <div class="networks"></div>
-                  </div>
-                </article>
-                <article class="frame inspector" aria-labelledby="trainingNetwork">
-                  <div class="row">
-                    <h2 class="network-name" id="trainingNetwork"></h2>
-                    <span class="network-count"></span>
-                  </div>
-                  <div class="network-stats"></div>
-                  <div class="trials"></div>
-                  <div id="inventory" aria-live="polite"></div>
-                </article>
-              </div>
+                  <div id="actNetworks" class="networks"></div>
+                </div>
+              </article>
+              <article class="frame inspector" id="actInspector" aria-labelledby="actNetwork">
+                <div class="row">
+                  <h2 id="actNetwork"></h2>
+                  <span class="network-count"></span>
+                </div>
+                <div id="actTrials"></div>
+                <div id="actInventory" aria-live="polite"></div>
+              </article>
             </div>
           </section>
-          <div class="training-results">
-            <div>
-              <h3 id="generationTitle">Generation history</h3>
-              <p>Population totals per 200 trials &middot; Best network out of 32 points</p>
-              <div class="generation-scroll" tabindex="0" role="region" aria-labelledby="generationTitle">
-                <table aria-labelledby="generationTitle">
+        </section>
+        <div id="twoFights" hidden>
+          <section id="nativeTraining" aria-labelledby="trainingTitle" hidden>
+            <div class="row sim-heading">
+              <div class="sim-title">
+                <h2 id="trainingTitle">Native training</h2>
+                <span id="trainingStatus" role="status"></span>
+              </div>
+              <div class="actions">
+                <button class="primary" id="newTraining" aria-haspopup="dialog" hidden disabled>
+                  <i data-icon="plus"></i>New run
+                </button>
+                <button class="primary" id="startTraining" disabled>Start training</button>
+              </div>
+            </div>
+            <p id="trainingError" role="alert" hidden></p>
+            <div class="row training-stage">
+              <strong id="trainingStage"></strong>
+              <span id="trainingCount"></span>
+            </div>
+            <progress id="trainingProgress" aria-labelledby="trainingStage trainingCount" value="0" max="200"></progress>
+            <section id="populationPanel" aria-labelledby="populationTitle" hidden>
+              <div class="row sim-heading">
+                <h2 id="populationTitle">Training population</h2>
+                <label class="select small">
+                  <select id="generationPick" aria-label="Training results"></select>
+                  <i data-icon="chevron-down"></i>
+                </label>
+              </div>
+              <p id="populationNotice" hidden></p>
+              <div id="populationResults">
+                <div id="populationStats" class="sim-stats"></div>
+                <div class="bench-layout" id="trainingLayout">
+                  <article class="frame">
+                    <div class="row">
+                      <h2>Network slots</h2>
+                      <label class="select small">
+                        <select class="matrix-sort" aria-label="Order training networks">
+                          <option value="id">Network ID</option>
+                          <option value="points">Most points</option>
+                          <option value="wins">Most wins</option>
+                          <option value="reached">Most fight 2 entries</option>
+                        </select><i data-icon="chevron-down"></i>
+                      </label>
+                    </div>
+                    <div class="bench-key"></div>
+                    <div class="training-grid">
+                      <div class="matrix-header"></div>
+                      <div class="networks"></div>
+                    </div>
+                  </article>
+                  <article class="frame inspector" aria-labelledby="trainingNetwork">
+                    <div class="row">
+                      <h2 class="network-name" id="trainingNetwork"></h2>
+                      <span class="network-count"></span>
+                    </div>
+                    <div class="network-stats"></div>
+                    <div class="trials"></div>
+                    <div id="inventory" aria-live="polite"></div>
+                  </article>
+                </div>
+              </div>
+            </section>
+            <div class="training-results">
+              <div>
+                <h3 id="generationTitle">Generation history</h3>
+                <p>Population totals per 200 trials &middot; Best network out of 32 points</p>
+                <div class="generation-scroll" tabindex="0" role="region" aria-labelledby="generationTitle">
+                  <table aria-labelledby="generationTitle">
+                    <thead>
+                      <tr><th>Gen</th><th>Points / 800</th><th>Both won / 200</th><th>Best</th></tr>
+                    </thead>
+                    <tbody id="trainingHistory"></tbody>
+                  </table>
+                </div>
+              </div>
+              <div>
+                <h3 id="holdoutTitle">Holdout comparison</h3>
+                <p>Same two game seeds &middot; Unseen action draws</p>
+                <table id="trainingHoldout" aria-labelledby="holdoutTitle">
                   <thead>
-                    <tr><th>Gen</th><th>Points / 800</th><th>Both won / 200</th><th>Best</th></tr>
+                    <tr><th>Metric</th><th>Before</th><th id="holdoutLatest">Latest</th><th>Change</th></tr>
                   </thead>
-                  <tbody id="trainingHistory"></tbody>
+                  <tbody></tbody>
                 </table>
               </div>
             </div>
-            <div>
-              <h3 id="holdoutTitle">Holdout comparison</h3>
-              <p>Same two game seeds &middot; Unseen action draws</p>
-              <table id="trainingHoldout" aria-labelledby="holdoutTitle">
-                <thead>
-                  <tr><th>Metric</th><th>Before</th><th id="holdoutLatest">Latest</th><th>Change</th></tr>
-                </thead>
-                <tbody></tbody>
-              </table>
+          </section>
+          <div class="row sim-heading">
+            <div class="sim-title">
+              <h2>Frozen benchmark</h2>
+              <span id="benchStatus"></span>
             </div>
-          </div>
-        </section>
-        <div class="row sim-heading">
-          <div class="sim-title">
-            <h2>Frozen benchmark</h2>
-            <span id="benchStatus"></span>
-          </div>
-          <div class="actions">
-            <label class="select" id="benchMenu" hidden>
-              <select id="benchPick" aria-label="Benchmark history"></select>
-              <i data-icon="chevron-down"></i>
-            </label>
-            <button class="plain" id="download" title="Download results" aria-label="Download results" hidden>
-              <i data-icon="download"></i>
-            </button>
-            <button class="primary" id="startBench" hidden></button>
-          </div>
-        </div>
-        <p id="benchError" role="alert" hidden></p>
-        <div id="benchStats" class="sim-stats"></div>
-        <div id="benchProgress">
-          <div class="row"><strong id="benchStage" role="status"></strong><span id="benchTime"></span></div>
-          <progress id="completion" aria-label="Benchmark completion" value="0" max="200"></progress>
-        </div>
-        <div class="bench-layout" id="frozenLayout">
-          <article class="frame" id="matrix">
-            <div class="row">
-              <h2>Population</h2>
-              <label class="select small">
-                <select id="benchSort" class="matrix-sort" aria-label="Order networks">
-                  <option value="id">Network ID</option>
-                  <option value="points">Most points</option>
-                  <option value="wins">Most wins</option></select
-                ><i data-icon="chevron-down"></i>
+            <div class="actions">
+              <label class="select" id="benchMenu" hidden>
+                <select id="benchPick" aria-label="Benchmark history"></select>
+                <i data-icon="chevron-down"></i>
               </label>
+              <button class="plain" id="download" title="Download results" aria-label="Download results" hidden>
+                <i data-icon="download"></i>
+              </button>
+              <button class="primary" id="startBench" hidden></button>
             </div>
-            <div class="bench-key"></div>
-            <div id="matrixHeader" class="matrix-header"></div>
-            <div id="networks" class="networks"></div>
-          </article>
-          <article class="frame inspector" id="inspector">
-            <div class="row">
-              <h2 id="networkName" class="network-name"></h2>
-              <span id="networkCount" class="network-count"></span>
-            </div>
-            <div id="networkStats" class="network-stats"></div>
-            <div id="trials" class="trials"></div>
-            <div id="benchDetails"></div>
-          </article>
+          </div>
+          <p id="benchError" role="alert" hidden></p>
+          <div id="benchStats" class="sim-stats"></div>
+          <div id="benchProgress">
+            <div class="row"><strong id="benchStage" role="status"></strong><span id="benchTime"></span></div>
+            <progress id="completion" aria-label="Benchmark completion" value="0" max="200"></progress>
+          </div>
+          <div class="bench-layout" id="frozenLayout">
+            <article class="frame" id="matrix">
+              <div class="row">
+                <h2>Population</h2>
+                <label class="select small">
+                  <select id="benchSort" class="matrix-sort" aria-label="Order networks">
+                    <option value="id">Network ID</option>
+                    <option value="points">Most points</option>
+                    <option value="wins">Most wins</option></select
+                  ><i data-icon="chevron-down"></i>
+                </label>
+              </div>
+              <div class="bench-key"></div>
+              <div id="matrixHeader" class="matrix-header"></div>
+              <div id="networks" class="networks"></div>
+            </article>
+            <article class="frame inspector" id="inspector">
+              <div class="row">
+                <h2 id="networkName" class="network-name"></h2>
+                <span id="networkCount" class="network-count"></span>
+              </div>
+              <div id="networkStats" class="network-stats"></div>
+              <div id="trials" class="trials"></div>
+              <div id="benchDetails"></div>
+            </article>
+          </div>
         </div>
       </section>
       <section id="empty" class="frame" hidden></section>

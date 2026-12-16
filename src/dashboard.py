@@ -7,6 +7,7 @@ import logging
 import os
 import re
 import time
+from urllib.parse import parse_qsl
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Lock, Thread
@@ -262,14 +263,15 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, data)
         bench = re.fullmatch(r"/api/benchmarks(?:/([1-9][0-9]{0,9}))?", path)
         if bench and self.server.benchmarks:
-            query = self.path.partition("?")[2]
-            selection = None
-            if query:
-                match = re.fullmatch(r"generation=(baseline|validation|[1-9][0-9]?|100)", query)
-                if not match:
-                    return self._error(400)
-                selection = match[1]
-            data = self.server.benchmarks.view(int(bench[1]) if bench[1] else None, generation=selection)
+            params = parse_qsl(self.path.partition("?")[2], keep_blank_values=True)
+            query = dict(params)
+            selection, act = query.get("generation"), query.get("act_generation")
+            if (len(params) != len(query) or query.keys() - {"generation", "act_generation"}
+                    or selection is not None and not re.fullmatch(r"baseline|validation|[1-9][0-9]?|100", selection)
+                    or act is not None and not re.fullmatch(r"[1-9][0-9]?|100", act)):
+                return self._error(400)
+            data = self.server.benchmarks.view(int(bench[1]) if bench[1] else None,
+                                               generation=selection, act_generation=int(act) if act else None)
             return self._send(200, data) if data else self._error(404)
         match = re.fullmatch(r"/api/runs/([1-9][0-9]{0,9})", path)
         if match:
@@ -292,7 +294,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._error(403)
         bench = re.fullmatch(r"/api/benchmarks(?:/([1-9][0-9]{0,9})/cancel)?", self.path)
         training = self.path in ("/api/training", "/api/training/cancel")
-        if self.path != "/api/runs" and not ((bench or training) and self.server.benchmarks):
+        act = self.path in ("/api/act-training", "/api/act-training/cancel")
+        if self.path != "/api/runs" and not ((bench or training or act) and self.server.benchmarks):
             return self._error(404)
         if (len(self.headers.get_all("Content-Type", [])) != 1
                 or self.headers.get_content_type() != "application/json"):
@@ -308,7 +311,13 @@ class Handler(BaseHTTPRequestHandler):
             if len(body) != int(length):
                 return self._error(400)
             args = json.loads(body.decode("utf-8"), object_pairs_hook=unique_fields)
-            if training:
+            if act:
+                stop = self.path.endswith("/cancel")
+                expected = {"generation", "run_id"} if stop else {"generation", "run_id", "fresh", "generations"}
+                if not isinstance(args, dict) or set(args) != expected:
+                    return self._error(400)
+                number = self.server.benchmarks.act.request(**args, stop=stop)
+            elif training:
                 stop = self.path.endswith("/cancel")
                 if not isinstance(args, dict):
                     return self._error(400)
@@ -368,6 +377,7 @@ class DashboardServer(ThreadingHTTPServer):
                 if self.benchmarks:
                     self.benchmarks.cancelled.set()
                     self.benchmarks.training.cancelled.set()
+                    self.benchmarks.act.cancelled.set()
             if self.benchmarks and self.runs.worker:
                 self.runs.worker.join()
         if self.owner:
@@ -378,7 +388,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--isolated-simulator", type=Path, metavar="GAME_ROOT",
-                        help="enable frozen benchmark only under OS isolation protecting game and saves")
+                        help="enable simulator jobs only under OS isolation protecting game and saves")
     args = parser.parse_args(argv)
     if not 1 <= args.port <= 65535:
         parser.error("Port must be in 1..65535")

@@ -11,11 +11,11 @@ from tempfile import TemporaryDirectory
 
 import numpy as np
 
-from src.training.act_one import _combat, _require, boss_result
+from src.training.act_one import _combat, _require, _same_json, boss_result
 from src.training.act_policy import encode_act, policy
 from src.training.rewards import ActOneTrial
 from src.training.room_choices import _coord
-from src.training.two_fights import _credit, _enemy_roster, _link
+from src.training.two_fights import _credit, _enemy_roster, _link, _name, _number
 from src.benchmark_worker import _lane, pack_policy, unpack_policy
 from tests.check_divine_catalog import BUILD, RUNS, verified_runtime
 from tests.check_linked import verify_decision
@@ -23,7 +23,30 @@ from tests.check_linked_build import build, verify_sources
 from tests.linked_diagnostic import SEEDS
 
 
-def play(call, model, seed, draw, *, verbose=False, limit=1600):
+def _terminal_inventory(frame, boss, won):
+    """Read the permanent deck in native order, never the combat piles."""
+    state, obs = frame["scoring_features"], frame["observation"]
+    hp, maximum = _number(state["current_hp"]), _number(state["max_hp"])
+    _require(_number(state["schema_version"]) == 3 and _number(state["ascension"]) == 0
+             and hp <= maximum > 0 and (hp > 0) is won
+             and isinstance(state["deck"], list) and state["deck"]
+             and isinstance(state["relics"], list), "Invalid terminal scoring features")
+    deck = [dict(model_id=_name(c["model_id"]), upgrades=_number(c["upgrades"])) for c in state["deck"]]
+    relics = [_name(r) for r in state["relics"]]
+    if "combat" in obs:
+        player, = [c for c in obs["combat"]["creatures"] if c["side"] == "Player"]
+        source = obs["visible"]
+        _require(source["boss"] == boss and _number(source["current_hp"]) == _number(player["hp"]) == hp
+                 and _number(source["max_hp"]) == _number(player["max_hp"]) == maximum,
+                 "Conflicting terminal combat state")
+    else:
+        source = obs["run"]
+    _require(_same_json(source["deck"], deck) and source["relics"] == relics,
+             "Conflicting terminal inventory")
+    return dict(hp=hp, max_hp=maximum, deck=deck, relics=relics)
+
+
+def play(call, model, seed, draw, *, verbose=False, limit=1600, network=None):
     hello = call("hello")
     _require(hello["server"] == "sts2-native-sim-godot" and hello["protocol_version"] == 1
              and hello["observation_schema_version"] == 2 and hello["certifying"] is False
@@ -36,6 +59,17 @@ def play(call, model, seed, draw, *, verbose=False, limit=1600):
     legal = choice = roster = boss_start = None
     fights = 0
     trace = sha256()
+    first = None
+    opening = None
+
+    def finish(won):
+        result = dict(seed=seed, draw=draw, opening=opening, outcome="boss_clear" if won else "death",
+                      boss=first["boss"], fights=fights, points=ledger.enemy_points,
+                      route=route, steps=i, trace_sha256=trace.hexdigest())
+        if network is None:
+            return dict(result, actions=decisions)
+        return dict(result, network=network, **_terminal_inventory(frame, first["boss"], won))
+
     for i in range(limit + 1):
         if not i:
             frame = call("run_reset", dict(game_build=BUILD, seed=seed, character="IRONCLAD",
@@ -56,10 +90,13 @@ def play(call, model, seed, draw, *, verbose=False, limit=1600):
                  and type(state["act_index"]) is int and state["act_index"] == 0
                  and state["character"] == "IRONCLAD", "Wrong run")
         if not i:
-            _require(kind == "map_choice", "Expected opening map")
+            _require(kind == "event_choice" and obs["event"]["model_id"] == "NEOW"
+                     and obs["visible"]["floor"] == 0, "Missing Neow opening")
+        if first is None and kind == "map_choice":
+            _require(opening and action["kind"] == "leave_event", "Invalid opening exit")
             first = obs["map"]
             if verbose:
-                print(seed, first["boss"], len(first["points"]), "nodes", file=sys.stderr, flush=True)
+                print(seed, first["boss"], obs["visible"]["relics"], file=sys.stderr, flush=True)
         if action and action["kind"] == "choose_map":
             node = action["parameters"]
             route.append(node)
@@ -78,9 +115,7 @@ def play(call, model, seed, draw, *, verbose=False, limit=1600):
             _require(route and roster is None and boss_start is None and obs["terminal"] and not legal
                      and type(state["current_hp"]) is int and state["current_hp"] == 0,
                      "Unconfirmed noncombat death")
-            return dict(seed=seed, draw=draw, outcome="death", boss=first["boss"], fights=fights,
-                        points=ledger.enemy_points, route=route, actions=decisions, steps=i,
-                        trace_sha256=trace.hexdigest())
+            return finish(False)
         if "combat" in obs:
             if roster is None:
                 _require(action and action["kind"] == "choose_map", "Unexpected combat entry")
@@ -100,9 +135,7 @@ def play(call, model, seed, draw, *, verbose=False, limit=1600):
                     _require(not won or any(e["outcome"] == "defeated" for e in frame["enemy_outcomes"]),
                              "No confirmed boss-room defeat")
                 if not won or boss_start is not None:
-                    return dict(seed=seed, draw=draw, outcome="boss_clear" if won else "death",
-                                boss=first["boss"], fights=fights, points=ledger.enemy_points,
-                                route=route, actions=decisions, steps=i, trace_sha256=trace.hexdigest())
+                    return finish(won)
                 choice = "generate_room_rewards"
                 if i == limit:
                     break
@@ -114,6 +147,8 @@ def play(call, model, seed, draw, *, verbose=False, limit=1600):
             break
         choice = encode_act(frame).sample(model, rng)
         selected = legal[choice]
+        if not i and kind == "event_choice":
+            opening = selected["parameters"]["text_key"].split(".")[-1]
         decisions[selected["kind"]] += 1
         if verbose and kind != "combat_action":
             print(i, choice, file=sys.stderr, flush=True)
@@ -121,6 +156,10 @@ def play(call, model, seed, draw, *, verbose=False, limit=1600):
 
 
 def pilot_request(call, request):
+    _require(isinstance(request, list) and len(request) in (5, 6), "Invalid pilot request")
+    if len(request) == 6:
+        from src.act_worker import _trial
+        return _trial(play, call, request)
     seed, draw, network, data, verbose = request
     _require(seed in SEEDS and type(draw) is int and 0 <= draw < 2**32
              and type(network) is int and 0 <= network < 25 and type(verbose) is bool,

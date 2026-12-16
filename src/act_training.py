@@ -1,0 +1,245 @@
+"""Neow-to-boss evolution. No partial trials, strategic features or live inputs."""
+
+from contextlib import closing
+from hashlib import sha256
+import json
+import logging
+import secrets
+import sqlite3
+from threading import Event, Thread
+
+import numpy as np
+
+from . import act_worker
+from .training import act_policy
+from .training.evolution import _breed, _rank
+from .training.storage import unique_fields
+from tests.check_divine_catalog import BUILD
+from tests.check_linked_build import ACT_PIN
+from tests.linked_diagnostic import SEEDS
+
+LOG = logging.getLogger(__name__)
+SIZE = act_worker.NETWORKS
+TOTAL = SIZE * len(SEEDS)
+LIMIT = 100
+GENETICS = dict(elites=3, parents=6, mutation_rate=0.05, mutation_strength=0.02)
+SPEC = dict(schema=1, host=ACT_PIN, policy=act_policy.VERSION, inputs=act_policy.INPUTS, actions=act_policy.ACTIONS,
+            build=BUILD, seeds=list(SEEDS), networks=SIZE, genetics=GENETICS, draw_start=20000)
+
+
+def _require(valid):
+    if not valid:
+        raise ValueError("Invalid Act 1 training result")
+
+
+def _validate(case, draw):
+    act_worker.validate_case(case)
+    _require(case["draw"] == draw)
+
+
+def _rng(run_id, generation):
+    return np.random.default_rng([run_id, generation])
+
+
+def evaluate(run_id, generation, cases):
+    """The isolated pilot verifies deaths and boss evidence; require a complete common matrix."""
+    _require(isinstance(cases, list) and len(cases) == TOTAL)
+    groups = [{} for _ in range(SIZE)]
+    for case in cases:
+        _validate(case, SPEC["draw_start"] + generation)
+        row = groups[case["network"]]
+        _require(case["seed"] not in row)
+        row[case["seed"]] = case
+    scores = [(sum(c["outcome"] == "boss_clear" for c in row.values()),
+               sum(c["points"] for c in row.values())) for row in groups]
+    # Use exactly the same permutation as breeding, without consuming its RNG.
+    best = int(_rank(scores, _rng(run_id, generation))[0])
+    trials = [groups[best][seed] for seed in SEEDS]
+    return scores, dict(generation=generation, network=best, clears=scores[best][0],
+                        points=scores[best][1], furthest=max(len(c["route"]) for c in trials), cases=trials)
+
+
+def _json(value):
+    return json.dumps(value, allow_nan=False, sort_keys=True, separators=(",", ":"))
+
+
+class Checkpoints:
+    """Commit the winning parent, all trial summaries and resumable children together."""
+
+    def __init__(self, directory):
+        self.path = directory / "act-training.sqlite3"
+
+    def _connect(self):
+        if self.path.is_symlink():
+            raise ValueError("Unexpected Act 1 database link")
+        db = sqlite3.connect(self.path)
+        db.execute("PRAGMA trusted_schema=OFF")
+        return db
+
+    def save(self, run_id, generation, cases, parent, children):
+        _require(len(children) == SIZE)
+        raw = _json(cases)
+        champion = act_worker.pack_policy(parent)
+        checksum = sha256(raw.encode() + champion).digest()
+        with closing(self._connect()) as db, db:
+            db.execute("CREATE TABLE IF NOT EXISTS champions (run INTEGER, gen INTEGER, cases TEXT, "
+                       "model BLOB, digest BLOB, PRIMARY KEY(run,gen))")
+            db.execute("CREATE TABLE IF NOT EXISTS active (id INTEGER PRIMARY KEY, run INTEGER, "
+                       "gen INTEGER, spec TEXT)")
+            db.execute("CREATE TABLE IF NOT EXISTS population (slot INTEGER PRIMARY KEY, "
+                       "model BLOB, digest BLOB)")
+            db.execute("INSERT INTO champions VALUES (?,?,?,?,?)",
+                       (run_id, generation, raw, champion, checksum))
+            db.execute("INSERT OR REPLACE INTO active VALUES (1,?,?,?)", (run_id, generation, _json(SPEC)))
+            for i, child in enumerate(children):
+                model = act_worker.pack_policy(child)
+                db.execute("INSERT OR REPLACE INTO population VALUES (?,?,?)", (i, model, sha256(model).digest()))
+
+    def load(self):
+        if not self.path.exists():
+            return 0, [], None
+        with closing(self._connect()) as db:
+            current = db.execute("SELECT run,gen,spec FROM active WHERE id=1").fetchone()
+            if current is None:
+                return 0, [], None
+            run_id, gen, spec = current
+            _require(spec == _json(SPEC) and 0 < run_id < 2**52 and 1 <= gen <= LIMIT)
+            batches = []
+            for n, raw, champion, digest in db.execute(
+                    "SELECT gen,cases,model,digest FROM champions WHERE run=? ORDER BY gen", (run_id,)):
+                _require(n == len(batches) + 1 and sha256(raw.encode() + champion).digest() == digest)
+                act_worker.unpack_policy(champion)
+                batches.append(json.loads(raw, object_pairs_hook=unique_fields))
+            _require(len(batches) == gen)
+            population = []
+            for i, data, digest in db.execute("SELECT slot,model,digest FROM population ORDER BY slot"):
+                _require(i == len(population) and sha256(data).digest() == digest)
+                population.append(act_worker.unpack_policy(data))
+            _require(len(population) == SIZE)
+            return run_id, batches, population
+
+
+class ActTraining:
+    """One job slot shared with frozen, synthetic and two-room work."""
+
+    def __init__(self, runs, runtime):
+        self.runs = runs
+        self.runtime = runtime
+        self.store = Checkpoints(runs.directory)
+        self.run_id, self.batches, self.population = self.store.load()
+        self.history = [evaluate(self.run_id, i, cases)[1] for i, cases in enumerate(self.batches, 1)]
+        self.target = self.generation
+        self.status = "completed" if self.batches else "ready"
+        self.error = None
+        self.live = None
+        self.previous = None
+        self.cancelled = Event()
+
+    @property
+    def generation(self):
+        return len(self.batches)
+
+    def view(self, selection=None):
+        detail = None
+        if self.live is not None and selection is None:
+            detail = dict(generation=self.generation + 1, complete=False, cases=self.live.copy())
+        elif 0 < (n := selection or self.generation) <= self.generation:
+            detail = dict(generation=n, complete=True, cases=self.batches[n - 1])
+        return dict(run_id=self.run_id, status=self.status, generation=self.generation,
+                    target=self.target, limit=LIMIT, error=self.error, seeds=list(SEEDS), networks=SIZE,
+                    cancelling=self.status == "running" and self.cancelled.is_set(),
+                    done=len(self.live) if self.live is not None else TOTAL if self.generation else 0,
+                    total=TOTAL, history=self.history, detail=detail)
+
+    def request(self, generation, run_id, *, generations=None, fresh=False, stop=False):
+        _require(type(generation) is int and 0 <= generation <= LIMIT and type(run_id) is int
+                 and 0 <= run_id < 2**52 and type(fresh) is bool)
+        if not stop:
+            _require(type(generations) is int and 1 <= generations <= LIMIT - (0 if fresh else generation))
+        with self.runs.lock:
+            if self.runs.closed or (generation, run_id) != (self.generation, self.run_id):
+                return None
+            if stop:
+                if self.status != "running":
+                    return None
+                self.cancelled.set()
+                return run_id
+            if self.runs.worker and self.runs.worker.is_alive():
+                return None
+            if fresh:
+                new_id = secrets.randbelow(2**52 - 1) + 1
+                _require(new_id != self.run_id)
+                self.previous = self.run_id, self.population, self.batches, self.history
+                self.run_id, self.population, self.batches, self.history = new_id, None, [], []
+            elif not self.population:
+                return None
+            self.error = None
+            self.cancelled.clear()
+            self.status, self.target, self.live = "running", self.generation + generations, []
+            self.runs.worker = Thread(target=self._run, daemon=True)
+            try:
+                self.runs.worker.start()
+            except RuntimeError:
+                self._finish("failed", "Could not start Act 1 training.")
+                raise
+            return self.run_id
+
+    def _finish(self, status, error):
+        if self.previous is not None:
+            self.run_id, self.population, self.batches, self.history = self.previous
+            self.previous = None
+            self.target = self.generation
+        self.live, self.status, self.error = None, status, error
+
+    def _check_stop(self):
+        if self.cancelled.is_set() or self.runs.closed:
+            raise InterruptedError
+
+    def _generation(self, runtime):
+        n = self.generation + 1
+        draw = SPEC["draw_start"] + n
+        seen = set()
+
+        def progress(index, total, case):
+            self._check_stop()
+            _validate(case, draw)
+            key = case["network"], case["seed"]
+            _require(key not in seen and index == len(seen) + 1 and total == TOTAL)
+            seen.add(key)
+            with self.runs.lock:
+                self.live.append(case)
+
+        parents = self.population
+        if parents is None:
+            parents = [act_policy.policy(self.run_id * SIZE + i) for i in range(SIZE)]
+        act_worker.run_population(runtime, parents, draw, progress, self.cancelled)
+        self._check_stop()
+        cases = sorted(self.live, key=lambda c: (c["network"], c["seed"]))
+        scores, best = evaluate(self.run_id, n, cases)
+        children = _breed(parents, scores, rng=_rng(self.run_id, n), **GENETICS)
+        with self.runs.lock:
+            self._check_stop()
+            self.store.save(self.run_id, n, cases, parents[best["network"]], children)
+            self.population, self.previous = children, None
+            self.history = [*self.history, best]
+            self.batches.append(cases)
+            self.live = [] if n < self.target else None
+
+    def _run(self):
+        status, error = "completed", None
+        try:
+            # Build the separate pinned Act host only when explicitly requested.
+            with act_worker.prepared(self.runtime[0]) as runtime:
+                while self.generation < self.target:
+                    self._check_stop()
+                    self._generation(runtime)
+        except Exception:
+            if self.cancelled.is_set() or self.runs.closed:
+                status = "cancelled"
+            else:
+                LOG.exception("Act 1 job failed after generation %s", self.generation)
+                status = "failed"
+                error = "Act 1 simulation or checkpoint failed. No incomplete generation was scored."
+        finally:
+            with self.runs.lock:
+                self._finish(status, error)
