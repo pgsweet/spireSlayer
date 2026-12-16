@@ -69,6 +69,41 @@ class DashboardTests(unittest.TestCase):
         for host in ("example.com", "127.0.0.1:1", "127.0.0.1.example.org"):
             self.assertEqual(self.request(Host=host)[0], 403)
 
+    def test_phone_config_uses_local_owner_and_requires_magicdns(self):
+        status = {"BackendState": "Running", "CurrentTailnet": {"MagicDNSEnabled": True},
+                  "Self": {"DNSName": "PC.example.ts.net.", "UserID": 2},
+                  "User": {"1": {"LoginName": "other"}, "2": {"LoginName": "owner"}}}
+        with patch.object(dashboard.subprocess, "check_output", side_effect=lambda *a, **k: json.dumps(status)):
+            self.assertEqual(dashboard._phone_access(), ("pc.example.ts.net", "owner"))
+            status["CurrentTailnet"]["MagicDNSEnabled"] = False
+            with self.assertRaises(ValueError):
+                dashboard._phone_access()
+            status["CurrentTailnet"]["MagicDNSEnabled"] = True
+            del status["User"]["2"]
+            with self.assertRaises(ValueError):
+                dashboard._phone_access()
+
+    def test_private_phone_access_requires_owner_host_and_same_origin(self):
+        host = f"my-pc.example.ts.net:{self.server.server_port}"
+        login = "owner@example.org"
+        headers = {"Host": host, "Tailscale-User-Login": login, "X-Forwarded-Host": host}
+        self.assertEqual(self.request(**headers)[0], 403)
+        self.server.phone = ("my-pc.example.ts.net", login)
+        self.assertEqual(self.request(**headers)[0], 200)
+        self.assertEqual(self.request()[0], 200)
+        self.assertEqual(self.request(Host=host)[0], 403)
+        self.assertEqual(self.request(**{"X-Forwarded-Host": host})[0], 403)
+        valid = '{"seed":0,"generations":1}'
+        with patch.object(self.server.runs, "start", return_value=1) as start:
+            for change in ({"Host": host + ".bad"}, {"Tailscale-User-Login": "other"},
+                           {"Tailscale-User-Login": ""}, {"Host": self.origin[7:]}):
+                self.assertEqual(self.request(**(headers | change))[0], 403)
+                self.assertEqual(self.post(valid, Origin="http://" + host, **(headers | change))[0], 403)
+            self.assertEqual(self.post(valid, **headers)[0], 403)
+            start.assert_not_called()
+            self.assertEqual(self.post(valid, Origin="http://" + host, **headers)[0], 201)
+            start.assert_called_once_with(seed=0, generations=1)
+
     def test_refuse_untrusted_or_invalid_posts_without_launching(self):
         valid = '{"seed":0,"generations":1}'
         with patch.object(dashboard, "run_experiment") as train:

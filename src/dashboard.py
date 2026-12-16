@@ -6,6 +6,7 @@ import json
 import logging
 import os
 import re
+import subprocess
 import time
 from urllib.parse import parse_qsl
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -31,6 +32,23 @@ MAX_RUNS = 100
 MAX_SNAPSHOT = 512 * 1024
 SUMMARY = ("id", "seed", "target", "started", "status", "elapsed", "completed", "rate")
 LOG = logging.getLogger(__name__)
+
+
+def _phone_access():
+    """Pin the local node's MagicDNS name and owner at startup, never from HTTP."""
+    try:
+        status = json.loads(subprocess.check_output(
+            ["tailscale", "status", "--json"], timeout=10))
+        node = status["Self"]
+        name = node["DNSName"].rstrip(".").lower()
+        login = status["User"][str(node["UserID"])]["LoginName"]
+        if (status["BackendState"] == "Running" and status["CurrentTailnet"]["MagicDNSEnabled"]
+                and re.fullmatch(r"[a-z0-9-]+[.][a-z0-9-]+[.]ts[.]net", name)
+                and isinstance(login, str) and login.strip()):
+            return name, login
+    except (subprocess.SubprocessError, KeyError, TypeError, AttributeError, ValueError) as exc:
+        raise ValueError("Cannot determine the Tailscale device and owner") from exc
+    raise ValueError("Phone access requires an active Tailscale login and MagicDNS")
 
 
 def _encode(value):
@@ -247,8 +265,20 @@ class Handler(BaseHTTPRequestHandler):
         port = self.server.server_port
         suffix = f":{port}" if port != 80 else ""
         host = self.headers.get("Host")
-        if (self.headers.get_all("Host") != [host]
-                or host not in ("127.0.0.1" + suffix, "localhost" + suffix)):
+        if self.headers.get_all("Host") != [host]:
+            return False
+        # Only loopback is bound. Serve strips client-supplied identity and
+        # supplies its own; never treat a forwarded request as desktop traffic.
+        if host in ("127.0.0.1" + suffix, "localhost" + suffix):
+            if any(h in self.headers for h in ("Tailscale-User-Login", "X-Forwarded-Host",
+                                               "X-Forwarded-For", "X-Forwarded-Proto")):
+                return False
+        elif self.server.phone:
+            name, login = self.server.phone
+            if (host != name + suffix or self.headers.get_all("X-Forwarded-Host") != [host]
+                    or self.headers.get_all("Tailscale-User-Login") != [login]):
+                return False
+        else:
             return False
         return self.command == "GET" or self.headers.get_all("Origin") == ["http://" + host]
 
@@ -354,9 +384,10 @@ class DashboardServer(ThreadingHTTPServer):
     runs = None
     benchmarks = None
 
-    def __init__(self, port=8765, *, directory=DIRECTORY, web=WEB, simulator=None):
+    def __init__(self, port=8765, *, directory=DIRECTORY, web=WEB, simulator=None, phone=None):
         super().__init__(("127.0.0.1", port), Handler)
         try:
+            self.phone = phone
             self.web = web
             directory.mkdir(parents=True, exist_ok=True)
             self.owner = (directory / ".lock").open("a+b")
@@ -387,19 +418,25 @@ class DashboardServer(ThreadingHTTPServer):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--tailscale", action="store_true",
+                        help="accept owner requests via Tailscale Serve HTTP on the same port")
     parser.add_argument("--isolated-simulator", type=Path, metavar="GAME_ROOT",
                         help="enable simulator jobs only under OS isolation protecting game and saves")
     args = parser.parse_args(argv)
     if not 1 <= args.port <= 65535:
         parser.error("Port must be in 1..65535")
     try:
+        phone = _phone_access() if args.tailscale else None
         runtime = nullcontext()
         if args.isolated_simulator:
             from .benchmark_worker import prepared
             runtime = prepared(args.isolated_simulator)
         history = DIRECTORY.with_name("simulator-dashboard") if args.isolated_simulator else DIRECTORY
-        with runtime as simulator, DashboardServer(args.port, directory=history, simulator=simulator) as server:
+        with runtime as simulator, DashboardServer(args.port, directory=history, simulator=simulator,
+                                                  phone=phone) as server:
             print(f"http://127.0.0.1:{server.server_port}", flush=True)
+            if phone:
+                print(f"Tailscale Serve: http://{phone[0]}:{server.server_port}", flush=True)
             server.serve_forever()
     except KeyboardInterrupt:
         pass

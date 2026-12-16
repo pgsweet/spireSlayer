@@ -73,6 +73,10 @@ and JSON. `GET /api/runs` returns newest-first summaries and model config.
 `GET /api/runs/{id}` adds generation history and fixed evaluation rates.
 Only a same-origin JSON `POST /api/runs` with integer `seed` and `generations`
 starts synthetic work. Keep it loopback-only. No arbitrary paths or game RPC.
+The opt-in [phone route](README.md#phone-access) uses Tailscale Serve on the
+same port. Pin the MagicDNS hostname and device owner's login at startup;
+check both against the forwarded request and enforce exact POST origins.
+Never expose the backend directly: the proxy supplies trusted identity headers.
 
 The optional [simulator server](README.md#simulator-benchmark) adds a separate
 `/api/benchmarks` collection (GET latest, GET /{id}, POST {} to start,

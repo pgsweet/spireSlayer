@@ -159,6 +159,25 @@ Keep these files local. Server restart
 loads but never starts training. The frozen benchmark below always uses the
 original untrained weights, not the checkpoint.
 
+## Phone access
+
+Optional: sign into Tailscale on the PC and phone with the same account,
+enable MagicDNS, and keep the PC awake. Start the [simulator dashboard](#simulator-benchmark)
+with `--tailscale` appended to its command. In another PowerShell window,
+check `tailscale serve status` for conflicts, then set up the private route once:
+
+```powershell
+tailscale serve --bg --http=8766 http://127.0.0.1:8766
+```
+
+Open the full `http://...` name printed by Serve with `/#simulator` on the
+phone. This is HTTP inside Tailscale, not a public link. The dashboard
+accepts only the PC owner's Tailscale login via Serve, with the same controls
+as the desktop. Do not bind to the LAN, use Funnel, or forward router ports.
+The route persists after the dashboard exits. Before reusing that port
+for anything else, remove it with `tailscale serve --http=8766 off`.
+Without `--tailscale`, the dashboard accepts only local browser requests.
+
 ## Simulator benchmark
 
 Open [Simulator](http://127.0.0.1:8766/#simulator) and select **Two fights**, then **Start benchmark**.

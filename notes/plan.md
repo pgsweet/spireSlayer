@@ -43,6 +43,10 @@ Let a human launch the game and start runs. No multiplayer or background play.
 
 ## Act 1 boss
 
+Dashboard access: the optional [Tailscale route](../README.md#phone-access)
+returned the training page and generation 18 via Serve from the PC. Owner
+and origin checks are covered offline. Verify actual phone rendering separately.
+
 **Current objective:** defeat the Act 1 boss as Ironclad, Standard A0, from
 the opening offer in one continuous single-player run. The same policy owns
 every decision, including nested choices and routing. Stop at confirmed boss
