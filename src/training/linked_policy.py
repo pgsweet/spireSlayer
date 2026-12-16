@@ -53,7 +53,7 @@ def combat_slots(frame, *, potions=False, act_index=0):
     return _combat_slots(frame["observation"], _decision(frame, act_index=act_index), potions)
 
 
-def _combat_slots(obs, legal, potions):
+def _combat_slots(obs, legal, potions, *, sixth_enemy=False):
     combat = obs["combat"]
     _require(_combat(obs, legal) is None and combat["phase"] == "Play", "Not a player decision")
     roster = _enemy_roster(obs)
@@ -61,10 +61,11 @@ def _combat_slots(obs, legal, potions):
     rows = {c["combat_id"]: i + 1 for i, c in enumerate(enemies)}
     hand, = [p["cards"] for p in combat["piles"] if p["name"] == "Hand"]
     targets = combat["playable_targets"]
+    _require(len(rows) <= MAX_ENEMIES + (1 if sixth_enemy else 0), "Too many living enemies")
     _require(isinstance(hand, list) and isinstance(targets, list)
-             and len(hand) == len(targets) <= MAX_CARDS and len(rows) <= MAX_ENEMIES
-             and len({_number(c["net_id"]) for c in hand}) == len(hand)
-             and len({_name(c["instance_id"]) for c in hand}) == len(hand), "Ambiguous hand or roster")
+             and len(hand) == len(targets) <= MAX_CARDS, "Invalid hand or target count")
+    _require(len({_number(c["net_id"]) for c in hand}) == len(hand), "Duplicate card network ID")
+    _require(len({_name(c["instance_id"]) for c in hand}) == len(hand), "Duplicate card instance ID")
 
     expected = {}
     for i, (card, ids) in enumerate(zip(hand, targets, strict=True)):
@@ -77,9 +78,11 @@ def _combat_slots(obs, legal, potions):
                  "Invalid native targets")
         for target in ids or [None]:
             key = (card["net_id"], card["instance_id"], target)
-            expected[key] = i * STRIDE + (0 if target is None else rows[target])
+            row = 0 if target is None else rows[target]
+            # Campaign-only overflow follows the unchanged linked output block.
+            expected[key] = i * STRIDE + row if row <= MAX_ENEMIES else ACTIONS + i
 
-    slots = [None] * ACTIONS
+    slots = [None] * (ACTIONS + (MAX_CARDS if len(rows) > MAX_ENEMIES else 0))
     for action_id, action in legal.items():
         params = action["parameters"]
         if potions and action["kind"] in ("use_potion", "discard_potion"):

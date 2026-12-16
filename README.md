@@ -96,8 +96,9 @@ picks and can finish once the minimum is met. This supports up to 127 cards
 without enumerating combinations. Continue an existing run normally: the
 saved weights still fit and earlier generations keep their original scores.
 
-Campaigns support the Fight option in Dense Vegetation. Other unsupported
-event fights or missing evidence
+Campaigns support Dense Vegetation fights, Doll Room choices and up to
+six living enemies. Use **Continue** with existing campaign weights.
+Unsupported decisions or missing evidence
 stop training without scoring the partial generation. A 17-generation continuation on an isolated checkpoint copy
 reached Vantom on SPIRETEST2 and lost. In a later run, a continuation from
 generation 100 beat Vantom on SPIRETEST2 at generation 102, network #17,

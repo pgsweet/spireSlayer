@@ -259,6 +259,14 @@ common trials before breeding. Keep evaluation seeds separate.
    breeding and save, with zero retries. Generation 348 reloaded successfully.
    Other nested events remain unsupported.
 
+   **Generation 358 regression.** Three failed draws had no Doll Room
+   options in Act 2. The fourth had an Ovicopter and five Tough Eggs.
+   All four SPIRETRAIN21 trials reached verified deaths after the fixes.
+   On a disposable copy, the 50 cases from draw 20358 matched between cold
+   evaluation (5.76 s) and warm training (2.67 s including breeding and save).
+   Generation 358 reloaded with zero retries. Draw 23358 also completed
+   as a full warm batch in 2.38 s.
+
 6. **Frozen holdout baseline at generation 399.** Ten distinct champions,
    50 maps each, draw 71001. After sharing the campaign transform preview
    guard with Act 1, 18 wins in 480 completed attempts. 20 invalid trials

@@ -93,6 +93,17 @@ class CampaignTests(unittest.TestCase):
         self.assertEqual(death["acts"][0]["kills"], 0)
         self.assertNotIn("generate_room_rewards", self.calls)
 
+    def test_empty_doll_room_menu_reports_event_without_inventing_a_choice(self):
+        frames = campaign(loss=0, event_fight=True)
+        event = frames[3]
+        obs = event["observation"]
+        obs["event"].update(model_id="DOLL_ROOM", options=[])
+        obs["decision"]["legal_actions"] = event["legal_actions"] = []
+        with self.assertRaisesRegex(ValueError, "Expected a live decision") as failure:
+            self.attempt(frames)
+        self.assertIn("Event: DOLL_ROOM", failure.exception.__notes__)
+        self.assertEqual(len(self.calls), 4)
+
     def test_event_combat_requires_verified_entry_and_outcomes(self):
         frames = campaign(loss=0, event_fight=True)
         frames[3]["observation"]["event"]["model_id"] = "OTHER"

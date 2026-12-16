@@ -38,6 +38,45 @@ def card_prompt(n=10, lo=0, hi=3, selected=()):
 
 
 class PolicyTests(unittest.TestCase):
+    def test_campaign_sixth_enemy_preserves_existing_slots_and_features(self):
+        frame = visible(combat_frame())
+        obs = frame["observation"]
+        combat = obs["combat"]
+        creatures = combat["creatures"]
+        obs["visible"]["potions"][0] = "P"
+        for i in range(3, 6):
+            creatures.append(dict(creatures[1], combat_id=10 + i))
+        five = act.encode_act(frame)
+        opted = act.encode_act(frame, campaign=True)
+        np.testing.assert_array_equal(five.vector, opted.vector)
+        self.assertEqual(five.slots, opted.slots)
+        creatures.append(dict(creatures[1], combat_id=16))
+        with self.assertRaises(ValueError):
+            act.encode_act(frame)
+        six = act.encode_act(frame, campaign=True)
+        self.assertEqual(five.slots, six.slots)
+        np.testing.assert_array_equal(five.vector[:-act.MAX_MENU * act._OPTION],
+                                      six.vector[:-act.MAX_MENU * act._OPTION])
+        self.assertFalse(np.array_equal(five.vector, six.vector))
+        model = act.policy(0)
+        # The extra enemy still affects inference without a legal sixth target.
+        with patch.object(model, "probabilities", wraps=model.probabilities) as predict:
+            six.sample(model, np.random.default_rng(0))
+            self.assertIsNone(predict.call_args.kwargs["prefix"])
+        combat["playable_targets"][0].append(16)
+        with self.assertRaisesRegex(ValueError, "Incomplete combat menu"):
+            act.encode_act(frame, campaign=True)
+        frame["legal_actions"].extend([
+            action("strike6", "play_card", instance_id="a", card_id=17, target_id=16),
+            action("drink6", "use_potion", slot=0, model_id="P", target_id=16)])
+        choice = act.encode_act(frame, campaign=True)
+        self.assertEqual(choice.slots[act.MENU], "strike6")
+        self.assertEqual(choice.slots[act.MENU + act.MAX_CARDS], "drink6")
+        self.assertEqual(choice.slots[:act.MENU], five.slots[:act.MENU])
+        creatures.append(dict(creatures[1], combat_id=17))
+        with self.assertRaises(ValueError):
+            act.encode_act(frame, campaign=True)
+
     def test_forced_action_preserves_random_stream(self):
         model = act.policy(22)
         forced = act.Decision(np.zeros(act.INPUTS), (None,) * (act.ACTIONS - 1) + ("only",))

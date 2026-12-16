@@ -36,8 +36,9 @@ PRE_TOOLBOX_SPEC = dict(SPEC, host="82DAECC3F0EA862562866667E53E64B3C806E659ED54
 PRE_HOLDOUT_SPEC = dict(SPEC, host="C5DE6850737048F35DFBCC8B29F675D697B9C87715137BFFA8F13085F0CD5A23")
 PRE_POOL_SPEC = dict(SPEC, host="65196238E706158561794A74407FE2E2B832C073EC82EF07B6DDAFF0396695BB")
 POOL_SPEC = dict(SPEC, schema=4, seeds=list(act_worker.TRAINING_POOL), schedule="shuffle-pairs-v1")
-CAMPAIGN_SPEC = dict(POOL_SPEC, schema=5, host=CAMPAIGN_PIN, reward="campaign-progress-v1")
-PRE_EVENT_SPEC = dict(CAMPAIGN_SPEC, host="F8E4B83490DE0EC7F290DAE83416EE7D03C7CD2D244233E16676BBFAA20D260B")
+CAMPAIGN_SPEC = dict(POOL_SPEC, schema=6, host=CAMPAIGN_PIN, reward="campaign-progress-v1")
+PRE_SIX_SPEC = dict(CAMPAIGN_SPEC, schema=5, host="5418F3EA5503D1B464D2F07C97061F3E358A1DEC5DE1C749551852180D2BEBD0")
+PRE_EVENT_SPEC = dict(PRE_SIX_SPEC, host="F8E4B83490DE0EC7F290DAE83416EE7D03C7CD2D244233E16676BBFAA20D260B")
 LEGACY_SPEC = dict(schema=1, host="04191F0176B49402710DA87184012108D2DAC8AE8DFA0A75515E38B2E39890B8",
                    policy=1, inputs=act_policy.INPUTS, actions=act_policy.ACTIONS, build=BUILD, seeds=list(SEEDS),
                    networks=SIZE, genetics=dict(elites=3, parents=6, mutation_rate=0.05, mutation_strength=0.02),
@@ -131,7 +132,7 @@ def _metrics(history, winner, diversity):
 
 
 def is_campaign_spec(spec):
-    return spec in (_json(CAMPAIGN_SPEC), _json(PRE_EVENT_SPEC))
+    return spec in (_json(CAMPAIGN_SPEC), _json(PRE_SIX_SPEC), _json(PRE_EVENT_SPEC))
 
 
 def is_modern_spec(spec):

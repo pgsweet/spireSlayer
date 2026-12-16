@@ -154,13 +154,15 @@ class PersistenceTests(TestCase):
             self.assertEqual(short["route"], full["route"][-1:])
         self.assertEqual([c["draw"] for c in restored.batches[0]], [21001] * 50)
 
-        # Generation 347 was saved before the campaign host supported event fights.
-        prior = dict(training.CAMPAIGN_SPEC,
-                     host="F8E4B83490DE0EC7F290DAE83416EE7D03C7CD2D244233E16676BBFAA20D260B")
-        with closing(sqlite3.connect(job.store.path)) as db, db:
-            db.execute("UPDATE active SET spec=?", (training._json(prior),))
-        resumed = training.ActTraining(Runs(folder), ("root",))
-        self.assertEqual(resumed.history, job.history)
+        # Resume both schema 5 campaign hosts, without accepting mismatched pins.
+        for host in ("F8E4B83490DE0EC7F290DAE83416EE7D03C7CD2D244233E16676BBFAA20D260B",
+                     "5418F3EA5503D1B464D2F07C97061F3E358A1DEC5DE1C749551852180D2BEBD0"):
+            prior = dict(training.CAMPAIGN_SPEC, schema=5, host=host)
+            self.assertFalse(training.is_campaign_spec(training._json(dict(prior, schema=6))))
+            with closing(sqlite3.connect(job.store.path)) as db, db:
+                db.execute("UPDATE active SET spec=?", (training._json(prior),))
+            resumed = training.ActTraining(Runs(folder), ("root",))
+            self.assertEqual(resumed.history, job.history)
         with patch.object(training.act_worker, "run_population", simulate):
             resumed._generation(training.act_worker._Lanes(None, 1, campaign=True))
         self.assertEqual(resumed.store.load()[3], resumed.history)

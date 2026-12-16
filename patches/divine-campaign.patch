@@ -105,3 +105,11 @@ diff --git a/src/Sts2.NativeSim.Core/PersistentNativeCombatEnvironment.cs b/src/
 -            _runStage = "map";
 +            _runStage = "event";
              return;
+@@ -2545,2 +2574,6 @@
+-        string? caller = new StackFrame(3).GetMethod()?.DeclaringType?.FullName;
++        var method = new StackFrame(3).GetMethod();
++        string? caller = method?.DeclaringType?.FullName;
++        // Doll Room's opening audio reads a missing debug audio singleton before options exist.
++        if (caller == "MegaCrit.Sts2.Core.Models.Events.DollRoom" && method?.Name == "BeforeEventStarted")
++            return true;
+         return caller?.StartsWith(name, StringComparison.Ordinal) == true ||

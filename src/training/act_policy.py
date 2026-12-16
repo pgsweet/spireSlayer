@@ -1,4 +1,4 @@
-"""Act 1 pilot v2. One categorical network, disjoint outputs for each prompt."""
+"""Act 1 pilot v2 and campaign policy with one masked categorical network."""
 
 from dataclasses import dataclass
 from functools import lru_cache
@@ -96,16 +96,23 @@ def _potions(obs, slots, creatures):
             target = params["target_id"]
             _require(target is None or _number(target) in targets, "Unsupported potion target")
             offset = 1 if target is None else targets[target]
-        index = POTION + i * POTION_STRIDE + offset
+        index = (POTION + i * POTION_STRIDE + offset if offset < POTION_STRIDE
+                 else MENU + MAX_CARDS + i)
         _require(slots[index] is None, "Ambiguous potion action")
         slots[index] = action["action_id"]
 
 
-def _combat_features(frame, prefix, extra, slots, legal):
+def _combat_features(frame, prefix, extra, slots, legal, overflow, campaign):
     obs, player = _pilot_view(frame["observation"])
     _require(obs.get("outstanding_choice") is None and obs.get("outstanding_rewards") is None,
              "Unexpected combat prompt")
-    hand, enemies, plays = linked._combat_slots(obs, legal, potions=True)
+    hand, enemies, plays = linked._combat_slots(obs, legal, potions=True, sixth_enemy=campaign)
+    extended = len(enemies) > MAX_ENEMIES
+    if extended:
+        # Menu inputs and outputs are idle during combat. Use the first menu
+        # inputs for enemy six and one output per hand slot, then per bottle.
+        slots[MENU:MENU + MAX_CARDS] = plays[linked.ACTIONS:]
+        plays = plays[:linked.ACTIONS]
     slots[:linked.ACTIONS] = plays
     combat = obs["combat"]
     _potions(obs, slots, [player, *enemies])
@@ -113,7 +120,8 @@ def _combat_features(frame, prefix, extra, slots, legal):
                    *(_number(combat[k]) / 10 for k in ("energy", "max_energy", "turn"))]
     for i, c in enumerate([player, *enemies]):
         start = i * 3 * BITS
-        codes = extra[start:start + 3 * BITS].reshape(3, BITS)
+        codes = (extra[start:start + 3 * BITS] if i <= MAX_ENEMIES
+                 else overflow[:3 * BITS]).reshape(3, BITS)
         codes[0] = _identity(c["model_id"])
         stats = [_number(c["hp"]) / 100, _number(c["max_hp"]) / 100, _number(c["block"]) / 20]
         amounts = {}
@@ -139,7 +147,9 @@ def _combat_features(frame, prefix, extra, slots, legal):
                 damage += _number(intent["damage"])
                 repeats += _number(intent["repeats"])
         base = linked.HEADER + (i - 1) * linked.ENEMY_WIDTH
-        prefix[base:base + linked.ENEMY_WIDTH] = [
+        features = (prefix[base:base + linked.ENEMY_WIDTH] if i <= MAX_ENEMIES
+                    else overflow[3 * BITS:3 * BITS + linked.ENEMY_WIDTH])
+        features[:] = [
             *(c["model_id"] == k for k in linked.ENEMIES), *stats,
             *(k in types for k in linked.INTENTS), damage / 20, repeats / 5]
     for i, card in enumerate(hand):
@@ -152,12 +162,14 @@ def _combat_features(frame, prefix, extra, slots, legal):
         start = (MAX_ENEMIES + 1) * 3 * BITS + i * (BITS + 1)
         extra[start:start + BITS] = _identity(name)
         extra[start + BITS] = card["costs_x"]
+    return extended
 
 
 @dataclass(frozen=True)
 class Decision:
     vector: np.ndarray
     slots: tuple
+    extended_combat: bool = False
 
     @property
     def mask(self):
@@ -170,7 +182,7 @@ class Decision:
             return next(slot for slot in self.slots if slot is not None)
         mask = self.mask
         prefix = None
-        if not mask[MENU:].any():
+        if not self.extended_combat and not mask[MENU:].any():
             prefix = linked.INPUTS + _CONTEXT + _COMBAT
             if mask[MAP:MENU].any():
                 prefix += act_map.INPUTS
@@ -178,11 +190,11 @@ class Decision:
         return self.slots[rng.choice(ACTIONS, p=probs)]
 
 
-def encode_act(frame, *, act_index=0):
-    return _encode_decision(frame, None, act_index)
+def encode_act(frame, *, act_index=0, campaign=False):
+    return _encode_decision(frame, None, act_index, campaign=campaign)
 
 
-def _encode_decision(frame, legal, act_index):
+def _encode_decision(frame, legal, act_index, *, campaign=False):
     """The simulator's transition check already validates both legal-action copies."""
     try:
         obs = frame["observation"]
@@ -195,8 +207,10 @@ def _encode_decision(frame, legal, act_index):
         vector[offset:offset + _CONTEXT] = _context(obs["visible"])
         offset += _CONTEXT
         kind = obs["decision"]["kind"]
+        extended = False
         if kind == "combat_action":
-            _combat_features(frame, vector[:linked.INPUTS], vector[offset:offset + _COMBAT], slots, legal)
+            extended = _combat_features(frame, vector[:linked.INPUTS], vector[offset:offset + _COMBAT],
+                                        slots, legal, vector[-MAX_MENU * _OPTION:], campaign)
         elif kind == "map_choice":
             _require(obs["map"]["boss"] == obs["visible"]["boss"], "Conflicting boss")
             values, choices = act_map.encode_map(frame, act_index=act_index)
@@ -229,6 +243,6 @@ def _encode_decision(frame, legal, act_index):
                 rows[i, -3:] = cost / 100, params.get("option_index") == -1, params.get("is_proceed", False)
         _require({s for s in slots if s is not None} == legal.keys() and np.isfinite(vector).all(),
                  "Incomplete policy menu")
-        return Decision(vector, tuple(slots))
+        return Decision(vector, tuple(slots), extended)
     except (KeyError, AttributeError, TypeError, IndexError, OverflowError) as exc:
         raise ValueError("Unsupported Act 1 input") from exc

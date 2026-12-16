@@ -438,7 +438,14 @@ offspring in one local SQLite transaction. Only the active population is
 resumable. Schema 1 cases are bare lists, ranked by kills only. Schema 2
 stores cases and diversity in the checksummed payload. Schema 3 records
 the sequential card policy and matching host pin. Schema 4 adds shuffled
-pairs; schema 5 pins campaign mode and multi-act scoring. Load only explicitly
+pairs. Schema 5 pins campaign mode and multi-act scoring. Schema 6 supports
+six living enemies in campaigns. During combat only, the first menu inputs
+hold enemy six's identity, powers, intents and stats. Menu outputs 0–9
+target it by hand slot and 10–14 by potion slot. Use the full input vector
+even when no legal action targets it. The first five enemies, network shape
+and historical weights are unchanged. The campaign host also skips the
+missing debug audio call in Doll Room's opening hook so the native event
+can initialize its options. Load only explicitly
 recognized older specifications and never recompute past scores. The prior
 schema 3 host differs only in Demon Form animation handling. Suppress
 `NDemonFormVfx.Create` only, never power application or turn effects.

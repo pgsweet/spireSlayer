@@ -200,7 +200,8 @@ def play(call, model, seed, draw, *, verbose=False, limit=1600, network=None, ca
                 roster = None
                 if boss_start is not None:
                     _require(boss_result(frames[boss_start:], act_index=act_index,
-                                         validate_prompt=lambda f: encode_act(f, act_index=act_index)) is won,
+                                         validate_prompt=lambda f: encode_act(
+                                             f, act_index=act_index, campaign=campaign)) is won,
                              "Boss check disagrees")
                     _require(not won or confirmed_kill, "No confirmed boss-room defeat")
                 if not won:
@@ -225,7 +226,13 @@ def play(call, model, seed, draw, *, verbose=False, limit=1600, network=None, ca
             _require(roster is None and boss_start is None, "Abandoned combat")
         if i == limit:
             break
-        choice = _encode_decision(frame, legal, act_index).sample(model, rng)
+        try:
+            choice = _encode_decision(frame, legal, act_index, campaign=campaign).sample(model, rng)
+        except ValueError as exc:
+            exc.add_note(f"Act {act_index + 1}, step {i}, {kind}, after {choice}, legal={len(legal)}")
+            if "event" in obs:
+                exc.add_note(f"Event: {obs['event']['model_id']}")
+            raise
         selected = legal[choice]
         if (not i or advancing) and kind == "event_choice":
             opening = selected["parameters"]["text_key"].split(".")[-1]
