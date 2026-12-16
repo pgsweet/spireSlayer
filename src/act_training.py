@@ -22,8 +22,11 @@ LOG = logging.getLogger(__name__)
 SIZE = act_worker.NETWORKS
 TOTAL = SIZE * len(SEEDS)
 LIMIT = 100
-SPEC = dict(schema=2, host=ACT_PIN, policy=act_policy.VERSION, inputs=act_policy.INPUTS, actions=act_policy.ACTIONS,
+SPEC = dict(schema=3, host=ACT_PIN, policy=act_policy.VERSION, inputs=act_policy.INPUTS, actions=act_policy.ACTIONS,
             build=BUILD, seeds=list(SEEDS), networks=SIZE, genetics="adaptive-v1", reward="progress-v1", draw_start=20000)
+# Sequential card choices changed the host and policy, not the weights or scoring.
+SCHEMA_2_SPEC = dict(SPEC, schema=2, host="95C949B9ED2BC2DA630F1A3C9AD08A6587CCD614992A528669014AA485FE7848",
+                     policy=1)
 LEGACY_SPEC = dict(schema=1, host="04191F0176B49402710DA87184012108D2DAC8AE8DFA0A75515E38B2E39890B8",
                    policy=1, inputs=act_policy.INPUTS, actions=act_policy.ACTIONS, build=BUILD, seeds=list(SEEDS),
                    networks=SIZE, genetics=dict(elites=3, parents=6, mutation_rate=0.05, mutation_strength=0.02),
@@ -122,7 +125,8 @@ class Checkpoints:
             if current is None:
                 return 0, [], None, []
             run_id, gen, spec = current
-            _require(spec in (_json(SPEC), _json(LEGACY_SPEC)) and 0 < run_id < 2**52 and 1 <= gen <= LIMIT)
+            modern_spec = spec in (_json(SPEC), _json(SCHEMA_2_SPEC))
+            _require((modern_spec or spec == _json(LEGACY_SPEC)) and 0 < run_id < 2**52 and 1 <= gen <= LIMIT)
             batches, history = [], []
             modern = False
             for n, raw, champion, digest in db.execute(
@@ -142,7 +146,7 @@ class Checkpoints:
                     _metrics(history, winner, record["diversity"])
                 batches.append(cases)
                 history.append(winner)
-            _require(modern == (spec == _json(SPEC)))
+            _require(modern == modern_spec)
             _require(len(batches) == gen)
             population = []
             for i, data, digest in db.execute("SELECT slot,model,digest FROM population ORDER BY slot"):

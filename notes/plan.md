@@ -108,6 +108,12 @@ common trials before breeding. Keep evaluation seeds separate.
    [Adaptive training and performance](../README.md#act-1-performance):
    verified two-seed replay after process reuse. Matched 50-trial evaluation
    took 0.776 s warm vs 38.005 s fresh, not a 50x end-to-end speedup.
+   Sequential card picks fixed a generation 19 stop on SPIRETEST1 (network
+   18, draw 20019): choosing 0..3 of 10 cards previously needed 176 options.
+   An isolated generation 18 checkpoint copy completed all 100 trials of
+   generations 19 and 20, including a boss loss, then reloaded with the
+   first 18 generations unchanged. This was a regression check, not training
+   on the active dashboard.
    Compare the new scoring and breeding mix on held-out seeds before
    claiming improvement. Verify additional opening follow-ups. Expand coverage of branching paths, new cards,
    targets, potions, statuses, events, shops, rest sites, chests and elites.

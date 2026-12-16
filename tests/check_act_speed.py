@@ -16,8 +16,11 @@ from tests.check_divine_catalog import RUNS
 
 RUN_ID = 182703461106885
 DRAW = 20001
-# Original ec8dd67 run: 3751 decisions across 50 trials.
-REFERENCE = "415c3fd90089c1d6f568492b49fdc4c2c6a339ae814d9e0d8bb658a43c40a82a"
+# Policy v2 makes separate decisions for each pick, unlike the v1 subset menu.
+REFERENCES = {
+    1: (3751, "415c3fd90089c1d6f568492b49fdc4c2c6a339ae814d9e0d8bb658a43c40a82a"),
+    2: (3738, "d9e79c54012feb0ec7c2b329a1c61149117ae8f2f1033c74ebd1b51feadd8e83"),
+}
 
 
 def compare(reference, candidate):
@@ -34,8 +37,8 @@ def measure(runtime, parents):
     rows = worker.run_population(runtime, parents, DRAW, lambda *_: None, Event())
     seconds = perf_counter() - start
     digest = sha256("".join(sorted(r["trace_sha256"] for r in rows)).encode()).hexdigest()
-    if digest != REFERENCE or sum(r["steps"] for r in rows) != 3751:
-        raise ValueError("Changed original Act evidence")
+    if (sum(r["steps"] for r in rows), digest) != REFERENCES[training.act_policy.VERSION]:
+        raise ValueError("Changed Act evidence for this policy version")
     return rows, seconds
 
 

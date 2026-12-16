@@ -36,7 +36,7 @@ index 3101634..aaabe58 100644
          game_build = new { version = _productVersion, assembly_sha256 = _assemblyHash, pck_sha256 = _pckHash },
          methods = new[] { "hello", "run_reset", "run_step", "close" },
 -        supported_subset = "Ironclad A0 two normal rooms diagnostic only"
-+        supported_subset = "Ironclad A0 Act 1 pilot v1"
++        supported_subset = "Ironclad A0 Act 1 pilot v2"
      };
 
 @@ -209,4 +208,13 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
@@ -339,6 +339,49 @@ index 3101634..aaabe58 100644
 +        P(tween, nameof(SkipVoid)); // Default ValueTuple: no tween, false.
          P(T("MegaCrit.Sts2.Core.Commands.CardCmd").GetMethod("PreviewInternal", BindingFlags.NonPublic | BindingFlags.Static)!, nameof(SkipObject));
          P(T("MegaCrit.Sts2.Core.Commands.ForgeCmd").GetMethod("PreviewSovereignBlade", BindingFlags.NonPublic | BindingFlags.Static)!, nameof(SkipVoid));
+@@ -2547,4 +2597,15 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
+         PendingNativeChoice choice = _pendingChoice ?? throw new ProtocolException("no_choice", "No native choice is outstanding.");
+         Task transition = _continuationTask ?? throw new ProtocolException("no_transition", "Choice has no suspended native transition.");
++        if (choice.Sequential)
++        {
++            // Keep the native continuation suspended until Done or the last pick.
++            if (optionIds.Length == 1)
++            {
++                ValidateSelection(choice.OptionIds, [.. choice.Picked, optionIds[0]], 1, choice.MaxSelect);
++                choice.Picked.Add(optionIds[0]);
++                if (choice.Picked.Count < choice.MaxSelect) return;
++            }
++            optionIds = choice.OptionIds.Where(choice.Picked.Contains).ToArray();
++        }
+         _choiceBegun = new(TaskCreationOptions.RunContinuationsAsynchronously);
+         _pendingChoice = null;
+@@ -2590,3 +2651,16 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
+         List<LegalAction> actions = [];
++        if (choice.Sequential)
++        {
++            if (choice.OptionIds.Length >= 128 || choice.OptionIds.Distinct().Count() != choice.OptionIds.Length)
++                throw new ProtocolException("invalid_choice", "Too many or duplicate card identities");
++            void Add(string suffix, string[] ids) => actions.Add(new(
++                $"choose_cards:{choice.ChoiceId}:{suffix}", "choose_cards",
++                new Dictionary<string, object?> { ["choice_id"] = choice.ChoiceId, ["option_ids"] = ids }));
++            if (choice.Picked.Count >= choice.MinSelect) Add("done", []);
++            for (int i = 0; i < choice.OptionIds.Length; ++i)
++                if (!choice.Picked.Contains(choice.OptionIds[i]))
++                    Add($"pick:{i}", [choice.OptionIds[i]]);
++            return actions;
++        }
+         foreach (string[] selection in EnumerateSelections(choice.OptionIds, choice.MinSelect, choice.MaxSelect, 4096))
+         {
+@@ -3363,4 +3438,8 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
+         public int MinSelect { get; } = minSelect;
+         public int MaxSelect { get; } = maxSelect;
+-        public object Snapshot() => new { choice_id = ChoiceId, kind = ActionKind, min_select = MinSelect, max_select = MaxSelect, provenance, options = optionSnapshots };
++        public bool Sequential => ActionKind == "choose_cards" && MaxSelect > 1;
++        public List<string> Picked { get; } = [];
++        public object Snapshot() => Sequential
++            ? new { choice_id = ChoiceId, kind = ActionKind, min_select = MinSelect, max_select = MaxSelect, provenance, options = optionSnapshots, selected_ids = Picked.ToArray() }
++            : new { choice_id = ChoiceId, kind = ActionKind, min_select = MinSelect, max_select = MaxSelect, provenance, options = optionSnapshots };
+         public void Resolve(string[] selectedIds) => resolver(selectedIds);
 diff --git a/src/Sts2.NativeSim.GodotHost/Main.cs b/src/Sts2.NativeSim.GodotHost/Main.cs
 --- a/src/Sts2.NativeSim.GodotHost/Main.cs
 +++ b/src/Sts2.NativeSim.GodotHost/Main.cs

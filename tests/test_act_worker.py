@@ -35,7 +35,7 @@ def attempt(frames, message):
 
     def call(method, params=None):
         if method == "hello":
-            return dict(supported_subset="Ironclad A0 Act 1 pilot v1", game_build=BUILD,
+            return dict(supported_subset="Ironclad A0 Act 1 pilot v2", game_build=BUILD,
                         server="sts2-native-sim-godot", protocol_version=1,
                         observation_schema_version=2, certifying=False,
                         methods=["hello", "run_reset", "run_step", "close"])

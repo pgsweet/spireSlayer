@@ -17,6 +17,11 @@ from tests import test_dashboard
 from tests.test_act_worker import result
 
 
+SCHEMA_2 = dict(training.SPEC, schema=2, policy=1, inputs=9741, actions=247,
+                host="95C949B9ED2BC2DA630F1A3C9AD08A6587CCD614992A528669014AA485FE7848",
+                genetics="adaptive-v1", reward="progress-v1")
+
+
 def batch(draw, winner=4):
     cases = []
     for seed, slot in product(training.SEEDS, range(training.SIZE)):
@@ -78,6 +83,41 @@ class RankingTests(TestCase):
 
 
 class PersistenceTests(TestCase):
+    def test_schema_2_reload_and_continue_with_schema_3(self):
+        store = training.Checkpoints(Path(self.enterContext(TemporaryDirectory())))
+        parents = [training.act_policy.policy(13)] * training.SIZE
+        cases = batch(20001)
+        store.save(7, 1, cases, parents[4], parents, diversity=0.25)
+        with closing(sqlite3.connect(store.path)) as db, db:
+            db.execute("UPDATE active SET spec=?", (training._json(SCHEMA_2),))
+
+        run_id, batches, population, history = store.load()
+        self.assertEqual((run_id, batches), (7, [cases]))
+        self.assertEqual(training.act_worker.pack_policy(population[0]), training.act_worker.pack_policy(parents[0]))
+        self.assertEqual((history[0]["network"], history[0]["fitness"], history[0]["diversity"]), (4, 4050, 0.25))
+
+        next_cases = batch(20002)
+        store.save(run_id, 2, next_cases, population[4], population, diversity=0.5)
+        with closing(sqlite3.connect(store.path)) as db:
+            spec, = db.execute("SELECT spec FROM active").fetchone()
+        expected = dict(SCHEMA_2, schema=3, host=training.ACT_PIN, policy=training.act_policy.VERSION)
+        self.assertEqual(json.loads(spec), expected)
+        _, restored, _, winners = store.load()
+        self.assertEqual(restored, [cases, next_cases])
+        self.assertEqual(winners[0], history[0])
+
+    def test_reject_mismatched_checkpoint_host_or_policy(self):
+        store = training.Checkpoints(Path(self.enterContext(TemporaryDirectory())))
+        parent = training.act_policy.policy(13)
+        store.save(7, 1, batch(20001), parent, [parent] * training.SIZE, diversity=0)
+        for spec in (dict(SCHEMA_2, host="0" * 64), dict(SCHEMA_2, policy=2),
+                     dict(training.SPEC, host="0" * 64)):
+            with self.subTest(schema=spec["schema"], host=spec["host"], policy=spec["policy"]):
+                with closing(sqlite3.connect(store.path)) as db, db:
+                    db.execute("UPDATE active SET spec=?", (training._json(spec),))
+                with self.assertRaises(ValueError):
+                    store.load()
+
     def test_legacy_continuation_keeps_scores_and_restarts_schedule(self):
         folder = Path(self.enterContext(TemporaryDirectory()))
         store = training.Checkpoints(folder)

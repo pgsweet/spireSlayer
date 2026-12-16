@@ -67,6 +67,11 @@ resumable population on its first successful commit. Older champions remain
 in the database. Back up the database with the server stopped to keep an
 old population resumable. Two-fight checkpoints are independent.
 
+For multi-card prompts the network picks one card at a time. It sees previous
+picks and can finish once the minimum is met. This supports up to 127 cards
+without enumerating combinations. Continue an existing run normally: the
+saved weights still fit and earlier generations keep their original scores.
+
 Unsupported decisions (including nested event combat) or missing evidence
 stop training without scoring the partial generation. There is no held-out
 evaluation yet. A 17-generation continuation on an isolated checkpoint copy
@@ -75,7 +80,8 @@ reached Vantom on SPIRETEST2 and lost. Boss victory is still synthetic-only.
 ### Act 1 performance
 
 Run the matched speed check outside a training job. It builds a temporary
-host, checks 50 fresh-process trials against the original 3,751-step digest,
+host, checks 50 fresh-process trials against the versioned digest (3,738
+steps for policy v2, 3,751 for v1),
 then compares every result to cold and repeated warm evaluations. Five more
 generations breed and save into a temporary directory. Nothing is added to
 the dashboard. Close training before updating the game: the job holds the
@@ -86,7 +92,7 @@ verified runtime files read-only until its workers exit.
 ```
 
 The default 50x target applies to median warm **evaluation**, not overall
-training. A 16-thread Windows check measured 38.005 s fresh, 4.623 s
+training. A v1 16-thread Windows check measured 38.005 s fresh, 4.623 s
 first pooled batch and 0.776 s warm (48.97x, just below the target).
 Build and verification took 5.18 s separately. Median warm generation
 including breeding and persistence: 1.315 s. Longer paths and periodic

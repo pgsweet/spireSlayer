@@ -1,13 +1,13 @@
 """Act pilot policy and terminal boundaries. No native game or checkpoint required."""
 
 from copy import deepcopy
-from itertools import combinations
 import unittest
 from unittest.mock import patch
 
 import numpy as np
 
 from src.training import act_policy as act, linked_policy as linked
+from src.training.act_prompts import check_card_transition
 from src.training.policy import NeuralPolicy
 from tests.check_act_pilot import BUILD, play
 from tests.test_act_map import frame_for, point
@@ -24,6 +24,17 @@ def visible(frame):
     if "map" in obs:
         obs["map"]["boss"] = "A"
     return frame
+
+
+def card_prompt(n=10, lo=0, hi=3, selected=()):
+    options = [dict(option_id=str(i), model_id="STRIKE") for i in range(n)]
+    choice = dict(choice_id="q", kind="choose_cards", min_select=lo, max_select=hi,
+                  options=options, selected_ids=list(selected))
+    actions = [action(f"choose_cards:q:pick:{i}", "choose_cards", choice_id="q", option_ids=[str(i)])
+               for i in range(n) if str(i) not in selected]
+    if len(selected) >= lo:
+        actions.append(action("choose_cards:q:done", "choose_cards", choice_id="q", option_ids=[]))
+    return visible(menu("card_choice", actions, outstanding_choice=choice))
 
 
 class PolicyTests(unittest.TestCase):
@@ -78,16 +89,67 @@ class PolicyTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             act.encode_act(frame)
 
-    def test_multi_select_requires_all_combinations(self):
-        options = [dict(option_id=str(i), model_id=f"CARD_{i}") for i in range(8)]
-        actions = [action(f"choose_cards:q:{i}+{j}", "choose_cards", choice_id="q", option_ids=[i, j])
-                   for i, j in combinations("01234567", 2)]
-        choice = dict(choice_id="q", kind="choose_cards", min_select=2, max_select=2, options=options)
-        frame = visible(menu("card_choice", actions, outstanding_choice=choice))
-        self.assertEqual(act.encode_act(frame).mask.sum(), 28)
-        actions.pop()
+    def test_neows_fury_uses_individual_cards_and_optional_done(self):
+        # 176 possible subsets, at most 11 legal actions at a time.
+        initial = act.encode_act(card_prompt())
+        self.assertEqual(initial.mask.sum(), 11)
+        self.assertEqual(initial.slots[act.MENU], "choose_cards:q:done")
+        model = act.policy(5)
+        rng = np.random.default_rng(1)
+        selected = []
+        for i in (7, 2):
+            model._b2.fill(0)
+            model._b2[act.MENU + i + 1] = 1000
+            prompt = act.encode_act(card_prompt(selected=selected))
+            self.assertEqual(prompt.sample(model, rng), f"choose_cards:q:pick:{i}")
+            selected.append(str(i))
+        prompt = act.encode_act(card_prompt(selected=selected))
+        self.assertEqual(prompt.mask.sum(), 9)
+        self.assertFalse(prompt.mask[act.MENU + 8] or prompt.mask[act.MENU + 3])
+        self.assertFalse(np.array_equal(initial.vector, prompt.vector))
+        model._b2[act.MENU] = 2000
+        self.assertEqual(prompt.sample(model, rng), "choose_cards:q:done")
+        self.assertEqual(act.encode_act(card_prompt(100, 0, 50)).mask.sum(), 101)
+
+    def test_multi_select_requires_every_legal_next_pick(self):
+        frame = card_prompt(8, 2, 2)
+        self.assertEqual(act.encode_act(frame).mask.sum(), 8)
+        frame["legal_actions"].pop()
         with self.assertRaises(ValueError):
             act.encode_act(frame)
+        for selected in [(), ("1",), ("3", "4")]:
+            prompt = act.encode_act(card_prompt(8, 2, 3, selected))
+            self.assertEqual(prompt.mask[act.MENU], len(selected) >= 2)
+            self.assertEqual(prompt.mask.sum(), 8 - len(selected) + (len(selected) >= 2))
+        for invalid in [("1", "1"), ("bad",), ("1", "2", "3")]:
+            with self.assertRaises(ValueError):
+                act.encode_act(card_prompt(selected=invalid))
+        frame = card_prompt(lo=2, selected=["1"])
+        frame["legal_actions"].append(card_prompt()["legal_actions"][-1])
+        with self.assertRaises(ValueError):
+            act.encode_act(frame)
+        frame = card_prompt(selected=["1"])
+        frame["legal_actions"][0]["parameters"]["option_ids"] = ["1"]
+        with self.assertRaises(ValueError):
+            act.encode_act(frame)
+
+    def test_card_transition_cannot_drop_replace_or_duplicate_a_pick(self):
+        first = card_prompt()["observation"]
+        one = card_prompt(selected=["0"])["observation"]
+        two = card_prompt(selected=["0", "1"])["observation"]
+        pick = first["decision"]["legal_actions"][0]
+        check_card_transition(first, pick, one)
+        for bad in (first, two, {}, card_prompt(selected=["1"])["observation"]):
+            with self.assertRaises(ValueError):
+                check_card_transition(first, pick, bad)
+        done = first["decision"]["legal_actions"][-1]
+        check_card_transition(one, done, {})
+        last = two["decision"]["legal_actions"][0]
+        check_card_transition(two, last, {})
+        with self.assertRaises(ValueError):
+            check_card_transition(two, last, two)
+        with self.assertRaises(ValueError):
+            check_card_transition({}, {}, one)
 
     def test_custom_skip_and_potion_take(self):
         item = dict(selected=False, implementation="PotionReward", kind="potion", model_id="P")
@@ -162,7 +224,7 @@ class PilotTests(unittest.TestCase):
 
         def call(method, params=None):
             if method == "hello":
-                return dict(supported_subset="Ironclad A0 Act 1 pilot v1", game_build=BUILD,
+                return dict(supported_subset="Ironclad A0 Act 1 pilot v2", game_build=BUILD,
                             server="sts2-native-sim-godot", protocol_version=1,
                             observation_schema_version=2, certifying=False,
                             methods=["hello", "run_reset", "run_step", "close"])

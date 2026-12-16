@@ -1,4 +1,4 @@
-"""Follow-up choices for the Act pilot only. Match each native combination exactly."""
+"""Follow-up choices for the Act pilot. Verify each complete native menu."""
 
 from itertools import combinations
 from math import comb
@@ -10,13 +10,60 @@ from .two_fights import _name, _number
 KINDS = ("choose_cards", "choose_option", "choose_custom_reward", "skip_custom_rewards")
 
 
+def check_card_transition(previous, action, current):
+    """Only the chosen card may be added while the same prompt is pending."""
+    before = previous.get("outstanding_choice")
+    after = current.get("outstanding_choice")
+    if before and "selected_ids" in before:
+        added = action["parameters"]["option_ids"]
+        selected = before["selected_ids"] + added
+        if added and len(selected) < before["max_select"]:
+            _require(_same_json(after, dict(before, selected_ids=selected)),
+                     "Card pick did not advance the current prompt")
+            return
+        _require(not after or after["choice_id"] != before["choice_id"], "Completed card prompt repeated")
+    if after and "selected_ids" in after:
+        _require(after["selected_ids"] == [], "New card prompt has prior picks")
+
+
+def card_picks(obs, legal, limit):
+    """Keep the original card slots even when a previous pick is no longer legal."""
+    choice = obs["outstanding_choice"]
+    key = _name(choice["choice_id"])
+    options, selected = choice["options"], choice["selected_ids"]
+    lo, hi = _number(choice["min_select"]), _number(choice["max_select"])
+    _require(obs.get("outstanding_rewards") is None and obs["decision"]["kind"] == "card_choice"
+             and choice["kind"] == "choose_cards" and isinstance(options, list)
+             and lo <= hi <= len(options) < limit and hi > 1
+             and isinstance(selected, list) and len(selected) < hi, "Invalid multi-card prompt")
+    ids = [_name(item["option_id"]) for item in options]
+    picked = {_name(option) for option in selected}
+    _require(len(set(ids)) == len(ids) and len(picked) == len(selected) and picked.issubset(ids),
+             "Invalid card selection history")
+    remaining = dict(legal)
+
+    def check(suffix, values):
+        token = f"choose_cards:{key}:{suffix}"
+        action = remaining.pop(token, None)
+        _require(action and action["kind"] == "choose_cards"
+                 and _same_json(action["parameters"], dict(choice_id=key, option_ids=values)),
+                 "Missing or conflicting card pick")
+        return token
+
+    slots = [check("done", []) if len(picked) >= lo else None]
+    for i, option in enumerate(ids):
+        slots.append(None if option in picked else check(f"pick:{i}", [option]))
+    _require(not remaining, "Unexpected card pick")
+    return slots
+
+
 def _selections(choice, prompt, limit):
     key, kind = _name(choice["choice_id"]), choice["kind"]
     _require((kind, prompt) in (("choose_cards", "card_choice"), ("choose_option", "option_choice")),
              "Wrong follow-up decision")
     options = choice["options"]
     lo, hi = _number(choice["min_select"]), _number(choice["max_select"])
-    _require(isinstance(options, list) and lo <= hi <= len(options) <= 100
+    _require("selected_ids" not in choice and isinstance(options, list) and lo <= hi <= len(options) <= 100
              and sum(comb(len(options), i) for i in range(lo, hi + 1)) <= limit, "Unsupported choice size")
     labels = {}
     for item in options:

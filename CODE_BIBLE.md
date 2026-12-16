@@ -307,14 +307,19 @@ policy must choose the opener and handle subsequent prompts. No live parity clai
 The optional summon tracker attaches only to live newly reported enemies;
 ID reuse or disappearing without evidence invalidates the attempt.
 
-`act_policy.py` v1 uses one 48-hidden-unit network. A warm start copies
+`act_policy.py` v2 uses one 48-hidden-unit network. A warm start copies
 the 32-unit two-room combat subnetwork, not its old reward action mapping.
 Visible names use 32-bit hash features; sums for powers, relics and deck
 are lossy, not a unique vocabulary. Never feed RNG counters, draw seeds,
 hidden pile order, diagnostic scoring fields or native action IDs to it.
 Map slots use absolute columns. `act_map.py` checks the entire graph,
 visited path and menu. `act_menus.py` and `act_prompts.py` verify menus
-including skips and all offered combinations. The network chooses every
+including skips and every legal next pick. For multi-card prompts reserve
+slot 0 for Done (legal at the minimum) and slots 1..127 for the original
+options. Mask picked cards and verify each intermediate selection against
+the prior observation. At Done or the maximum, resolve once in original
+option order. Policy dimensions are unchanged but draw sequences can differ
+from v1; keep speed digests versioned. The network chooses every
 branch, including leaving rewards. Only the exclusive non-boss transition
 to generate rewards is automatic. Stop on unsupported menus, more than
 128 options, nested event battles, timeouts or 1600 steps. A failed or
@@ -353,7 +358,9 @@ Only complete matrices can breed; held-out evaluation is still needed.
 `Checkpoints` commits champion weights, trial summaries and the active
 offspring in one local SQLite transaction. Only the active population is
 resumable. Schema 1 cases are bare lists, ranked by kills only. Schema 2
-stores cases and diversity in the checksummed payload. Legacy rows may
+stores cases and diversity in the checksummed payload. Schema 3 records
+the sequential card policy and matching host pin. Load only explicitly
+recognized older specifications and never recompute past scores. Legacy rows may
 precede modern rows, never follow them. The first modern score starts
 the temperature schedule. A failed fresh run before its first commit restores the previous
 run. Do not change `SPEC` or the host pin without a checkpoint migration

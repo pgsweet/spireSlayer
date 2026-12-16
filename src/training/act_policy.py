@@ -1,4 +1,4 @@
-"""Act 1 pilot v1. One categorical network, disjoint outputs for each prompt."""
+"""Act 1 pilot v2. One categorical network, disjoint outputs for each prompt."""
 
 from dataclasses import dataclass
 from functools import lru_cache
@@ -8,13 +8,13 @@ import numpy as np
 
 from . import act_map, linked_policy as linked
 from .act_menus import KINDS as ROOM_KINDS, menu_options
-from .act_prompts import KINDS as PROMPTS, follow_up
+from .act_prompts import KINDS as PROMPTS, card_picks, follow_up
 from .act_one import _decision, _require
 from .observations import MAX_CARDS, MAX_ENEMIES
 from .policy import NeuralPolicy
 from .two_fights import _name, _number
 
-VERSION = 1
+VERSION = 2
 KINDS = ROOM_KINDS + PROMPTS
 BITS = 32
 MAX_MENU = 128
@@ -180,6 +180,18 @@ def encode_act(frame):
             offset += _COMBAT
             vector[offset:offset + act_map.INPUTS] = values
             slots[MAP:MENU] = choices
+        elif kind == "card_choice" and _number(obs["outstanding_choice"]["max_select"]) > 1:
+            choice = obs["outstanding_choice"]
+            picks = card_picks(obs, legal, MAX_MENU)
+            slots[MENU:MENU + len(picks)] = picks
+            rows = vector[-MAX_MENU * _OPTION:].reshape(MAX_MENU, _OPTION)
+            rows[:len(picks), KINDS.index("choose_cards")] = 1
+            # Reuse menu metadata for counts and selection state; no IDs enter the vector.
+            rows[0, -3:] = (choice["min_select"] / MAX_MENU, choice["max_select"] / MAX_MENU,
+                            len(choice["selected_ids"]) / MAX_MENU)
+            for i, item in enumerate(choice["options"], 1):
+                rows[i, len(KINDS):-3] = _identity(_name(item["model_id"]))
+                rows[i, -1] = picks[i] is None
         else:
             nested = obs.get("outstanding_choice") is not None or obs.get("outstanding_rewards") is not None
             options = follow_up(obs, legal, MAX_MENU) if nested else menu_options(frame)

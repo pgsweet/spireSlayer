@@ -13,6 +13,7 @@ import numpy as np
 
 from src.training.act_one import _combat, _require, _same_json, boss_result
 from src.training.act_policy import encode_act, policy
+from src.training.act_prompts import check_card_transition
 from src.training.act_reward import damage_bonus, fitness
 from src.training.rewards import ActOneTrial
 from src.training.room_choices import _coord
@@ -51,7 +52,7 @@ def play(call, model, seed, draw, *, verbose=False, limit=1600, network=None):
     hello = call("hello")
     _require(hello["server"] == "sts2-native-sim-godot" and hello["protocol_version"] == 1
              and hello["observation_schema_version"] == 2 and hello["certifying"] is False
-             and hello["supported_subset"] == "Ironclad A0 Act 1 pilot v1"
+             and hello["supported_subset"] == "Ironclad A0 Act 1 pilot v2"
              and hello["methods"] == ["hello", "run_reset", "run_step", "close"]
              and all(hello["game_build"][k] == v for k, v in BUILD.items()), "Wrong pilot host")
     rng = np.random.default_rng(draw)
@@ -89,6 +90,8 @@ def play(call, model, seed, draw, *, verbose=False, limit=1600, network=None):
         action, legal = _link(frames, i, legal, allow_prompt=True)
         obs = frame["observation"]
         kind = obs["decision"]["kind"]
+        if i:
+            check_card_transition(frames[i - 1]["observation"], action, obs)
         state = frame["scoring_features"]
         _require(obs["run"]["seed"] == seed and all(obs["game_build"][k] == v for k, v in BUILD.items())
                  and type(state["act_index"]) is int and state["act_index"] == 0
