@@ -132,6 +132,9 @@ class PersistenceTests(TestCase):
     def test_resume_before_toolbox_prompt_fix(self):
         self._resume_before_animation_fix("82DAECC3F0EA862562866667E53E64B3C806E659ED547C984535DF4B6658A684")
 
+    def test_resume_before_holdout_support(self):
+        self._resume_before_animation_fix("C5DE6850737048F35DFBCC8B29F675D697B9C87715137BFFA8F13085F0CD5A23")
+
     def _resume_before_animation_fix(self, host):
         store = training.Checkpoints(Path(self.enterContext(TemporaryDirectory())))
         parent = training.act_policy.policy(13)
@@ -299,6 +302,18 @@ class DashboardTests(TestCase):
                     self.assertIn("20001", view["error"])
                 else:
                     save.assert_called_once()
+
+    def test_continue_for_400_keeps_the_resumable_population(self):
+        self.restart((Path("fake"),))
+        job = self.server.benchmarks.act
+        job.run_id = 7
+        population = job.population = [object()] * training.SIZE
+        job.batches = [[] for _ in range(399)]
+        params = dict(generation=399, run_id=7, fresh=False, generations=400)
+        with patch.object(training, "Thread"):
+            self.assertEqual(self.post(json.dumps(params), "/api/act-training")[0], 201)
+            self.assertEqual((job.generation, job.target), (399, 799))
+            self.assertIs(job.population, population)
 
     def test_continue_past_100_and_inspect_the_last_generation(self):
         self.restart((Path("fake"),))

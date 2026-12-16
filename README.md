@@ -33,6 +33,9 @@ Choose **Start training** or **New run** for 25 random Ironclad A0 networks.
 per Act 1 run. At generation 100 you can add up to 900 more. Allow about
 4 GB of disk space per 1,000 generations for champion weights and trial history.
 **Stop** discards the incomplete generation. A restart never starts work.
+For a longer continuation choose **Continue > 400 generations**, check the
+target, then **Continue training**. This adds 400 to the saved generation
+without replacing the population or changing the two training seeds.
 
 The same network chooses at Neow, navigates the map, plays fights and makes
 room and reward choices. Each network plays both development seeds with a
@@ -83,11 +86,26 @@ without enumerating combinations. Continue an existing run normally: the
 saved weights still fit and earlier generations keep their original scores.
 
 Unsupported decisions (including nested event combat) or missing evidence
-stop training without scoring the partial generation. There is no held-out
-evaluation yet. A 17-generation continuation on an isolated checkpoint copy
+stop training without scoring the partial generation. A 17-generation continuation on an isolated checkpoint copy
 reached Vantom on SPIRETEST2 and lost. In a later run, a continuation from
 generation 100 beat Vantom on SPIRETEST2 at generation 102, network #17,
 with 8 HP remaining. This was reproduced in isolation, not in the live game.
+
+### Unseen maps
+
+With training idle, compare up to ten distinct saved champions on 50
+evaluation-only maps. This reads the active checkpoint without updating
+it. The fixed action draw is 71001. Restart the dashboard after the command
+to load the latest local report under **Champion history > Unseen maps**.
+
+~~~powershell
+.\.venv\Scripts\python.exe -B -W error -m src.holdout --isolated-simulator "D:\Steam\steamapps\common\Slay the Spire 2"
+~~~
+
+Champions are selected by training clears, fitness and recency before
+evaluation. The table ranks by wins then valid attempts. Errors are neither
+wins nor deaths; means exclude errors and Win HP covers clears only. The
+same maps are reused for comparisons, not as fresh evidence on every run.
 
 ### Frozen champion test
 

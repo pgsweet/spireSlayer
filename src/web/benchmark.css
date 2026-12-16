@@ -42,6 +42,32 @@
 #trainingLaunch .close {
   flex-shrink: 0;
 }
+#actHoldout {
+  margin-block: 16px;
+}
+#actHoldout summary {
+  cursor: pointer;
+  font-weight: 600;
+  padding-block: 10px;
+}
+#actHoldout table {
+  white-space: nowrap;
+  width: 100%;
+}
+#continuationOptions {
+  margin-top: 12px;
+  flex-wrap: wrap;
+  font-size: 14px;
+}
+#add400 {
+  padding: 9px 12px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  color: var(--accent);
+}
+#add400:hover:not(:disabled) {
+  background: var(--hover);
+}
 #trainingSummary {
   line-height: 1.5;
 }

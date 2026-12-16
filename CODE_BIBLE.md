@@ -383,7 +383,12 @@ All 25 parents play both seeds on action draw 20000 + generation. Rank
 by (boss clears, fitness in tenths), using the same seeded tie shuffle for
 history and breeding. See [reward evidence](src/training/act_reward.py) and
 [breeding](src/training/act_genetics.py). Record the winning parent, not its child.
-Only complete matrices can breed; held-out evaluation is still needed.
+Only complete training matrices can breed. [Frozen holdouts](src/holdout.py)
+use separate SPIREVAL00..49 maps and never update the training store.
+Read the latest local holdout.json at dashboard startup only for the same
+run. An interrupted worker invalidates that attempt; recycle the worker
+before continuing. Do not replace unsupported seeds or rank on holdouts
+when breeding. See [instructions](README.md#unseen-maps).
 
 `Checkpoints` commits champion weights, trial summaries and the active
 offspring in one local SQLite transaction. Only the active population is

@@ -39,6 +39,13 @@ index 3101634..aaabe58 100644
 +        supported_subset = "Ironclad A0 Act 1 pilot v2"
      };
 
+@@ -201,3 +201,5 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
+         if ((_reset != null && !_finished) || _trials >= 64 || request.Character != "IRONCLAD" || request.Ascension != 0 ||
+-            !request.UseCharacterStartingLoadout || request.Seed is not ("SPIRETEST1" or "SPIRETEST2") ||
++            !request.UseCharacterStartingLoadout || request.Seed is null ||
++            (request.Seed is not ("SPIRETEST1" or "SPIRETEST2") &&
++             !System.Text.RegularExpressions.Regex.IsMatch(request.Seed, @"\ASPIREVAL[0-4][0-9]\z")) ||
+             request.Encounter != "first" || request.Enemies != null || request.RngCounters != null ||
 @@ -209,4 +208,13 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
          _trials++;
          _entered = 0; _finished = false; _cardResolved = false;
@@ -348,27 +355,35 @@ index 3101634..aaabe58 100644
 +        P(createForm, nameof(SkipObject));
          P(T("MegaCrit.Sts2.Core.Commands.CardCmd").GetMethod("PreviewInternal", BindingFlags.NonPublic | BindingFlags.Static)!, nameof(SkipObject));
          P(T("MegaCrit.Sts2.Core.Commands.ForgeCmd").GetMethod("PreviewSovereignBlade", BindingFlags.NonPublic | BindingFlags.Static)!, nameof(SkipVoid));
-@@ -2412,3 +2505,11 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
+@@ -2412,3 +2505,10 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
 -        // None of the presentation-only callers below occur on the two pinned routes.
 +        // Hand of Greed reads the target's VFX position from an absent combat scene.
 +        // Only skip this lookup; native damage and fatal gold still run.
-+        if (_activeEnvironment?._runMode == true && new StackTrace().GetFrames()
-+            .Any(f => f.GetMethod()?.DeclaringType?.FullName?.StartsWith(
-+                "MegaCrit.Sts2.Core.Models.Cards.HandOfGreed+<OnPlay>", StringComparison.Ordinal) == true))
++        if (_activeEnvironment?._runMode == true && IsPresentationCaller(
++                "MegaCrit.Sts2.Core.Models.Cards.HandOfGreed+<OnPlay>"))
 +        {
 +            __result = false;
 +            return false;
 +        }
          if (_activeEnvironment?._runMode == true) return true;
          string[] guardedCallers =
-@@ -2437,4 +2539,13 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
+@@ -2437,4 +2539,22 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
++    // Prefix -> patched TestMode getter -> game caller. Avoid scanning every stack frame.
++    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
++    private static bool IsPresentationCaller(string name)
++    {
++        string? caller = new StackFrame(3).GetMethod()?.DeclaringType?.FullName;
++        return caller?.StartsWith(name, StringComparison.Ordinal) == true ||
++            caller?.StartsWith("MegaCrit.Sts2.Core.Commands.CardCmd+<Transform>", StringComparison.Ordinal) == true;
++    }
++
      private static bool EnableTransformPresentationGuard(ref bool __result)
      {
 +        // Rolling Boulder can deal damage directly instead of waiting for a VFX signal.
 +        // Leave target selection, damage and the next turn's amount to the native power.
 +        if (_activeEnvironment?._runMode == true &&
-+            new StackFrame(2).GetMethod()?.DeclaringType?.FullName?.StartsWith(
-+                "MegaCrit.Sts2.Core.Models.Powers.RollingBoulderPower+<AfterPlayerTurnStart>", StringComparison.Ordinal) == true)
++            IsPresentationCaller(
++                "MegaCrit.Sts2.Core.Models.Powers.RollingBoulderPower+<AfterPlayerTurnStart>"))
 +        {
 +            __result = true;
 +            return false;

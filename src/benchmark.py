@@ -54,6 +54,16 @@ class Benchmarks:
         self.training = Training(runs, root, read)
         self.act = ActTraining(runs, root)
         self.evaluation = None
+        self.holdout = None
+        path = runs.directory / "holdout.json"
+        if path.is_file():
+            from .holdout import leaderboard
+            try:
+                report = json.loads(read(path, 512 * 1024), object_pairs_hook=unique_fields)
+                if report["run_id"] == self.act.run_id:
+                    self.holdout = leaderboard(report, self.act.history)
+            except (OSError, ValueError, TypeError, KeyError, RecursionError, OverflowError):
+                LOG.warning("Ignoring invalid holdout report")
         for path in runs.directory.glob("benchmark-*.json"):
             match = re.fullmatch(r"benchmark-([1-9][0-9]{0,9})", path.stem)
             if not match:
@@ -90,7 +100,7 @@ class Benchmarks:
                 run = run | {"elapsed": time.monotonic() - self.started}
             active = next((i for i in ids if self.records[i]["status"] == "running"), None)
             return dict(config=config(), ids=ids, run=run, active=active, training=self.training.view(generation),
-                        act=self.act.view(act_generation), evaluation=self.evaluation,
+                        act=self.act.view(act_generation), evaluation=self.evaluation, holdout=self.holdout,
                         cancelling=bool(active and self.cancelled.is_set()),
                         busy=bool(self.runs.worker and self.runs.worker.is_alive()))
 

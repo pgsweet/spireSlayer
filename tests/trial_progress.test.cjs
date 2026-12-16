@@ -133,8 +133,28 @@ test("Population stats follow committed generations, including a new run at the 
   assert.equal($("#actStats").hidden, true);
 });
 
+test("Act 1 preset adds 400 without submitting and respects remaining capacity", () => {
+  const { view: { simulator }, $ } = actFixture();
+  $("#trainingLaunch").showModal = () => {};
+  const input = $("#trainingGenerations");
+  input.validity = { valid: true };
+  Object.defineProperty(input, "valueAsNumber", { get: () => Number(input.value) });
+  simulator.data = { act: { run_id: 7, generation: 399, limit: 1000 } };
+  simulator.openLaunch(false, "act");
+  assert.equal($("#add400").disabled, false);
+  $("#add400").onclick();
+  assert.equal(input.valueAsNumber, 400);
+  assert.equal($("#trainingTarget").textContent, "Target: 799");
+  simulator.data.act.generation = 601;
+  simulator.openLaunch(false, "act");
+  assert.equal($("#add400").disabled, true);
+  simulator.openLaunch(true, "act");
+  assert.equal($("#continuationOptions").hidden, true);
+});
+
 test("Legacy Continue explains the saved offspring and scoring change only when resuming", () => {
   const { view: { simulator }, $ } = actFixture();
+  $("#trainingGenerations").validity = { valid: true };
   $("#trainingLaunch").showModal = () => {};
   simulator.data = { act: { legacy: true, run_id: 1, generation: 2, limit: 100 } };
   simulator.openLaunch(false, "act");

@@ -111,6 +111,15 @@
             </div>
             <dl id="actStats" hidden></dl>
           </section>
+          <details id="actHoldout" hidden>
+            <summary>Unseen maps · 50 seeds</summary>
+            <div class="generation-scroll">
+              <table aria-label="Frozen Act 1 comparison">
+                <thead><tr><th>Gen</th><th>Wins / valid</th><th>Bosses</th><th>Avg floor</th><th>Avg kills</th><th>Win HP</th><th>Errors</th></tr></thead>
+                <tbody id="holdoutScores"></tbody>
+              </table>
+            </div>
+          </details>
           <section id="campaign" aria-labelledby="campaignTitle" hidden>
             <div class="row">
               <div>
@@ -396,6 +405,10 @@
         <p id="trainingSummary"></p>
         <label for="trainingGenerations">Generations <span id="trainingRange"></span></label>
         <input id="trainingGenerations" type="number" min="1" step="1" required autofocus />
+        <div id="continuationOptions" class="row" hidden>
+          <button type="button" id="add400">400 generations</button>
+          <output id="trainingTarget" for="trainingGenerations"></output>
+        </div>
         <p id="trainingNotice" role="alert" hidden></p>
         <button class="primary" type="submit" id="confirmTraining"></button>
       </form>

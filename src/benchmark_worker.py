@@ -129,10 +129,11 @@ def _child(root, directory, scratch, *, act=False, pooled=False, campaign=False)
                 print(json.dumps(frozen_request(call, request), allow_nan=False), flush=True)
             return
         if pooled:
-            from src.act_worker import read_request
-            from tests.check_act_pilot import pilot_request
+            from src.act_worker import HOLDOUTS, _trial, read_request
+            from tests.check_act_pilot import play
             while (request := read_request(sys.stdin.buffer)) is not None:
-                print(json.dumps(pilot_request(call, request), allow_nan=False), flush=True)
+                result = _trial(play, call, request, holdout=request[0] in HOLDOUTS)
+                print(json.dumps(result, allow_nan=False), flush=True)
             return
         if act:
             from src.act_worker import ENCODED_SIZE

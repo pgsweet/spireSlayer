@@ -19,6 +19,8 @@ from src.training.storage import unique_fields
 from src.training.two_fights import _name, _number
 from tests.linked_diagnostic import SEEDS
 
+HOLDOUTS = tuple(f"SPIREVAL{i:02d}" for i in range(50))
+
 
 NETWORKS = 25
 _WORKERS = 4
@@ -45,12 +47,20 @@ class _Lanes:
         self.lanes = []
         self.stack = ExitStack()
 
+    def recycle(self, index, error=None):
+        lane = self.lanes[index]
+        # Propagate a failed exchange into the context instead of expecting a clean shutdown.
+        if error is None:
+            lane["stack"].close()
+        else:
+            lane["stack"].__exit__(type(error), error, error.__traceback__)
+        lane["count"] = 0
+
     def send(self, index, request):
         # One task per lane at a time, even when trials finish out of order.
         lane = self.lanes[index]
         if lane["count"] == 64:
-            lane["stack"].close()
-            lane["count"] = 0
+            self.recycle(index)
         if not lane["count"]:
             root, directory, _ = self.runtime
             lane["send"] = lane["stack"].enter_context(bridge._lane(root, directory, act=True, pooled=True))
@@ -114,9 +124,9 @@ def unpack_policy(data: bytes) -> act.NeuralPolicy:
     return act.NeuralPolicy.from_flat(values, act.INPUTS, _HIDDEN, act.ACTIONS)
 
 
-def _trial(play, call, request):
+def _trial(play, call, request, *, holdout=False):
     seed, draw, network, version, digest, payload = request
-    _require(seed in SEEDS and type(draw) is int and 0 <= draw < 2**32
+    _require(seed in (HOLDOUTS if holdout else SEEDS) and type(draw) is int and 0 <= draw < 2**32
              and type(network) is int and 0 <= network < NETWORKS
              and type(version) is int and version == act.VERSION, "Invalid Act request")
     if isinstance(payload, bytes):
@@ -134,7 +144,7 @@ def _model_id(value):
     return re.fullmatch("[A-Za-z0-9_.-]{1,128}", _name(value))
 
 
-def validate_case(case, *, legacy=False):
+def validate_case(case, *, legacy=False, holdout=False):
     """Reject incomplete or contradictory results before publishing progress."""
     from .training.act_reward import validate_reward
 
@@ -143,7 +153,7 @@ def validate_case(case, *, legacy=False):
     if not legacy:
         fields.update(("fitness", "elites", "damage_bonus"))
     _require(isinstance(case, dict) and case.keys() == fields, "Invalid Act case fields")
-    _require(_number(case["network"]) < NETWORKS and case["seed"] in SEEDS
+    _require(_number(case["network"]) < NETWORKS and case["seed"] in (HOLDOUTS if holdout else SEEDS)
              and _number(case["draw"]) < 2**32 and _model_id(case["boss"]) and _model_id(case["opening"])
              and re.fullmatch("[0-9a-f]{64}", _name(case["trace_sha256"])), "Invalid Act case identity")
     route = case["route"]

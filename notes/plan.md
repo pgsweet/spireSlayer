@@ -187,6 +187,15 @@ common trials before breeding. Keep evaluation seeds separate.
    policies on held-out seeds. If all policies tie, investigate scenario
    coverage first.
 
+6. **Frozen holdout baseline at generation 399.** Ten distinct champions,
+   50 maps each, draw 71001. After sharing the campaign transform preview
+   guard with Act 1, 18 wins in 480 completed attempts. 20 invalid trials
+   (including nested event combat, concurrent prompts and multiple player-side
+   creatures). Generation 371 won 5/50; generation 329 won 2/47 valid trials.
+   These share seeds and ancestry. Do not interpret the best observed rate
+   as an unbiased estimate. Recheck after further training. Generations
+   400..405 completed and reloaded on a temporary copy only.
+
 This is a development target, not permission to run the game, take rewards,
 enable native training or exceed the simulator budget in [AGENTS.md](../AGENTS.md).
 

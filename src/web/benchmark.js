@@ -162,6 +162,17 @@ const simulator = {
     const input = $("#trainingGenerations");
     input.max = max;
     input.value = Math.min(5, max);
+    show("#continuationOptions", act && !fresh);
+    $("#add400").disabled = max < 400;
+    input.oninput = () => {
+      $("#trainingTarget").textContent = input.validity.valid
+        ? "Target: " + (t.generation + input.valueAsNumber) : "";
+    };
+    $("#add400").onclick = () => {
+      input.value = 400;
+      input.oninput();
+    };
+    input.oninput();
     $("#confirmTraining").textContent = replacing ? "Start new run" : fresh ? "Start training" : "Continue training";
     $("#trainingLaunch").showModal();
     this.updateLaunch();
@@ -670,6 +681,16 @@ const actView = {
     show("#actLegacy", t.legacy && !running && !limit);
     $("#actLegacy").textContent = legacyContinuation;
     this.history(t);
+    const report = simulator.data.holdout;
+    show("#actHoldout", !!report && report.run_id === t.run_id);
+    if (report && report.run_id === t.run_id && !$("#holdoutScores").childElementCount) {
+      for (const s of report.scores) {
+        const row = document.createElement("tr");
+        for (const value of [s.generation, s.wins + " / " + s.valid, s.bosses, s.floor, s.kills, s.win_hp, s.invalid])
+          row.append(actNode("td", String(value ?? "—")));
+        $("#holdoutScores").append(row);
+      }
+    }
     campaignPanel(t, t.history.find((h) => h.generation === this.generation) ?? t.history.at(-1));
     this.population(t);
   },
