@@ -89,6 +89,23 @@ class RoomChoiceTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 room_action_ids(frame)
 
+    def test_special_card_is_one_take_or_skip_not_an_indexed_card_offer(self):
+        frame = rewards()
+        offer = frame["observation"]["room_rewards"]["rewards"][0]
+        offer["kind"] = "specialcard"
+        take, skip = frame["legal_actions"][:2]
+        take["parameters"]["reward_kind"] = "specialcard"
+        skip["parameters"]["reward_kind"] = "SpecialCardReward"
+        self.assertEqual(room_action_ids(frame)[:2],
+                         ("choose_room_reward:0:take", "choose_room_reward:0:skip"))
+        offer["options"] = [dict(model_id="X")]
+        with self.assertRaises(ValueError):
+            room_action_ids(frame)
+        offer["options"] = []
+        skip["parameters"]["reward_kind"] = "CardReward"
+        with self.assertRaises(ValueError):
+            room_action_ids(frame)
+
     def test_reject_mismatched_or_unsupported_rewards(self):
         frame = rewards()
         nested = deepcopy(frame["legal_actions"])

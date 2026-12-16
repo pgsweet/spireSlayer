@@ -370,6 +370,13 @@ before treating a long run as evidence of generalization. Never rank errors
 as deaths. Test with tests.test_campaign, tests.test_act_training,
 tests.test_act_speed and tests.test_inference_speed.
 
+Run `tests.check_act_speed --campaign-generations 10` with the isolated
+simulator path for a disposable timing check; 400 repeats the long run
+in notes/plan.md. The default benchmark is a different, fixed Act 1
+comparison. Keep exact RNG and weight parity tests when changing sparse
+mutation. Inventory caching must key on every card, upgrade and relic;
+HP, gold, potions, floor and boss remain live.
+
 `src/act_training.py` owns the genetic job, separately from two-room training.
 GET `/api/benchmarks` returns `act.history` for the active run and one
 `act.detail` matrix (live or latest, or pin `?act_generation=1`). POST

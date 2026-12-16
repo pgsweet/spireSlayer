@@ -54,24 +54,32 @@ def _identity(name):
     return code
 
 
+@lru_cache(maxsize=64)
+def _inventory(cards, items):
+    deck, upgrades, relics = np.zeros((3, BITS), dtype=np.float32)
+    for name, level in cards:
+        code = _identity(name)
+        deck += code
+        upgrades += code * level
+    for relic in items:
+        relics += _identity(relic)
+    return deck / 10, upgrades / 10, relics / 5
+
+
 def _context(state):
     hp, maximum = _number(state["current_hp"]), _number(state["max_hp"])
     _require(0 < hp <= maximum and state["deck"] and len(state["potions"]) <= MAX_POTIONS,
              "Invalid visible inventory")
-    deck, upgrades, relics = np.zeros((3, BITS), dtype=np.float32)
-    for card in state["deck"]:
-        code = _identity(card["model_id"])
-        deck += code
-        upgrades += code * _number(card["upgrades"])
-    for relic in state["relics"]:
-        relics += _identity(relic)
+    # Validate before caching: True and 1 otherwise produce equal tuple keys.
+    cards = tuple((c["model_id"], _number(c["upgrades"])) for c in state["deck"])
+    inventory = _inventory(cards, tuple(state["relics"]))
     bottles = np.zeros((MAX_POTIONS, BITS), dtype=np.float32)
     for i, item in enumerate(state["potions"]):
         if item is not None:
             bottles[i] = _identity(item)
     return np.concatenate(([hp / 100, maximum / 100, _number(state["gold"]) / 100,
                             _number(state["floor"]) / 20], _identity(state["boss"]),
-                           deck / 10, upgrades / 10, relics / 5, bottles.ravel()))
+                           *inventory, bottles.ravel()))
 
 
 def _potions(obs, slots, creatures):

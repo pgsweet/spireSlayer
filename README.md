@@ -43,6 +43,14 @@ The same network chooses at Neow, navigates the map, plays fights and makes
 room and reward choices. All 25 play the same two maps with a common draw.
 Each ten-generation block shuffles 20 training seeds without replacement.
 Compare whole blocks: a single jump in fitness may reflect easier maps.
+For a repeatable timing check, run the following in PowerShell while training
+is idle. This uses a temporary database and includes retries, breeding and
+saves. It reports actual act reach, not a projection of Act 3 speed.
+
+```powershell
+.\.venv\Scripts\python.exe -B -W error -m tests.check_act_speed --isolated-simulator "D:\Steam\steamapps\common\Slay the Spire 2" --campaign-generations 10
+```
+
 Each trial continues until death or the Act 3 boss result. Total boss clears
 across both maps outrank all other results. Sum fitness across acts, then
 compare total fitness: +10 per completed floor, +3 per confirmed kill,

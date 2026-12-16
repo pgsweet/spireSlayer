@@ -43,6 +43,33 @@ def measure(runtime, parents):
     return rows, seconds
 
 
+def campaign_check(root, generations):
+    """Time the production campaign path without touching the dashboard checkpoint."""
+    with TemporaryDirectory(dir=RUNS) as temp:
+        job = training.ActTraining(Runs(Path(temp)), (root,))
+        job.run_id, job.target = RUN_ID, generations
+        elapsed = []
+        start = perf_counter()
+        with worker.prepared(root, campaign=True) as lanes:
+            print(f"Campaign build + verification: {perf_counter() - start:.3f}s", flush=True)
+            for n in range(1, generations + 1):
+                start = perf_counter()
+                job._generation(lanes)
+                elapsed.append(perf_counter() - start)
+                if n % 10 == 0 or n == generations:
+                    print(f"Generation {n}: {sum(elapsed):.2f}s cumulative, "
+                          f"{sum(h['retries'] for h in job.history)} retries", flush=True)
+        if job.store.load()[3] != job.history:
+            raise ValueError("Campaign checkpoint did not round trip")
+        trials = generations * training.TOTAL
+        reached = [sum(h["reached"][i] for h in job.history) for i in range(2)]
+        victories = sum(h["victories"] for h in job.history)
+        steps = sum(c["steps"] for batch in job.batches for c in batch)
+        print(f"{trials} scored trials, {steps} steps, {trials / sum(elapsed):.2f} trials/s, "
+              f"{median(elapsed):.3f}s median generation, {sum(elapsed) / generations:.3f}s mean")
+        print(f"Act 2: {reached[0]}, Act 3: {reached[1]}, victories: {victories}")
+
+
 def check(root, repeats, target):
     parents = [training.act_policy.policy(RUN_ID * training.SIZE + i) for i in range(training.SIZE)]
     start = perf_counter()
@@ -87,7 +114,14 @@ if __name__ == "__main__":
     parser.add_argument("--isolated-simulator", type=Path, required=True)
     parser.add_argument("--repeats", type=int, default=5, choices=range(3, 11))
     parser.add_argument("--target", type=float, default=50)
+    parser.add_argument("--campaign-generations", type=int,
+                        help="Measure fresh campaign training instead of the fixed Act 1 speed ratio")
     args = parser.parse_args()
     if not math.isfinite(args.target) or args.target <= 0:
         parser.error("Expected positive speedup")
-    check(args.isolated_simulator, args.repeats, args.target)
+    if args.campaign_generations is None:
+        check(args.isolated_simulator, args.repeats, args.target)
+    elif 1 <= args.campaign_generations <= training.LIMIT:
+        campaign_check(args.isolated_simulator, args.campaign_generations)
+    else:
+        parser.error(f"Expected 1 to {training.LIMIT} campaign generations")

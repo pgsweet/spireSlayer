@@ -29,6 +29,34 @@ def dense(decision, model, rng):
 
 
 class InferenceTests(unittest.TestCase):
+    def test_sparse_mutation_matches_boolean_mask_and_rng(self):
+        model = act.policy(5)
+        for rate in (0.05, 0.15, 1.0):
+            actual = np.random.default_rng(17)
+            expected = np.random.default_rng(17)
+            child = model.clone(rng=actual, mutation_rate=rate, mutation_strength=0.06)
+            for parent, result in zip(model._parameters(), child._parameters(), strict=True):
+                reference = parent.copy()
+                mask = expected.random(reference.shape) < rate
+                reference[mask] += expected.normal(0, 0.06, mask.sum())
+                np.testing.assert_array_equal(result, reference)
+            self.assertEqual(actual.bit_generator.state, expected.bit_generator.state)
+
+    def test_cached_inventory_tracks_mutations_and_rejects_invalid_upgrades(self):
+        state = visible(combat_frame())["observation"]["visible"]
+        act._inventory.cache_clear()
+        original = act._context(state)
+        np.testing.assert_array_equal(original, act._context(state))
+        self.assertEqual(act._inventory.cache_info().hits, 1)
+        state["deck"][0]["upgrades"] += 1
+        upgraded = act._context(state)
+        self.assertFalse(np.array_equal(original, upgraded))
+        state["relics"] = [*state["relics"], "NEW_RELIC"]
+        self.assertFalse(np.array_equal(upgraded, act._context(state)))
+        state["deck"][0]["upgrades"] = True
+        with self.assertRaises(ValueError):
+            act._context(state)
+
     def test_act_sampling_requests_shorter_products_only_for_combat_and_map(self):
         model = act.policy(9)
         rng = np.random.default_rng(1)

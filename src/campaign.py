@@ -1,4 +1,4 @@
-"""Evaluate a frozen Act 1 champion up to the Act 3 boss, never save or breed."""
+"""Evaluate frozen champions and validate complete campaign training results."""
 
 import argparse
 from contextlib import contextmanager
@@ -49,8 +49,20 @@ def training_case(result):
 
 
 def validate_training(case):
+    fields = {"acts", "boss", "clears", "damage_bonus", "deck", "draw", "elites", "fights",
+              "fitness", "hp", "max_hp", "network", "opening", "outcome", "points",
+              "relics", "route", "seed", "steps", "trace_sha256"}
+    stage_fields = {"act", "ancient", "boss", "cleared", "damage_bonus", "elites", "fights",
+                    "hp", "kills", "opening", "route", "steps", "trace_sha256"}
+    _require(isinstance(case, dict) and case.keys() == fields and
+             all(type(case[k]) is int for k in ("clears", "damage_bonus", "elites", "fights",
+                                                 "fitness", "hp", "points", "steps")),
+             "Invalid campaign fields")
     acts = case["acts"]
-    _require(isinstance(acts, list) and 1 <= len(acts) <= 3, "Invalid act count")
+    _require(isinstance(acts, list) and 1 <= len(acts) <= 3 and
+             all(isinstance(a, dict) and a.keys() == stage_fields and
+                 type(a["act"]) is int and type(a["steps"]) is int for a in acts),
+             "Invalid campaign stages")
     won = case["outcome"] == "victory"
     _require(case["outcome"] in ("death", "victory") and (not won or len(acts) == 3)
              and acts[0]["ancient"] == "NEOW" and acts[-1]["hp"] == case["hp"]

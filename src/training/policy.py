@@ -97,8 +97,9 @@ class NeuralPolicy:
         if mutation_rate and mutation_strength:
             with np.errstate(over="ignore", invalid="ignore"):
                 for p in child._parameters():
-                    mask = rng.random(p.shape) < mutation_rate
-                    p[mask] += rng.normal(0, mutation_strength, mask.sum())
+                    # Gather and scatter the same sparse indices in C order.
+                    indices = np.flatnonzero(rng.random(p.shape) < mutation_rate)
+                    p.flat[indices] += rng.normal(0, mutation_strength, indices.size)
         child._topology()
         return child
 

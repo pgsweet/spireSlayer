@@ -177,6 +177,34 @@ common trials before breeding. Keep evaluation seeds separate.
    SPIRETEST2 (draw 20102, 224 steps, 15 kills, two elite wins, 8/80 HP)
    and died on row 11 of SPIRETEST1. Combined fitness 585.4. This is one
    repeated result on a training seed, not independent wins or live parity.
+   **Three-act training check (2026-12-16).** Isolated Ironclad A0, run
+   182703461106885, shuffled pairs, 400 fresh generations, 20,000 scored
+   trials and 2,532,203 steps. Generation times totaled 1,332.4 seconds
+   including pool starts, retries, breeding and saves, excluding host build
+   and reload. Median 3.60 s, mean 3.33 s. Checkpoint reloaded successfully.
+   Act 2 entries: 86. Deepest Act 2 row 9. No native Act 3 entries.
+   Mean per-trial fitness rose from 63.9 to 135.7 (first and last 50).
+   15 generations required 16 full retries. Remaining failures included
+   nested event combat, Crystal Sphere UI, ambiguous hands/rosters and
+   death/revival evidence. Retries change the action draw, so these scores
+   are conditional on simulator support. Do not count failed attempts as losses.
+   SpecialCardReward is now validated as a single take or skip; before the
+   fix, all four attempts failed at generation 382 on SPIRETRAIN13.
+
+   Frozen Act 1 holdouts on the same 50 SPIREVAL maps, draw 71001:
+
+   | Generation | Valid | Mean row | Boss reached | Cleared |
+   | --- | ---: | ---: | ---: | ---: |
+   | 1 | 49 | 4.47 | 0 | 0 |
+   | 100 | 50 | 8.16 | 4 | 0 |
+   | 200 | 50 | 8.56 | 5 | 0 |
+   | 300 | 50 | 10.96 | 12 | 1 |
+   | 400 | 48 | 11.33 | 12 | 3 |
+
+   One population, correlated champions. Three invalid trials excluded.
+   Fixed Act 1 check: matched all 50 traces, 3,738 steps, 36.995 s fresh
+   vs 0.860 s median warm (43.03x, below the 50x threshold), 1.487 s
+   median with breeding and saves. This ratio is not a campaign speedup.
 4. **[Frozen campaign](../README.md#frozen-champion-test).** On the saved
    generation 100 run, slot 09 lost on row 13 and at Vantom on the recorded
    draw. Generation 76 slot 19 lost at both bosses. On draws 0..11 across

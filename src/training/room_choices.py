@@ -37,14 +37,14 @@ def _reward_actions(obs):
         kind, options = reward["kind"], reward["options"]
         _require(type(reward["reward_index"]) is int and reward["reward_index"] == index
                  and type(reward["resolved"]) is bool and isinstance(options, list)
-                 and kind in ("gold", "card", "relic", "potion"), "Unsupported reward")
+                 and kind in ("gold", "card", "relic", "potion", "specialcard"), "Unsupported reward")
         if reward["resolved"]:
             continue
         ids = [option["model_id"] for option in options]
         if kind == "card":
             _require(ids, "Missing card options")
         else:
-            _require(len(ids) == (0 if kind == "gold" else 1), "Unexpected reward option count")
+            _require(len(ids) == (0 if kind in ("gold", "specialcard") else 1), "Unexpected reward option count")
         _require(all(isinstance(item, str) and item.strip() for item in ids), "Invalid reward ID")
         prefix = f"choose_room_reward:{index}"
         for i, model in enumerate(ids or [None]):
@@ -52,8 +52,9 @@ def _reward_actions(obs):
             yield f"{prefix}:{suffix}", "choose_room_reward", dict(
                 reward_index=index, option_index=i, reward_kind=kind, model_id=model)
         # Divine uses the raw class name on a skip, not the lower-case take kind.
+        raw_kind = "SpecialCardReward" if kind == "specialcard" else kind.title() + "Reward"
         yield f"{prefix}:skip", "choose_room_reward", dict(
-            reward_index=index, option_index=-1, reward_kind=kind.title() + "Reward", model_id=None)
+            reward_index=index, option_index=-1, reward_kind=raw_kind, model_id=None)
     yield "leave_room_rewards", "leave_room_rewards", {}
 
 

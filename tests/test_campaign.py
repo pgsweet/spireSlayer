@@ -74,6 +74,10 @@ class CampaignTests(unittest.TestCase):
                 dict(row=i, col=3, point_type="Boss" if i == 16 else "Monster") for i in range(1, 17)])
         case = evaluator.training_case(result)
         evaluator.validate_training(case)
+        for invalid in (dict(case, extra=0), dict(case, fitness=float(case["fitness"])),
+                        dict(case, acts=[dict(case["acts"][0], act=True), *case["acts"][1:]])):
+            with self.assertRaises(ValueError):
+                evaluator.validate_training(invalid)
         self.assertEqual((case["clears"], case["points"], case["fitness"]), (3, 6, 3 * 3960))
         cells = [dict(case, seed=s, network=i) for s in seeds for i in range(training.SIZE)]
         scores, winner = training.evaluate(7, 1, cells, seeds=seeds)
