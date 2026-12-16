@@ -16,14 +16,18 @@ from tests.check_linked_build import build, verify_sources
 from tests.linked_diagnostic import SEEDS, collect
 
 
+STARTER_CARDS = {"STRIKE_IRONCLAD": 5, "DEFEND_IRONCLAD": 4, "BASH": 1}
+STARTER_RELICS = ["BURNING_BLOOD"]
+
+
 def verify_decision(frame, *, neural=False):
     """Check exact native starter scenario and combat menus for both decision modes."""
     obs = frame["observation"]
     if frame["transition"]["kind"] == "run_reset":
         state = frame["scoring_features"]
         deck = Counter((c["model_id"], c["upgrades"]) for c in state["deck"])
-        require(deck == {("STRIKE_IRONCLAD", 0): 5, ("DEFEND_IRONCLAD", 0): 4, ("BASH", 0): 1}
-                and state["relics"] == ["BURNING_BLOOD"] and state["potion_count"] == 0
+        require(deck == {(name, 0): count for name, count in STARTER_CARDS.items()}
+                and state["relics"] == STARTER_RELICS and state["potion_count"] == 0
                 and state["current_hp"] == state["max_hp"] == 80 and state["gold"] == 99,
                 "Unexpected Ironclad starter loadout")
     if obs["decision"]["kind"] != "combat_action" or "enemy_outcomes" in frame:
@@ -86,6 +90,13 @@ def run_case(execute, *, seed, draw_seed, repeat, card=None, network=None, phase
                                 deck=len(f["scoring_features"]["deck"]),
                                 gold=f["scoring_features"]["gold"], outcomes=f["enemy_outcomes"])
                            for f in frames if "enemy_outcomes" in f])
+    if result.card_taken is not None:
+        def deck(frame):
+            return Counter((c["model_id"], c["upgrades"]) for c in frame["scoring_features"]["deck"])
+
+        (added, upgrades), = (deck(frames[-1]) - deck(frames[0])).elements()
+        require(added == result.card_taken, "Unexpected final reward card")
+        summary["card_upgrades"] = upgrades
     return summary, frames
 
 

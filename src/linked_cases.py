@@ -12,12 +12,17 @@ def _check(ok):
         raise ValueError("Invalid linked trial matrix")
 
 
-def validate_cases(cases, hashes, draws, complete):
+def validate_cases(cases, hashes, draws, complete, *, training=False):
     """Validate a two-room matrix without confusing a missing trial with a loss."""
     seen = set()
     _check(isinstance(cases, list))
     for case in cases:
-        _check(isinstance(case, dict) and set(case) == {
+        _check(isinstance(case, dict))
+        extra = set()
+        if training and case.get("card_taken") is not None:
+            extra.add("card_upgrades")
+            _check(type(case.get("card_upgrades")) is int and 0 <= case["card_upgrades"] <= 99)
+        _check(set(case) == extra | {
             "network", "seed", "draw_seed", "steps", "targeted_plays", "card_taken",
             "enemy_points", "first_won", "second_won", "hp"})
         _check(all(type(case[k]) is int for k in (

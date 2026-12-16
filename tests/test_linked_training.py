@@ -179,6 +179,37 @@ class TrainingTests(unittest.TestCase):
         self.assertEqual(self.job.generation, 1)
         self.assertEqual(archive.read_bytes(), previous)
 
+    def test_legacy_summaries_continue_without_inventing_old_trials(self):
+        self.run_job(self.job, 1)
+        state = self.job.state.copy()
+        del state["matrices"]
+        lt.save(self.job.path, self.job.population, state)
+        job = lt.Training(Runs(self.directory), None, _read)
+        self.assertIsNone(job.view()["detail"])
+        self.run_job(job, 1)
+        self.assertEqual(job.view()["available"], [2])
+        self.assertIsNone(job.view("1")["detail"])
+        self.assertEqual(job.view()["holdouts"], ["validation"])
+
+    def test_matrix_checks_draws_summary_and_upgraded_reward(self):
+        def rewards(runtime, population, draws, progress, cancelled):
+            def report(i, total, case):
+                if case["first_won"]:
+                    case.update(card_taken="TREMBLE", card_upgrades=1)
+                progress(i, total, case)
+            return batch(runtime, population, draws, report, cancelled)
+
+        self.run_job(self.job, 1, rewards)
+        saved = self.job.path.read_bytes()
+        restored = lt.Training(Runs(self.directory), None, _read)
+        cases = restored.view()["detail"]["cases"]
+        self.assertTrue(any(c.get("card_upgrades") == 1 for c in cases))
+        for bad in ({"draw_seed": 9000}, {"enemy_points": 1}, {"card_upgrades": True}):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                corrupted = [cases[0] | bad, *cases[1:]]
+                lt.save(self.job.path, restored.population, restored.state | {"matrices": {"1": corrupted}})
+            self.assertEqual(self.job.path.read_bytes(), saved)
+
     def test_reward_rejects_duplicate_id_and_false_defeat(self):
         case = fixture(1, lt.SEEDS[0], 10, 2)
         self.assertEqual(lt._verified_case(case)["enemy_points"], 2)

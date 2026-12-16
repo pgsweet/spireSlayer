@@ -74,7 +74,7 @@ class Benchmarks:
             temp.write(json.dumps(run, allow_nan=False, separators=(",", ":")).encode())
         self.records[run["id"]] = run
 
-    def view(self, number=None):
+    def view(self, number=None, *, generation=None):
         with self.runs.lock:
             ids = sorted(self.records, reverse=True)
             selected = number if number is not None else (ids[0] if ids else None)
@@ -84,7 +84,7 @@ class Benchmarks:
             if run and run["status"] == "running":
                 run = run | {"elapsed": time.monotonic() - self.started}
             active = next((i for i in ids if self.records[i]["status"] == "running"), None)
-            return dict(config=config(), ids=ids, run=run, active=active, training=self.training.view(),
+            return dict(config=config(), ids=ids, run=run, active=active, training=self.training.view(generation),
                         cancelling=bool(active and self.cancelled.is_set()),
                         busy=bool(self.runs.worker and self.runs.worker.is_alive()))
 

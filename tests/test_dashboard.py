@@ -294,6 +294,119 @@ class DashboardTests(unittest.TestCase):
             self.assertEqual(self.post('{"generation":3}', path)[0], 409)
             self.assertEqual(worker.call_count, 6)
 
+    def training_view(self, suffix=""):
+        status, data = self.request("/api/benchmarks" + suffix)
+        self.assertEqual(status, 200)
+        return data["training"]
+
+    def test_training_detail_selection_and_restart(self):
+        from src import linked_training as lt
+        from src.linked_cases import compact
+        from tests.test_linked_training import batch
+
+        self.restart(Path("fake"))
+        initial = self.training_view()
+        self.assertEqual(initial["available"], [])
+        self.assertIsNone(initial["detail"])
+        batches = []
+
+        def run(runtime, population, draws, progress, cancelled):
+            # Distinguish baseline and validation even though both use the same draws.
+            cases = []
+            batches.append(cases)
+
+            def report(i, total, case):
+                case = case | {"steps": case["steps"] + len(batches)}
+                cases.append(compact(case))
+                progress(i, total, case)
+
+            return batch(runtime, population, draws, report, cancelled)
+
+        start = dict(generation=0, run_id=0, fresh=False, generations=2)
+        with patch("src.benchmark_worker.run_population", side_effect=run):
+            self.assertEqual(self.post(json.dumps(start), "/api/training")[0], 201)
+            self.wait_for_worker()
+        baseline, first, second, validation = batches
+        current = self.training_view()
+        self.assertEqual(current["available"], [1, 2])
+        for summary in [current["before"], *current["history"], current["after"]]:
+            self.assertNotIn("cases", summary)
+        earlier = self.training_view("?generation=1")["detail"]
+        for detail, phase, generation, draws, cases in (
+            (current["detail"], "training", 2, lt.training_draws(2), second),
+            (earlier, "training", 1, lt.training_draws(1), first),
+            (self.training_view("?generation=baseline")["detail"], "baseline", 0, lt.HOLDOUT, baseline),
+            (self.training_view("?generation=validation")["detail"], "validation", 2, lt.HOLDOUT, validation),
+        ):
+            with self.subTest(phase=phase, generation=generation):
+                self.assertIs(detail["complete"], True)
+                self.assertEqual((detail["phase"], detail["generation"]), (phase, generation))
+                self.assertEqual(detail["draws"], draws)
+                self.assertEqual(len(detail["cases"]), lt.TOTAL)
+                self.assertCountEqual(detail["cases"], cases)
+        self.assertIsNone(self.training_view("?generation=3")["detail"])
+
+        def cancel_benchmark(root, config, progress, cancelled):
+            cancelled.set()
+            raise InterruptedError
+
+        with patch("src.benchmark.run_isolated", side_effect=cancel_benchmark):
+            self.assertEqual(self.post("{}", "/api/benchmarks"), (201, {"id": 1}))
+            self.wait_for_worker()
+        self.restart(Path("fake"))
+        self.assertEqual(self.training_view(), current)
+        self.assertEqual(self.training_view("?generation=1")["detail"], earlier)
+        self.assertEqual(self.training_view("/1?generation=1")["detail"], earlier)
+
+    def test_live_training_detail_is_partial_and_isolated_from_previous_run(self):
+        from src import linked_training as lt
+        from tests.test_linked_training import batch
+
+        self.restart(Path("fake"))
+        start = dict(generation=0, run_id=0, fresh=False, generations=2)
+        with patch("src.benchmark_worker.run_population", side_effect=batch):
+            self.assertEqual(self.post(json.dumps(start), "/api/training")[0], 201)
+            self.wait_for_worker()
+        self.assertEqual(self.training_view()["validated_generation"], 2)
+        ready, release = Event(), Event()
+
+        def run(runtime, population, draws, progress, cancelled):
+            def report(i, total, case):
+                progress(i, total, case | {"steps": 42})
+                if draws == lt.training_draws(1) and i == 1:
+                    ready.set()
+                    if not release.wait(5):
+                        raise TimeoutError
+
+            return batch(runtime, population, draws, report, cancelled)
+
+        fresh = dict(generation=2, run_id=0, fresh=True, generations=1)
+        with patch("src.benchmark_worker.run_population", side_effect=run):
+            self.assertEqual(self.post(json.dumps(fresh), "/api/training")[0], 201)
+            try:
+                self.assertTrue(ready.wait(5))
+                live = self.training_view()
+                self.assertEqual(live["available"], [])
+                self.assertEqual(live["done"], 1)
+                detail = live["detail"]
+                self.assertEqual((detail["phase"], detail["generation"]), ("training", 1))
+                self.assertEqual(detail["draws"], lt.training_draws(1))
+                self.assertIs(detail["complete"], False)
+                case, = detail["cases"]
+                self.assertEqual(case["steps"], 42)
+                self.assertNotIn("fights", case)
+                self.assertIsNone(self.training_view("?generation=2")["detail"])
+                self.assertIsNone(self.training_view("?generation=validation")["detail"])
+            finally:
+                release.set()
+                self.wait_for_worker()
+        self.restart(Path("fake"))
+        saved = self.training_view()
+        self.assertEqual(saved["available"], [1])
+        self.assertIs(saved["detail"]["complete"], True)
+        self.assertEqual([c["steps"] for c in saved["detail"]["cases"]], [42] * lt.TOTAL)
+        self.assertIsNone(self.training_view("?generation=2")["detail"])
+
     def test_benchmark_progress_cancel_exclusion_and_history(self):
         path = "/api/benchmarks"
         self.restart(Path("fake"))

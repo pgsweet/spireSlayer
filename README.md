@@ -55,6 +55,18 @@ below if it is offline. Under **Native training** (two fights, not the Act 1 pil
 - **Stop** discards only the unfinished batch. If a holdout is pending,
   select **Run holdout** before continuing.
 
+**Training population:** Follow live results or select a generation, baseline
+or latest holdout. Each row is a slot in that generation, not a permanent
+network identity. Each cell shows confirmed enemy defeats: green won both
+fights, amber lost the second, red lost the first, gray is pending. Sort by
+points, wins or second-fight entries. Select a cell or a trial in the inspector
+for HP after each fight, the reward, final permanent deck and relics. These
+are items held, not a log of cards played. Only the first card reward can
+change inventory in this two-room experiment. The item notes are display-only
+summaries, not text read from the installed game. References:
+[Ironclad effects](https://playtested.guide/slay-the-spire-2/guides/ironclad-cards/)
+and [Burning Blood](https://sts.wiki/relics/burning-blood).
+
 Each generation uses eight common trials per network: two fixed game maps
 and four new action draws. Each confirmed enemy defeat earns one point,
 including on losses. The three highest scorers survive unchanged; the other

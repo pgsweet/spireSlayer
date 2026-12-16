@@ -87,6 +87,7 @@ class WeightTests(unittest.TestCase):
                 case, opening, digest = bridge._trial(execute, request)
             self.assertEqual(encode.call_count, 3)
             self.assertEqual((case["network"], case["card_taken"]), (4, None if skip else "Y"))
+            self.assertEqual(case.get("card_upgrades"), None if skip else 0)
             self.assertEqual(digest, request[4])
             self.assertEqual(len(opening), 64)
 

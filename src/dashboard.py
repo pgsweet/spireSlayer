@@ -262,7 +262,14 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, data)
         bench = re.fullmatch(r"/api/benchmarks(?:/([1-9][0-9]{0,9}))?", path)
         if bench and self.server.benchmarks:
-            data = self.server.benchmarks.view(int(bench[1]) if bench[1] else None)
+            query = self.path.partition("?")[2]
+            selection = None
+            if query:
+                match = re.fullmatch(r"generation=(baseline|validation|[1-9][0-9]?|100)", query)
+                if not match:
+                    return self._error(400)
+                selection = match[1]
+            data = self.server.benchmarks.view(int(bench[1]) if bench[1] else None, generation=selection)
             return self._send(200, data) if data else self._error(404)
         match = re.fullmatch(r"/api/runs/([1-9][0-9]{0,9})", path)
         if match:

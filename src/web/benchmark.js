@@ -4,11 +4,41 @@
 // The baseline is a checkpoint even if generation one never finished.
 const hasCheckpoint = (t) => t.before != null || t.generation > 0;
 const holdoutDue = (t) => t.validated_generation < t.generation;
+const itemName = (id) => id.replace("_IRONCLAD", "").toLowerCase().split("_").map(title).join(" ");
+const outcome = (r) => !r ? "Pending" : r.second_won ? "Both won" : r.first_won ? "Lost fight 2" : "Lost fight 1";
+
+// Display only. The policy never sees these descriptions or trial results.
+function inventory(t, trial) {
+  if (!trial) return "<p>Awaiting trial results</p>";
+  const plus = trial.card_upgrades > 0;
+  const effects = {
+    STRIKE_IRONCLAD: "Deals 6 damage.",
+    DEFEND_IRONCLAD: "Adds 5 Block.",
+    BASH: "Deals 8 damage and applies 2 Vulnerable.",
+    SETUP_STRIKE: plus ? "9 damage and 4 Strength this turn." : "7 damage and 3 Strength this turn.",
+    BLOOD_WALL: plus ? "Trades 2 HP for 20 Block." : "Trades 2 HP for 16 Block.",
+    TREMBLE: plus ? "Applies 4 Vulnerable." : "Applies 3 Vulnerable.",
+    BURNING_BLOOD: "Restores 6 HP after combat.",
+  };
+  const entry = (id, count, reward = false) =>
+    `<div class="item${reward ? " reward" : ""}"><b>${count > 1 ? count + " &times; " : ""}${itemName(id)}${reward && plus ? "+" : ""}</b>
+    <span>${effects[id] || "Effect unavailable"}</span></div>`;
+  const cards = Object.entries(t.starter.cards);
+  const size = cards.reduce((n, [, count]) => n + count, 0) + Number(!!trial.card_taken);
+  return `<div class="row"><strong>${trial.seed} · Draw ${trial.draw_seed}</strong><span>${outcome(trial)}</span></div>
+    <h3>Deck · ${size} cards</h3>
+    ${trial.card_taken ? entry(trial.card_taken, 1, true) : ""}
+    ${cards.map(([id, count]) => entry(id, count)).join("")}
+    <h3>Relics</h3>${t.starter.relics.map((id) => entry(id, 1)).join("")}`;
+}
 
 const simulator = {
   data: null,
   selected: null,
   network: 0,
+  trainingNetwork: 0,
+  trial: null,
+  generation: "",
   sending: false,
   submitted: null,
   get locked() {
@@ -27,7 +57,8 @@ const simulator = {
     refresh();
   },
   url() {
-    return "/api/benchmarks" + (this.selected ? "/" + this.selected : "");
+    return "/api/benchmarks" + (this.selected ? "/" + this.selected : "") +
+      (this.generation ? "?generation=" + this.generation : "");
   },
   openLaunch(fresh) {
     const t = this.data.training;
@@ -97,7 +128,7 @@ const simulator = {
     }
 
     const phase = { baseline: "Baseline holdout", training: "Training", validation: "Latest holdout" };
-    const generation = "Generation " + t.generation;
+    const generation = "Generation " + (t.phase === "training" ? t.generation + 1 : t.generation);
     $("#trainingStage").textContent = running
       ? generation + " / " + t.target + " · " + (phase[t.phase] ?? "Preparing simulator")
       : generation + (validationDue ? " · Holdout pending" : limit ? " · Limit reached" : " / " + t.limit);
@@ -107,6 +138,7 @@ const simulator = {
     show("#trainingProgress", running);
     $("#trainingProgress").max = t.total;
     $("#trainingProgress").value = t.done;
+    this.renderPopulation(t);
 
     const bar = (value, max) =>
       `<td><div class="training-score" style="--score:${pct(value / max)}">${value}</div></td>`;
@@ -130,6 +162,48 @@ const simulator = {
       return `<tr><th scope="row">${name}</th><td>${t.before?.[key] ?? "–"}</td>
         <td>${t.after?.[key] ?? "–"}</td><td class="${tone}">${change > 0 ? "+" : ""}${change ?? "–"}</td></tr>`;
     }).join("");
+  },
+  renderPopulation(t) {
+    const d = t.detail;
+    const pick = $("#generationPick");
+    const choices = [
+      ["", t.status === "running" ? "Follow live" : "Latest generation"],
+      ...[...(t.available || [])].reverse().map((n) => [String(n), "Generation " + n]),
+      ...(t.holdouts || []).map((k) => [k, k === "baseline" ? "Baseline holdout" : "Holdout · Gen " + t.validated_generation]),
+    ];
+    const options = choices.map(([key, name]) => `<option value="${key}">${name}</option>`).join("");
+    if (options !== this.lastOptions) {
+      pick.innerHTML = options;
+      this.lastOptions = options;
+    }
+    pick.value = this.generation;
+    show("#populationPanel", !!(d || t.generation || t.holdouts?.length));
+    show("#populationResults", !!d);
+    show("#populationNotice", !d);
+    $("#populationNotice").textContent = "Only totals were recorded for this generation.";
+    const label = d?.phase === "baseline" ? "Baseline holdout"
+      : d?.phase === "validation" ? "Holdout · Gen " + d.generation
+      : d ? "Generation " + d.generation : "Training population";
+    $("#populationTitle").textContent = label + (d?.replayed ? " · Replay" : d && !d.complete ? " · Live" : "");
+    if (!d) return;
+    const batch = [t.run_id, d.phase, d.generation].join(":");
+    if (this.lastBatch !== batch) this.trial = null;
+    this.lastBatch = batch;
+    const done = d.cases.length;
+    const reached = d.cases.filter((r) => r.first_won).length;
+    const wins = d.cases.filter((r) => r.second_won).length;
+    const points = d.cases.reduce((sum, r) => sum + r.enemy_points, 0);
+    const stats = [
+      ["layers", "Trials", done, t.total, this.data.config.networks.length + " networks"],
+      ["target", "Enemy points", points, done * 4, "1 per defeat"],
+      ["network", "Reached fight 2", reached, done, (done - reached) + " lost fight 1"],
+      ["circle-check", "Both fights won", wins, done, (reached - wins) + " lost fight 2"],
+    ];
+    $("#populationStats").innerHTML = stats.map(([symbol, name, value, max, note]) =>
+      `<div><div class="stat-label">${icon(symbol)}${name}</div>
+       <div class="value">${max ? value + " <small>/ " + max + "</small>" : "–"}</div>
+       <div class="note">${note}</div></div>`).join("");
+    this.matrix({ ...this.data.config, draws: d.draws }, d.cases, true);
   },
   render() {
     const { config: c, run, active, ids, busy, cancelling } = this.data;
@@ -197,27 +271,32 @@ const simulator = {
       (run
         ? " · " + duration(run.elapsed) + eta
         : " · " + c.seeds.length + " seeds · " + c.draws.length + " draws");
-    this.matrix(c, cases, trials);
+    this.matrix(c, cases, false);
   },
-  matrix(c, cases, trials) {
-    const order = $("#benchSort").value;
+  matrix(c, cases, training) {
+    const layout = training ? "#trainingLayout " : "#frozenLayout ";
+    const find = (name) => $(layout + "." + name);
+    const order = find("matrix-sort").value;
+    const network = training ? this.trainingNetwork : this.network;
     const columns = c.seeds.flatMap((seed) => c.draws.map((draw) => ({ seed, draw })));
+    const trials = columns.length;
     const rows = c.networks.map((id) => {
       const results = cases.filter((row) => row.network === id);
       return {
         id,
         results,
         wins: results.filter((row) => row.second_won).length,
+        reached: results.filter((row) => row.first_won).length,
         points: results.reduce((sum, row) => sum + row.enemy_points, 0),
         cells: columns.map(({ seed, draw }) =>
           results.find((row) => row.seed === seed && row.draw_seed === draw),
         ),
       };
     });
-    const selected = rows.find((row) => row.id === this.network) || rows[0];
+    const selected = rows.find((row) => row.id === network) || rows[0];
     if (order !== "id") rows.sort((a, b) => b[order] - a[order]);
     const slots = `style="--draws:${c.draws.length}"`;
-    $("#matrixHeader").innerHTML =
+    find("matrix-header").innerHTML =
       `<div class="bench-row" ${slots}><b>Network</b>` +
       c.seeds.map((seed) => `<span class="seed-name">${seed}</span>`).join("") +
       "<b>Pts</b></div>" +
@@ -225,7 +304,8 @@ const simulator = {
       columns.map((col) => `<span>${col.draw}</span>`).join("") +
       "</div>";
     const resultClass = (r) => (!r ? "waiting" : r.second_won ? "cleared" : r.first_won ? "lost2" : "lost1");
-    const oldFocus = document.activeElement?.dataset.network;
+    const grid = find("networks");
+    const oldFocus = grid.contains(document.activeElement) && document.activeElement.dataset.network;
     const markup = rows
       .map(
         (row) =>
@@ -235,7 +315,7 @@ const simulator = {
           row.cells
             .map(
               (r, i) =>
-                `<span class="${resultClass(r)}" title="${columns[i].seed}, draw ${columns[i].draw}: ${
+                `<span class="${resultClass(r)}" data-cell="${i}" title="${columns[i].seed}, draw ${columns[i].draw}: ${
                   r
                     ? r.enemy_points +
                       " points, " +
@@ -247,34 +327,51 @@ const simulator = {
           `<b>${row.results.length ? row.points : "–"}</b></button>`,
       )
       .join("");
-    if (this.lastMarkup !== markup) {
-      $("#networks").innerHTML = markup;
-      this.lastMarkup = markup;
-      if (oldFocus) $(`[data-network="${oldFocus}"]`)?.focus({ preventScroll: true });
+    if (grid.lastMarkup !== markup) {
+      grid.innerHTML = markup;
+      grid.lastMarkup = markup;
+      if (oldFocus) grid.querySelector(`[data-network="${oldFocus}"]`)?.focus({ preventScroll: true });
     }
-    $("#networkName").textContent = "Network #" + String(selected.id).padStart(2, "0");
-    $("#networkCount").textContent = selected.results.length + " / " + trials + " trials";
-    $("#networkStats").innerHTML = selected.results.length
-      ? `<span>${selected.points} points</span><span>${selected.wins} wins</span>`
+    find("network-name").textContent = "Network #" + String(selected.id).padStart(2, "0");
+    find("network-count").textContent = selected.results.length + " / " + trials + " trials";
+    find("network-stats").innerHTML = selected.results.length
+      ? `<span>${selected.points} pts</span><span>${selected.reached} reached fight 2</span><span>${selected.wins} wins</span>`
       : "<span>Awaiting trials</span>";
-    $("#trials").innerHTML = c.seeds
+    const active = this.trial ?? selected.cells.findIndex(Boolean);
+    const lines = c.seeds
       .map(
         (seed, i) =>
           `<h3>${seed}</h3><div class="trial-line"><span>Draw</span><span>Reward</span><span>HP 1 / 2</span><span>Pts</span></div>` +
           c.draws
             .map((draw, j) => {
-              const r = selected.cells[i * c.draws.length + j];
+              const index = i * c.draws.length + j;
+              const r = selected.cells[index];
               const card = !r
                 ? "Pending"
                 : !r.first_won
                   ? "Not reached"
-                  : r.card_taken?.toLowerCase().split("_").map(title).join(" ") || "Skipped";
-              return `<div class="trial-line ${resultClass(r)}"><span>${draw}</span><span>${card}</span>
-          <span>${r ? r.hp[0] + " / " + (r.hp[1] ?? "–") : "–"}</span><b>${r?.enemy_points ?? "–"}</b></div>`;
+                  : r.card_taken ? itemName(r.card_taken) + (r.card_upgrades ? "+" : "") : "Skipped";
+              const tag = training && r ? "button" : "div";
+              const attrs = tag === "button" ? `data-cell="${index}" aria-pressed="${index === active}" title="${outcome(r)}"` : "";
+              return `<${tag} ${attrs} class="trial-line ${resultClass(r)}"><span>${draw}</span><span>${card}</span>
+          <span>${r ? r.hp[0] + " / " + (r.hp[1] ?? "–") : "–"}</span><b>${r?.enemy_points ?? "–"}</b></${tag}>`;
             })
             .join(""),
       )
       .join("");
+    const list = find("trials");
+    if (list.lastLines !== lines) {
+      const focus = list.contains(document.activeElement) && document.activeElement.dataset.cell;
+      list.innerHTML = lines;
+      list.lastLines = lines;
+      if (focus) list.querySelector(`[data-cell="${focus}"]`)?.focus({ preventScroll: true });
+    }
+    if (training) {
+      const info = inventory(this.data.training, selected.cells[active]);
+      if (info !== this.lastInventory) $("#inventory").innerHTML = info;
+      this.lastInventory = info;
+      return;
+    }
     const complete = this.data.run?.status === "completed";
     const scores = rows.map((row) => row.points);
     const summary = complete
@@ -340,6 +437,27 @@ document.addEventListener("DOMContentLoaded", () => {
     const generations = $("#trainingGenerations").valueAsNumber;
     $("#trainingLaunch").close();
     return requestTraining(training, { fresh, generations });
+  };
+  $("#generationPick").onchange = (e) => {
+    simulator.generation = e.target.value;
+    simulator.trial = null;
+    refresh();
+  };
+  $("#trainingLayout .matrix-sort").onchange = () => simulator.render();
+  $("#trainingLayout .networks").onclick = (event) => {
+    const row = event.target.closest("[data-network]");
+    if (!row) return;
+    simulator.trainingNetwork = Number(row.dataset.network);
+    simulator.trial = event.target.dataset.cell == null ? null : Number(event.target.dataset.cell);
+    simulator.render();
+    if (matchMedia("(max-width: 900px)").matches)
+      $("#trainingLayout .inspector").scrollIntoView({ block: "start" });
+  };
+  $("#trainingLayout .trials").onclick = (event) => {
+    const row = event.target.closest("button[data-cell]");
+    if (!row) return;
+    simulator.trial = Number(row.dataset.cell);
+    simulator.render();
   };
   $("#benchSort").onchange = () => simulator.render();
   $("#networks").onclick = (e) => {

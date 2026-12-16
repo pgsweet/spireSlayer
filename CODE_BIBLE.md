@@ -351,6 +351,20 @@ an interrupted block retains the last committed offspring. A pending
 validation takes priority over more breeding. Bump the schema for changes
 to layouts, selection, RNG or experiment semantics.
 
+Schema 3 adds `matrices` keyed by generation number as a string, `baseline`
+or `validation` (only the latest completed holdout). Old summaries remain
+readable; missing matrices are unknown. Optional `replayed_through` labels
+verified reconstructions, not original recordings. GET `/api/benchmarks`
+returns one `training.detail` at a time, live if running, otherwise the last
+training batch. Append `?generation=1`, `?generation=baseline` or
+`?generation=validation` to pin a result. The worker validates individual
+cells before publication and commits complete batches only. Cells use
+the two-room starter inventory verified at reset plus the checked card
+delta, including upgrades. No deck changes or relic rewards beyond this
+subset are supported; never apply that shortcut to Act 1 or screenshots.
+Generation rows evaluate parents, not their offspring. Test with
+`tests.test_dashboard`, `tests.test_linked_training` and `tests.test_worker_weights`.
+
 For Act 1, create a fresh `ActOneTrial` per policy and scenario. On each
 verified final enemy death, call `confirm_enemy_defeat(fight=..., combat_id=...)`.
 Use a run-local fight ordinal and that enemy's numeric ID, not its model

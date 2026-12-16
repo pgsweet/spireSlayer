@@ -46,6 +46,70 @@
 .training-stage strong {
   font-weight: 560;
 }
+#populationPanel {
+  margin-top: 18px;
+}
+#populationNotice {
+  font-size: 13px;
+  color: var(--sub);
+}
+#trainingLayout {
+  margin-top: 18px;
+}
+.training-grid {
+  max-height: 660px;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.training-grid .matrix-header {
+  position: sticky;
+  top: 0;
+  background: var(--panel);
+  z-index: 1;
+}
+#trainingLayout .trial-line {
+  width: 100%;
+  padding: 6px 5px;
+  text-align: left;
+  align-items: center;
+}
+#trainingLayout button.trial-line:hover {
+  background: var(--hover);
+}
+#trainingLayout .trial-line[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--outcome) 10%, var(--panel));
+  box-shadow: inset 3px 0 var(--outcome);
+}
+#trainingLayout .trials h3,
+#inventory h3 {
+  font-size: 13px;
+  margin: 13px 0 5px;
+  font-weight: 600;
+}
+#inventory {
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+  margin-top: 12px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+#inventory .row {
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  color: var(--sky);
+}
+#inventory .item {
+  display: grid;
+  grid-template-columns: minmax(100px, 30%) 1fr;
+  gap: 8px;
+  padding-block: 3px;
+}
+#inventory .item span {
+  color: var(--sub);
+}
+#inventory .reward b {
+  color: var(--accent);
+}
 #trainingCount,
 .training-results p {
   color: var(--sub);
@@ -126,26 +190,26 @@
 #trainingHoldout .loss {
   color: var(--red);
 }
-#benchStats {
+.sim-stats {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
   padding: 18px 0;
   border-block: 1px solid var(--line);
 }
-#benchStats > div {
+.sim-stats > div {
   padding-inline: 24px;
   border-left: 1px solid var(--line);
   --tone: var(--sky);
 }
-#benchStats > div:first-child {
+.sim-stats > div:first-child {
   padding-left: 0;
   border: none;
   --tone: var(--violet);
 }
-#benchStats > div:nth-child(3) {
+.sim-stats > div:nth-child(3) {
   --tone: var(--gold);
 }
-#benchStats > div:last-child {
+.sim-stats > div:last-child {
   --tone: var(--accent);
 }
 #benchProgress {
@@ -156,7 +220,7 @@
   font-weight: 560;
 }
 #benchTime,
-#networkCount,
+.network-count,
 #benchDetails {
   color: var(--sub);
   font-size: 12px;
@@ -189,7 +253,7 @@
   padding: 20px;
   min-width: 0;
 }
-#inspector {
+.inspector {
   position: sticky;
   top: 12px;
 }
@@ -241,17 +305,17 @@
   border-bottom: 1px solid var(--line);
   padding-bottom: 5px;
 }
-#matrixHeader {
+.matrix-header {
   color: var(--sub);
   margin-bottom: 5px;
 }
-#networks .bench-row {
+.networks .bench-row {
   border-radius: 5px;
 }
-#networks button:hover {
+.networks button:hover {
   background: var(--hover);
 }
-#networks button[aria-pressed="true"] {
+.networks button[aria-pressed="true"] {
   box-shadow: inset 0 0 0 1px var(--accent);
   color: var(--accent);
 }
@@ -264,32 +328,33 @@
 .lost1 {
   --outcome: var(--red);
 }
-#networks span {
+.networks span {
   background: color-mix(in srgb, var(--outcome) 80%, var(--bg));
   color: #111;
   font-weight: 660;
   border-radius: 3px;
   line-height: 26px;
 }
-#networks .waiting {
+.networks .waiting {
   background: var(--hover);
   color: var(--dim);
 }
-:root.light #networks span:not(.waiting) {
+:root.light .networks span:not(.waiting) {
   color: white;
   background: var(--outcome);
 }
-:root.light #networks .lost2 {
+:root.light .networks .lost2 {
   background: #935900;
 }
-#networkStats {
+.network-stats {
   display: flex;
-  gap: 20px;
+  flex-wrap: wrap;
+  gap: 4px 14px;
   color: var(--accent);
-  font-size: 15px;
+  font-size: 13px;
   margin-top: 10px;
 }
-#trials h3 {
+.trials h3 {
   font-size: 13px;
   margin: 20px 0 8px;
   font-weight: 580;
@@ -307,10 +372,10 @@
   color: var(--outcome);
 }
 .trial-line.waiting,
-#trials h3 + div {
+.trials h3 + div {
   color: var(--dim);
 }
-#trials h3 + div {
+.trials h3 + div {
   font-size: 12px;
 }
 #benchDetails {
@@ -348,7 +413,7 @@
   .bench-layout {
     grid-template-columns: minmax(0, 1fr);
   }
-  #inspector {
+  .inspector {
     position: static;
   }
   #connection {
@@ -358,7 +423,7 @@
   nav .icon {
     display: none;
   }
-  #benchStats > div {
+  .sim-stats > div {
     padding-inline: 12px;
   }
   .actions {
@@ -366,6 +431,31 @@
   }
 }
 @media (max-width: 740px) {
+  #trainingLayout .bench-row {
+    grid-template-columns: 30px repeat(calc(2 * var(--draws)), minmax(26px, 1fr)) 21px;
+    min-width: 294px;
+    gap: 2px;
+  }
+  #trainingLayout .matrix-header b:first-child {
+    font-size: 0;
+  }
+  #trainingLayout .matrix-header b:first-child::after {
+    content: "Slot";
+    font-size: 10px;
+  }
+  #trainingLayout .training-grid {
+    max-height: 460px;
+  }
+  #trainingLayout .row {
+    flex-wrap: wrap;
+  }
+  #trainingLayout .matrix-sort {
+    max-width: 142px;
+  }
+  #trainingLayout .trial-line {
+    font-size: 12px;
+    grid-template-columns: 34px 1fr 55px 21px;
+  }
   .sim-heading .actions {
     width: 100%;
     margin-top: 0;
@@ -377,11 +467,11 @@
     justify-content: space-between;
     gap: 6px;
   }
-  #benchStats {
+  .sim-stats {
     grid-template-columns: 1fr 1fr;
     row-gap: 18px;
   }
-  #benchStats > div:nth-child(odd) {
+  .sim-stats > div:nth-child(odd) {
     padding-left: 0;
     border: none;
   }
@@ -398,10 +488,10 @@
   .bench-row > :first-child {
     padding-left: 0;
   }
-  #matrixHeader {
+  .matrix-header {
     font-size: 10px;
   }
-  #networks span {
+  .networks span {
     line-height: 30px;
   }
   .bench-key {

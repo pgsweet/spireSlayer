@@ -442,6 +442,11 @@ async function refresh() {
     const idsChanged = runs[0]?.id !== list[0]?.id;
     runs = list;
     config = snapshot.config;
+    if (simulator.generation && simulator.data?.training?.run_id !== benchmark?.training?.run_id) {
+      simulator.generation = "";
+      simulator.trial = null;
+      return refresh();
+    }
     simulator.data = benchmark;
     show('[data-page="simulator"]', !!benchmark);
     if (detail?.id !== current?.id) pinnedGen = null;

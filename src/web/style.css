@@ -650,13 +650,13 @@ form .primary {
   color: var(--red);
   margin-bottom: 15px;
 }
-.trials {
+#detail .trials {
   display: grid;
   grid-template-columns: repeat(5, 1fr);
   gap: 7px;
   margin-top: 22px;
 }
-.trials span {
+#detail .trials span {
   padding: 9px 0;
   border: 1px solid var(--line);
   border-radius: 4px;
@@ -667,10 +667,10 @@ form .primary {
   color: var(--sub);
   font-size: 12px;
 }
-.trials .icon {
+#detail .trials .icon {
   color: var(--red);
 }
-.trials .hit .icon {
+#detail .trials .hit .icon {
   color: var(--success);
 }
 @media (max-width: 1080px) {

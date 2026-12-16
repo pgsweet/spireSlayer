@@ -69,6 +69,50 @@
             <span id="trainingCount"></span>
           </div>
           <progress id="trainingProgress" aria-labelledby="trainingStage trainingCount" value="0" max="200"></progress>
+          <section id="populationPanel" aria-labelledby="populationTitle" hidden>
+            <div class="row sim-heading">
+              <h2 id="populationTitle">Training population</h2>
+              <label class="select small">
+                <select id="generationPick" aria-label="Training results"></select>
+                <i data-icon="chevron-down"></i>
+              </label>
+            </div>
+            <p id="populationNotice" hidden></p>
+            <div id="populationResults">
+              <div id="populationStats" class="sim-stats"></div>
+              <div class="bench-layout" id="trainingLayout">
+                <article class="frame">
+                  <div class="row">
+                    <h2>Network slots</h2>
+                    <label class="select small">
+                      <select class="matrix-sort" aria-label="Order training networks">
+                        <option value="id">Network ID</option>
+                        <option value="points">Most points</option>
+                        <option value="wins">Most wins</option>
+                        <option value="reached">Most fight 2 entries</option>
+                      </select><i data-icon="chevron-down"></i>
+                    </label>
+                  </div>
+                  <div class="bench-key">
+                    <span>Both won</span><span>Lost fight 2</span><span>Lost fight 1</span><span>Pending</span>
+                  </div>
+                  <div class="training-grid">
+                    <div class="matrix-header"></div>
+                    <div class="networks"></div>
+                  </div>
+                </article>
+                <article class="frame inspector" aria-labelledby="trainingNetwork">
+                  <div class="row">
+                    <h2 class="network-name" id="trainingNetwork"></h2>
+                    <span class="network-count"></span>
+                  </div>
+                  <div class="network-stats"></div>
+                  <div class="trials"></div>
+                  <div id="inventory" aria-live="polite"></div>
+                </article>
+              </div>
+            </div>
+          </section>
           <div class="training-results">
             <div>
               <h3 id="generationTitle">Generation history</h3>
@@ -111,17 +155,17 @@
           </div>
         </div>
         <p id="benchError" role="alert" hidden></p>
-        <div id="benchStats"></div>
+        <div id="benchStats" class="sim-stats"></div>
         <div id="benchProgress">
           <div class="row"><strong id="benchStage" role="status"></strong><span id="benchTime"></span></div>
           <progress id="completion" aria-label="Benchmark completion" value="0" max="200"></progress>
         </div>
-        <div class="bench-layout">
+        <div class="bench-layout" id="frozenLayout">
           <article class="frame" id="matrix">
             <div class="row">
               <h2>Population</h2>
               <label class="select small">
-                <select id="benchSort" aria-label="Order networks">
+                <select id="benchSort" class="matrix-sort" aria-label="Order networks">
                   <option value="id">Network ID</option>
                   <option value="points">Most points</option>
                   <option value="wins">Most wins</option></select
@@ -131,16 +175,16 @@
             <div class="bench-key">
               <span>Both won</span><span>Lost fight 2</span><span>Lost fight 1</span><span>Pending</span>
             </div>
-            <div id="matrixHeader"></div>
-            <div id="networks"></div>
+            <div id="matrixHeader" class="matrix-header"></div>
+            <div id="networks" class="networks"></div>
           </article>
-          <article class="frame" id="inspector">
+          <article class="frame inspector" id="inspector">
             <div class="row">
-              <h2 id="networkName"></h2>
-              <span id="networkCount"></span>
+              <h2 id="networkName" class="network-name"></h2>
+              <span id="networkCount" class="network-count"></span>
             </div>
-            <div id="networkStats"></div>
-            <div id="trials"></div>
+            <div id="networkStats" class="network-stats"></div>
+            <div id="trials" class="trials"></div>
             <div id="benchDetails"></div>
           </article>
         </div>

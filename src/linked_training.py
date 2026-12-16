@@ -16,6 +16,7 @@ from .training.policy import NeuralPolicy
 from .training.rewards import ActOneTrial
 from .training.storage import atomic_output, unique_fields
 from tests.check_divine_catalog import BUILD
+from tests.check_linked import STARTER_CARDS, STARTER_RELICS
 
 LOG = logging.getLogger(__name__)
 LIMIT = 100
@@ -53,12 +54,15 @@ def _verified_case(case):
             if event["outcome"] == "defeated":
                 ledger.confirm_enemy_defeat(fight=index, combat_id=key)
     _require(case["enemy_points"] == ledger.enemy_points)
-    return compact(case)
+    result = compact(case)
+    if case["card_taken"] is not None:
+        result["card_upgrades"] = case["card_upgrades"]
+    return result
 
 
 def score(cases, openings, draws):
     _require(len(draws) == len(set(draws)) == len(HOLDOUT))
-    validate_cases(cases, openings, draws, complete=True)
+    validate_cases(cases, openings, draws, complete=True, training=True)
     scores = [0] * len(NETWORKS)
     for case in cases:
         scores[case["network"]] += case["enemy_points"]
@@ -81,6 +85,10 @@ def _empty_state():
 
 def _check_state(state):
     fields = set(_empty_state())
+    if "matrices" in state:
+        fields.add("matrices")
+        if "replayed_through" in state:
+            fields.add("replayed_through")
     if "run_id" in state:
         _require(type(state["run_id"]) is int and 0 < state["run_id"] < 2**52)
         fields.add("run_id")
@@ -111,10 +119,32 @@ def _check_state(state):
         check_summary(state["after"])
     for i, row in enumerate(rows, 1):
         check_summary(row, i)
+    matrices = state.get("matrices", {})
+    _require(isinstance(matrices, dict))
+    replayed = state.get("replayed_through", 0)
+    _require(type(replayed) is int and 0 <= replayed <= len(rows)
+             and all(str(i) in matrices for i in range(1, replayed + 1)))
+    for key, cases in matrices.items():
+        phase, generation, draws = _batch_info(key, n)
+        if phase == "training":
+            _require(1 <= generation <= len(rows))
+            summary = rows[generation - 1]
+        else:
+            summary = state["before" if phase == "baseline" else "after"]
+        _, actual = score(cases, hashes, draws)
+        _require(summary is not None and all(summary[k] == v for k, v in actual.items()))
+
+
+def _batch_info(key, validated):
+    if key in ("baseline", "validation"):
+        return key, 0 if key == "baseline" else validated, HOLDOUT
+    _require(isinstance(key, str) and key.isdecimal() and str(int(key)) == key)
+    return "training", int(key), training_draws(int(key))
 
 
 def _header(state):
-    spec = SPEC if "run_id" not in state else SPEC | {"schema": 2}
+    schema = 3 if "matrices" in state else 2 if "run_id" in state else 1
+    spec = SPEC | {"schema": schema}
     return json.dumps([spec, state], sort_keys=True, allow_nan=False).encode()
 
 
@@ -166,15 +196,30 @@ class Training:
         self.target = self.generation
         self.phase = None
         self.done = TOTAL if self.status == "completed" else 0
+        self.live = None
         self.previous = None
 
     @property
     def generation(self):
         return len(self.state["history"])
 
-    def view(self):
+    def view(self, selection=None):
         # The caller holds runs.lock. Published state is immutable.
-        return {k: v for k, v in self.state.items() if k != "openings"} | dict(
+        matrices = self.state.get("matrices", {})
+        available = sorted(int(k) for k in matrices if k.isdecimal())
+        detail = None
+        if self.live and selection is None:
+            detail = self.live | {"cases": self.live["cases"].copy()}
+        else:
+            key = selection or str(self.generation)
+            if key in matrices:
+                phase, generation, draws = _batch_info(key, self.state["validated_generation"])
+                detail = dict(phase=phase, generation=generation, draws=draws,
+                              cases=matrices[key], complete=True,
+                              replayed=generation <= self.state.get("replayed_through", -1))
+        return {k: v for k, v in self.state.items() if k not in ("openings", "matrices")} | dict(
+            detail=detail, available=available, holdouts=[k for k in ("baseline", "validation") if k in matrices],
+            starter=dict(cards=STARTER_CARDS, relics=STARTER_RELICS),
             run_id=self.state.get("run_id", 0), generation=self.generation, target=self.target,
             status=self.status, phase=self.phase,
             done=self.done, total=TOTAL, limit=LIMIT, cancelling=self.status == "running"
@@ -233,23 +278,31 @@ class Training:
             self.population, self.state = self.previous
             self.previous = None
             self.target, self.done = self.generation, 0
-        self.status, self.phase = status, None
+        self.status, self.phase, self.live = status, None, None
 
     def _check_stop(self):
         if self.cancelled.is_set() or self.runs.closed:
             raise InterruptedError
 
     def _batch(self, phase, draws):
+        cases = []
+        seen = set()
         with self.runs.lock:
             self._check_stop()
             self.phase, self.done = phase, 0
-        cases = []
+            self.live = dict(phase=phase, generation=self.generation + int(phase == "training"),
+                             draws=draws, cases=cases, complete=False)
 
         def progress(i, total, case):
             self._check_stop()
             _require(i == len(cases) + 1 and total == TOTAL)
-            cases.append(_verified_case(case))
+            result = _verified_case(case)
+            validate_cases([result], None, draws, complete=False, training=True)
+            key = result["network"], result["seed"], result["draw_seed"]
+            _require(key not in seen)
+            seen.add(key)
             with self.runs.lock:
+                cases.append(result)
                 self.done = i
 
         openings = workers.run_population(self.runtime, self.population, draws, progress, self.cancelled)
@@ -275,11 +328,16 @@ class Training:
     def _commit(self, population, **updates):
         with self.runs.lock:
             self._check_stop()
-            state = self.state | updates
+            key = str(self.live["generation"]) if self.phase == "training" else self.phase
+            # Canonical order keeps snapshots independent of worker completion order.
+            cases = sorted(self.live["cases"], key=lambda r: (r["network"], r["seed"], r["draw_seed"]))
+            matrices = self.state.get("matrices", {}) | {key: cases}
+            state = self.state | updates | {"matrices": matrices}
             if self.previous is not None:
                 self._archive(*self.previous)
             save(self.path, population, state)
             self.previous = None
+            self.live = self.phase = None
             self.population, self.state = population, state
 
     def _run(self):

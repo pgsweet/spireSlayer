@@ -80,7 +80,11 @@ common trials before breeding. Keep evaluation seeds separate.
    vs 169/200 after on held-out draws; reloaded weights improved on two
    additional draw sets. The [simulator dashboard](../README.md#simulator-training)
    supports new random populations, archived checkpoints and configurable
-   generation counts (100 total per run). Still missing independent game
+   generation counts (100 total per run). View live and saved trial grids,
+   first/second fight outcomes, HP, card rewards, permanent deck and relics.
+   A local 20-generation replay matched all summaries, opening hashes and
+   final weights; the 4,000 training and 400 holdout cells are labeled as
+   replays, not original trial logs. Still missing independent game
    seeds and a full act.
 2. **One continuous act.** [Act 1 pilot](../README.md#act-1-pilot) from the
    map: 96 attempts using generation-five combat weights, draws 0-95,
