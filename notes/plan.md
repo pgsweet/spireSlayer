@@ -11,6 +11,10 @@ what we can demonstrate when those pieces work together.
 
 ## Where we are
 
+See [current handoff](handoff.md) for the active run. The experiments below
+are historical unless stated otherwise. The dashboard now trains through
+death or Act 3 victory, not just the first battle or the Act 1 boss.
+
 - [x] Give it eyes. Capture a monitor or a named window region with `mss`.
 - [x] Expose a Pillow RGB image and a NumPy BGR frame through `ScreenCapture`.
 - [x] Run `py src/main.py`, wait five seconds, and save one `screen.png` when
@@ -33,10 +37,10 @@ what we can demonstrate when those pieces work together.
   generations respectively) produced 430,000 training trials. Seed 2026's
   fixed joint evaluation rose from 11.8% to 68.0%. Different seeds also
   change the task. This is neither a controlled comparison nor game evidence.
-- [ ] Train and evaluate a policy on verified game transitions.
-- [ ] Recognize a decision, choose an action, perform it, and verify the result.
+- [x] Train and evaluate a policy on verified isolated simulator transitions.
+- [ ] Recognize and verify a live decision loop. No gameplay input authorized.
 
-**Starting conditions.** Use Windows, a visible unobstructed game, English UI,
+**Live capture conditions only.** Use Windows, a visible unobstructed game, English UI,
 one character (Ironclad, single-player Standard), and one recorded window
 size and UI scale. Start at the first act's opening offer, before combat.
 Let a human launch the game and start runs. No multiplayer or background play.
@@ -312,7 +316,9 @@ infer the long-term value of Silver Crucible from this experiment.
 | [ ] Defeat the first enemy | Play through multiple decisions, including End Turn. Observe the enemy leave play and avoid clicking its old position. |
 | [ ] Finish a fight | Win a normal fight from the first player turn to the reward screen without assistance. Save the decision trace. |
 | [x] Link two simulated fights | Verified on two fixed normal-room routes, not live play or general path selection. |
-| [x] Defeat the Act 1 boss in the simulator | Vantom, SPIRETEST2, generation 102. Stopped before rewards. Held-out and live evaluation remain open. |
+| [x] Defeat the Act 1 boss in the simulator | Vantom, SPIRETEST2, generation 102. Later holdout clears recorded separately. No live play. |
+| [x] Reach the Act 2 boss | Kaiser Crab, SPIRETRAIN02, generation 515, network 02. Death on row 15. |
+| [ ] Confirm Act 3 entry and victory natively | Synthetic transitions only. Verify the Act 2 clear, next Ancient and final boss evidence. |
 | [ ] Finish a run | From the first in-run decision, reach victory or defeat without manual decisions. Record the result separately from completion. |
 | [ ] Beat the game | Record a verified victory with no manual decisions, the game build, settings, policy version and trace. Then measure repeatability. |
 

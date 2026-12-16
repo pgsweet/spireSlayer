@@ -1,5 +1,9 @@
 # Spire Slayer handoff
 
+Read [the current handoff](notes/handoff.md) first for the active campaign,
+checkpoint safety, regression tests and open work. Check the running dashboard
+before relying on any recorded generation number.
+
 Start with the [code bible](CODE_BIBLE.md) for the implementation map,
 data contracts and focused tests. Read [the capability inventory](notes/plan.md)
 and [the CLI guide](README.md) for scope and commands. Update the code bible
@@ -53,7 +57,7 @@ separate from measured results.
 
 ## Learning boundary
 
-- Objective: [act opening through Act 1 boss](notes/plan.md#act-1-boss).
+- Objective: [Ironclad campaign through the Act 3 boss](README.md#three-act-training).
   Same policy for opening decisions, follow-ups, routing and rooms. This
   goal is not authorization for additional simulator runs or live input.
   The first-fight diagnostic still stops before rewards. Offline boss
@@ -71,7 +75,7 @@ separate from measured results.
   prompt context. It accepts external verified state, not inferred legality.
   Do not send its indices as keys. Record every branch and feed the resulting
   state back to the same network. Reject unrepresentable actions and prompts.
-- [Act training](src/act_training.py) ranks complete common Act 1 trials
+- [Campaign training](src/act_training.py) ranks complete common campaign trials
   by clears, then [outcome fitness](src/training/act_reward.py) in tenths.
   Retain original kill counts and legacy rankings. Use the
   [trial ledger](src/training/rewards.py), never changes in visible enemy
@@ -155,8 +159,9 @@ The [Act 1 pilot](README.md#act-1-pilot) is a separate opt-in Windows
 diagnostic. Use the restricted worker, not an unprotected game process.
 It begins at Neow and stops at death or the first boss result. No boss
 rewards, act advance or live input. See [policy and checks](CODE_BIBLE.md#act-1-pilot).
-The [dashboard](CODE_BIBLE.md#act-1-training) uses the same pilot with real
-weights in bounded, restricted process pools. For host or training changes
+The [dashboard](CODE_BIBLE.md#campaign-training) uses campaign mode with real
+weights in bounded, restricted process pools, continuing through Acts 2
+and 3 when the policy survives. For host or training changes
 run the [matched benchmark](README.md#act-1-performance) and report cold,
 warm and full training timings separately. Never lower the speed gate to
 mask a miss. Verify cold vs reused trace equality and checkpoint reload.
@@ -171,7 +176,8 @@ The separate [frozen campaign](CODE_BIBLE.md#frozen-campaign) can continue
 through boss rewards and the next Ancient in Acts 1 and 2 for simulator
 evaluation only. Stop at death or the Act 3 boss result. Do not change
 the training horizon, checkpoint or selection using these results. Keep
-the campaign host pins separate and verify recorded Act 1 trace equality.
+the campaign host pins separate and verify recorded campaign equality
+(Act 1 trace equality for older single-act champions).
 No live input. The restrictions below describe the older two-room host.
 
 Review the [two-fight results](notes/divine-two-fights.md#measured-runs). Run

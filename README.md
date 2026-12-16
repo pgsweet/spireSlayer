@@ -1,18 +1,17 @@
 # Spire Slayer
 
-New to the codebase? Start with the [code bible](CODE_BIBLE.md).
+New to the codebase? Start with the [current handoff](notes/handoff.md)
+and [code bible](CODE_BIBLE.md).
 
 Spire Slayer is a Python project to build an AI that can win a single-player
 run of Slay the Spire 2. It captures the game, replays local PNGs and reads HP,
 energy, starter card titles, costs, slot numbers and some enemy intents on an Ironclad
 combat screen. It sends no game input.
 
-The [current goal](notes/plan.md#act-1-boss) is to defeat the Act 1 boss
-as Ironclad in one continuous Standard run from the opening choice. The
-first fight is a regression test. [Act 1 selection](CODE_BIBLE.md#what-evolves)
-ranks networks by boss clears, then progress fitness. [Two-room diagnostics](notes/divine-two-fights.md#measured-runs)
-verified the points on simulated wins and a loss. [Campaign training](#act-1-training)
-is experimental. A native simulator clear has been observed on a training seed.
+The [campaign](#three-act-training) trains Ironclad on Standard, Ascension 0,
+from Neow through death or the Act 3 boss. The isolated simulator supplies
+legal actions. The policy learns from outcomes, not the screenshot reader.
+Native trials have reached the Act 2 boss. Act 3 is tested synthetically only.
 
 ## Setup on Windows
 
@@ -105,7 +104,7 @@ with 8 HP remaining. This was reproduced in isolation, not in the live game.
 
 ### Unseen maps
 
-With training idle, compare up to ten distinct saved champions on 50
+With training idle, compare up to ten distinct saved champions on 50 Act 1
 evaluation-only maps. This reads the active checkpoint without updating
 it. The fixed action draw is 71001. Restart the dashboard after the command
 to load the latest local report under **Champion history > Unseen maps**.
@@ -143,6 +142,22 @@ the best ranked champion, or add --draw 42 for a different action draw):
 ~~~powershell
 .\.venv\Scripts\python.exe -B -W error -m src.campaign --isolated-simulator "D:\Steam\steamapps\common\Slay the Spire 2" --generation 100 --repeat
 ~~~
+
+### Campaign performance
+
+While the dashboard is idle, replay the next generation from the active
+campaign without writing to it. Requires a current campaign checkpoint
+below the generation limit. The default 24 batches exercise worker restarts.
+
+```powershell
+.\.venv\Scripts\python.exe -B -W error -m tests.check_act_speed --isolated-simulator "D:\Steam\steamapps\common\Slay the Spire 2" --replay-next runs/simulator-dashboard
+```
+
+For a before/after comparison, keep the same checkpoint and add
+`--expect-digest <first-run-hash>` on the second run. Compare total time
+and steps, not just the fastest batch. This excludes breeding and saves;
+use `--campaign-generations 10` instead of `--replay-next ...` for a fresh
+end-to-end test. See [measured results](notes/handoff.md#speed-checks).
 
 ### Act 1 performance
 

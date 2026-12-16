@@ -2,21 +2,25 @@
 
 Spire Slayer is building a neural player for single-player Slay the Spire 2.
 The current objective is **Ironclad, Standard, opening choice through the
-Act 1 boss**. See [the milestones](notes/plan.md#act-1-boss). The original
+Act 3 boss**. See [current status](notes/handoff.md). The original
 first-fight diagnostic still stops before rewards; it cannot run an act.
 
-**Two paths work today. They are not connected into a game-playing loop.**
+**Campaign training uses the isolated simulator. Live capture is read-only.**
 
 ```text
 Visible window or saved PNG -> Frame -> vision -> text / JSON / annotated PNG
+
+Dashboard -> ActTraining -> restricted Divine workers -> verified campaign results
+                 ^                                            |
+                 +-- SQLite checkpoint <- breed after 50 trials+
 
 Synthetic trials -> FirstBattle -> NeuralPolicy -> sampled choices
        ^                                               |
        +---- next generation <- complete outcomes <-----+
 ```
 
-The missing piece is an environment that verifies what is legal, applies
-choices, supplies the next observation and confirms the result. A screenshot
+The simulator supplies legal actions, transitions and outcome evidence.
+The live screenshot reader does not provide those guarantees. A screenshot
 cannot tell us what would have happened after a different choice. Do not
 connect policy output to keyboard or mouse input. Leave the active run alone.
 
@@ -328,7 +332,8 @@ branch, including leaving rewards. Only the exclusive non-boss transition
 to generate rewards is automatic. Stop on unsupported menus, more than
 128 options, nested event battles, timeouts or 1600 steps. A failed or
 partial trace is never a loss. Both player loss and victory against Vantom
-have been observed in the simulator on SPIRETEST2, not on held-out seeds.
+have been observed in the simulator on SPIRETEST2. See the separate
+[holdout results](notes/plan.md#act-1-boss) for unseen-map performance.
 
 Offline: `tests.test_act_map`, `tests.test_act_menus`, `tests.test_act_policy`,
 `tests.test_act_one`, `tests.check_defeat_probe`. [Native command](README.md#act-1-pilot)
@@ -337,12 +342,13 @@ fresh process on `--repeat`. It is not an independent check of engine parity.
 
 ### Frozen campaign
 
-[src/frozen_champion.py](src/frozen_champion.py) opens the active Act 1
+[src/frozen_champion.py](src/frozen_champion.py) opens the active campaign
 history read-only and verifies the selected winner and weight digest.
 [src/campaign.py](src/campaign.py) sends those weights to a fresh restricted
 worker per seed. The dashboard shares the simulator job lock with training.
 Only the in-memory evaluation changes. The CLI can repeat the entire result;
-recorded draws must reproduce the saved Act 1 trace digest.
+recorded draws must reproduce the full saved campaign result, or the Act 1
+trace digest for a legacy single-act champion.
 
 The campaign host applies [a separate patch](patches/divine-campaign.patch)
 after the Act 1 patch, with its own build pins and handshake. In campaign
@@ -409,7 +415,8 @@ full native observation before sending just the hand from the combat piles.
 Verify the model digest and terminal evidence before publishing.
 The pilot cross-checks permanent deck, upgrades, relics and HP against the
 terminal observation. Never reconstruct inventory from starter cards.
-All 25 parents play both seeds on action draw 20000 + generation. Rank
+All 25 parents play both seeds on action draw 20000 + generation +
+1000 times the retry index (0 through 3). Rank
 by (boss clears, fitness in tenths), using the same seeded tie shuffle for
 history and breeding. See [reward evidence](src/training/act_reward.py) and
 [breeding](src/training/act_genetics.py). Record the winning parent, not its child.
@@ -424,7 +431,8 @@ when breeding. See [instructions](README.md#unseen-maps).
 offspring in one local SQLite transaction. Only the active population is
 resumable. Schema 1 cases are bare lists, ranked by kills only. Schema 2
 stores cases and diversity in the checksummed payload. Schema 3 records
-the sequential card policy and matching host pin. Load only explicitly
+the sequential card policy and matching host pin. Schema 4 adds shuffled
+pairs; schema 5 pins campaign mode and multi-act scoring. Load only explicitly
 recognized older specifications and never recompute past scores. The prior
 schema 3 host differs only in Demon Form animation handling. Suppress
 `NDemonFormVfx.Create` only, never power application or turn effects.

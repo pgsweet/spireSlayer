@@ -1,0 +1,94 @@
+# Campaign handoff
+
+Snapshot after code commit `6638e33`. This is a handoff, not a request to
+start training. Read [AGENTS.md](../AGENTS.md) before changing anything.
+
+## Resume safely
+
+- Windows, Python 3.13, project `.venv`. Run commands from the repo root.
+  [Dashboard](http://127.0.0.1:8766/#simulator) on the PC, or the existing
+  private [Tailscale route](../README.md#phone-access) on the phone. No
+  live game window required. Never send live input or change the game save.
+- At handoff the dashboard was idle, status `cancelled`, with 668 **completed**
+  generations. A read-only SQLite check found 668 saved generations, 127
+  Act 2 entries and no Act 3 entries. Network 02 on SPIRETRAIN02 at generation
+  515 cleared Vantom and died at Kaiser Crab. This is the user's run, not
+  the separate 500-generation performance experiment in [plan.md](plan.md).
+- Check current state first. If busy, leave it running. **Continue** adds
+  generations (at 668, up to 332 more). **New run** replaces the resumable
+  population on first successful save. Do not start either without user
+  direction. A cancelled job can resume from the last completed generation.
+
+```powershell
+$s = Invoke-RestMethod http://127.0.0.1:8766/api/benchmarks
+$s.busy
+$s.act | Select-Object status,generation,target,limit,error
+```
+
+If the server is offline, see [Windows setup](../README.md#simulator-benchmark).
+The existing private server uses `--port 8766 --tailscale` with
+`--isolated-simulator "D:\Steam\steamapps\common\Slay the Spire 2"`.
+Check for an existing process first. The last launcher redirected stderr
+to `runs/dashboard-campaign515-stderr.log`; a new launcher may differ.
+The active database is `runs/simulator-dashboard/act-training.sqlite3`.
+Use read-only SQLite for inspection and SQLite backup to a disposable
+directory for save/reload tests. Never commit local runs, logs or weights.
+
+## Training contract
+
+The goal is single-player Ironclad Standard A0 through the Act 3 boss.
+One network makes all strategic choices, including Ancient prompts, map,
+combat and rewards. No hand-coded strategy, action labels or seed inputs.
+The legal mask comes from verified simulator data, never screenshots.
+
+- [Scheduler](../src/act_training.py): 25 parents each play the same two
+  maps. Each shuffled ten-generation block covers 20 maps. A failed trial
+  can trigger up to three whole-batch retries on the same pair with a new
+  common draw. Validation errors stop the job. Never score partial batches.
+- [Campaign](../src/campaign.py) and [pilot](../tests/check_act_pilot.py):
+  validate every act, rank by total boss clears then summed outcome fitness.
+  [Genetics](../src/training/act_genetics.py) keeps three elites, produces
+  15 mutants and four crossovers, and adds three random networks.
+- [Worker](../src/act_worker.py): keep isolation, host pins, weight digests
+  and 64-trial cap. Row 16 is the grid maximum, not a universal boss row.
+  Generation 515 failed before saving because Act 2 ended on row 15.
+  Fixed in `6638e33`; no manual retry or database repair is pending.
+  See [contracts and migrations](../CODE_BIBLE.md#campaign-training).
+
+## Speed checks
+
+Run only while training is idle. [Campaign commands](../README.md#campaign-performance)
+cover read-only replay and disposable training. Compare identical population,
+maps, draw, steps and full result digest. Generation 515's old digest is
+**not** the expected digest for the next generation of a later checkpoint.
+Time cold starts, warm batches and total elapsed time separately.
+
+- Generation 515: 50 trials, 8,141 steps. Median warm evaluation 1.877 to
+  1.770 s. With the same frame/menu optimization, grouping host restarts
+  reduced 24 batches from 58.835 to 50.342 s (51.137 s repeat). These are
+  evaluation timings only. [Evidence](plan.md#act-1-boss).
+- The [fixed Act 1 benchmark](../README.md#act-1-performance) compares
+  against fresh processes. Its earlier 43.03x result missed the 50x gate.
+  Do not confuse that ratio with incremental campaign speed gains.
+- Last code verification: 337 Python tests passed. A disposable copy saved
+  and reloaded generations 515 and 516. For new changes run:
+
+```powershell
+.\.venv\Scripts\python.exe -W error -m unittest discover
+node --test tests/trial_progress.test.cjs
+```
+
+## Open work
+
+1. Verify an Act 2 clear and Act 3 entry, Ancient, map and boss on native
+   traces. Synthetic victory tests are not proof that the policy can win.
+2. Investigate remaining simulator errors from the first worker traceback:
+   nested event combat, Crystal Sphere, ambiguous roster/hand, death or
+   revival evidence, concurrent prompts and exhausted action budgets.
+   Preserve rejected cases as errors. Never silently substitute maps.
+3. Measure learning on [Act 1 holdouts](../README.md#unseen-maps), separate
+   from training. A previous 400-to-500 comparison did not show a clear
+   gain. Compare multiple populations and report invalid attempts separately.
+4. For future speed work, profile long late-game campaigns, checkpoint
+   writes and retries separately. More steps per trial can increase wall
+   time even at the same steps per second.
