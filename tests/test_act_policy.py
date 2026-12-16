@@ -234,6 +234,23 @@ class PilotTests(unittest.TestCase):
         with patch("tests.check_act_pilot.verify_decision"):
             return play(call, act.policy(0), "test", 42, limit=limit + 2)
 
+    def test_combat_entry_can_pause_for_a_card_before_first_turn(self):
+        start, battle, end = boss_trace()
+        prompt = menu("card_choice", [action("choose_cards:q:0", "choose_cards", choice_id="q", option_ids=["0"])],
+                      outstanding_choice=dict(choice_id="q", kind="choose_cards", min_select=1, max_select=1,
+                                              options=[dict(option_id="0", model_id="STRIKE")]))
+        opening = deepcopy(battle)
+        opening["state_hash"] = "before-draw"
+        opening["legal_actions"] = prompt["legal_actions"]
+        for key in ("decision", "outstanding_choice"):
+            opening["observation"][key] = prompt["observation"][key]
+        pick = opening["legal_actions"][0]
+        battle["transition"] = dict(kind=pick["kind"], action_id=pick["action_id"], history_length=2)
+        end["transition"]["history_length"] = 3
+        result = self.attempt([start, opening, battle, end])
+        self.assertEqual(self.calls[-2:], [pick["action_id"], "end"])
+        self.assertEqual((result["fights"], result["points"]), (1, 2))
+
     def test_boss_stops_before_reward_even_without_terminal_flag(self):
         for loss in (False, True):
             result = self.attempt(boss_trace(loss=loss))

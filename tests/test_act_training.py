@@ -129,6 +129,9 @@ class PersistenceTests(TestCase):
     def test_resume_before_rolling_boulder_animation_fix(self):
         self._resume_before_animation_fix("FED5208F49A77161321379574B591E436AE2D96B4FE2C3D0248B4A1DAFC2C5CA")
 
+    def test_resume_before_toolbox_prompt_fix(self):
+        self._resume_before_animation_fix("82DAECC3F0EA862562866667E53E64B3C806E659ED547C984535DF4B6658A684")
+
     def _resume_before_animation_fix(self, host):
         store = training.Checkpoints(Path(self.enterContext(TemporaryDirectory())))
         parent = training.act_policy.policy(13)

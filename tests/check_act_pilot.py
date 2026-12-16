@@ -98,7 +98,11 @@ def play(call, model, seed, draw, *, verbose=False, limit=1600, network=None, ca
                          use_character_starting_loadout=True))
             verify_decision(frame, neural=True)
         else:
-            frame = call("run_step", dict(action_id=choice))
+            try:
+                frame = call("run_step", dict(action_id=choice))
+            except RuntimeError as exc:
+                exc.add_note(f"Act {act_index + 1}, step {i}, {kind}, action {choice}")
+                raise
             _require(frame["transition"]["action_id"] == choice, "Wrong step acknowledged")
         frames.append(frame)
         trace.update(json.dumps([choice, frame["state_hash"], frame.get("enemy_outcomes")],
@@ -136,7 +140,8 @@ def play(call, model, seed, draw, *, verbose=False, limit=1600, network=None, ca
             node = action["parameters"]
             route.append(node)
             if node["point_type"] == "Boss":
-                _require(kind == "combat_action", "Boss did not start")
+                _require(kind == "combat_action" or (kind == "card_choice" and "combat" in obs
+                         and obs.get("outstanding_choice")), "Boss did not start")
                 boss_start = i - 1
         if route:
             _require((state["map_col"], state["map_row"]) == _coord(route[-1])

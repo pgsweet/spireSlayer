@@ -198,7 +198,7 @@ index 3101634..aaabe58 100644
 +            result.Add(new($"discard_potion:{slot}", "discard_potion", new Dictionary<string, object?> { ["slot"] = slot, ["model_id"] = potionId }));
          }
          result.Add(new("end_turn", "end_turn", new Dictionary<string, object?>())); return result;
-@@ -998,8 +990,9 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
+@@ -998,9 +990,11 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
          object room = ReflectionTools.Get(_run!, "CurrentRoom") ?? throw new ProtocolException("invalid_state", "Native map entry produced no current room.");
          string roomType = ReflectionTools.Get(room, "RoomType")!.ToString()!;
 -        if (_runMode && roomType != "Monster")
@@ -210,7 +210,10 @@ index 3101634..aaabe58 100644
 -        if (roomType == "Monster")
 +        if (roomType is "Monster" or "Elite" or "Boss")
          {
-             await StartLinkedCombatAsync(room);
+-            await StartLinkedCombatAsync(room);
++            // Turn setup can pause for a native choice (e.g. Toolbox).
++            await StartTransitionAsync(() => StartLinkedCombatAsync(room));
+         }
 @@ -1041,5 +1034,5 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
              ReflectionTools.Get(turn, "IsInProgress") is not false)
              throw new InvalidOperationException("Expected one fresh unstarted turn state");

@@ -111,7 +111,10 @@ def boss_result(frames: list[dict], *, validate_prompt=None, act_index=0) -> boo
                 _boss_node(first, action, act_index)
             legal = _decision(frame, allow_prompt=validate_prompt is not None, act_index=act_index)
             if obs.get("outstanding_choice") is not None or obs.get("outstanding_rewards") is not None:
-                _require(not obs["terminal"] and "combat" in obs and i > 1, "Unexpected boss prompt")
+                opening_card = (obs["decision"]["kind"] == "card_choice" and obs.get("outstanding_choice")
+                                and not obs.get("outstanding_rewards"))
+                _require(not obs["terminal"] and "combat" in obs and (i > 1 or opening_card),
+                         "Unexpected boss prompt")
                 validate_prompt(frame)
                 continue
             outcome = _combat(obs, legal)

@@ -145,6 +145,13 @@ common trials before breeding. Keep evaluation seeds separate.
    with 15 kills and death at step 200. Generations 234 and 235 completed
    and reloaded (100 trials). Per-turn Boulder damage was not independently
    measured.
+   Generation 245 (SPIRETEST1, draw 20245, network 04) stalled at step
+   211 entering map node 0:14. Toolbox requested a card before the first
+   draw. Combat setup now uses the same suspend/resume mechanism as card
+   play, exposing the prompt to the policy. On a generation 244 backup
+   the trial ended at step 222 with death and 14 kills. Generations 245
+   and 246 completed and reloaded (100 trials). A synthetic boss-entry
+   test also checks that the prompt does not count as a second fight.
    Timings vary between runs.
    Compare the new scoring and breeding mix on held-out seeds before
    claiming improvement. Verify additional opening follow-ups. Expand coverage of branching paths, new cards,
