@@ -26,7 +26,7 @@ def _number(value):
     return value
 
 
-def _link(frames, i, previous):
+def _link(frames, i, previous, *, allow_prompt=False):
     """Check one incoming transition against the preceding validated menu."""
     frame = frames[i]
     _name(frame["state_hash"])
@@ -54,7 +54,7 @@ def _link(frames, i, previous):
     if "enemy_outcomes" in frame:
         _require(obs["decision"]["kind"] in ("combat_action", "terminal"),
                  "Enemy feed outside combat")
-    return action, _decision(frame)
+    return action, _decision(frame, allow_prompt=allow_prompt)
 
 
 def _links(frames):

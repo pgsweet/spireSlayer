@@ -150,6 +150,15 @@ It cannot validate a particular game's rendering, scaling or overlays.
 
 ## Next task
 
+The [Act 1 pilot](README.md#act-1-pilot) is a separate opt-in Windows
+diagnostic. Use the restricted worker, not an unprotected game process.
+It begins at the map and stops at death or the first boss result. No boss
+rewards, act advance or live input. See [policy and checks](CODE_BIBLE.md#act-1-pilot).
+Next: verify a native boss entry and outcome, opening choices, nested event
+combat, menu legality and summon evidence before full-act selection. Do not
+mix pilot weights with the two-room checkpoint. The website still trains
+only the two-room experiment. The restrictions below describe that older host.
+
 Review the [two-fight results](notes/divine-two-fights.md#measured-runs). Run
 `python -B -W error -m tests.check_defeat_probe` for fake .NET 9 events
 through the Python scorer. `python -B -W error -m tests.check_linked_build`

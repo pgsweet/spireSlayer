@@ -79,8 +79,15 @@ common trials before breeding. Keep evaluation seeds separate.
    25 networks, 1,000 training trials. Both fights won on 107/200 before
    vs 169/200 after on held-out draws; reloaded weights improved on two
    additional draw sets. Still missing independent game seeds and a full act.
-2. **One continuous act.** Verify the opener and its follow-ups (upstream
-   run reset begins on the map). Support branching paths, new cards, multiple
+2. **One continuous act.** [Act 1 pilot](../README.md#act-1-pilot) from the
+   map: 96 attempts using generation-five combat weights, draws 0-95,
+   network slot draw modulo 25, alternating SPIRETEST1 and SPIRETEST2.
+   All 96 died, furthest row 14 of 16. Slot 19, draw 94, SPIRETEST1:
+   155 steps, six fights, nine enemy points. Matched a fresh restricted
+   worker replay. A further 120 targeted attempts also died before the
+   boss. These are diagnostic samples, not independent map tests or
+   full-act training. Verify the opener and its follow-ups (upstream
+   run reset begins on the map). Expand coverage of branching paths, new cards,
    targets, potions, statuses, events, shops, rest sites, chests and elites.
    Version the input and action layouts before training. No scripted
    choices on missing decisions. Keep all simulator and live evidence separate.

@@ -113,6 +113,36 @@ Reject(() => new DeathProbe(new State(new Creature(1, "A"), new Creature(1, "B")
 Reject(() => new DeathProbe(new State(new Creature(uint.MaxValue, "A"))), "identity");
 Reject(() => new DeathProbe(new State(new Creature(2, " "))), "identity");
 
+var summonState = new State(new Creature(1, "A"));
+using (var probe = new DeathProbe(summonState, trackSummons: true))
+{
+    var spawn = new Creature(2, "B");
+    summonState.Creatures.Add(spawn);
+    summonState.Changed();
+    Check(spawn.Hooked, "summon not tracked");
+    spawn.Die();
+    summonState.Creatures.Remove(spawn);
+    summonState.Changed();
+    Check(probe.Finish().SequenceEqual([
+        new DeathProbe.Result(1, "A", "alive"),
+        new DeathProbe.Result(2, "B", "defeated")
+    ]), "summon defeat");
+    Check(!spawn.Hooked, "summon leak");
+}
+using (var probe = new DeathProbe(summonState, trackSummons: true))
+{
+    summonState.Creatures[0] = new Creature(1, "A");
+    summonState.Changed();
+    Reject(() => probe.Finish(), "duplicate");
+}
+using (var probe = new DeathProbe(summonState, trackSummons: true))
+{
+    summonState.Creatures.Add(new Creature(2, "B"));
+    summonState.Changed();
+    summonState.Creatures.RemoveAt(1);
+    Reject(() => probe.Finish(), "disappeared");
+}
+
 var first = new Creature(1, "A");
 var broken = new State(first, new MissingRevived(2, "B"));
 Reject(() => new DeathProbe(broken), "Revived");

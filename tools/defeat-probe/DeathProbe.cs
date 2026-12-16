@@ -19,23 +19,17 @@ public sealed class DeathProbe : IDisposable
     private readonly List<Action> detach = [];
     private Exception? failure;
     private bool disposed;
+    private readonly bool trackSummons;
+    private readonly HashSet<int> ids = [];
 
-    public DeathProbe(object combatState)
+    public DeathProbe(object combatState, bool trackSummons = false)
     {
+        this.trackSummons = trackSummons;
         state = combatState ?? throw new ArgumentNullException(nameof(combatState));
         try
         {
-            var ids = new HashSet<int>();
             foreach (var creature in ReadSet("Creatures"))
-            {
-                var identity = Identify(creature);
-                if (!ids.Add(identity.Id)) throw new InvalidOperationException("duplicate combat ID");
-                var member = new Member(identity);
-                CheckLife(creature, member);
-                roster.Add(creature, member);
-                Hook(creature, "Died", () => Transition(creature, member, true));
-                Hook(creature, "Revived", () => Transition(creature, member, false));
-            }
+                Attach(creature);
             if (!roster.Values.Any(m => m.Initial.Side == "Enemy") || ReadSet("EscapedCreatures").Count != 0)
                 throw new InvalidOperationException("Expected a fresh enemy roster");
             Hook(state, "CreaturesChanged", () => Inspect(settled: false));
@@ -45,6 +39,17 @@ public sealed class DeathProbe : IDisposable
             Dispose();
             throw;
         }
+    }
+
+    private void Attach(object creature)
+    {
+        var identity = Identify(creature);
+        if (!ids.Add(identity.Id)) throw new InvalidOperationException("duplicate combat ID");
+        var member = new Member(identity);
+        CheckLife(creature, member);
+        roster.Add(creature, member);
+        Hook(creature, "Died", () => Transition(creature, member, true));
+        Hook(creature, "Revived", () => Transition(creature, member, false));
     }
 
     private static object Read(object target, string name) =>
@@ -116,6 +121,11 @@ public sealed class DeathProbe : IDisposable
     {
         var present = ReadSet("Creatures");
         var escaped = ReadSet("EscapedCreatures");
+        // Only a live enemy first seen at a roster notification can be tracked.
+        if (trackSummons && !settled)
+            foreach (var creature in present)
+                if (!roster.ContainsKey(creature) && Identify(creature).Side == "Enemy")
+                    Attach(creature);
         if (present.Concat(escaped).Any(c => !roster.ContainsKey(c)))
             throw new InvalidOperationException("Encountered unknown creature or reused ID");
         foreach (var (creature, member) in roster)

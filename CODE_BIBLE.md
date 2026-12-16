@@ -295,6 +295,34 @@ This checker is not connected to fitness. The [linked build](notes/divine-two-fi
 repeated two normal rooms on two seeds, not the boss or opener;
 the isolated patched host deliberately cannot serve run-mode requests.
 
+### Act 1 pilot
+
+`tests/check_act_pilot.py` uses `build(act=True)` and a separate pinned
+`patches/divine-act.patch` on top of the linked build. One attempt per
+restricted worker. The host appends the actual BossMapPoint (absent from
+GetAllMapPoints), exposes the public boss encounter and visible inventory,
+and rejects act advance. No continuous training, opening event or live parity.
+The optional summon tracker attaches only to live newly reported enemies;
+ID reuse or disappearing without evidence invalidates the attempt.
+
+`act_policy.py` v1 uses one 48-hidden-unit network. A warm start copies
+the 32-unit two-room combat subnetwork, not its old reward action mapping.
+Visible names use 32-bit hash features; sums for powers, relics and deck
+are lossy, not a unique vocabulary. Never feed RNG counters, draw seeds,
+hidden pile order, diagnostic scoring fields or native action IDs to it.
+Map slots use absolute columns. `act_map.py` checks the entire graph,
+visited path and menu. `act_menus.py` and `act_prompts.py` verify menus
+including skips and all offered combinations. The network chooses every
+branch, including leaving rewards. Only the exclusive non-boss transition
+to generate rewards is automatic. Stop on unsupported menus, more than
+128 options, nested event battles, timeouts or 1600 steps. A failed or
+partial trace is never a loss. Boss checking remains synthetic only.
+
+Offline: `tests.test_act_map`, `tests.test_act_menus`, `tests.test_act_policy`,
+`tests.test_act_one`, `tests.check_defeat_probe`. [Native command](README.md#act-1-pilot)
+compares a digest of step IDs, state hashes and enemy reports with a
+fresh process on `--repeat`. It is not an independent check of engine parity.
+
 ### What evolves
 
 [Two-room training](README.md#simulator-training) is a separate experiment

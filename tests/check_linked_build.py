@@ -12,6 +12,7 @@ from tests.check_divine_catalog import RUNS, VENDOR
 
 
 ROOT = RUNS.parent
+ACT_PIN = "1E63946ED98C6D575A10A843B572A93264980FE4D77B41A95CE4BFE9F122F673"
 PINS = {
     "Core/PersistentNativeCombatEnvironment.cs":
         "1043393789A95779ADA2D3B6B009438B550B761A66B59852C264C2BF0D44EA0E",
@@ -20,19 +21,21 @@ PINS = {
     "Protocol/Messages.cs":
         "0FB937F7499E70204AA14F557117E365B89A157E4F8590D27C6F497F079C2B0A",
     "Core/DeathProbe.cs":
-        "760DB6E7C75E7CBD97A7612250F2E1C73DEB45F6B441529540107D54BDE33BE7",
+        "BB637EDB27925E9B203046F42DCBDEF81478B3FD6E5B5A58B167D063D37B6C19",
 }
 
 
-def verify_sources(directory):
+def verify_sources(directory, *, act=False):
     for name, expected in PINS.items():
+        if act and name == "Core/PersistentNativeCombatEnvironment.cs":
+            expected = ACT_PIN
         path = directory / "src" / f"Sts2.NativeSim.{name}"
         data = path.read_bytes().replace(b"\r\n", b"\n")
         if hashlib.sha256(data).hexdigest().upper() != expected:
             raise ValueError(f"Unreviewed linked diagnostic source: {name}")
 
 
-def build(directory):
+def build(directory, *, act=False):
     archive = directory / "sources.zip"
     subprocess.run(["git", "archive", "--format=zip", f"--output={archive}", REVISION,
                     "LICENSE", "NOTICE.md", ".gitattributes", "global.json", "Directory.Build.props",
@@ -47,6 +50,9 @@ def build(directory):
     shutil.copyfile(ROOT / "tools/defeat-probe/DeathProbe.cs",
                     directory / "src/Sts2.NativeSim.Core/DeathProbe.cs")
     verify_sources(directory)
+    if act:
+        subprocess.run(["git", "apply", ROOT / "patches/divine-act.patch"], cwd=directory, check=True)
+        verify_sources(directory, act=True)
     project = "src/Sts2.NativeSim.GodotHost/Sts2.NativeSim.GodotHost.csproj"
     subprocess.run(["dotnet", "build", project, "-c", "Debug", "-m:1",
                     "-p:UseSharedCompilation=false", "-p:Optimize=true"], cwd=directory, check=True, timeout=120)

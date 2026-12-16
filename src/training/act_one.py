@@ -14,7 +14,7 @@ def _same_json(left, right):
         right, sort_keys=True, allow_nan=False)
 
 
-def _decision(frame):
+def _decision(frame, *, allow_prompt=False):
     obs = frame["observation"]
     actions = frame["legal_actions"]
     # Native combat observations can omit the index after map entry.
@@ -25,7 +25,8 @@ def _decision(frame):
              and type(obs["run"]["ascension"]) is int and obs["run"]["ascension"] == 0
              and type(frame["terminated"]) is bool and frame["terminated"] is obs["terminal"]
              and frame["victory"] is False and obs["victory"] is False
-             and obs.get("outstanding_choice") is None and obs.get("outstanding_rewards") is None,
+             and (allow_prompt or (obs.get("outstanding_choice") is None
+                                   and obs.get("outstanding_rewards") is None)),
              "Unexpected run state")
     _require(isinstance(actions, list) and _same_json(actions, obs["decision"]["legal_actions"])
              and all(isinstance(a["action_id"], str) and a["action_id"].strip() for a in actions),
@@ -74,7 +75,7 @@ def _combat(obs, actions):
     return True
 
 
-def boss_result(frames: list[dict]) -> bool:
+def boss_result(frames: list[dict], *, validate_prompt=None) -> bool:
     """Classify a contiguous boss segment, not an entire act or an isolated fight.
 
     Start at the map immediately before entering the boss. Include each subsequent
@@ -99,7 +100,11 @@ def boss_result(frames: list[dict]) -> bool:
             count = edge["history_length"]
             if i == 1:
                 _boss_node(first, action)
-            legal = _decision(frame)
+            legal = _decision(frame, allow_prompt=validate_prompt is not None)
+            if obs.get("outstanding_choice") is not None or obs.get("outstanding_rewards") is not None:
+                _require(not obs["terminal"] and "combat" in obs and i > 1, "Unexpected boss prompt")
+                validate_prompt(frame)
+                continue
             outcome = _combat(obs, legal)
             if outcome is not None:
                 _require(i == len(frames) - 1 and i > 1, "Unexpected boss result boundary")

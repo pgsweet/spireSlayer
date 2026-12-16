@@ -1,0 +1,191 @@
+"""Act 1 pilot v1. One categorical network, disjoint outputs for each prompt."""
+
+from dataclasses import dataclass
+from hashlib import sha256
+
+import numpy as np
+
+from . import act_map, linked_policy as linked
+from .act_menus import KINDS as ROOM_KINDS, menu_options
+from .act_prompts import KINDS as PROMPTS, follow_up
+from .act_one import _decision, _require
+from .observations import MAX_CARDS, MAX_ENEMIES
+from .policy import NeuralPolicy
+from .two_fights import _name, _number
+
+VERSION = 1
+KINDS = ROOM_KINDS + PROMPTS
+BITS = 32
+MAX_MENU = 128
+MAX_POTIONS = 5
+POTION_STRIDE = MAX_ENEMIES + 3  # discard, untargeted, self, enemies
+POTION = linked.ACTIONS
+MAP = POTION + MAX_POTIONS * POTION_STRIDE
+MENU = MAP + act_map.ACTIONS
+ACTIONS = MENU + MAX_MENU
+
+# Keep the linked combat prefix intact when warm-starting from two-room weights.
+_CONTEXT = 4 + BITS * (4 + MAX_POTIONS)
+_COMBAT = MAX_CARDS * (BITS + 1) + (1 + MAX_ENEMIES) * BITS * 3
+_OPTION = len(KINDS) + BITS + 3
+INPUTS = linked.INPUTS + _CONTEXT + _COMBAT + act_map.INPUTS + MAX_MENU * _OPTION
+
+
+def policy(seed, parent=None):
+    model = NeuralPolicy(INPUTS, ACTIONS, seed=seed, hidden_size=48)
+    if parent is not None:
+        _require(parent._topology() == (linked.INPUTS, 32, linked.ACTIONS), "Incompatible source policy")
+        model._w1[:32] = 0
+        model._w1[:32, :linked.INPUTS] = parent._w1
+        model._b1[:32] = parent._b1
+        model._w2[:linked.ACTIONS] = 0
+        model._w2[:linked.ACTIONS, :32] = parent._w2
+        model._b2[:linked.ACTIONS] = parent._b2
+    return model
+
+
+def _identity(name):
+    # Fixed-width encoding of a visible name. No effect text, rankings or RPC IDs.
+    data = sha256(_name(name).encode()).digest()[:BITS // 8]
+    return np.unpackbits(np.frombuffer(data, np.uint8)).astype(np.float32) * 2 - 1
+
+
+def _context(state):
+    hp, maximum = _number(state["current_hp"]), _number(state["max_hp"])
+    _require(0 < hp <= maximum and state["deck"] and len(state["potions"]) <= MAX_POTIONS,
+             "Invalid visible inventory")
+    deck, upgrades, relics = np.zeros((3, BITS), dtype=np.float32)
+    for card in state["deck"]:
+        code = _identity(card["model_id"])
+        deck += code
+        upgrades += code * _number(card["upgrades"])
+    for relic in state["relics"]:
+        relics += _identity(relic)
+    bottles = np.zeros((MAX_POTIONS, BITS), dtype=np.float32)
+    for i, item in enumerate(state["potions"]):
+        if item is not None:
+            bottles[i] = _identity(item)
+    return np.concatenate(([hp / 100, maximum / 100, _number(state["gold"]) / 100,
+                            _number(state["floor"]) / 20], _identity(state["boss"]),
+                           deck / 10, upgrades / 10, relics / 5, bottles.ravel()))
+
+
+def _potions(obs, slots, creatures):
+    targets = {c["combat_id"]: i + 2 for i, c in enumerate(creatures)}
+    bottles = obs["visible"]["potions"]
+    for action in obs["decision"]["legal_actions"]:
+        kind, params = action["kind"], action["parameters"]
+        if kind not in ("discard_potion", "use_potion"):
+            continue
+        i = _number(params["slot"])
+        _require(i < len(bottles) and bottles[i] == _name(params["model_id"]), "Wrong potion")
+        offset = 0
+        if kind == "use_potion":
+            target = params["target_id"]
+            offset = 1 if target is None else targets[_number(target)]
+        index = POTION + i * POTION_STRIDE + offset
+        _require(slots[index] is None, "Ambiguous potion action")
+        slots[index] = action["action_id"]
+
+
+def _combat_features(frame, prefix, extra, slots):
+    obs = frame["observation"]
+    hand, enemies, plays = linked.combat_slots(frame, potions=True)
+    slots[:linked.ACTIONS] = plays
+    combat = obs["combat"]
+    player, = [c for c in combat["creatures"] if c["side"] == "Player"]
+    _potions(obs, slots, [player, *enemies])
+    prefix[2:6] = [_number(obs["run"]["gold"]) / 100,
+                   *(_number(combat[k]) / 10 for k in ("energy", "max_energy", "turn"))]
+    for i, c in enumerate([player, *enemies]):
+        start = i * 3 * BITS
+        codes = extra[start:start + 3 * BITS].reshape(3, BITS)
+        codes[0] = _identity(c["model_id"])
+        stats = [_number(c["hp"]) / 100, _number(c["max_hp"]) / 100, _number(c["block"]) / 20]
+        amounts = {}
+        for power in c["powers"]:
+            name, amount = _name(power["model_id"]), power["amount"]
+            _require(type(amount) is int, "Invalid power")
+            amounts[name] = amounts.get(name, 0) + amount
+            codes[1] += _identity(name) * (amount / 10)
+        stats.extend(amounts.get(k, 0) / 10 for k in linked.POWERS)
+        if not i:
+            prefix[0] = 1
+            prefix[6:6 + linked.STATS] = stats
+            continue
+        intents = c["next_move"]["intents"]
+        _require(intents, "Missing intents")
+        types = set()
+        damage = repeats = 0
+        for intent in intents:
+            name = _name(intent["intent_type"])
+            types.add(name)
+            codes[2] += _identity(name)
+            if intent.get("damage") is not None:
+                damage += _number(intent["damage"])
+                repeats += _number(intent["repeats"])
+        base = linked.HEADER + (i - 1) * linked.ENEMY_WIDTH
+        prefix[base:base + linked.ENEMY_WIDTH] = [
+            *(c["model_id"] == k for k in linked.ENEMIES), *stats,
+            *(k in types for k in linked.INTENTS), damage / 20, repeats / 5]
+    for i, card in enumerate(hand):
+        name = _name(card["model_id"])
+        start = linked.HEADER + MAX_ENEMIES * linked.ENEMY_WIDTH + i * linked.CARD_WIDTH
+        cost = card["energy_cost"]
+        _require(type(cost) is int and type(card["costs_x"]) is bool, "Invalid cost")
+        prefix[start:start + linked.CARD_WIDTH] = [
+            *(name == k for k in linked.CARDS), _number(card["upgrades"]), cost / 5]
+        start = (MAX_ENEMIES + 1) * 3 * BITS + i * (BITS + 1)
+        extra[start:start + BITS] = _identity(name)
+        extra[start + BITS] = card["costs_x"]
+
+
+@dataclass(frozen=True)
+class Decision:
+    vector: np.ndarray
+    slots: tuple
+
+    @property
+    def mask(self):
+        return np.array([s is not None for s in self.slots])
+
+    def sample(self, model, rng):
+        return self.slots[rng.choice(ACTIONS, p=model.probabilities(self.vector, self.mask))]
+
+
+def encode_act(frame):
+    try:
+        obs = frame["observation"]
+        legal = _decision(frame, allow_prompt=True)
+        _require(legal and not obs["terminal"], "Expected a live decision")
+        vector = np.zeros(INPUTS, dtype=np.float32)
+        slots = [None] * ACTIONS
+        offset = linked.INPUTS
+        vector[offset:offset + _CONTEXT] = _context(obs["visible"])
+        offset += _CONTEXT
+        kind = obs["decision"]["kind"]
+        if kind == "combat_action":
+            _combat_features(frame, vector[:linked.INPUTS], vector[offset:offset + _COMBAT], slots)
+        elif kind == "map_choice":
+            _require(obs["map"]["boss"] == obs["visible"]["boss"], "Conflicting boss")
+            values, choices = act_map.encode_map(frame)
+            offset += _COMBAT
+            vector[offset:offset + act_map.INPUTS] = values
+            slots[MAP:MENU] = choices
+        else:
+            nested = obs.get("outstanding_choice") is not None or obs.get("outstanding_rewards") is not None
+            options = follow_up(obs, legal, MAX_MENU) if nested else menu_options(frame)
+            _require(len(options) <= MAX_MENU, "Too many menu choices")
+            rows = vector[-MAX_MENU * _OPTION:].reshape(MAX_MENU, _OPTION)
+            for i, (key, action, identity, cost) in enumerate(options):
+                params = legal[key]["parameters"]
+                slots[MENU + i] = key
+                rows[i, KINDS.index(action)] = 1
+                if identity:
+                    rows[i, len(KINDS):len(KINDS) + BITS] = _identity(identity)
+                rows[i, -3:] = cost / 100, params.get("option_index") == -1, params.get("is_proceed", False)
+        _require({s for s in slots if s is not None} == legal.keys() and np.isfinite(vector).all(),
+                 "Incomplete policy menu")
+        return Decision(vector, tuple(slots))
+    except (KeyError, AttributeError, TypeError, IndexError, OverflowError) as exc:
+        raise ValueError("Unsupported Act 1 input") from exc

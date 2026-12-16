@@ -25,6 +25,23 @@ py -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
 
+## Act 1 pilot
+
+From the first map, one Ironclad A0 network picks the route and plays until
+death or the Act 1 boss result. No boss rewards, Act 2 or live inputs. This
+is a separate diagnostic, not a full-act training mode. Requires the Windows
+[simulator setup](#simulator-benchmark) and a saved two-room population:
+
+```powershell
+.\.venv\Scripts\python.exe -B -W error -m tests.check_act_pilot --isolated-simulator "D:\Steam\steamapps\common\Slay the Spire 2" --network 19 --draw 94 --seeds SPIRETEST1 --verbose --repeat
+```
+
+Use `--fresh` for random weights without a checkpoint. Omit `--seeds` for
+both development maps. Each attempt runs in a fresh low-integrity worker.
+The command reads but never updates weights. Combat weights can transfer;
+new navigation, menu and potion outputs are untrained. The opening event
+is still missing. [Scope and evidence](CODE_BIBLE.md#act-1-pilot).
+
 ## Simulator training
 
 Open [Simulator](http://127.0.0.1:8766/#simulator). Use the [launch command](#simulator-benchmark)

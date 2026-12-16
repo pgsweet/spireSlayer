@@ -48,7 +48,7 @@ class LinkedDecision:
         return _name(self.action_ids[index])
 
 
-def combat_slots(frame):
+def combat_slots(frame, *, potions=False):
     """Match the complete native action set against an independent hand query."""
     legal = _decision(frame)
     obs = frame["observation"]
@@ -67,7 +67,7 @@ def combat_slots(frame):
     expected = {}
     for i, (card, ids) in enumerate(zip(hand, targets, strict=True)):
         kind = card["target_type"]
-        _require(kind in ("AnyEnemy", "Self", "AllEnemies", "None"), "Unsupported targeting")
+        _require(kind in ("AnyEnemy", "Self", "AllEnemies", "None", "RandomEnemy"), "Unsupported targeting")
         if ids is None:
             continue
         _require(isinstance(ids, list) and bool(ids) == (kind == "AnyEnemy")
@@ -80,6 +80,8 @@ def combat_slots(frame):
     slots = [None] * ACTIONS
     for action_id, action in legal.items():
         params = action["parameters"]
+        if potions and action["kind"] in ("use_potion", "discard_potion"):
+            continue  # Act policy validates and assigns potion slots separately.
         if action["kind"] == "end_turn":
             _require(params == {} and slots[END_TURN] is None, "Invalid End Turn")
             slots[END_TURN] = action_id
