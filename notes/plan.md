@@ -306,6 +306,34 @@ common trials before breeding. Keep evaluation seeds separate.
 This is a development target, not permission to run the game, take rewards,
 enable native training or exceed the simulator budget in [AGENTS.md](../AGENTS.md).
 
+## Proposed experiment with adaptive world seed counts
+
+Try increasing the number of worlds per generation as training progresses.
+The hypothesis is that more frequent breeding helps early exploration and
+more worlds make later selection less sensitive to a single lucky run.
+The current trainer still uses two worlds per generation.
+
+| Generations | Shared world seeds per network | Trials per generation (25 networks) |
+| --- | ---: | ---: |
+| 1–100 | 2 | 50 |
+| 101–300 | 5 | 125 |
+| 301–600 | 10 | 250 |
+| 601–1,000 | 20 | 500 |
+
+Start with the existing 20 training worlds so only the schedule changes.
+Give every network the same distinct worlds and the same action draw per
+world. Rotate through the pool before repeating worlds. Keep the policy,
+reward and breeding mix fixed. Require complete batches and keep invalid
+attempts separate. For the mutation schedule, compare clears and fitness
+per trial across generations so adding worlds cannot manufacture a record.
+
+The full schedule costs 305,000 scored trials before retries, versus
+50,000 at two seeds. Compare frozen champions across independent runs at
+equal trial budgets, recording elapsed time and retries. For example,
+25,000 trials buys 260 generations on this schedule or 500 at two seeds.
+Use the same held-out Act 1 maps and draws for both groups. Report clear
+rate, boss reach and mean depth. Keep evaluation results out of breeding.
+
 ## First battle experiment
 
 **Regression scope:** one network chooses the act opener, resolves any follow-up
