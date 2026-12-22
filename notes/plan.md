@@ -306,6 +306,23 @@ common trials before breeding. Keep evaluation seeds separate.
 This is a development target, not permission to run the game, take rewards,
 enable native training or exceed the simulator budget in [AGENTS.md](../AGENTS.md).
 
+## Priorities after the current 500-generation run
+
+Preserve the completed two-seed run as a baseline. Introduce these changes
+in order so we can measure the effect of each one separately.
+
+1. **Independent learning measurements.** Compare frozen champions every
+   25 generations on the same evaluation-only maps and draws. Start with
+   the existing Act 1 evaluation. Report valid trials, errors, average
+   depth, boss encounters and clears. Track later acts separately once
+   supported. Never use these results for breeding.
+2. **Adaptive world seed counts.** Test the [schedule below](#proposed-experiment-with-adaptive-world-seed-counts)
+   against the fixed two-seed baseline at equal simulation budgets.
+3. **Learned card embeddings.** Try a shared trainable vector per card
+   identity across hand, deck and choices. Evolve these vectors with the
+   policy from outcomes alone. Keep visible costs and upgrades separate.
+   Version the new layout and preserve replay of existing checkpoints.
+
 ## Proposed experiment with adaptive world seed counts
 
 Try increasing the number of worlds per generation as training progresses.
