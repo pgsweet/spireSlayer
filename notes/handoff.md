@@ -1,7 +1,8 @@
 # Campaign handoff
 
-Snapshot after code commit `6638e33`. This is a handoff, not a request to
-start training. Read [AGENTS.md](../AGENTS.md) before changing anything.
+Snapshot after the [campaign preflight](../README.md#before-continuing-training).
+Read [AGENTS.md](../AGENTS.md) before changing anything. Leave training
+stopped unless requested.
 
 ## Resume safely
 
@@ -9,13 +10,14 @@ start training. Read [AGENTS.md](../AGENTS.md) before changing anything.
   [Dashboard](http://127.0.0.1:8766/#simulator) on the PC, or the existing
   private [Tailscale route](../README.md#phone-access) on the phone. No
   live game window required. Never send live input or change the game save.
-- At handoff the dashboard was idle, status `cancelled`, with 668 **completed**
-  generations. A read-only SQLite check found 668 saved generations, 127
-  Act 2 entries and no Act 3 entries. Network 02 on SPIRETRAIN02 at generation
-  515 cleared Vantom and died at Kaiser Crab. This is the user's run, not
-  the separate 500-generation performance experiment in [plan.md](plan.md).
+- At handoff the dashboard was offline. Read-only SQLite inspection found
+  **357 completed generations** in the active run, 29 Act 2 entries and
+  no Act 3 entries. Generation 358 passed isolated replay and remains
+  unsaved. Its frozen population passed all 2,000 preflight cases.
+  The older 668-generation run reached Kaiser Crab. Its champion history
+  and the separate 500-generation experiment are historical.
 - Check current state first. If busy, leave it running. **Continue** adds
-  generations (at 668, up to 332 more). **New run** replaces the resumable
+  generations (at 357, up to 643 more). **New run** replaces the resumable
   population on first successful save. Do not start either without user
   direction. A cancelled job can resume from the last completed generation.
 
@@ -29,7 +31,7 @@ If the server is offline, see [Windows setup](../README.md#simulator-benchmark).
 The existing private server uses `--port 8766 --tailscale` with
 `--isolated-simulator "D:\Steam\steamapps\common\Slay the Spire 2"`.
 Check for an existing process first. The last launcher redirected stderr
-to `runs/dashboard-campaign515-stderr.log`; a new launcher may differ.
+to `runs/dashboard-event358-stderr.log`. A new launcher may differ.
 The active database is `runs/simulator-dashboard/act-training.sqlite3`.
 Use read-only SQLite for inspection and SQLite backup to a disposable
 directory for save/reload tests. Never commit local runs, logs or weights.
@@ -68,10 +70,10 @@ Time cold starts, warm batches and total elapsed time separately.
   reduced 24 batches from 58.835 to 50.342 s (51.137 s repeat). These are
   evaluation timings only. [Evidence](plan.md#act-1-boss).
 - The [fixed Act 1 benchmark](../README.md#act-1-performance) compares
-  against fresh processes. Its earlier 43.03x result missed the 50x gate.
+  against fresh processes. Its latest 46.11x result missed the 50x gate.
   Do not confuse that ratio with incremental campaign speed gains.
-- Last code verification: 337 Python tests passed. A disposable copy saved
-  and reloaded generations 515 and 516. For new changes run:
+- A disposable copy saved and reloaded generations 515 and 516.
+  For new changes run:
 
 ```powershell
 .\.venv\Scripts\python.exe -W error -m unittest discover

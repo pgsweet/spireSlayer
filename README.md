@@ -96,13 +96,37 @@ picks and can finish once the minimum is met. This supports up to 127 cards
 without enumerating combinations. Continue an existing run normally: the
 saved weights still fit and earlier generations keep their original scores.
 
-Campaigns support Dense Vegetation fights, Doll Room choices and up to
-six living enemies. Use **Continue** with existing campaign weights.
+Campaigns support Dense Vegetation fights, Doll Room choices, Amalgamator
+card combinations and up to six living enemies. Use **Continue** with
+existing campaign weights.
 Unsupported decisions or missing evidence
 stop training without scoring the partial generation. A 17-generation continuation on an isolated checkpoint copy
 reached Vantom on SPIRETEST2 and lost. In a later run, a continuation from
 generation 100 beat Vantom on SPIRETEST2 at generation 102, network #17,
 with 8 HP remaining. This was reproduced in isolation, not in the live game.
+
+### Before continuing training
+
+With training idle and a resumable campaign, run the optional preflight
+from the repository root. It reads the checkpoint once, freezes all 25
+networks and uses the restricted headless workers. It never breeds, saves
+results, changes the dashboard history or controls the live game.
+
+```powershell
+.\.venv\Scripts\python.exe -B -W error -m tests.check_act_speed --isolated-simulator "D:\Steam\steamapps\common\Slay the Spire 2" --preflight runs/simulator-dashboard
+```
+
+The first 50 cases match the next scheduled generation. The check covers
+all 20 training maps using the upcoming action draw and three retry draws,
+for up to 2,000 trials. Draws change how the policy samples legal actions.
+They do not force specific cards into a hand. New routes, decks and later
+populations can still hit unsupported decisions such as Crystal Sphere.
+
+A failed worker ends that batch. The check reports its map, draw and
+network, continues with the other batches and exits unsuccessfully. Only
+complete batches count. Validation errors stop the check immediately.
+Look for the first worker traceback above the summary. A rejected card
+play includes the selected card name when the simulator reports an error.
 
 ### Unseen maps
 

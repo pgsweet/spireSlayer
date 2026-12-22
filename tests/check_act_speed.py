@@ -52,20 +52,62 @@ def campaign_digest(run, generation, cases):
     return sha256(json.dumps(ordered, sort_keys=True, allow_nan=False).encode()).hexdigest()
 
 
-def replay_next(root, directory, repeats, expected):
-    """Time identical full batches from a read-only snapshot, including host rollovers."""
+def snapshot(directory):
+    """Read the next campaign population without opening the checkpoint for writing."""
     path = training.Checkpoints(directory).path
+    if path.is_symlink():
+        raise ValueError("Unexpected campaign database link")
     with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+        db.execute("PRAGMA trusted_schema=OFF")
         db.execute("BEGIN")
-        run, last, spec = db.execute("SELECT run,gen,spec FROM active WHERE id=1").fetchone()
-        if not training.is_campaign_spec(spec) or not 1 <= last < training.LIMIT:
+        active = db.execute("SELECT run,gen,spec FROM active WHERE id=1").fetchone()
+        if active is None:
+            raise ValueError("Missing active campaign")
+        run, last, spec = active
+        if not (training.is_campaign_spec(spec) and type(run) is int and 0 < run < 2**52
+                and type(last) is int and 1 <= last < training.LIMIT):
             raise ValueError("Expected a resumable campaign")
         parents = []
         for slot, data, checksum in db.execute("SELECT slot,model,digest FROM population ORDER BY slot"):
             if slot != len(parents) or sha256(data).digest() != checksum:
                 raise ValueError("Invalid population")
             parents.append(worker.unpack_policy(data))
-    n = last + 1
+    if len(parents) != training.SIZE:
+        raise ValueError("Incomplete population")
+    return run, last + 1, parents
+
+
+def preflight(lanes, run, generation, parents):
+    """Exercise the frozen population on every training map with each scheduled draw."""
+    size = len(worker.TRAINING_POOL) // 2
+    block, offset = divmod(generation - 1, size)
+    pairs = [training.seed_pair(run, block * size + 1 + i) for i in range(size)]
+    pairs = pairs[offset:] + pairs[:offset]  # Start with the exact upcoming pair.
+    failed = steps = completed = 0
+    for attempt in range(training.MAX_RETRIES + 1):
+        draw = training.SPEC["draw_start"] + generation + attempt * training.LIMIT
+        for seeds in pairs:
+            try:
+                rows = worker.run_population(lanes, parents, draw, lambda *_: None, Event(), seeds=seeds)
+            except worker.TrialFailure as exc:
+                print(f"Incomplete batch on {seeds}: {exc}", flush=True)
+                failed += 1
+                continue
+            expected = {(seed, slot, draw) for seed in seeds for slot in range(training.SIZE)}
+            if (len(rows) != training.TOTAL or
+                    {(r["seed"], r["network"], r["draw"]) for r in rows} != expected):
+                raise ValueError("Incomplete preflight results")
+            completed += len(rows)
+            steps += sum(row["steps"] for row in rows)
+        print(f"Through draw {draw}, completed batches cover {completed} trials and {steps} steps.", flush=True)
+    if failed:
+        unit = "batch" if failed == 1 else "batches"
+        raise RuntimeError(f"{failed} incomplete {unit}. See the first worker error for each failure.")
+
+
+def replay_next(root, directory, repeats, expected):
+    """Time identical full batches from a read-only snapshot, including host rollovers."""
+    run, n, parents = snapshot(directory)
     seeds = training.seed_pair(run, n)
     elapsed = []
     with worker.prepared(root, campaign=True) as lanes:
@@ -156,18 +198,28 @@ if __name__ == "__main__":
     parser.add_argument("--isolated-simulator", type=Path, required=True)
     parser.add_argument("--repeats", type=int, default=5, choices=range(3, 11))
     parser.add_argument("--target", type=float, default=50)
-    parser.add_argument("--campaign-generations", type=int,
-                        help="Measure fresh campaign training instead of the fixed Act 1 speed ratio")
-    parser.add_argument("--replay-next", type=Path, help="Read-only campaign checkpoint directory")
-    parser.add_argument("--batches", type=int, default=24)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--campaign-generations", type=int,
+                      help="Measure fresh campaign training instead of the fixed Act 1 speed ratio")
+    mode.add_argument("--replay-next", type=Path, help="Read-only campaign checkpoint directory")
+    mode.add_argument("--preflight", type=Path, help="Check all training maps on frozen checkpoint weights")
+    parser.add_argument("--batches", type=int, help="Replay repetitions, default 24")
     parser.add_argument("--expect-digest")
     args = parser.parse_args()
     if not math.isfinite(args.target) or args.target <= 0:
         parser.error("Expected positive speedup")
-    if args.replay_next is not None:
-        if args.campaign_generations is not None or not 2 <= args.batches <= 100:
+    if args.replay_next is None and (args.expect_digest is not None or args.batches is not None):
+        parser.error("--expect-digest and --batches require --replay-next")
+    if args.preflight is not None:
+        current = snapshot(args.preflight)
+        with worker.prepared(args.isolated_simulator, campaign=True) as runtime:
+            preflight(runtime, *current)
+        print(f"Preflight passed for the frozen generation {current[1]} population.", flush=True)
+    elif args.replay_next is not None:
+        batches = 24 if args.batches is None else args.batches
+        if not 2 <= batches <= 100:
             parser.error("Replay needs 2..100 batches and cannot train")
-        replay_next(args.isolated_simulator, args.replay_next, args.batches, args.expect_digest)
+        replay_next(args.isolated_simulator, args.replay_next, batches, args.expect_digest)
     elif args.campaign_generations is None:
         check(args.isolated_simulator, args.repeats, args.target)
     elif 1 <= args.campaign_generations <= training.LIMIT:

@@ -7,10 +7,11 @@ from unittest.mock import patch
 
 from src import campaign as evaluator
 from src import act_training as training
-from src.training.act_policy import encode_act, policy
+from src.training.act_policy import Decision, encode_act, policy
 from tests.check_act_pilot import BUILD, play
 from tests.test_act_map import frame_for, point
 from tests.test_act_policy import boss_trace, visible, with_neow
+from tests.test_linked_policy import combat_frame
 from tests.test_room_choices import action, menu
 
 
@@ -76,7 +77,10 @@ class CampaignTests(unittest.TestCase):
                             observation_schema_version=2, certifying=False,
                             methods=["hello", "run_reset", "run_step", "close"])
             self.calls.append(params.get("action_id"))
-            return next(steps)
+            reply = next(steps)
+            if isinstance(reply, Exception):
+                raise reply
+            return reply
 
         with patch("tests.check_act_pilot.verify_decision"):
             return play(call, policy(0), "test", 42, network=0, campaign=True)
@@ -103,6 +107,25 @@ class CampaignTests(unittest.TestCase):
             self.attempt(frames)
         self.assertIn("Event: DOLL_ROOM", failure.exception.__notes__)
         self.assertEqual(len(self.calls), 4)
+
+    def test_native_play_failure_reports_the_selected_card_before_the_step(self):
+        frames = campaign(loss=0)
+        battle = frames[3]
+        source = combat_frame()
+        battle["legal_actions"][:] = source["legal_actions"]
+        battle["observation"]["combat"] = source["observation"]["combat"]
+        failure = RuntimeError("headless failure")
+        frames[4] = failure
+        sample = Decision.sample
+
+        def choose(decision, model, rng):
+            return "block" if "block" in decision.slots else sample(decision, model, rng)
+
+        with patch.object(Decision, "sample", choose), self.assertRaises(RuntimeError) as raised:
+            self.attempt(frames)
+        self.assertIs(raised.exception, failure)
+        self.assertEqual(self.calls[-1], "block")
+        self.assertIn("Selected card: DEFEND_IRONCLAD", failure.__notes__)
 
     def test_event_combat_requires_verified_entry_and_outcomes(self):
         frames = campaign(loss=0, event_fight=True)

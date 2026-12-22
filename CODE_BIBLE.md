@@ -398,6 +398,14 @@ parent accepts terminal row 15 or 16 for later acts, but only the pilot
 has the actual map graph. Keep frame zero, the preceding transition,
 current fight and boss entry alive until their checks finish.
 
+The [campaign preflight](README.md#before-continuing-training) shares
+the read-only population snapshot with replay. `tests/check_act_speed.py`
+rotates the current shuffled block to start on the upcoming map pair.
+Each draw checks the entire block with the same weights. An incomplete
+batch fails the check even if every subsequent batch succeeds. The
+pilot identifies a failed play from the preceding verified hand using
+both card IDs. These diagnostics stay in local worker output.
+
 `src/act_training.py` owns the genetic job, separately from two-room training.
 GET `/api/benchmarks` returns `act.history` for the active run and one
 `act.detail` matrix (live or latest, or pin `?act_generation=1`). POST

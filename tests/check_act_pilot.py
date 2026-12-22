@@ -103,6 +103,12 @@ def play(call, model, seed, draw, *, verbose=False, limit=1600, network=None, ca
                 frame = call("run_step", dict(action_id=choice))
             except RuntimeError as exc:
                 exc.add_note(f"Act {act_index + 1}, step {i}, {kind}, action {choice}")
+                if kind == "combat_action" and choice in legal and legal[choice]["kind"] == "play_card":
+                    params = legal[choice]["parameters"]
+                    hand, = [p["cards"] for p in obs["combat"]["piles"] if p["name"] == "Hand"]
+                    for card in hand:
+                        if (card["net_id"], card["instance_id"]) == (params["card_id"], params["instance_id"]):
+                            exc.add_note(f"Selected card: {card['model_id']}")
                 raise
             _require(frame["transition"]["action_id"] == choice, "Wrong step acknowledged")
         frames.append(frame)

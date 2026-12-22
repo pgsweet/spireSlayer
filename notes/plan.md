@@ -283,6 +283,17 @@ common trials before breeding. Keep evaluation seeds separate.
    batch 5.105 s and median warm evaluation 0.980 s (46.11x, below 50x).
    Median warm training including breeding and saves took 2.054 s.
 
+   **[Before continuing training](../README.md#before-continuing-training).**
+   From the generation 357 checkpoint, the frozen population for generation
+   358 completed all 2,000 cases on each of two checks. Each covered 20
+   training maps, 25 networks and draws 20358, 21358, 22358 and 23358,
+   totaling 293,549 steps. The actual next pair (SPIRETRAIN02 and
+   SPIRETRAIN21, draw 20358) matched all 50 results and traces before and
+   after the Amalgamator fix. The final replay took 6.512 s cold and
+   2.269 s warm for 9,449 steps. The broader check measures simulator
+   reliability on these cases only. It neither advances the population
+   nor tests unseen maps.
+
 6. **Frozen holdout baseline at generation 399.** Ten distinct champions,
    50 maps each, draw 71001. After sharing the campaign transform preview
    guard with Act 1, 18 wins in 480 completed attempts. 20 invalid trials
