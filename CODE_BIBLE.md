@@ -445,7 +445,11 @@ target it by hand slot and 10–14 by potion slot. Use the full input vector
 even when no legal action targets it. The first five enemies, network shape
 and historical weights are unchanged. The campaign host also skips the
 missing debug audio call in Doll Room's opening hook so the native event
-can initialize its options. Load only explicitly
+can initialize its options. Amalgamator's continuation can request the
+screen-shake receiver after the event's initial presentation scope ends.
+Only that event's nested callers get the existing placeholder for
+`NGame.Instance`. Card selection and deck changes still run natively.
+The prior schema 6 pin remains readable. Load only explicitly
 recognized older specifications and never recompute past scores. The prior
 schema 3 host differs only in Demon Form animation handling. Suppress
 `NDemonFormVfx.Create` only, never power application or turn effects.

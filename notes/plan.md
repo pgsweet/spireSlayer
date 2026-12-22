@@ -267,6 +267,22 @@ common trials before breeding. Keep evaluation seeds separate.
    Generation 358 reloaded with zero retries. Draw 23358 also completed
    as a full warm batch in 2.38 s.
 
+   **Amalgamator regression.** Reconstructed the active population in memory
+   from saved outcomes. All 357 champion weights and all 25 active networks
+   matched byte for byte. Of 27 previously rejected cases replayed in fresh
+   restricted workers, 25 completed and two Act 2 errors reproduced.
+   Generation 283, network 13, SPIRETRAIN07, draw 20283 failed at step 262
+   resuming CombineStrikes. With the screen-shake fix, the first pick left
+   the deck unchanged. The second removed two base Strikes and added one
+   Ultimate Strike. Two fresh replays matched through death at step 291.
+   CombineDefends has not been verified separately. The other failure,
+   Crystal Sphere at generation 144, network 08, SPIRETRAIN13, draw 20144,
+   needs a native minigame decision interface. Never auto-resolve it.
+   The separate fixed Act 1 check matched all traces and reloaded the
+   disposable checkpoint. Fresh processes took 45.170 s, the first pooled
+   batch 5.105 s and median warm evaluation 0.980 s (46.11x, below 50x).
+   Median warm training including breeding and saves took 2.054 s.
+
 6. **Frozen holdout baseline at generation 399.** Ten distinct champions,
    50 maps each, draw 71001. After sharing the campaign transform preview
    guard with Act 1, 18 wins in 480 completed attempts. 20 invalid trials

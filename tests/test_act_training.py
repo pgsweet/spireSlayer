@@ -154,11 +154,15 @@ class PersistenceTests(TestCase):
             self.assertEqual(short["route"], full["route"][-1:])
         self.assertEqual([c["draw"] for c in restored.batches[0]], [21001] * 50)
 
-        # Resume both schema 5 campaign hosts, without accepting mismatched pins.
-        for host in ("F8E4B83490DE0EC7F290DAE83416EE7D03C7CD2D244233E16676BBFAA20D260B",
-                     "5418F3EA5503D1B464D2F07C97061F3E358A1DEC5DE1C749551852180D2BEBD0"):
-            prior = dict(training.CAMPAIGN_SPEC, schema=5, host=host)
-            self.assertFalse(training.is_campaign_spec(training._json(dict(prior, schema=6))))
+        # Resume each previous campaign host only with its original schema.
+        for schema, host in (
+            (5, "F8E4B83490DE0EC7F290DAE83416EE7D03C7CD2D244233E16676BBFAA20D260B"),
+            (5, "5418F3EA5503D1B464D2F07C97061F3E358A1DEC5DE1C749551852180D2BEBD0"),
+            (6, "1A926EE592FE04D37BD04B982FBFA74DFCA13E01DAB93C5DEFAFEB58F8A85540"),
+        ):
+            prior = dict(training.CAMPAIGN_SPEC, schema=schema, host=host)
+            wrong = dict(prior, schema=6 if schema == 5 else 5)
+            self.assertFalse(training.is_campaign_spec(training._json(wrong)))
             with closing(sqlite3.connect(job.store.path)) as db, db:
                 db.execute("UPDATE active SET spec=?", (training._json(prior),))
             resumed = training.ActTraining(Runs(folder), ("root",))

@@ -105,7 +105,22 @@ diff --git a/src/Sts2.NativeSim.Core/PersistentNativeCombatEnvironment.cs b/src/
 -            _runStage = "map";
 +            _runStage = "event";
              return;
-@@ -2545,2 +2574,6 @@
+@@ -2492,5 +2521,13 @@
+     private static bool ReturnScopedPresentationObject(MethodBase __originalMethod, ref object? __result)
+     {
+-        if (!_eventPresentationScope) return true;
++        // Amalgamator resumes after the card picker, outside the initial event scope.
++        // Only supply the receiver for the already disabled screen shake.
++        if (!_eventPresentationScope)
++        {
++            if (_activeEnvironment?._eventId != "AMALGAMATOR" ||
++                __originalMethod.DeclaringType?.FullName != "MegaCrit.Sts2.Core.Nodes.NGame" ||
++                new StackFrame(2).GetMethod()?.DeclaringType?.DeclaringType?.FullName !=
++                    "MegaCrit.Sts2.Core.Models.Events.Amalgamator") return true;
++        }
+         __result = RuntimeHelpers.GetUninitializedObject(((MethodInfo)__originalMethod).ReturnType);
+         return false;
+@@ -2545,2 +2582,6 @@
 -        string? caller = new StackFrame(3).GetMethod()?.DeclaringType?.FullName;
 +        var method = new StackFrame(3).GetMethod();
 +        string? caller = method?.DeclaringType?.FullName;
