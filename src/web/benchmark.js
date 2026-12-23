@@ -577,9 +577,9 @@ function actScore(trial) {
   return `${fitnessLabel(trial.fitness)} fitness · ${kills} · ${elites} · +${fitnessLabel(trial.damage_bonus)} damage bonus`;
 }
 
-// Only cross-generation comparisons need normalization. Population ranks use raw totals.
-function historyScores(h, adaptive) {
-  if (!adaptive || !h.cases?.length) return h;
+// The checkpoint stores totals, including each model's contribution to avg_fitness.
+function historyScores(h) {
+  if (!h.cases?.length) return h;
   const scores = { ...h };
   for (const key of ["fitness", "avg_fitness", "max_fitness", "clears", "points"]) {
     if (Number.isFinite(h[key])) scores[key] /= h.cases.length;
@@ -587,15 +587,15 @@ function historyScores(h, adaptive) {
   return scores;
 }
 
-function actTrends(history, adaptive = false) {
+function actTrends(history) {
   const scored = history.filter((h) => Number.isFinite(h.avg_fitness) && Number.isFinite(h.max_fitness))
-    .map((h) => historyScores(h, adaptive));
+    .map(historyScores);
   show("#actTrends", scored.length >= 2);
   if (scored.length < 2) return;
   const last = scored.at(-1);
   for (const [name, key, digits] of [["Mean", "avg_fitness", 2], ["Max", "max_fitness", 1]]) {
     const id = "#act" + name;
-    $(id + "Label").textContent = (name === "Mean" ? "Mean" : "Highest") + " fitness" + (adaptive ? " per map" : "");
+    $(id + "Label").textContent = (name === "Mean" ? "Mean" : "Highest") + " fitness per map";
     const peak = scored.reduce((a, b) => a[key] > b[key] ? a : b);
     $(id + "Value").textContent = fitnessLabel(last[key], digits);
     $(id + "Peak").textContent = "Peak " + fitnessLabel(peak[key], digits) + " · Gen " + peak.generation;
@@ -835,7 +835,8 @@ const speciesChart = {
 function liveChampions(t) {
   const history = new Map(t.history.map((h) => [h.generation, h]));
   return t.live_play.top_generations.map((id) => history.get(id))
-    .filter((h) => h?.cases?.length && h.weights_saved !== false && Number.isFinite(h.fitness));
+    .filter((h) => h?.cases?.length && h.weights_saved !== false && Number.isFinite(h.fitness) &&
+      (!t.selective || h.qualification?.maps > 0));
 }
 
 const livePlay = {
@@ -865,8 +866,10 @@ const livePlay = {
     const index = rows.findIndex((h) => h.generation === this.generation);
     const chosen = rows[index];
     $("#liveBoardNote").textContent = "Up to 10 distinct models across " + fmt(t.history.length) +
-      (t.history.length === 1 ? " generation" : " generations") +
-      " in this run. Ranked by act clears per map, then fitness per map.";
+      (t.history.length === 1 ? " generation" : " generations") + " in this run. " +
+      (t.selective
+        ? `Ranked by mean fitness on ${rows[0].qualification.maps} qualification maps, then act clears. Floor is from training.`
+        : "Ranked by act clears per map, then fitness per map.");
     // Keep the focused row and select intact when only the game status changes.
     const key = [this.run, ...rows.map((h) => h.generation)].join("-");
     if (key !== this.listKey) {
@@ -882,9 +885,10 @@ const livePlay = {
         const button = actNode("button", "Gen " + h.generation);
         const cell = actNode("td");
         cell.append(button);
-        const score = historyScores(h, true);
+        const score = t.selective ? h.qualification : h;
+        const maps = t.selective ? score.maps : h.cases.length;
         row.append(actNode("td", i + 1), cell, actNode("td", slotLabel(h.network)),
-          actNode("td", score.clears.toFixed(2)), actNode("td", fitnessLabel(score.fitness)), actNode("td", h.furthest));
+          actNode("td", (score.clears / maps).toFixed(2)), actNode("td", fitnessLabel(score.fitness / maps)), actNode("td", h.furthest));
         return row;
       }));
     }
@@ -895,9 +899,14 @@ const livePlay = {
     $("#liveModel").textContent = chosen ? "Model " + slotLabel(chosen.network) : "Choose a champion";
     $("#liveRank").textContent = chosen ? (index === 0 ? "Best in run" : "Rank " + (index + 1)) : "";
     const stats = chosen ? [
-      ["Training maps", chosen.cases.length], ["Total fitness", fitnessLabel(chosen.fitness)],
-      ["Act clears", chosen.clears], ["Furthest floor", chosen.furthest],
+      [t.selective ? "Training fitness/map" : "Mean fitness per map", fitnessLabel(historyScores(chosen).fitness)],
+      ["Training maps", chosen.cases.length], ["Training total fitness", fitnessLabel(chosen.fitness)],
+      ["Training act clears", chosen.clears], ["Furthest floor", chosen.furthest],
     ] : [];
+    if (chosen && t.selective) {
+      const q = chosen.qualification;
+      stats.unshift(["Qualification fitness/map", fitnessLabel(q.fitness / q.maps)]);
+    }
     if (chosen?.species_id) stats.push(["Species", "S" + chosen.species_id]);
     const assessment = chosen && t.measurements?.find((m) => m.generation === chosen.generation && m.network === chosen.network);
     if (assessment) stats.push(["Act 1 assessment wins", assessment.wins + " / " + assessment.valid]);
@@ -964,13 +973,13 @@ function campaignPanel(t, champion) {
   }
 }
 
-function actStats(h, adaptive) {
+function actStats(h) {
   show("#actStats", h?.fitness != null);
   if (h?.fitness == null) return;
-  const scores = historyScores(h, adaptive);
+  const scores = historyScores(h);
   const stats = [
     [`Gen ${h.generation} · ${slotLabel(h.network)}`, h.origin],
-    ["Champion / mean fitness" + (adaptive ? " per map" : ""), `${fitnessLabel(scores.fitness)} / ${fitnessLabel(scores.avg_fitness, 2)}`],
+    ["Champion / population fitness per map", `${fitnessLabel(scores.fitness)} / ${fitnessLabel(scores.avg_fitness, 2)}`],
     ["Max / mean row", `${h.max_row} / ${h.avg_row.toFixed(2)}`],
     ["First fight survival", pct(h.survival)],
     ["Diversity", pct(h.diversity)],
@@ -1110,9 +1119,9 @@ const actView = {
     this.descending = key !== this.sortKey || !this.descending;
     this.sortKey = key;
   },
-  champions(history, adaptive = false) {
+  champions(history) {
     // Keep the underlying history chronological for the selector and latest stats.
-    return history.map((h) => historyScores(h, adaptive)).sort((a, b) => {
+    return history.map(historyScores).sort((a, b) => {
       const x = a[this.sortKey], y = b[this.sortKey];
       if (Number.isFinite(x) !== Number.isFinite(y)) return Number.isFinite(x) ? -1 : 1;
       return (this.descending ? y - x : x - y) || b.generation - a.generation;
@@ -1184,9 +1193,11 @@ const actView = {
     const key = [t.generation, t.status, this.sortKey, this.descending].join(":");
     if (this.historyKey !== key) {
       this.historyKey = key;
-      actTrends(t.history, t.adaptive);
+      actTrends(t.history);
+      $("#actSelection").textContent = t.selective
+        ? "Champions rank by mean fitness across training maps, then boss clears. A shared set of qualification trials ranks the top ten for breeding and Live Play."
+        : "Champions rank by boss clears, then mean fitness. Legacy generations use kills after clears.";
       speciesChart.render(t);
-      show("#actPerMap", !!t.adaptive);
       for (const button of document.querySelectorAll("#actHistoryHead button")) {
         const header = button.parentElement;
         if (button.dataset.sort === this.sortKey)
@@ -1210,7 +1221,7 @@ const actView = {
         for (const h of t.history)
           pick.add(new Option("Generation " + h.generation, h.generation), 1);
         const existing = new Map(Array.from(body.rows, (row) => [Number(row.dataset.generation), row]));
-        this.champions(t.history, t.adaptive).forEach((h, index) => {
+        this.champions(t.history).forEach((h, index) => {
           const prior = existing.get(h.generation);
           if (prior) {
             if (body.rows[index] !== prior) body.insertBefore(prior, body.rows[index]);
@@ -1222,8 +1233,8 @@ const actView = {
           name.append(actNode("button", slotLabel(h.network)));
           row.append(actNode("th", h.generation), name,
             actNode("td", h.fitness == null ? "Legacy" : fitnessLabel(h.fitness)),
-            actNode("td", t.adaptive ? h.points.toFixed(2) : h.points), actNode("td", fitnessLabel(h.avg_fitness, 2)),
-            actNode("td", t.adaptive ? h.clears.toFixed(2) : h.clears), actNode("td", h.furthest));
+            actNode("td", h.points.toFixed(2)), actNode("td", fitnessLabel(h.avg_fitness, 2)),
+            actNode("td", h.clears.toFixed(2)), actNode("td", h.furthest));
           if (t.adaptive) {
             const cell = actNode("td");
             cell.append(actNode("button", `View ${h.cases.length} maps`));
@@ -1249,7 +1260,7 @@ const actView = {
     const summary = champion ?? t.history.at(-1);
     if (this.summaryGeneration !== summary?.generation) {
       this.summaryGeneration = summary?.generation;
-      actStats(summary, t.adaptive);
+      actStats(summary);
     }
     if (!d) show("#actMetrics", false);
     show("#actPopulation", !!(d || champion));
@@ -1269,8 +1280,8 @@ const actView = {
         results,
         cells: seeds.map((seed) => results.find((r) => r.seed === seed)),
         clears: results.reduce((total, r) => total + (r.clears ?? Number(r.outcome === "boss_clear")), 0),
-        fitness: results.length && results.every((r) => Number.isFinite(r.fitness))
-          ? results.reduce((sum, r) => sum + r.fitness, 0) : null,
+        fitness: results.length && results.length === seeds.length && results.every((r) => Number.isFinite(r.fitness))
+          ? results.reduce((sum, r) => sum + r.fitness, 0) / results.length : null,
         points: results.reduce((sum, r) => sum + r.points, 0),
       };
     });
@@ -1283,19 +1294,26 @@ const actView = {
     this.optionsKey = key;
     if (d) decisionMetrics(t);
     const legacy = champion != null && champion.fitness == null;
-    $("#actRank").textContent = legacy ? "Clears, then kills" : "Clears, then fitness";
-    if (order === "rank")
-      rows.sort((a, b) => Number(!a.results.length) - Number(!b.results.length) ||
-        b.clears - a.clears || (legacy ? b.points - a.points : b.fitness - a.fitness));
-    this.networkOptions(rows, selected, seeds.length, t.adaptive);
+    $("#actRank").textContent = legacy ? "Clears, then kills" :
+      t.selective ? "Mean fitness, then clears" : "Clears, then mean fitness";
+    if (order === "rank") {
+      rows.sort((a, b) => {
+        // Partial trials show progress only. Keep them below completed models.
+        if (a.results.length !== b.results.length) return b.results.length - a.results.length;
+        if (a.results.length !== seeds.length) return 0;
+        if (legacy) return b.clears - a.clears || b.points - a.points;
+        return t.selective ? b.fitness - a.fitness || b.clears - a.clears
+          : b.clears - a.clears || b.fitness - a.fitness;
+      });
+    }
+    this.networkOptions(rows, selected, seeds.length);
     this.inspect(seeds, selected, active, champion, generation);
   },
-  networkOptions(rows, selected, count, adaptive) {
+  networkOptions(rows, selected, count) {
     const pick = $("#actNetworkPick");
-    const unit = adaptive ? " total fitness · " : " fitness · ";
     pick.replaceChildren(...rows.map((row) => {
       const score = row.results.length === count
-        ? (row.fitness == null ? "" : fitnessLabel(row.fitness) + unit) + row.points + " kills"
+        ? (row.fitness == null ? "" : fitnessLabel(row.fitness) + " fitness/map · ") + row.points + " kills"
         : row.results.length + " / " + count + " trials";
       const species = row.species ? ` · S${row.species}` : "";
       return new Option(slotLabel(row.id) + species + " · " + score, row.id);

@@ -7,7 +7,7 @@ import sqlite3
 
 from . import act_training as training, act_worker
 from .training.policy import NeuralPolicy
-from .training.act_genetics import comparable_score
+from . import qualification
 from .training import champion_archive
 
 
@@ -21,9 +21,11 @@ class WeightsEvicted(ValueError):
 
 
 def _winner(run_id, gen, raw, options=training.CampaignConfig()):
-    cases, diversity, seeds, _ = training.decode_record(run_id, gen, raw, options)
+    cases, diversity, seeds, _, trials = training.decode_record(run_id, gen, raw, options)
     _, winner = training.evaluate(run_id, gen, cases, legacy=diversity is None,
-                                  seeds=seeds or training.SEEDS, size=options.size)
+                                  seeds=seeds or training.SEEDS, size=options.size, selective=options.selective)
+    if options.selective:
+        winner["qualification"] = qualification.summary(trials, winner["network"])
     return winner
 
 
@@ -50,7 +52,7 @@ def _select(db, run_id, last, generation, modern, options):
             if best is not None:
                 raise ValueError("Legacy generation after scored Act 1 generation")
             continue
-        rank = "acts" in winner["cases"][0], comparable_score(winner), gen
+        rank = "acts" in winner["cases"][0], champion_archive.rank_key(winner)
         if best is None or rank > best[0]:
             best = rank, winner, raw
     if previous != last or not modern or best is None:
@@ -59,7 +61,7 @@ def _select(db, run_id, last, generation, modern, options):
 
 
 def load_champion(directory: Path, generation: int | None = None) -> tuple[NeuralPolicy, dict]:
-    """Select by clears, fitness and recency, or pin an active-run generation.
+    """Select by the saved campaign rules, or pin an active-run generation.
 
     Only the selected parent and its trial payload are digest-verified. Legacy
     parents can be requested explicitly; their fitness is unknown (None).

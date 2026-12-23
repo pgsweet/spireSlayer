@@ -44,10 +44,33 @@ class SpeciesCampaignTests(TestCase):
         with self.assertRaises(ValueError):
             training.campaign_metrics.species_profiles(cases, [7, 9, 7])
 
+    def test_mean_first_and_qualified_archive(self):
+        scores = [(1, 100), (0, 110), (1, 110)]
+        self.assertEqual(training.selection_scores(scores, True), [(100, 1), (110, 0), (110, 1)])
+        self.assertEqual(training.selection_scores(scores, False), scores)
+        archive = training.champion_archive
+
+        def row(n, score, clears=0):
+            return dict(generation=n, _model_hash=str(n), fitness=1000-n, clears=4,
+                        qualification=dict(fitness=score, clears=clears, maps=20))
+
+        prior = [row(i, i) for i in range(1, 11)]
+        self.assertEqual(archive.breakthrough(prior, row(11, 11)), 4)
+        self.assertEqual(archive.breakthrough(prior, row(11, 9, 1)), 2)
+        self.assertEqual(archive.breakthrough(prior, row(11, 2)), 1.5)
+        self.assertEqual(archive.breakthrough(prior, row(11, 1)), 1)
+        self.assertEqual(archive.breakthrough(prior, row(1, 12)), 1)
+        self.assertEqual(archive.top(prior + [row(11, 10)])[0], prior[-1])
+
     def test_species_checkpoint_round_trip_frozen_read_and_resume(self):
         folder = Path(self.enterContext(TemporaryDirectory()))
         self.enterContext(patch.object(act_worker, "prepared", return_value=nullcontext(None)))
         self.enterContext(patch.object(act_worker, "run_population", simulate))
+        def qualify(runtime, model, network, cancelled):
+            return [campaign_case(seed, training.qualification.DRAW, network, track=True)
+                    for seed in act_worker.TRAINING_POOL]
+
+        self.enterContext(patch.object(training.qualification, "evaluate", qualify))
         job = training.ActTraining(Runs(folder), (None,))
         run = job.request(0, 0, generations=1, fresh=True, population_size=50, embeddings=True, adaptive=True)
         job.runs.worker.join(30)
@@ -57,6 +80,8 @@ class SpeciesCampaignTests(TestCase):
         self.assertTrue(view["species_enabled"])
         row = view["history"][0]
         self.assertNotIn("_lineage", row)
+        self.assertTrue(view["selective"])
+        self.assertEqual(row["qualification"], dict(maps=20, fitness=600, clears=0))
         self.assertEqual(row["network"], 49)
         self.assertEqual(row["species_id"], view["detail"]["members"][49])
         self.assertEqual(sum(g["size"] for g in row["species"]), 50)
@@ -72,6 +97,11 @@ class SpeciesCampaignTests(TestCase):
         self.assertEqual(resumed.view(), view)
         with self.assertRaises(ValueError):
             resumed.request(1, run, generations=1, population_size=25)
+        with patch.object(training.qualification, "evaluate", return_value=[]):
+            with self.assertRaises(ValueError):
+                resumed._generation(None)
+        self.assertEqual(resumed.store.load()[3], job.history)
+        self.assertEqual(resumed.generation, 1)
         # Compare the actual next children across a reload without saving twice.
         with patch.object(job.store, "save"):
             job._generation(None)

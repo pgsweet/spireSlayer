@@ -361,10 +361,10 @@ breakthroughs that enter the top ten earn a smaller bonus.
 - [x] Keep a run-local leaderboard of ten distinct generation champions. Record the
   generation, species, map count, raw score and comparable score. Persist it
   with the checkpoint so resume cannot award the same bonus twice.
-- [x] Rank by clear rate, then mean fitness per map. Live Play and breeding
-  share this leaderboard. More recent generations win ranking ties.
-- [ ] Compare challengers and incumbents on the same fresh training maps
-  to measure sensitivity to map difficulty. Keep assessment maps out of selection.
+- [x] New species runs rank by mean fitness then act clears. Live Play and
+  breeding compare each winner on the same 20 training maps at draw 84001.
+  Incumbents win exact qualification ties. Assessment maps remain separate.
+  Older runs retain the original clear-rate-first ranking.
 - [x] Start after ten distinct models have qualified. Only a new entry that
   strictly beats the cutoff earns a bonus. Give incumbents bonus priority on ties and
   ignore unchanged champion copies. A record must beat the previous number

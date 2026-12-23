@@ -79,9 +79,9 @@ saves. It reports actual act reach, not a projection of Act 3 speed.
 .\.venv\Scripts\python.exe -B -W error -m tests.check_act_speed --isolated-simulator "D:\Steam\steamapps\common\Slay the Spire 2" --campaign-generations 10 --population-size 50
 ```
 
-Each trial continues until death or the Act 3 boss result. Total boss clears
-across all maps outrank all other results. Sum fitness across acts, then
-compare total fitness: +10 per completed floor, +3 per confirmed kill,
+Each trial continues until death or the Act 3 boss result. New species campaigns rank models by mean
+fitness per map, then total boss clears on those same maps. Fitness sums
+across acts within each map and awards +10 per completed floor, +3 per confirmed kill,
 +15 per won elite node, +30 on boss entry, +200 for a clear. A lost
 fight earns up to 10 more for the fraction of initial HP removed from
 surviving enemies. Kills don't also earn damage credit. No points for
@@ -122,8 +122,8 @@ After two scored generations, **Mean fitness** and **Highest fitness** plot
 the average and maximum network scores for each generation. Adaptive
 history, trends and mutation records compare scores per map. The large
 number is the latest value; the peak label marks the best value across the
-run. These are training results, not holdouts. The highest-scoring network
-can differ from the champion because boss clears take priority.
+run. These are training results, not holdouts. In older runs the highest-scoring network
+can differ from the champion because boss clears took priority.
 
 In **Champion history**, tap a column header to sort highest first, or
 tap it again to reverse. **Gen** restores newest first. Fixed runs show
@@ -146,10 +146,12 @@ a relic give no extra points. The existing reward for winning an elite remains.
 
 The local `runs/simulator-dashboard/act-training.sqlite3` stores every trial
 summary and the active offspring. Species campaigns retain weights for
-the ten best distinct generation champions by act clears per map, then
-fitness per map. A tie favors the more recent generation. On the next
-successful save of an older species run, the same rule applies to that run's
-history. SQLite can reuse released pages without shrinking the file.
+the ten best distinct generation champions. In a new run, each generation
+winner plays 20 additional trials on the same 20 training maps with a fixed
+draw. Live Play and breeding use qualification mean fitness, then act clears.
+Exact ties favor incumbents. An incomplete panel prevents the generation
+from saving. Resuming an older campaign preserves its original clear-rate,
+mean-fitness and recency order without qualification. SQLite can reuse released pages without shrinking the file.
 Only retained weights support historical replay.
 
 Once ten distinct champions qualify, a new entrant beating the cutoff gets
@@ -225,7 +227,7 @@ to load the latest local report under **Champion history > Unseen maps**.
 .\.venv\Scripts\python.exe -B -W error -m src.holdout --isolated-simulator "D:\Steam\steamapps\common\Slay the Spire 2"
 ~~~
 
-Champions are selected by training clears, fitness and recency before
+Champions are selected by the saved campaign ranking before
 evaluation. The table ranks by wins then valid attempts. Errors are neither
 wins nor deaths; means exclude errors and Win HP covers clears only. The
 same maps are reused for comparisons, not as fresh evidence on every run.

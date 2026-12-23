@@ -13,6 +13,7 @@ from threading import Event, Thread
 import numpy as np
 
 from . import act_worker
+from . import qualification
 from .training import act_genetics, act_policy, campaign_metrics, champion_archive, species
 from .training.evolution import _rank
 from .training.storage import unique_fields
@@ -89,7 +90,12 @@ def generation_seeds(run_id, generation, adaptive=False):
     raise ValueError("Generation beyond the campaign limit")
 
 
-def evaluate(run_id, generation, cases, *, legacy=False, seeds=SEEDS, size=SIZE):
+def selection_scores(scores, selective):
+    # Everyone plays the same maps. Integer totals order means exactly.
+    return [(fitness, clears) for clears, fitness in scores] if selective else scores
+
+
+def evaluate(run_id, generation, cases, *, legacy=False, seeds=SEEDS, size=SIZE, selective=False):
     """The isolated pilot verifies deaths and boss evidence; require a complete common matrix."""
     _require(len(seeds) == len(set(seeds)) in act_genetics.WIDTHS)
     _require(type(size) is int and size in species.SIZES and isinstance(cases, list)
@@ -110,7 +116,7 @@ def evaluate(run_id, generation, cases, *, legacy=False, seeds=SEEDS, size=SIZE)
     scores = [(sum(c.get("clears", int(c["outcome"] == "boss_clear")) for c in row.values()),
                sum(c["points" if legacy else "fitness"] for c in row.values())) for row in groups]
     # Use exactly the same permutation as breeding, without consuming its RNG.
-    best = int(_rank(scores, _rng(run_id, generation))[0])
+    best = int(_rank(selection_scores(scores, selective), _rng(run_id, generation))[0])
     trials = [groups[best][seed] for seed in seeds]
     winner = dict(generation=generation, network=best, clears=scores[best][0],
                   points=sum(c["points"] for c in trials), furthest=max(len(c["route"]) for c in trials), cases=trials)
@@ -183,13 +189,18 @@ class CampaignConfig:
     embeddings: bool = False
     # Absent for the original fixed 25-slot breeding schedule.
     species_size: int | None = None
+    selective: bool = False
 
     @property
     def size(self):
         return self.species_size or SIZE
 
 
-def campaign_spec(adaptive, embeddings, species_size=None):
+def campaign_spec(adaptive, embeddings, species_size=None, *, selective=False):
+    if selective:
+        _require(species_size is not None)
+        return dict(campaign_spec(adaptive, embeddings, species_size), schema=10,
+                    selection="mean-first-qualification-v1")
     _require(type(adaptive) is bool and type(embeddings) is bool)
     if species_size is not None:
         _require(type(species_size) is int and species_size in species.SIZES)
@@ -211,6 +222,8 @@ def campaign_config(spec):
                    for pin in (CAMPAIGN_PIN, PRE_EVENTS_CAMPAIGN, PRE_COMPACT_CAMPAIGN)):
                 return CampaignConfig(adaptive, embeddings)
             for size in species.SIZES:
+                if spec == _json(campaign_spec(adaptive, embeddings, size, selective=True)):
+                    return CampaignConfig(adaptive, embeddings, size, selective=True)
                 previous = dict(current, schema=8, networks=size, genetics="species-v1")
                 if spec in (_json(previous), _json(campaign_spec(adaptive, embeddings, size))):
                     return CampaignConfig(adaptive, embeddings, size)
@@ -257,7 +270,7 @@ def decode_record(run_id, generation, raw, config, previous=None):
     adaptive, embeddings = config.adaptive, config.embeddings
     if isinstance(record, list):
         _require(config == CampaignConfig())
-        return record, None, None, None
+        return record, None, None, None, None
     _require(isinstance(record, dict))
     seeds = None
     lineage = None
@@ -272,12 +285,14 @@ def decode_record(run_id, generation, raw, config, previous=None):
     if "seeds" in record:
         seeds = generation_seeds(run_id, generation, adaptive)
         _require(record.pop("seeds") == list(seeds))
+    trials = record.pop("qualification", None) if config.selective else None
+    _require(not config.selective or isinstance(trials, list))
     _require(set(record) == {"cases", "diversity"} and type(record["diversity"]) in (int, float)
              and 0 <= record["diversity"] <= 1)
     cases = record["cases"]
     if config != CampaignConfig():
         _require(isinstance(cases, list) and cases and isinstance(cases[0], dict) and "acts" in cases[0])
-    return cases, record["diversity"], seeds, lineage
+    return cases, record["diversity"], seeds, lineage, trials
 
 
 def model_matches(model, embeddings):
@@ -291,6 +306,7 @@ class Checkpoints:
         self.path = directory / "act-training.sqlite3"
         self.adaptive = self.embeddings = False
         self.species_size = None
+        self.selective = False
 
     def _connect(self):
         if self.path.is_symlink():
@@ -300,7 +316,7 @@ class Checkpoints:
         return db
 
     def save(self, run_id, generation, cases, parent, children, *, diversity, seeds=None, adaptive=False,
-             lineage=None, history=None):
+             lineage=None, history=None, trials=None):
         size = len(children)
         if lineage is None:
             _require(size == SIZE)
@@ -319,6 +335,10 @@ class Checkpoints:
             if lineage is not None:
                 record["experiment"]["species_size"] = size
                 record["lineage"] = lineage
+        if trials is not None:
+            _require(lineage is not None and history and
+                     qualification.summary(trials, history[-1]["network"]) == history[-1]["qualification"])
+            record["qualification"] = trials
         raw = _json(record)
         champion = act_worker.pack_policy(parent)
         stored = champion
@@ -352,7 +372,8 @@ class Checkpoints:
             spec = POOL_SPEC if seeds is not None else SPEC
             if "acts" in cases[0]:
                 _require(seeds is not None)
-                spec = campaign_spec(adaptive, embeddings, size if lineage is not None else None)
+                spec = campaign_spec(adaptive, embeddings, size if lineage is not None else None,
+                                     selective=trials is not None)
             db.execute("INSERT OR REPLACE INTO active VALUES (1,?,?,?)", (run_id, generation, _json(spec)))
             # Compute digests while SQLite writes the previous slots. Only this
             # thread touches the database and map preserves the exact slot order.
@@ -378,8 +399,9 @@ class Checkpoints:
             config = campaign_config(spec) if is_campaign_spec(spec) else CampaignConfig()
             self.adaptive, self.embeddings = config.adaptive, config.embeddings
             self.species_size = config.species_size
+            self.selective = config.selective
             compact = self.species_size is not None and spec == _json(
-                campaign_spec(self.adaptive, self.embeddings, self.species_size))
+                campaign_spec(self.adaptive, self.embeddings, self.species_size, selective=self.selective))
             batches, history = [], []
             lineage = None
             modern = False
@@ -391,11 +413,14 @@ class Checkpoints:
                 policy_hash = champion_archive.verify(raw, champion, digest)
                 if champion is not None:
                     _require(model_matches(act_worker.unpack_policy(champion), self.embeddings))
-                cases, diversity, seeds, lineage = decode_record(run_id, n, raw, config, lineage)
+                cases, diversity, seeds, lineage, trials = decode_record(run_id, n, raw, config, lineage)
                 legacy = diversity is None
                 _require(not (modern and legacy) and not (rotating and seeds is None))
                 rotating, modern = seeds is not None, not legacy
-                scores, winner = evaluate(run_id, n, cases, legacy=legacy, seeds=seeds or SEEDS, size=config.size)
+                scores, winner = evaluate(run_id, n, cases, legacy=legacy, seeds=seeds or SEEDS,
+                                          size=config.size, selective=config.selective)
+                if config.selective:
+                    winner["qualification"] = qualification.summary(trials, winner["network"])
                 _require(not campaign or "acts" in cases[0])
                 campaign = "acts" in cases[0]
                 if campaign:
@@ -432,6 +457,7 @@ class ActTraining:
         self.run_id, self.batches, self.population, self.history = self.store.load()
         self.adaptive, self.embeddings = self.store.adaptive, self.store.embeddings
         self.species_size = self.store.species_size
+        self.selective = self.store.selective
         self.target = self.generation
         self.status = "completed" if self.batches else "ready"
         self.error = None
@@ -511,7 +537,7 @@ class ActTraining:
                     adaptive=self.adaptive, embeddings=self.embeddings, schedule=SCHEDULE, metrics=metrics,
                     legacy=bool(self.history and "fitness" not in self.history[-1]),
                     target=self.target, limit=LIMIT, error=self.error, seeds=list(seeds), networks=self.population_size,
-                    population_size=self.population_size, species_enabled=self.species_size is not None,
+                    population_size=self.population_size, selective=self.selective, species_enabled=self.species_size is not None,
                     pool_size=len(act_worker.TRAINING_POOL), upcoming=list(upcoming),
                     interval=self.interval, assessing=self.assessing, measurements=self.measurements,
                     measurement_error=self.measurement_error,
@@ -547,10 +573,11 @@ class ActTraining:
                 _require(new_id != self.run_id)
                 self.previous = (self.run_id, self.population, self.batches, self.history,
                                  self.measurements, self.measurement_error, self.adaptive, self.embeddings,
-                                 self.species_size)
+                                 self.species_size, self.selective)
                 self.run_id, self.population, self.batches, self.history = new_id, None, [], []
                 self.adaptive, self.embeddings = adaptive, embeddings
                 self.species_size = population_size
+                self.selective = population_size is not None
                 self.measurements, self.measurement_error = [], None
             elif not self.population:
                 return None
@@ -569,7 +596,7 @@ class ActTraining:
         if self.previous is not None:
             (self.run_id, self.population, self.batches, self.history,
              self.measurements, self.measurement_error, self.adaptive, self.embeddings,
-             self.species_size) = self.previous
+             self.species_size, self.selective) = self.previous
             self.previous = None
             self.target = self.generation
         self.live, self.status, self.error = None, status, error
@@ -616,7 +643,8 @@ class ActTraining:
                 LOG.warning("Discarding incomplete campaign generation %s: %s", n, exc)
         self._check_stop()
         cases = sorted(self.live, key=lambda c: (c["network"], c["seed"]))
-        scores, best = evaluate(self.run_id, n, cases, seeds=seeds, size=size)
+        scores, best = evaluate(self.run_id, n, cases, seeds=seeds, size=size, selective=self.selective)
+        trials = None
         lineage = None
         diversity = act_genetics.diversity(parents)
         if self.species_size is None:
@@ -625,7 +653,13 @@ class ActTraining:
         else:
             previous = self.history[-1]["_lineage"] if self.history else None
             best["_model_hash"] = sha256(act_worker.pack_policy(parents[best["network"]])).hexdigest()
-            children, lineage = species.evolve(parents, scores, rng=_rng(self.run_id, n),
+            if self.selective:
+                slot = best["network"]
+                trials = qualification.evaluate(runtime, parents[slot], slot, self.cancelled)
+                self._check_stop()
+                best["qualification"] = qualification.summary(trials, slot)
+            ranked_scores = selection_scores(scores, self.selective)
+            children, lineage = species.evolve(parents, ranked_scores, rng=_rng(self.run_id, n),
                                                generation=n, width=len(seeds), previous=previous,
                                                bonus=champion_archive.breakthrough(self.history, best))
             _metrics(self.history, best, diversity, lineage, scores, cases)
@@ -637,7 +671,7 @@ class ActTraining:
             try:
                 self.store.save(self.run_id, n, cases, parents[best["network"]], children,
                                 diversity=best["diversity"], seeds=seeds, adaptive=self.adaptive, lineage=lineage,
-                                history=history)
+                                history=history, trials=trials)
             except (sqlite3.Error, OSError, ValueError) as exc:
                 raise CheckpointFailure from exc
             self.population, self.previous = children, None

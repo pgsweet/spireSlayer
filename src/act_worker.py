@@ -215,11 +215,16 @@ def run_population(runtime, population, draw, progress, cancelled, *, seeds=SEED
     lanes = runtime if isinstance(runtime, _Lanes) else None
     sizes = species.SIZES if lanes and lanes.campaign else (NETWORKS,)
     _require(isinstance(population, list) and len(population) in sizes, "Invalid Act population size")
-    size = len(population)
     _require(type(draw) is int and 0 <= draw < 2**32, "Expected an unsigned 32-bit draw")
     widths = WIDTHS if lanes and lanes.campaign else (2,)
     _require(len(seeds) == len(set(seeds)) in widths and set(seeds) <= set(TRAINING_POOL),
              "Expected a distinct set of training maps")
+    return _run_trials(runtime, dict(enumerate(population)), draw, progress, cancelled, seeds)
+
+
+def _run_trials(runtime, models, draw, progress, cancelled, seeds):
+    """Schedule validated slots and maps, preserving the original slot for single-model panels."""
+    lanes = runtime if isinstance(runtime, _Lanes) else None
     if cancelled.is_set():
         raise InterruptedError
     root, directory, digest = lanes.runtime if lanes else runtime
@@ -231,11 +236,11 @@ def run_population(runtime, population, draw, progress, cancelled, *, seeds=SEED
         data = pack_policy(model)
         return payload_version(data), sha256(data).hexdigest(), data if lanes else base64.b64encode(data).decode("ascii")
 
-    if lanes:
+    if lanes and len(models) > 1:
         with ThreadPoolExecutor(max_workers=4) as pool:
-            weights = list(pool.map(snapshot, population))
+            weights = dict(zip(models, pool.map(snapshot, models.values()), strict=True))
     else:
-        weights = [snapshot(model) for model in population]
+        weights = {slot: snapshot(model) for slot, model in models.items()}
 
     def execute(index, seed, network):
         if cancelled.is_set():
@@ -265,8 +270,8 @@ def run_population(runtime, population, draw, progress, cancelled, *, seeds=SEED
         return case
 
     # Interleave seeds to spread costly maps and reduce the tail of each batch.
-    schedule = ((seed, slot) for slot, seed in product(range(size), seeds)) if lanes else product(seeds, range(size))
-    total = len(seeds) * size
+    schedule = ((seed, slot) for slot, seed in product(models, seeds)) if lanes else product(seeds, models)
+    total = len(seeds) * len(models)
     cases = []
     workers = lanes.workers if lanes else _WORKERS
     with ThreadPoolExecutor(max_workers=workers) as pool:

@@ -10,7 +10,7 @@ import sqlite3
 
 from src import act_worker as worker
 from src.act_training import CampaignConfig, Checkpoints, campaign_config, is_campaign_spec
-from src.training.act_genetics import comparable_score
+from src.training.champion_archive import rank_key
 from src.frozen_champion import _winner, load_champion
 from src.training.act_one import _require
 from src.training.storage import atomic_output
@@ -27,7 +27,7 @@ def candidates(directory, count):
         ranked = [_winner(run, gen, raw, options) for gen, raw in rows]
     seen = set()
     for winner in sorted((w for w in ranked if "fitness" in w),
-                         key=lambda w: (comparable_score(w), w["generation"]), reverse=True):
+                         key=rank_key, reverse=True):
         model, info = load_champion(directory, winner["generation"])
         _require(info["run_id"] == run, "Checkpoint changed")
         data = worker.pack_policy(model)

@@ -91,6 +91,17 @@ class RankingTests(TestCase):
         self.assertGreater(scores[1][1], best["fitness"])
         self.assertEqual(best["max_fitness"], scores[1][1])
         self.assertEqual(best["avg_fitness"], sum(score for _, score in scores) / len(scores))
+        ledger, selective = training.evaluate(7, 1, cases, selective=True)
+        self.assertEqual(ledger, scores)
+        self.assertEqual((selective["network"], selective["clears"]), (1, 0))
+        # Two boss losses at 202.5 each tie the 405.0 total with one clear.
+        for case in cases:
+            if case["network"] == 1:
+                case.update(points=7, damage_bonus=15)
+                case["fitness"] = fitness(case)
+        ledger, tied = training.evaluate(7, 1, cases, selective=True)
+        self.assertEqual(ledger[1][1], ledger[4][1])
+        self.assertEqual(tied["network"], 4)
 
     def test_tie_matches_first_elite_and_bad_evidence_never_ranks(self):
         cases = batch(20001, winner=None)

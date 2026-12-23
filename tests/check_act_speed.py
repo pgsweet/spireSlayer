@@ -141,6 +141,7 @@ def campaign_check(root, generations, population_size=None):
         job = training.ActTraining(Runs(Path(temp)), (root,))
         job.run_id, job.target = RUN_ID, generations
         job.species_size = population_size
+        job.selective = population_size is not None
         job.embeddings = population_size is not None
         elapsed = []
         start = perf_counter()

@@ -543,6 +543,17 @@ Rank by the same complete results and seeded tiebreak as the champion.
 Use the top half of each group rounded up. Each surviving family copies
 its best member first. The global champion always takes slot zero.
 
+Schema 10 enables mean fitness first for new species runs. Rank shared
+generation scores as (fitness tenths, clears) for both winner and family
+selection. Keep raw ledger totals in their original order. Before breeding,
+[qualification](src/qualification.py) tests the winner on all 20 training
+maps at draw 84001 via the restricted worker scheduler. Store the panel
+inside the signed generation record and validate it on load. Publish
+`act.selective` and `history[].qualification` (maps, summed fitness tenths,
+summed clears). Archive, bonus, frozen selection and Live Play compare
+qualification means, then clears, retaining incumbents on ties. Resumes
+preserve the objective that generated the checkpoint.
+
 Schema 9 adds `top-ten-v1` to species runs. [Champion selection](src/training/champion_archive.py)
 deduplicates policy hashes and ranks generation winners with comparable_score.
 The first successful schema 9 commit prunes only the active run. Evicted

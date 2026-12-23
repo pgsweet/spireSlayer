@@ -8,10 +8,16 @@ from .act_genetics import comparable_score
 CAPACITY = 10
 
 
+def rank_key(row):
+    # Keep incumbents on exact qualification ties, including repeated policies.
+    generation = row["generation"]
+    return comparable_score(row), -generation if "qualification" in row else generation
+
+
 def top(history):
     """One best appearance per policy. Use the frozen loader's per-map ranking."""
     ranked = sorted((h for h in history if "_model_hash" in h),
-                    key=lambda h: (comparable_score(h), h["generation"]), reverse=True)
+                    key=rank_key, reverse=True)
     winners = {}
     for row in ranked:
         winners.setdefault(row["_model_hash"], row)

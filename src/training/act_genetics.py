@@ -22,6 +22,10 @@ WIDTHS = tuple(width for _, width in SCHEDULE)
 
 def comparable_score(row):
     """Scale per-map rates to a common integer denominator for exact comparisons."""
+    if "qualification" in row:
+        # Every candidate has exactly 20 shared maps.
+        result = row["qualification"]
+        return result["fitness"], result["clears"]
     width = len(row["cases"]) if "cases" in row else 2
     if width not in WIDTHS:
         raise ValueError("Unexpected champion trial count")

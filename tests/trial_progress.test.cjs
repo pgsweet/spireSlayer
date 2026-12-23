@@ -28,25 +28,32 @@ function actFixture() {
     fmt: (n) => Number(n).toLocaleString("en-US"),
     title: (s) => s[0].toUpperCase() + s.slice(1),
     spark: (values) => values.join(","),
+    Option: function(text, value) { this.text = text; this.value = value; },
   });
-  view.actView.networkOptions = (rows) => { view.rows = Array.from(rows); };
+  const renderOptions = view.actView.networkOptions;
+  view.actView.networkOptions = (rows, selected, count) => {
+    view.rows = Array.from(rows);
+    renderOptions(rows, selected, count);
+  };
   view.actView.inspect = () => {};
   return { $, view };
 }
 
-test("Act 1 ranks clears before summed fitness, not kills, and leaves pending networks last", () => {
+test("Earlier campaigns keep clears-first ranking and leave pending networks last", () => {
   const { view, $ } = actFixture();
   const cases = [
     { network: 1, seed: "A", points: 9, fitness: 500 },
+    { network: 1, seed: "B", points: 0, fitness: 0 },
     { network: 2, seed: "A", points: 1, fitness: 300 },
     { network: 2, seed: "B", points: 1, fitness: 201 },
     { network: 3, seed: "A", outcome: "boss_clear", points: 0, fitness: 400 },
+    { network: 3, seed: "B", points: 0, fitness: 0 },
     { network: 4, seed: "A", points: 0, fitness: 0 },
   ];
   const t = { networks: 5, seeds: ["A", "B"], history: [], detail: { generation: 1, cases } };
   view.actView.population(t);
   assert.deepEqual(view.rows.map((r) => r.id), [3, 2, 1, 4, 0]);
-  assert.equal(view.rows[1].fitness, 501);
+  assert.equal(view.rows[1].fitness, 250.5);
   assert.equal(view.rows[1].points, 2);
   assert.equal(view.rows.at(-1).fitness, null);
   $("#actSort").value = "id";
@@ -54,20 +61,40 @@ test("Act 1 ranks clears before summed fitness, not kills, and leaves pending ne
   assert.deepEqual(view.rows.map((r) => r.id), [0, 1, 2, 3, 4]);
 });
 
-test("Adaptive charts and history compare champion and population scores per map", () => {
+test("Selective runs rank completed means first and break ties by clears", () => {
+  const { view, $ } = actFixture();
+  const cases = [
+    { network: 0, seed: "A", points: 8, fitness: 400, clears: 1 },
+    { network: 0, seed: "B", points: 2, fitness: 0, clears: 1 },
+    { network: 1, seed: "A", points: 2, fitness: 500 },
+    { network: 1, seed: "B", points: 2, fitness: 0 },
+    { network: 2, seed: "A", points: 2, fitness: 250, clears: 1 },
+    { network: 2, seed: "B", points: 2, fitness: 250 },
+    { network: 3, seed: "A", points: 1, fitness: 900 },
+  ];
+  view.actView.population({ networks: 4, selective: true, seeds: ["A", "B"], history: [],
+    detail: { generation: 1, cases } });
+  assert.deepEqual(view.rows.map((r) => r.id), [2, 1, 0, 3]);
+  assert.equal(view.rows[3].fitness, null);
+  assert.match($("#actNetworkPick").children[0].text, /25.0 fitness\/map/);
+  assert.match($("#actNetworkPick").children[3].text, /1 \/ 2 trials/);
+  assert.match($("#actRank").textContent, /Mean fitness, then clears/);
+});
+
+test("Fixed and adaptive charts and history compare champion and population scores per map", () => {
   const { view, $ } = actFixture();
   const history = [
     { generation: 100, points: 12, fitness: 1200, avg_fitness: 930, max_fitness: 1300, cases: Array(2) },
     { generation: 101, points: 20, fitness: 2100, avg_fitness: 1600, max_fitness: 2500, cases: Array(5) },
   ];
-  view.actTrends(history, true);
+  view.actTrends(history);
+  assert.equal($("#actMeanLabel").textContent, "Mean fitness per map");
   assert.equal($("#actMeanSpark").innerHTML, "46.5,32");
   assert.equal($("#actMaxSpark").innerHTML, "65,50");
   assert.equal($("#actMaxPeak").textContent, "Peak 65.0 · Gen 100");
   for (const column of ["fitness", "points", "avg_fitness"]) {
     view.actView.sortBy(column);
-    assert.equal(view.actView.champions(history, true)[0].generation, 100);
-    assert.equal(view.actView.champions(history, false)[0].generation, 101);
+    assert.equal(view.actView.champions(history)[0].generation, 100);
   }
   assert.equal(history[0].fitness, 1200);
 });
@@ -320,8 +347,8 @@ test("Inspecting a generation with fewer maps selects an available trial", () =>
 
 test("Legacy champions still rank by kills", () => {
   const { view, $ } = actFixture();
-  const cases = [{ network: 0, points: 1 }, { network: 1, points: 4 }];
-  const history = [{ generation: 1, cases }, { generation: 2, fitness: 30, avg_fitness: 0 },
+  const cases = [{ network: 0, seed: "A", points: 1 }, { network: 1, seed: "A", points: 4 }];
+  const history = [{ generation: 1, cases: [cases[1]] }, { generation: 2, fitness: 30, avg_fitness: 0 },
     { generation: 3, fitness: 600, avg_fitness: 312.5 }];
   view.actView.generation = 1;
   view.actView.population({ networks: 2, seeds: ["A"], history, detail: { generation: 1, cases } });

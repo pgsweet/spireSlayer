@@ -113,12 +113,12 @@
           <progress id="actProgress" aria-labelledby="actStage actCount" value="0" max="50" hidden></progress>
           <div id="actTrends" hidden>
             <figure>
-              <figcaption><span id="actMeanLabel">Mean fitness</span> <strong id="actMeanValue"></strong></figcaption>
+              <figcaption><span id="actMeanLabel">Mean fitness per map</span> <strong id="actMeanValue"></strong></figcaption>
               <div id="actMeanSpark"></div>
               <div class="trend-range"><span id="actMeanPeak"></span><span class="act-range"></span></div>
             </figure>
             <figure>
-              <figcaption><span id="actMaxLabel">Highest fitness</span> <strong id="actMaxValue"></strong></figcaption>
+              <figcaption><span id="actMaxLabel">Highest fitness per map</span> <strong id="actMaxValue"></strong></figcaption>
               <div id="actMaxSpark"></div>
               <div class="trend-range"><span id="actMaxPeak"></span><span class="act-range"></span></div>
             </figure>
@@ -177,20 +177,20 @@
           </section>
           <section class="training-results" aria-labelledby="actHistoryTitle">
             <h3 id="actHistoryTitle">Champion history</h3>
-            <p>Champions are selected by boss clears, then fitness. Legacy generations use kills after clears.</p>
+            <p id="actSelection"></p>
             <p>Fitness: +10 per floor completed &middot; +3 per kill &middot; +15 per elite win &middot;
               +30 for reaching the boss &middot; +200 for a clear &middot; +0 to 10 proportional to damage dealt in the last fight on a loss</p>
             <p id="actLegacy" hidden></p>
-            <p id="actPerMap" hidden>Fitness, kills and clears are averages per map. Furthest floor shows the best run.</p>
+            <p>Fitness, kills and clears are averages per map. Furthest floor shows the best run.</p>
             <div class="generation-scroll" tabindex="0" role="region" aria-labelledby="actHistoryTitle">
               <table aria-labelledby="actHistoryTitle">
                 <thead id="actHistoryHead">
                   <tr>
                     <th aria-sort="descending"><button data-sort="generation">Gen<i data-icon="chevron-down"></i></button></th>
                     <th><button data-sort="network">Champion<i data-icon="chevron-down"></i></button></th>
-                    <th><button data-sort="fitness">Fitness<i data-icon="chevron-down"></i></button></th>
+                    <th><button data-sort="fitness">Fitness/map<i data-icon="chevron-down"></i></button></th>
                     <th><button data-sort="points">Kills<i data-icon="chevron-down"></i></button></th>
-                    <th><button data-sort="avg_fitness">Mean fitness<i data-icon="chevron-down"></i></button></th>
+                    <th><button data-sort="avg_fitness">Population mean<i data-icon="chevron-down"></i></button></th>
                     <th><button data-sort="clears">Clears<i data-icon="chevron-down"></i></button></th>
                     <th><button data-sort="furthest">Furthest floor<i data-icon="chevron-down"></i></button></th>
                     <th class="act-seed"></th><th class="act-seed"></th>
@@ -289,7 +289,7 @@
                 </label>
                 <label class="select small">
                   <select id="actSort" aria-label="Order campaign networks">
-                    <option id="actRank" value="rank">Clears, then fitness</option>
+                    <option id="actRank" value="rank">Champion ranking</option>
                     <option value="id">Network ID</option>
                   </select><i data-icon="chevron-down"></i>
                 </label>
@@ -545,7 +545,9 @@
               </select><i data-icon="chevron-down"></i>
             </span>
           </label>
-          <p id="speciesNote">Species can grow, split or die out while the population size stays fixed.</p>
+          <p id="speciesNote">Species can grow, split or die out while the population size stays fixed.
+            Each winner plays 20 shared qualification maps. Once the top ten fills, a new entrant
+            gets a one-generation breeding bonus. Mean fitness ranks first, then act clears.</p>
           <label><input type="checkbox" id="actAdaptive" aria-describedby="seedSchedule" />Adaptive map count</label>
           <p id="seedSchedule"></p>
           <label><input type="checkbox" id="actEmbeddings" checked />Learn card and relic embeddings</label>

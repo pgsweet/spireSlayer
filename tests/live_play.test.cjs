@@ -55,9 +55,12 @@ test("Live Play selects the run leader, preserves pins and refuses a dropped cha
   assert.equal($("#liveRanks").children.length, 2);
   assert.equal($("#liveRanks").children[0].children[4].textContent, "380.0");
   assert.equal($("#liveRanks").children[1].children[4].textContent, "166.0");
+  const stats = () => $("#liveStats").children.map((cell) => cell.textContent);
+  assert.equal(stats()[stats().indexOf("Mean fitness per map") + 1], "380.0");
   livePlay.select(497);
   livePlay.render(act);
   assert.equal($("#liveGeneration").value, 497);
+  assert.equal(stats()[stats().indexOf("Mean fitness per map") + 1], "166.0");
   act.live_play.top_generations = [417];
   livePlay.render(act);
   assert.equal($("#liveGeneration").value, "");
@@ -69,6 +72,21 @@ test("Live Play selects the run leader, preserves pins and refuses a dropped cha
   livePlay.render(act);
   assert.equal($("#liveGeneration").value, 417);
   assert.equal($("#liveLaunch").disabled, false);
+});
+
+test("Selective Live Play shows qualification averages separately from training", () => {
+  const { $, livePlay, act } = fixture();
+  act.selective = true;
+  act.history[1].qualification = { fitness: 45000, clears: 2, maps: 20 };
+  act.history[2].qualification = { fitness: 42000, clears: 4, maps: 20 };
+  livePlay.render(act);
+  assert.match($("#liveBoardNote").textContent, /20 qualification maps/);
+  const row = $("#liveRanks").children[0];
+  assert.equal(row.children[3].textContent, "0.10");
+  assert.equal(row.children[4].textContent, "225.0");
+  const stats = $("#liveStats").children.map((cell) => cell.textContent);
+  assert.equal(stats[stats.indexOf("Qualification fitness/map") + 1], "225.0");
+  assert.equal(stats[stats.indexOf("Training fitness/map") + 1], "380.0");
 });
 
 test("Live Play sends only the selected IDs once and waits for a fresh poll after rejection", async () => {
