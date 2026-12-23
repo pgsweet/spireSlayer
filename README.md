@@ -29,19 +29,40 @@ py -m venv .venv
 Open [Simulator](http://127.0.0.1:8766/#simulator) using the
 [Windows simulator setup](#simulator-benchmark). **Campaign** is the default.
 Choose **Start training** or **New run** for 25 random Ironclad A0 networks.
-**Continue** uses the saved offspring. Enter up to 1,000 generations total
-per run. At generation 100 you can add up to 900 more. Allow about
-4 GB of disk space per 1,000 generations for champion weights and trial history.
+**Continue** uses the saved offspring and original training settings. Enter
+up to 1,000 generations total per run. Allow several GB for champion weights
+and additional space for trial history, especially with adaptive maps.
 **Stop** discards the incomplete generation. A restart never starts work.
 For a longer continuation choose **Continue > 400 generations**, check the
 target, then **Continue training**. This adds 400 to the saved generation
 without replacing the population. For a clean experiment choose **New run**
 and the **400 generations** preset.
 
+New runs enable two independent settings. The dialog previews the total
+training trials and assessments before you start.
+
+- **Adaptive map count** gives each of the 25 networks the same maps
+  and action draw. Each block covers all 20 training maps before reshuffling.
+  Turn it off to keep two maps per generation.
+- **Learn card and relic embeddings** lets the same network evolve how
+  it represents each card and relic across the deck, hand, inventory,
+  shops and choices. It learns from outcomes alone. Turn it off to use
+  the original fixed identity features.
+
+| Generations | Maps per network | Trials per generation |
+| --- | ---: | ---: |
+| 1–100 | 2 | 50 |
+| 101–300 | 5 | 125 |
+| 301–600 | 10 | 250 |
+| 601–1,000 | 20 | 500 |
+
+At 1,000 generations this costs 305,000 training trials, compared with
+50,000 for fixed pairs, before retries and assessments. For the same
+25,000-trial budget as a 500-generation fixed run, use 260 adaptive
+generations. The regular [assessments](#unseen-maps) occur every 25 generations.
+
 The same network chooses at Neow, navigates the map, plays fights and makes
-room and reward choices. All 25 play the same two maps with a common draw.
-Each ten-generation block shuffles 20 training seeds without replacement.
-Compare whole blocks: a single jump in fitness may reflect easier maps.
+room and reward choices. A single jump in fitness may reflect easier maps.
 For a repeatable timing check, run the following in PowerShell while training
 is idle. This uses a temporary database and includes retries, breeding and
 saves. It reports actual act reach, not a projection of Act 3 speed.
@@ -51,7 +72,7 @@ saves. It reports actual act reach, not a projection of Act 3 speed.
 ```
 
 Each trial continues until death or the Act 3 boss result. Total boss clears
-across both maps outrank all other results. Sum fitness across acts, then
+across all maps outrank all other results. Sum fitness across acts, then
 compare total fitness: +10 per completed floor, +3 per confirmed kill,
 +15 per won elite node, +30 on boss entry, +200 for a clear. A lost
 fight earns up to 10 more for the fraction of initial HP removed from
@@ -66,16 +87,16 @@ strength by 20%; five generations without a record raise it by 50%
 acceptance of worse solutions. Diversity estimates variation in sampled
 weights; it doesn't measure how differently the networks actually play.
 After two scored generations, **Mean fitness** and **Highest fitness** plot
-the average and maximum network totals for each generation. The large
+the average and maximum network scores for each generation. Adaptive
+history, trends and mutation records compare scores per map. The large
 number is the latest value; the peak label marks the best value across the
 run. These are training results, not holdouts. The highest-scoring network
 can differ from the champion because boss clears take priority.
 
 In **Champion history**, tap a column header to sort highest first, or
-tap it again to reverse. **Gen** restores newest first. **Fitness** and
-**Kills** are the champion's totals across seeds; **Mean fitness** covers
-the entire generation. Missing legacy scores sort last in either direction.
-Select a seed cell for that generation's winner.
+tap it again to reverse. **Gen** restores newest first. Fixed runs show
+totals across seeds. Missing legacy scores sort last in either direction.
+Select a map cell or **View maps** for that generation's winner.
 Switch seeds to compare the opener, route, final permanent deck (including
 counts and upgrades) and relics. A slot number is local to one generation.
 The network picker also lets you inspect every other network. Descriptions
@@ -84,8 +105,15 @@ stay unavailable. References: [Neow](https://slaythespire.wiki.gg/wiki/Slay_the_
 [Guilty](https://sts.wiki/cards/guilty), [Neow's Fury](https://sts.wiki/relics/neows-torment),
 [relics](https://teemo.dev/game-design/slay-the-spire-2/wiki/relics/) and the card sources below.
 
+**Elites and relics** shows optional elite choices, forced encounters,
+elite wins, relic rewards taken and skipped, shop purchases, average relics
+on room entry and act clears by relic. These statistics are available for
+newly completed generations. A relic associated with more clears may simply
+be more common in runs that survived longer. Choosing an elite and collecting
+a relic give no extra points. The existing reward for winning an elite remains.
+
 The local `runs/simulator-dashboard/act-training.sqlite3` stores the winning
-weights and all 50 trial summaries per completed generation, plus the active
+weights and every trial summary per completed generation, plus the active
 offspring. Starting a new run switches the visible history and replaces the
 resumable population on its first successful commit. Older champions remain
 in the database. Back up the database with the server stopped to keep an
@@ -116,7 +144,7 @@ results, changes the dashboard history or controls the live game.
 .\.venv\Scripts\python.exe -B -W error -m tests.check_act_speed --isolated-simulator "D:\Steam\steamapps\common\Slay the Spire 2" --preflight runs/simulator-dashboard
 ```
 
-The first 50 cases match the next scheduled generation. The check covers
+The first batch matches the next scheduled generation. The check covers
 all 20 training maps using the upcoming action draw and three retry draws,
 for up to 2,000 trials. Draws change how the policy samples legal actions.
 They do not force specific cards into a hand. New routes, decks and later
@@ -162,7 +190,7 @@ same maps are reused for comparisons, not as fresh evidence on every run.
 With training idle, open **Simulator > Campaign** and scroll just below
 **Champion history**. The selected generation's champion is shown next to
 **Frozen champion test**. Select another generation in the table or picker,
-then press **Test through Act 3**. This runs both training maps separately.
+then press **Test through Act 3**. This runs each recorded training map separately.
 
 - **Recorded draw** checks the saved campaign result. For older champions
   it checks the Act 1 trace, then continues after a win.

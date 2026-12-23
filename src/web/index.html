@@ -73,15 +73,16 @@
             <strong id="actStage"></strong>
             <span id="actCount"></span>
           </div>
+          <p id="actConfig" hidden></p>
           <progress id="actProgress" aria-labelledby="actStage actCount" value="0" max="50" hidden></progress>
           <div id="actTrends" hidden>
             <figure>
-              <figcaption>Mean fitness <strong id="actMeanValue"></strong></figcaption>
+              <figcaption><span id="actMeanLabel">Mean fitness</span> <strong id="actMeanValue"></strong></figcaption>
               <div id="actMeanSpark"></div>
               <div class="trend-range"><span id="actMeanPeak"></span><span class="act-range"></span></div>
             </figure>
             <figure>
-              <figcaption>Highest fitness <strong id="actMaxValue"></strong></figcaption>
+              <figcaption><span id="actMaxLabel">Highest fitness</span> <strong id="actMaxValue"></strong></figcaption>
               <div id="actMaxSpark"></div>
               <div class="trend-range"><span id="actMaxPeak"></span><span class="act-range"></span></div>
             </figure>
@@ -92,6 +93,7 @@
             <p>Fitness: +10 per floor completed &middot; +3 per kill &middot; +15 per elite win &middot;
               +30 for reaching the boss &middot; +200 for a clear &middot; +0 to 10 proportional to damage dealt in the last fight on a loss</p>
             <p id="actLegacy" hidden></p>
+            <p id="actPerMap" hidden>Fitness, kills and clears are averages per map. Furthest floor shows the best run.</p>
             <div class="generation-scroll" tabindex="0" role="region" aria-labelledby="actHistoryTitle">
               <table aria-labelledby="actHistoryTitle">
                 <thead id="actHistoryHead">
@@ -111,8 +113,21 @@
             </div>
             <dl id="actStats" hidden></dl>
           </section>
+          <p id="assessmentError" role="alert" hidden></p>
+          <details id="actAssessments" hidden>
+            <summary>Act 1 assessments <span id="assessmentSummary"></span></summary>
+            <p>Every <span id="assessmentInterval"></span> generations, the frozen champion plays the same 50 maps reserved for evaluation.
+              Results never affect breeding. Win rates and averages exclude invalid attempts.</p>
+            <div id="assessmentTable" class="generation-scroll" role="region" aria-label="Assessment history" tabindex="0" hidden>
+              <table aria-label="Frozen Act 1 assessments">
+                <thead><tr><th>Gen</th><th>Champion</th><th>Total training trials</th><th>Wins / valid</th><th>Win rate</th>
+                  <th>Bosses reached</th><th>Avg floor</th><th>Avg kills</th><th>Avg win HP</th><th>Invalid</th></tr></thead>
+                <tbody id="assessmentScores"></tbody>
+              </table>
+            </div>
+          </details>
           <details id="actHoldout" hidden>
-            <summary>Unseen maps · 50 seeds</summary>
+            <summary>Selected champions · Act 1 comparison on 50 unseen maps</summary>
             <div class="generation-scroll">
               <table aria-label="Frozen Act 1 comparison">
                 <thead><tr><th>Gen</th><th>Wins / valid</th><th>Bosses</th><th>Avg floor</th><th>Avg kills</th><th>Win HP</th><th>Errors</th></tr></thead>
@@ -149,6 +164,33 @@
                 <i data-icon="chevron-down"></i>
               </label>
             </div>
+            <details id="actMetrics" hidden>
+              <summary>Elites and relics <span id="metricSummary"></span></summary>
+              <p>An elite is optional when another room type is available. Relic rewards include treasure.
+                Choosing an elite or taking a relic earns no bonus. Elite wins still earn 15 fitness.</p>
+              <dl id="decisionStats"></dl>
+              <div class="relic-tables">
+                <div>
+                  <p>Average relics held before entering each room</p>
+                  <div class="generation-scroll" role="region" aria-label="Inventory by floor" tabindex="0">
+                    <table aria-label="Relics by floor">
+                      <thead><tr><th>Act</th><th>Row</th><th>Trials</th><th>Avg relics</th></tr></thead>
+                      <tbody id="floorMetrics"></tbody>
+                    </table>
+                  </div>
+                </div>
+                <div>
+                  <p>Act clear rate when a relic was held on room entry. Each act counts once per relic.
+                    This association alone cannot show a relic’s effect.</p>
+                  <div class="generation-scroll" role="region" aria-label="Act results by relic" tabindex="0">
+                    <table aria-label="Relic associations">
+                      <thead><tr><th>Relic</th><th>Acts</th><th>Clears</th><th>Clear rate</th></tr></thead>
+                      <tbody id="relicMetrics"></tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
+            </details>
             <div id="actInspector">
               <div class="row act-controls">
                 <h2 id="actNetwork"></h2>
@@ -403,12 +445,19 @@
       </div>
       <form>
         <p id="trainingSummary"></p>
+        <fieldset id="campaignSettings" hidden>
+          <legend>New campaign settings</legend>
+          <label><input type="checkbox" id="actAdaptive" checked aria-describedby="seedSchedule" />Adaptive map count</label>
+          <p id="seedSchedule"></p>
+          <label><input type="checkbox" id="actEmbeddings" checked />Learn card and relic embeddings</label>
+        </fieldset>
         <label for="trainingGenerations">Generations <span id="trainingRange"></span></label>
         <input id="trainingGenerations" type="number" min="1" step="1" required autofocus />
         <div id="continuationOptions" class="row" hidden>
           <button type="button" id="add400">400 generations</button>
           <output id="trainingTarget" for="trainingGenerations"></output>
         </div>
+        <p id="trainingPreview" hidden></p>
         <p id="trainingNotice" role="alert" hidden></p>
         <button class="primary" type="submit" id="confirmTraining"></button>
       </form>

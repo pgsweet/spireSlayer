@@ -1,6 +1,6 @@
 # Campaign handoff
 
-Snapshot after the [campaign preflight](../README.md#before-continuing-training).
+Snapshot after the fixed two-map baseline and [training experiments](plan.md#experiments-after-the-500-generation-baseline).
 Read [AGENTS.md](../AGENTS.md) before changing anything. Leave training
 stopped unless requested.
 
@@ -10,14 +10,15 @@ stopped unless requested.
   [Dashboard](http://127.0.0.1:8766/#simulator) on the PC, or the existing
   private [Tailscale route](../README.md#phone-access) on the phone. No
   live game window required. Never send live input or change the game save.
-- At handoff the dashboard was offline. Read-only SQLite inspection found
-  **357 completed generations** in the active run, 29 Act 2 entries and
-  no Act 3 entries. Generation 358 passed isolated replay and remains
-  unsaved. Its frozen population passed all 2,000 preflight cases.
-  The older 668-generation run reached Kaiser Crab. Its champion history
-  and the separate 500-generation experiment are historical.
+- The dashboard showed **500 completed generations** for the fixed-pair
+  baseline. Its local backup under `runs/baseline-548070533329588-g500`
+  reloaded with 283 Act 2 entries, no Act 3 entries and eight retries.
+  Both generation 500 champion cases matched. Two isolated replays of
+  generation 501 matched and were never saved. The 20 frozen assessment
+  reports are separate from the database.
 - Check current state first. If busy, leave it running. **Continue** adds
-  generations (at 357, up to 643 more). **New run** replaces the resumable
+  generations with the original settings. **New run** enables adaptive
+  map counts and learned card and relic embeddings by default. It replaces the resumable
   population on first successful save. Do not start either without user
   direction. A cancelled job can resume from the last completed generation.
 
@@ -30,8 +31,7 @@ $s.act | Select-Object status,generation,target,limit,error
 If the server is offline, see [Windows setup](../README.md#simulator-benchmark).
 The existing private server uses `--port 8766 --tailscale` with
 `--isolated-simulator "D:\Steam\steamapps\common\Slay the Spire 2"`.
-Check for an existing process first. The last launcher redirected stderr
-to `runs/dashboard-event358-stderr.log`. A new launcher may differ.
+Check for an existing process first. Look for recent dashboard logs under `runs/`.
 The active database is `runs/simulator-dashboard/act-training.sqlite3`.
 Use read-only SQLite for inspection and SQLite backup to a disposable
 directory for save/reload tests. Never commit local runs, logs or weights.
@@ -43,9 +43,9 @@ One network makes all strategic choices, including Ancient prompts, map,
 combat and rewards. No hand-coded strategy, action labels or seed inputs.
 The legal mask comes from verified simulator data, never screenshots.
 
-- [Scheduler](../src/act_training.py): 25 parents each play the same two
-  maps. Each shuffled ten-generation block covers 20 maps. A failed trial
-  can trigger up to three whole-batch retries on the same pair with a new
+- The [scheduler](../src/act_training.py) gives all 25 parents the same
+  2, 5, 10 or 20 maps. A failed trial
+  can trigger up to three whole-batch retries on the same maps with a new
   common draw. Validation errors stop the job. Never score partial batches.
 - [Campaign](../src/campaign.py) and [pilot](../tests/check_act_pilot.py):
   validate every act, rank by total boss clears then summed outcome fitness.
@@ -70,7 +70,9 @@ Time cold starts, warm batches and total elapsed time separately.
   reduced 24 batches from 58.835 to 50.342 s (51.137 s repeat). These are
   evaluation timings only. [Evidence](plan.md#act-1-boss).
 - The [fixed Act 1 benchmark](../README.md#act-1-performance) compares
-  against fresh processes. Its latest 46.11x result missed the 50x gate.
+  against fresh processes. The latest check measured 43.473 s fresh,
+  5.551 s cold pool and 1.038 s median warm. The 41.90x result missed
+  the 50x gate. Median full warm training took 1.719 s.
   Do not confuse that ratio with incremental campaign speed gains.
 - A disposable copy saved and reloaded generations 515 and 516.
   For new changes run:

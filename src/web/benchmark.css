@@ -42,17 +42,79 @@
 #trainingLaunch .close {
   flex-shrink: 0;
 }
-#actHoldout {
+#campaignSettings {
+  border: 0;
+  border-block: 1px solid var(--line);
+  padding: 0 0 14px;
+  margin: 16px 0;
+}
+#campaignSettings legend {
+  font-size: 12px;
+  color: var(--sub);
+  padding: 0 8px 0 0;
+}
+#campaignSettings label {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin: 10px 0 0;
+  cursor: pointer;
+  font-weight: 550;
+}
+#campaignSettings input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+#seedSchedule {
+  margin: 4px 0 0 24px;
+  font-size: 12px;
+}
+#trainingPreview {
+  font-size: 13px;
+  margin-bottom: 0;
+}
+#actTraining details {
   margin-block: 16px;
 }
-#actHoldout summary {
+#actTraining summary {
   cursor: pointer;
   font-weight: 600;
   padding-block: 10px;
 }
-#actHoldout table {
-  white-space: nowrap;
-  width: 100%;
+#actTraining summary span {
+  color: var(--sky);
+  font-weight: 500;
+  font-size: 13px;
+  margin-left: 6px;
+}
+#actTraining details p, #actConfig {
+  font-size: 12px;
+  color: var(--sub);
+  margin: 6px 0;
+}
+#actTraining details :is(th,td) {
+  padding: 8px;
+}
+#actTraining details th {
+  position: sticky;
+  top: 0;
+  background: var(--panel);
+}
+.relic-tables {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr));
+  gap: 16px;
+  margin-top: 12px;
+}
+.relic-tables > div {
+  display: grid;
+  grid-template-rows: 1fr auto;
+  grid-template-columns: minmax(0, 1fr);
+}
+#actTraining .relic-tables table {
+  min-width: auto;
 }
 #continuationOptions {
   margin-top: 12px;
@@ -465,6 +527,8 @@
 }
 #campaignResults:not(:empty) {
   margin-top: 12px;
+  max-height: 200px;
+  overflow: auto;
   display: grid;
   gap: 6px;
 }
@@ -551,7 +615,7 @@
 #actTraining table :is(th, td):nth-child(-n+7) {
   white-space: nowrap;
 }
-#actStats {
+:is(#actStats, #decisionStats) {
   display: flex;
   flex-wrap: wrap;
   gap: 10px 20px;
@@ -560,11 +624,11 @@
   padding-block: 12px;
   border-block: 1px solid var(--line);
 }
-#actStats dt {
+:is(#actStats, #decisionStats) dt {
   font-size: 12px;
   color: var(--sub);
 }
-#actStats dd {
+:is(#actStats, #decisionStats) dd {
   font-weight: 600;
   margin: 2px 0 0;
 }
@@ -632,7 +696,9 @@
 }
 #actTrials {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 215px), 1fr));
+  max-height: 225px;
+  overflow: auto;
   gap: 8px;
   margin-top: 14px;
 }
@@ -687,7 +753,7 @@
   #simMode {
     margin-top: 14px;
   }
-  #actStats {
+  :is(#actStats, #decisionStats) {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(135px, 1fr));
     column-gap: 12px;

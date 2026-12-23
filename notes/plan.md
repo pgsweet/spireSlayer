@@ -306,10 +306,11 @@ common trials before breeding. Keep evaluation seeds separate.
 This is a development target, not permission to run the game, take rewards,
 enable native training or exceed the simulator budget in [AGENTS.md](../AGENTS.md).
 
-## Priorities after the current 500-generation run
+## Experiments after the 500-generation baseline
 
-Preserve the completed two-seed run as a baseline. Introduce these changes
-in order so we can measure the effect of each one separately.
+The completed two-seed run is backed up locally. New runs can enable the
+schedule and the learned representations independently. Measure each
+change separately before drawing conclusions about learning.
 
 1. **Independent learning measurements.** [Frozen Act 1 assessments](../README.md#unseen-maps)
    now run every 25 generations. The completed two-world baseline supplied
@@ -320,19 +321,18 @@ in order so we can measure the effect of each one separately.
    Generation 500 averaged 9.84 over 50 with nine boss encounters and one
    clear. Shared maps and ancestry limit comparisons. Evaluation never
    selects parents. Later acts still need independent evaluation.
-2. **Adaptive world seed counts.** Test the [schedule below](#proposed-experiment-with-adaptive-world-seed-counts)
-   against the fixed two-seed baseline at equal simulation budgets.
-3. **Learned card embeddings.** Try a shared trainable vector per card
-   identity across hand, deck and choices. Evolve these vectors with the
-   policy from outcomes alone. Keep visible costs and upgrades separate.
-   Version the new layout and preserve replay of existing checkpoints.
+2. **Adaptive world seed counts.** The [schedule below](#adaptive-world-seed-counts)
+   is available on new runs. Compare against fixed pairs at equal simulation budgets.
+3. **Learned card and relic embeddings.** V3 evolves shared identities
+   across hand, deck, inventory and choices from outcomes alone. Visible
+   costs and upgrades stay separate. The dashboard records optional and
+   forced elites, victories, relic choices, purchases, holdings by floor
+   and act outcomes by relic. No new strategy or reward was added.
 
-## Proposed experiment with adaptive world seed counts
+## Adaptive world seed counts
 
-Try increasing the number of worlds per generation as training progresses.
 The hypothesis is that more frequent breeding helps early exploration and
 more worlds make later selection less sensitive to a single lucky run.
-The current trainer still uses two worlds per generation.
 
 | Generations | Shared world seeds per network | Trials per generation (25 networks) |
 | --- | ---: | ---: |
@@ -341,12 +341,18 @@ The current trainer still uses two worlds per generation.
 | 301–600 | 10 | 250 |
 | 601–1,000 | 20 | 500 |
 
-Start with the existing 20 training worlds so only the schedule changes.
-Give every network the same distinct worlds and the same action draw per
-world. Rotate through the pool before repeating worlds. Keep the policy,
-reward and breeding mix fixed. Require complete batches and keep invalid
-attempts separate. For the mutation schedule, compare clears and fitness
-per trial across generations so adding worlds cannot manufacture a record.
+Each network plays the same distinct worlds with a shared action draw.
+All 20 training worlds appear before the next shuffle. The trainer
+requires complete batches and keeps invalid attempts separate. Mutation
+records and cross-generation champion comparisons use per-trial clears
+and fitness. The reward and breeding mix are unchanged.
+
+The isolated simulator checked a disposable v3 generation and reloaded all
+25 offspring and both champion traces. Frozen offspring completed 125,
+250 and 500 trials with no retries. Repeating all 500 matched every result,
+including traces and metrics. One fresh champion also completed 50 Act 1
+assessment maps. These checks establish compatibility. The effect on
+learning remains unmeasured.
 
 The full schedule costs 305,000 scored trials before retries, versus
 50,000 at two seeds. Compare frozen champions across independent runs at

@@ -156,7 +156,7 @@ const simulator = {
       : fresh ? "New simulator run" : "Continue training";
     const summary = $("#trainingSummary");
     if (act && replacing)
-      summary.textContent = "Replace generation " + t.generation + " with a fresh population of 25 networks? Two maps per generation from a pool of " + t.pool_size + ".";
+      summary.textContent = "Replace generation " + t.generation + " with a fresh population of " + t.networks + " networks?";
     else if (replacing)
       summary.textContent =
         "Start with a fresh population? The generation " + t.generation +
@@ -164,8 +164,18 @@ const simulator = {
     else if (fresh) summary.textContent = "Start with a fresh population.";
     else if (act && t.legacy) summary.textContent = legacyContinuation;
     else summary.textContent = "Add generations to the checkpoint at generation " + t.generation + ".";
-    if (act && !fresh && t.upcoming)
-      summary.textContent += " Next maps: " + t.upcoming.join(" and ") + ".";
+    const settings = act && fresh && !!t.schedule;
+    show("#campaignSettings", settings);
+    if (settings) {
+      $("#actAdaptive").checked = $("#actEmbeddings").checked = true;
+      $("#seedSchedule").textContent = t.schedule.map(([end, count], i) =>
+        `${count} maps in generations ${i ? t.schedule[i - 1][0] + 1 : 1}–${end}`).join(", ") +
+        ". Turn off to keep 2 maps per generation.";
+    }
+    if (act && !fresh && t.schedule) summary.textContent += " " + campaignConfig(t) + ".";
+    if (act && !fresh && t.upcoming?.length)
+      summary.textContent += t.upcoming.length > 2 ? ` Next generation uses ${t.upcoming.length} maps.`
+        : " Next maps: " + t.upcoming.join(" and ") + ".";
     $("#trainingRange").textContent = "(1 to " + max + ")";
     const input = $("#trainingGenerations");
     input.max = max;
@@ -173,9 +183,20 @@ const simulator = {
     show("#continuationOptions", act);
     $("#add400").disabled = max < 400;
     input.oninput = () => {
-      $("#trainingTarget").textContent = input.validity.valid
-        ? "Target: " + ((fresh ? 0 : t.generation) + input.valueAsNumber) : "";
+      const start = fresh ? 0 : t.generation;
+      const target = start + input.valueAsNumber;
+      $("#trainingTarget").textContent = input.validity.valid ? "Target: " + target : "";
+      const preview = act && t.schedule && input.validity.valid;
+      show("#trainingPreview", preview);
+      if (!preview) return;
+      const adaptive = fresh ? $("#actAdaptive").checked : t.adaptive;
+      const trials = campaignTrials(t, adaptive, start, target);
+      const due = start > 0 && start % t.interval === 0 && !t.measurements?.some((s) => s.generation === start);
+      const checks = Math.floor(target / t.interval) - Math.floor(start / t.interval) + Number(due);
+      $("#trainingPreview").textContent = `${fmt(trials)} training trials · ${checks} Act 1 assessment${checks === 1 ? "" : "s"}. ` +
+        `Every ${t.interval} generations, the frozen champion plays 50 unseen maps.`;
     };
+    $("#actAdaptive").onchange = input.oninput;
     $("#add400").onclick = () => {
       input.value = 400;
       input.oninput();
@@ -184,6 +205,15 @@ const simulator = {
     $("#confirmTraining").textContent = replacing ? "Start new run" : fresh ? "Start training" : "Continue training";
     $("#trainingLaunch").showModal();
     this.updateLaunch();
+  },
+  trainingOptions() {
+    const { training, fresh, kind } = this.launch;
+    const options = { fresh, kind, generations: $("#trainingGenerations").valueAsNumber };
+    if (kind === "act" && fresh && training.schedule) {
+      options.adaptive = $("#actAdaptive").checked;
+      options.embeddings = $("#actEmbeddings").checked;
+    }
+    return options;
   },
   updateLaunch() {
     if (!$("#trainingLaunch").open) return;
@@ -511,6 +541,22 @@ const slotLabel = (id) => "#" + String(id).padStart(2, "0");
 const legacyContinuation = "Continue uses the saved offspring with new fitness scoring. Earlier generations keep their original kill totals.";
 const fitnessLabel = (tenths, digits = 1) => Number.isFinite(tenths) ? (tenths / 10).toFixed(digits) : "–";
 
+function campaignConfig(t) {
+  return (t.adaptive ? "Adaptive map count" : "Fixed at 2 maps") +
+    (t.embeddings ? " · Learned card and relic embeddings" : " · Fixed card and relic features");
+}
+
+function campaignTrials(t, adaptive, start, target) {
+  if (!adaptive) return (target - start) * 2 * t.networks;
+  let previous = 0, trials = 0;
+  for (const [end, count] of t.schedule) {
+    const generations = Math.max(0, Math.min(end, target) - Math.max(previous, start));
+    trials += generations * count * t.networks;
+    previous = end;
+  }
+  return trials;
+}
+
 function actScore(trial) {
   const kills = trial.points + (trial.points === 1 ? " kill" : " kills");
   if (trial.fitness == null) return kills;
@@ -518,13 +564,25 @@ function actScore(trial) {
   return `${fitnessLabel(trial.fitness)} fitness · ${kills} · ${elites} · +${fitnessLabel(trial.damage_bonus)} damage bonus`;
 }
 
-function actTrends(history) {
-  const scored = history.filter((h) => Number.isFinite(h.avg_fitness) && Number.isFinite(h.max_fitness));
+// Only cross-generation comparisons need normalization. Population ranks use raw totals.
+function historyScores(h, adaptive) {
+  if (!adaptive || !h.cases?.length) return h;
+  const scores = { ...h };
+  for (const key of ["fitness", "avg_fitness", "max_fitness", "clears", "points"]) {
+    if (Number.isFinite(h[key])) scores[key] /= h.cases.length;
+  }
+  return scores;
+}
+
+function actTrends(history, adaptive = false) {
+  const scored = history.filter((h) => Number.isFinite(h.avg_fitness) && Number.isFinite(h.max_fitness))
+    .map((h) => historyScores(h, adaptive));
   show("#actTrends", scored.length >= 2);
   if (scored.length < 2) return;
   const last = scored.at(-1);
   for (const [name, key, digits] of [["Mean", "avg_fitness", 2], ["Max", "max_fitness", 1]]) {
     const id = "#act" + name;
+    $(id + "Label").textContent = (name === "Mean" ? "Mean" : "Highest") + " fitness" + (adaptive ? " per map" : "");
     const peak = scored.reduce((a, b) => a[key] > b[key] ? a : b);
     $(id + "Value").textContent = fitnessLabel(last[key], digits);
     $(id + "Peak").textContent = "Peak " + fitnessLabel(peak[key], digits) + " · Gen " + peak.generation;
@@ -538,7 +596,7 @@ function actTrends(history) {
 function campaignPanel(t, champion) {
   show("#campaign", !!champion);
   if (!champion) return;
-  $("#campaignModel").textContent = `Generation ${champion.generation} · ${slotLabel(champion.network)}`;
+  $("#campaignModel").textContent = `Generation ${champion.generation} · ${slotLabel(champion.network)} · ${champion.cases.length} recorded maps`;
   $("#testChampion").disabled = simulator.locked || simulator.data.busy;
   const job = simulator.data.evaluation;
   const results = $("#campaignResults");
@@ -562,12 +620,13 @@ function campaignPanel(t, champion) {
   }
 }
 
-function actStats(h) {
+function actStats(h, adaptive) {
   show("#actStats", h?.fitness != null);
   if (h?.fitness == null) return;
+  const scores = historyScores(h, adaptive);
   const stats = [
     [`Gen ${h.generation} · ${slotLabel(h.network)}`, h.origin],
-    ["Champion / mean fitness", `${fitnessLabel(h.fitness)} / ${fitnessLabel(h.avg_fitness, 2)}`],
+    ["Champion / mean fitness" + (adaptive ? " per map" : ""), `${fitnessLabel(scores.fitness)} / ${fitnessLabel(scores.avg_fitness, 2)}`],
     ["Max / mean row", `${h.max_row} / ${h.avg_row.toFixed(2)}`],
     ["First fight survival", pct(h.survival)],
     ["Diversity", pct(h.diversity)],
@@ -576,11 +635,67 @@ function actStats(h) {
   ];
   if (h.reached) stats.push(["Reached Act 2", h.reached[0]], ["Reached Act 3", h.reached[1]],
     ["Campaign wins", h.victories], ["Retries", h.retries]);
-  $("#actStats").replaceChildren(...stats.map(([label, value]) => {
+  renderStats("#actStats", stats);
+}
+
+function renderStats(selector, stats) {
+  $(selector).replaceChildren(...stats.map(([label, value]) => {
     const metric = actNode("div");
     metric.append(actNode("dt", label), actNode("dd", value));
     return metric;
   }));
+}
+
+function renderRows(selector, rows) {
+  $(selector).replaceChildren(...rows.map((values) => {
+    const row = actNode("tr");
+    row.append(...values.map((v) => actNode("td", String(v ?? "—"))));
+    return row;
+  }));
+}
+
+function assessments(t) {
+  const scores = t.measurements ?? [];
+  const latest = scores.at(-1);
+  show("#actAssessments", !!t.interval);
+  show("#assessmentError", !!t.measurement_error);
+  $("#assessmentError").textContent = t.measurement_error ?? "";
+  $("#assessmentInterval").textContent = t.interval;
+  let summary = `Every ${t.interval} generations`;
+  if (t.assessing) summary = `Evaluating generation ${t.assessing}`;
+  else if (latest) {
+    const result = latest.valid ? `${latest.wins} / ${latest.valid} wins` : "No valid trials";
+    summary = `Gen ${latest.generation} · ${result} · ${latest.invalid} invalid`;
+  }
+  $("#assessmentSummary").textContent = summary;
+  show("#assessmentTable", !!latest);
+  const key = JSON.stringify(scores);
+  if (actView.assessmentKey === key) return;
+  actView.assessmentKey = key;
+  renderRows("#assessmentScores", [...scores].reverse().map((s) => [
+    s.generation, slotLabel(s.network), fmt(s.trials), s.valid ? `${s.wins} / ${s.valid}` : null,
+    s.valid ? pct(s.wins / s.valid) : null, s.bosses, s.floor, s.kills, s.win_hp, s.invalid,
+  ]));
+}
+
+function decisionMetrics(t) {
+  const m = t.metrics;
+  show("#actMetrics", !!m);
+  if (!m) return;
+  const ratio = (n, total) => total ? `${n} / ${total} · ${pct(n / total)}` : "—";
+  $("#metricSummary").textContent = `Gen ${t.detail.generation} · ${m.trials} completed trials`;
+  renderStats("#decisionStats", [
+    ["Elite chosen when optional", ratio(m.elite_taken, m.elite_offered)],
+    ["Forced elite fights", m.elite_forced],
+    ["Elite wins, including forced", ratio(m.elite_wins, m.elite_taken + m.elite_forced)],
+    ["Relic rewards taken", ratio(m.relic_taken, m.relic_offered)],
+    ["Relic rewards skipped", m.relic_skipped],
+    ["Shop purchases / affordable relics", ratio(m.shop_bought, m.shop_offered)],
+  ]);
+  renderRows("#floorMetrics", m.floors.map((f) => [f.act, f.row, f.trials, f.mean_relics.toFixed(2)]));
+  renderRows("#relicMetrics", m.relics.map((r) => [
+    itemName(r.model_id), r.acts, r.clears, r.acts ? pct(r.clears / r.acts) : null,
+  ]));
 }
 
 function actCell(seed, index, trial) {
@@ -651,9 +766,9 @@ const actView = {
     this.descending = key !== this.sortKey || !this.descending;
     this.sortKey = key;
   },
-  champions(history) {
+  champions(history, adaptive = false) {
     // Keep the underlying history chronological for the selector and latest stats.
-    return [...history].sort((a, b) => {
+    return history.map((h) => historyScores(h, adaptive)).sort((a, b) => {
       const x = a[this.sortKey], y = b[this.sortKey];
       if (Number.isFinite(x) !== Number.isFinite(y)) return Number.isFinite(x) ? -1 : 1;
       return (this.descending ? y - x : x - y) || b.generation - a.generation;
@@ -664,8 +779,10 @@ const actView = {
   cell: null,
   reset() {
     this.generation = this.network = this.cell = null;
-    this.historyKey = this.summaryGeneration = this.optionsKey = this.trialKey = null;
+    this.historyKey = this.summaryGeneration = this.optionsKey = this.trialKey = this.assessmentKey = null;
     $("#actHistory").replaceChildren();
+    $("#holdoutScores").replaceChildren();
+    $("#campaignResults").replaceChildren();
   },
   render(t) {
     const running = t.status === "running";
@@ -689,27 +806,28 @@ const actView = {
     else start.innerHTML = icon("play") + (t.run_id ? "Continue" : "Start training");
     $("#actError").textContent = t.error || "";
     show("#actError", !!t.error);
-    $("#actStage").textContent = running
+    $("#actStage").textContent = t.assessing ? `Act 1 assessment · Generation ${t.assessing} / ${t.target}` : running
       ? `Generation ${Math.min(t.generation + 1, t.target)} / ${t.target} · ${t.generation} committed` +
         (t.retry ? " · Retry " + t.retry : "")
       : `Generation ${t.generation} / ${t.limit}`;
-    $("#actCount").textContent = running ? `${t.done} / ${t.total} trials · ${t.upcoming.join(" + ")}`
-      : simulator.data.busy ? "Another job is running" : `${t.networks} networks · ${t.total} trials · 2 of ${t.pool_size} seeds`;
-    show("#actProgress", running);
+    const mapCount = `${t.total / t.networks} of ${t.pool_size} seeds`;
+    $("#actCount").textContent = t.assessing ? "Frozen champion · 50 unseen maps"
+      : running ? `${t.done} / ${t.total} trials · ${t.upcoming.length > 2 ? mapCount : t.upcoming.join(" + ")}`
+      : simulator.data.busy ? "Another job is running" : `${t.networks} networks · ${t.total} trials · ${mapCount}`;
+    show("#actConfig", !!(t.run_id && t.schedule));
+    $("#actConfig").textContent = campaignConfig(t);
+    show("#actProgress", running && !t.assessing);
     $("#actProgress").max = t.total;
     $("#actProgress").value = t.done;
     show("#actLegacy", t.legacy && !running && !limit);
     $("#actLegacy").textContent = legacyContinuation;
     this.history(t);
+    assessments(t);
     const report = simulator.data.holdout;
     show("#actHoldout", !!report && report.run_id === t.run_id);
     if (report && report.run_id === t.run_id && !$("#holdoutScores").childElementCount) {
-      for (const s of report.scores) {
-        const row = document.createElement("tr");
-        for (const value of [s.generation, s.wins + " / " + s.valid, s.bosses, s.floor, s.kills, s.win_hp, s.invalid])
-          row.append(actNode("td", String(value ?? "—")));
-        $("#holdoutScores").append(row);
-      }
+      renderRows("#holdoutScores", report.scores.map((s) =>
+        [s.generation, s.wins + " / " + s.valid, s.bosses, s.floor, s.kills, s.win_hp, s.invalid]));
     }
     campaignPanel(t, t.history.find((h) => h.generation === this.generation) ?? t.history.at(-1));
     this.population(t);
@@ -719,7 +837,8 @@ const actView = {
     const key = [t.generation, t.status, this.sortKey, this.descending].join(":");
     if (this.historyKey !== key) {
       this.historyKey = key;
-      actTrends(t.history);
+      actTrends(t.history, t.adaptive);
+      show("#actPerMap", !!t.adaptive);
       for (const button of document.querySelectorAll("#actHistoryHead button")) {
         const header = button.parentElement;
         if (button.dataset.sort === this.sortKey)
@@ -730,11 +849,12 @@ const actView = {
       const pick = $("#actGeneration");
       pick.replaceChildren(new Option(t.status === "running" ? "Follow live" : "Latest generation", ""));
       document.querySelectorAll("#actTraining .act-seed").forEach((el, i) => {
-        el.textContent = "Map " + (i + 1);
+        el.hidden = t.adaptive && i > 0;
+        el.textContent = t.adaptive ? "Maps" : "Map " + (i + 1);
       });
       if (!t.history.length) {
         const empty = actNode("td", "No completed generations");
-        empty.colSpan = 9;
+        empty.colSpan = t.adaptive ? 8 : 9;
         body.replaceChildren(actNode("tr"));
         body.firstChild.append(empty);
       } else {
@@ -742,7 +862,7 @@ const actView = {
         for (const h of t.history)
           pick.add(new Option("Generation " + h.generation, h.generation), 1);
         const existing = new Map(Array.from(body.rows, (row) => [Number(row.dataset.generation), row]));
-        this.champions(t.history).forEach((h, index) => {
+        this.champions(t.history, t.adaptive).forEach((h, index) => {
           const prior = existing.get(h.generation);
           if (prior) {
             if (body.rows[index] !== prior) body.insertBefore(prior, body.rows[index]);
@@ -754,9 +874,13 @@ const actView = {
           name.append(actNode("button", slotLabel(h.network)));
           row.append(actNode("th", h.generation), name,
             actNode("td", h.fitness == null ? "Legacy" : fitnessLabel(h.fitness)),
-            actNode("td", h.points), actNode("td", fitnessLabel(h.avg_fitness, 2)),
-            actNode("td", h.clears), actNode("td", h.furthest));
-          h.cases.forEach((trial, i) => {
+            actNode("td", t.adaptive ? h.points.toFixed(2) : h.points), actNode("td", fitnessLabel(h.avg_fitness, 2)),
+            actNode("td", t.adaptive ? h.clears.toFixed(2) : h.clears), actNode("td", h.furthest));
+          if (t.adaptive) {
+            const cell = actNode("td");
+            cell.append(actNode("button", `View ${h.cases.length} maps`));
+            row.append(cell);
+          } else h.cases.forEach((trial, i) => {
             const cell = actNode("td");
             const button = actCell(trial.seed, i, trial);
             button.textContent = trial.seed + " · " + button.textContent;
@@ -777,8 +901,9 @@ const actView = {
     const summary = champion ?? t.history.at(-1);
     if (this.summaryGeneration !== summary?.generation) {
       this.summaryGeneration = summary?.generation;
-      actStats(summary);
+      actStats(summary, t.adaptive);
     }
+    if (!d) show("#actMetrics", false);
     show("#actPopulation", !!(d || champion));
     if (!d && !champion) return;
     $("#actPopulationTitle").textContent = "Generation " + generation +
@@ -801,25 +926,27 @@ const actView = {
       };
     });
     const selected = rows[this.network ?? champion?.network] ?? rows.find((r) => r.results.length) ?? rows[0];
-    const active = this.cell ?? selected.cells.findIndex(Boolean);
+    const active = selected.cells[this.cell] ? this.cell : selected.cells.findIndex(Boolean);
     const order = $("#actSort").value;
     const key = [generation, d?.complete, champion?.network, order, selected.id, active,
       ...cases.map((r) => r.trace_sha256)].join(":");
     if (key === this.optionsKey) return;
     this.optionsKey = key;
+    if (d) decisionMetrics(t);
     const legacy = champion != null && champion.fitness == null;
     $("#actRank").textContent = legacy ? "Clears, then kills" : "Clears, then fitness";
     if (order === "rank")
       rows.sort((a, b) => Number(!a.results.length) - Number(!b.results.length) ||
         b.clears - a.clears || (legacy ? b.points - a.points : b.fitness - a.fitness));
-    this.networkOptions(rows, selected, seeds.length);
+    this.networkOptions(rows, selected, seeds.length, t.adaptive);
     this.inspect(seeds, selected, active, champion, generation);
   },
-  networkOptions(rows, selected, count) {
+  networkOptions(rows, selected, count, adaptive) {
     const pick = $("#actNetworkPick");
+    const unit = adaptive ? " total fitness · " : " fitness · ";
     pick.replaceChildren(...rows.map((row) => {
       const score = row.results.length === count
-        ? (row.fitness == null ? "" : fitnessLabel(row.fitness) + " fitness · ") + row.points + " kills"
+        ? (row.fitness == null ? "" : fitnessLabel(row.fitness) + unit) + row.points + " kills"
         : row.results.length + " / " + count + " trials";
       return new Option(slotLabel(row.id) + " · " + score, row.id);
     }));
@@ -969,10 +1096,9 @@ document.addEventListener("DOMContentLoaded", () => {
     event.preventDefault();
     simulator.updateLaunch();
     if (!$("#trainingLaunch").open || $("#confirmTraining").disabled) return;
-    const { training, fresh, kind } = simulator.launch;
-    const generations = $("#trainingGenerations").valueAsNumber;
+    const options = simulator.trainingOptions();
     $("#trainingLaunch").close();
-    return requestTraining(training, { fresh, generations, kind });
+    return requestTraining(simulator.launch.training, options);
   };
   $("#generationPick").onchange = (e) => {
     simulator.generation = e.target.value;

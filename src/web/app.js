@@ -464,7 +464,8 @@ async function refresh() {
     $("#new").disabled = active || !!benchmark?.busy;
     $("#new").title = $("#new").disabled ? "Run in progress" : "";
     $("#connection").textContent =
-      active || benchmark?.training?.status === "running" || benchmark?.act?.status === "running"
+      benchmark?.act?.assessing ? "Assessing"
+      : active || benchmark?.training?.status === "running" || benchmark?.act?.status === "running"
         ? "Training"
         : benchmark?.busy ? "Simulating" : "Connected";
     $("#connection").className = "online";

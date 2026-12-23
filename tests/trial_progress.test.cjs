@@ -18,10 +18,12 @@ function actFixture() {
   };
   $("#actHistory").rows = [];
   $("#actSort").value = "rank";
-  const view = vm.runInNewContext(source + "\n({ actView, actScore, actTrends, simulator })", {
+  const view = vm.runInNewContext(source + "\n({ actView, actScore, actTrends, simulator, assessments, decisionMetrics })", {
     document: { addEventListener() {}, createElement: element, querySelectorAll: () => [] },
     $, show(selector, visible) { $(selector).hidden = !visible; },
     pct: (n) => (100 * n).toFixed(1) + "%",
+    fmt: (n) => Number(n).toLocaleString("en-US"),
+    title: (s) => s[0].toUpperCase() + s.slice(1),
     spark: (values) => values.join(","),
   });
   view.actView.networkOptions = (rows) => { view.rows = Array.from(rows); };
@@ -47,6 +49,108 @@ test("Act 1 ranks clears before summed fitness, not kills, and leaves pending ne
   $("#actSort").value = "id";
   view.actView.population(t);
   assert.deepEqual(view.rows.map((r) => r.id), [0, 1, 2, 3, 4]);
+});
+
+test("Adaptive charts and history compare champion and population scores per map", () => {
+  const { view, $ } = actFixture();
+  const history = [
+    { generation: 100, points: 12, fitness: 1200, avg_fitness: 930, max_fitness: 1300, cases: Array(2) },
+    { generation: 101, points: 20, fitness: 2100, avg_fitness: 1600, max_fitness: 2500, cases: Array(5) },
+  ];
+  view.actTrends(history, true);
+  assert.equal($("#actMeanSpark").innerHTML, "46.5,32");
+  assert.equal($("#actMaxSpark").innerHTML, "65,50");
+  assert.equal($("#actMaxPeak").textContent, "Peak 65.0 · Gen 100");
+  for (const column of ["fitness", "points", "avg_fitness"]) {
+    view.actView.sortBy(column);
+    assert.equal(view.actView.champions(history, true)[0].generation, 100);
+    assert.equal(view.actView.champions(history, false)[0].generation, 101);
+  }
+  assert.equal(history[0].fitness, 1200);
+});
+
+test("New campaign options are independent, estimate scheduled trials and never change a resume", () => {
+  const { view: { simulator }, $ } = actFixture();
+  const schedule = [[100, 2], [300, 5], [600, 10], [1000, 20]];
+  simulator.data = { act: { generation: 99, run_id: 14, interval: 25, networks: 25, limit: 1000,
+    adaptive: true, embeddings: false, schedule } };
+  $("#trainingLaunch").showModal = () => {};
+  const input = $("#trainingGenerations");
+  input.validity = { valid: true };
+  Object.defineProperty(input, "valueAsNumber", { get: () => Number(input.value) });
+  simulator.openLaunch(true, "act");
+  assert.equal($("#campaignSettings").hidden, false);
+  assert.equal($("#actAdaptive").checked, true);
+  assert.equal($("#actEmbeddings").checked, true);
+  input.value = 1000;
+  input.oninput();
+  assert.match($("#trainingPreview").textContent, /305,000 training trials/);
+  assert.match($("#trainingPreview").textContent, /40 .*assessments/);
+  $("#actAdaptive").checked = false;
+  $("#actAdaptive").onchange();
+  assert.match($("#trainingPreview").textContent, /50,000 training trials/);
+  assert.deepEqual({ ...simulator.trainingOptions() },
+    { kind: "act", fresh: true, generations: 1000, adaptive: false, embeddings: true });
+  simulator.openLaunch(false, "act");
+  assert.equal($("#campaignSettings").hidden, true);
+  assert.match($("#trainingPreview").textContent, /550 training trials/);
+  assert.deepEqual({ ...simulator.trainingOptions() }, { kind: "act", fresh: false, generations: 5 });
+  simulator.data.act.generation = 100;
+  simulator.openLaunch(false, "act");
+  assert.match($("#trainingPreview").textContent, /625 training trials · 1 Act 1 assessment\./);
+  simulator.data.act.measurements = [{ generation: 100 }];
+  simulator.openLaunch(false, "act");
+  assert.match($("#trainingPreview").textContent, /0 Act 1 assessments/);
+  simulator.data.act.schedule = undefined;
+  simulator.openLaunch(true, "act");
+  assert.equal($("#campaignSettings").hidden, true);
+  assert.deepEqual({ ...simulator.trainingOptions() }, { kind: "act", fresh: true, generations: 5 });
+});
+
+test("Assessment failures and zero outcomes remain distinct and clear across runs", () => {
+  const { $, view } = actFixture();
+  const t = { run_id: 1, interval: 25, measurements: [
+    { generation: 25, network: 0, trials: 1250, valid: 50, invalid: 0, wins: 0, bosses: 0,
+      floor: 2.84, kills: 1.5, win_hp: null },
+    { generation: 50, network: 5, trials: 2500, valid: 0, invalid: 50, wins: 0, bosses: 0,
+      floor: null, kills: null, win_hp: null },
+  ] };
+  view.assessments(t);
+  const [latest, first] = $("#assessmentScores").children;
+  assert.equal(latest.children[0].textContent, "50");
+  assert.equal(latest.children[4].textContent, "—");
+  assert.equal(first.children[4].textContent, "0.0%");
+  view.assessments({ ...t, run_id: 2, measurements: [], measurement_error: "Unavailable" });
+  assert.equal($("#assessmentScores").children.length, 0);
+  assert.equal($("#assessmentError").textContent, "Unavailable");
+});
+
+test("Elite choices exclude forced paths, survival includes them and missing offers have no rate", () => {
+  const { $, view } = actFixture();
+  const metrics = {
+    trials: 50, elite_offered: 8, elite_taken: 2, elite_forced: 1, elite_wins: 2,
+    relic_taken: 0, relic_offered: 4, relic_skipped: 4, shop_bought: 0, shop_offered: 0,
+    floors: [{ act: 1, row: 7, trials: 20, mean_relics: 2.1 }],
+    relics: [{ model_id: "BURNING_BLOOD", acts: 50, clears: 2 }],
+  };
+  view.decisionMetrics({ metrics, detail: { generation: 12 } });
+  assert.deepEqual($("#decisionStats").children.map((el) => el.children[1].textContent),
+    ["2 / 8 · 25.0%", 1, "2 / 3 · 66.7%", "0 / 4 · 0.0%", 4, "—"]);
+  assert.deepEqual($("#floorMetrics").children[0].children.map((el) => el.textContent), ["1", "7", "20", "2.10"]);
+  assert.deepEqual($("#relicMetrics").children[0].children.map((el) => el.textContent),
+    ["Burning Blood", "50", "2", "4.0%"]);
+  view.decisionMetrics({ metrics: null });
+  assert.equal($("#actMetrics").hidden, true);
+});
+
+test("Inspecting a generation with fewer maps selects an available trial", () => {
+  const { view: { actView } } = actFixture();
+  const cases = [{ network: 0, seed: "A", points: 3, fitness: 0 }];
+  let selection;
+  actView.cell = 19;
+  actView.inspect = (seeds, network, active) => { selection = active; };
+  actView.population({ networks: 1, seeds: ["A", "B"], history: [], detail: { generation: 1, cases } });
+  assert.equal(selection, 0);
 });
 
 test("Legacy champions still rank by kills", () => {
