@@ -63,6 +63,33 @@ one character (Ironclad, single-player Standard), and one recorded window
 size and UI scale. Start at the first act's opening offer, before combat.
 Let a human launch the game and start runs. No multiplayer or background play.
 
+## Campaign playtest follow-up
+
+These are player observations. Check the offers the model received, its
+chosen actions and what the game actually applied before assigning a cause.
+
+- [ ] Investigate skipped gold. The player sees no reason to leave free gold behind.
+- [ ] Card rewards sometimes appear to go unexamined. Check whether the
+  model saw the card options before deciding to leave the room.
+- [ ] Some reward sequences end early. With Hefty Tablet, the pilot took
+  the Injury but left the rare card behind. Trace both steps.
+- [ ] In chest rooms, the pilot leaves without taking the relic.
+- [ ] The mod cannot handle in-combat prompts to choose a card to upgrade
+  or exhaust. Check both prompts and the return to normal combat.
+- [ ] A model need not spend all its energy every turn. Check whether it
+  can end a turn when playing more cards would hurt. Treat leftover
+  energy as a diagnostic, not an automatic penalty.
+- [ ] Models appear to use most potions as soon as they get them.
+  Compare immediate use with saving potions for later fights.
+
+### Hybrid training experiment
+
+Try giving each model a few games of individual learning per epoch,
+then freeze the updated weights, evaluate the population on shared maps
+and breed the next generation. Compare against evolution alone at the
+same game budget. Keep independent assessment maps out of learning and
+parent selection. This is a proposal, not a tested result.
+
 ## Act 1 boss
 
 Dashboard access: the optional [Tailscale route](../README.md#phone-access)
