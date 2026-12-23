@@ -9,12 +9,24 @@ Neither diversity nor origin influences selection.
 import numpy as np
 
 from . import evolution
+from .act_embeddings import EmbeddingPolicy
 from .policy import NeuralPolicy, _integer, _scalar
 
 
 _SLOTS = ("elite",) * 3 + ("small",) * 10 + ("large",) * 5 + ("crossover",) * 4 + ("random",) * 3
 _MUTATIONS = {"small": (0.05, 0.02), "large": (0.15, 0.06)}
 _PARENTS = 6
+SCHEDULE = ((100, 2), (300, 5), (600, 10), (1000, 20))
+WIDTHS = tuple(width for _, width in SCHEDULE)
+
+
+def comparable_score(row):
+    """Scale per-map rates to a common integer denominator for exact comparisons."""
+    width = len(row["cases"]) if "cases" in row else 2
+    if width not in WIDTHS:
+        raise ValueError("Unexpected champion trial count")
+    scale = WIDTHS[-1] // width
+    return row["clears"] * scale, row["fitness"] * scale
 
 
 def origin(generation: int, slot: int) -> str:
@@ -44,7 +56,7 @@ def schedule(history: list[dict], *, start=1) -> tuple[float, int]:
                 or row["generation"] != n
                 or not _valid_score(row.get("clears"), row.get("fitness"))):
             raise ValueError("Expected ordered Act champions with integer clears and fitness")
-        score = row["clears"], row["fitness"]
+        score = comparable_score(row)
         if best is None or score > best:
             if best is not None:
                 temperature = max(0.5, temperature * 0.8)
@@ -60,7 +72,7 @@ def _topology(population):
     if not population or not all(isinstance(p, NeuralPolicy) for p in population):
         raise ValueError("Expected a nonempty population of neural policies")
     shapes = {p._topology() for p in population}
-    if len(shapes) != 1:
+    if len(shapes) != 1 or len({type(p) for p in population}) != 1:
         raise ValueError("All policies must have the same topology")
     return shapes.pop()
 
@@ -74,6 +86,10 @@ def _crossover(first, second, rng):
     child._b1[units] = second._b1[units]
     child._w2[:, units] = second._w2[:, units]
     child._b2 = first._b2 * 0.5 + second._b2 * 0.5
+    if isinstance(child, EmbeddingPolicy):
+        # Inherit whole rows, never a mix of values within an embedding block.
+        take = rng.random(child._embeddings.shape[:2]) < 0.5
+        child._embeddings[take] = second._embeddings[take]
     return child
 
 
@@ -106,7 +122,7 @@ def breed(population: list[NeuralPolicy], scores: list[tuple[int, int]], *,
             a, b = rng.choice(_PARENTS, size=2, replace=False)
             child = _crossover(parents[a], parents[b], rng)
         else:
-            child = NeuralPolicy(inputs, actions, hidden_size=hidden, seed=int(rng.integers(2**63)))
+            child = type(parents[0])(inputs, actions, hidden_size=hidden, seed=int(rng.integers(2**63)))
         children.append(child)
     return children
 

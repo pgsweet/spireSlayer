@@ -46,8 +46,9 @@ def measure(runtime, parents):
     return rows, seconds
 
 
-def campaign_digest(run, generation, cases):
-    training.evaluate(run, generation, cases, seeds=training.seed_pair(run, generation))
+def campaign_digest(run, generation, cases, *, adaptive=False):
+    seeds = training.generation_seeds(run, generation, adaptive)
+    training.evaluate(run, generation, cases, seeds=seeds)
     ordered = sorted(cases, key=lambda c: (c["seed"], c["network"]))
     return sha256(json.dumps(ordered, sort_keys=True, allow_nan=False).encode()).hexdigest()
 
@@ -64,29 +65,35 @@ def snapshot(directory):
         if active is None:
             raise ValueError("Missing active campaign")
         run, last, spec = active
-        if not (training.is_campaign_spec(spec) and type(run) is int and 0 < run < 2**52
-                and type(last) is int and 1 <= last < training.LIMIT):
+        if not (type(run) is int and 0 < run < 2**52 and type(last) is int and 1 <= last < training.LIMIT):
             raise ValueError("Expected a resumable campaign")
+        adaptive, embeddings = training.campaign_options(spec)
         parents = []
         for slot, data, checksum in db.execute("SELECT slot,model,digest FROM population ORDER BY slot"):
             if slot != len(parents) or sha256(data).digest() != checksum:
                 raise ValueError("Invalid population")
-            parents.append(worker.unpack_policy(data))
+            model = worker.unpack_policy(data)
+            if not training.model_matches(model, embeddings):
+                raise ValueError("Campaign policy does not match checkpoint")
+            parents.append(model)
     if len(parents) != training.SIZE:
         raise ValueError("Incomplete population")
-    return run, last + 1, parents
+    return run, last + 1, parents, adaptive
 
 
-def preflight(lanes, run, generation, parents):
+def preflight(lanes, run, generation, parents, adaptive=False):
     """Exercise the frozen population on every training map with each scheduled draw."""
-    size = len(worker.TRAINING_POOL) // 2
+    width = len(training.generation_seeds(run, generation, adaptive))
+    size = len(worker.TRAINING_POOL) // width
     block, offset = divmod(generation - 1, size)
-    pairs = [training.seed_pair(run, block * size + 1 + i) for i in range(size)]
-    pairs = pairs[offset:] + pairs[:offset]  # Start with the exact upcoming pair.
+    batches = [training.generation_seeds(run, block * size + 1 + i, adaptive) for i in range(size)]
+    batches = batches[offset:] + batches[:offset]  # Start with the exact upcoming batch.
+    if sorted(s for seeds in batches for s in seeds) != sorted(worker.TRAINING_POOL):
+        raise ValueError("Incomplete preflight map schedule")
     failed = steps = completed = 0
     for attempt in range(training.MAX_RETRIES + 1):
         draw = training.SPEC["draw_start"] + generation + attempt * training.LIMIT
-        for seeds in pairs:
+        for seeds in batches:
             try:
                 rows = worker.run_population(lanes, parents, draw, lambda *_: None, Event(), seeds=seeds)
             except worker.TrialFailure as exc:
@@ -94,7 +101,7 @@ def preflight(lanes, run, generation, parents):
                 failed += 1
                 continue
             expected = {(seed, slot, draw) for seed in seeds for slot in range(training.SIZE)}
-            if (len(rows) != training.TOTAL or
+            if (len(rows) != len(expected) or
                     {(r["seed"], r["network"], r["draw"]) for r in rows} != expected):
                 raise ValueError("Incomplete preflight results")
             completed += len(rows)
@@ -107,8 +114,8 @@ def preflight(lanes, run, generation, parents):
 
 def replay_next(root, directory, repeats, expected):
     """Time identical full batches from a read-only snapshot, including host rollovers."""
-    run, n, parents = snapshot(directory)
-    seeds = training.seed_pair(run, n)
+    run, n, parents, adaptive = snapshot(directory)
+    seeds = training.generation_seeds(run, n, adaptive)
     elapsed = []
     with worker.prepared(root, campaign=True) as lanes:
         for i in range(repeats):
@@ -116,7 +123,7 @@ def replay_next(root, directory, repeats, expected):
             rows = worker.run_population(lanes, parents, training.SPEC["draw_start"] + n,
                                          lambda *_: None, Event(), seeds=seeds)
             elapsed.append(perf_counter() - start)
-            digest = campaign_digest(run, n, rows)
+            digest = campaign_digest(run, n, rows, adaptive=adaptive)
             if expected is None:
                 expected = digest
             if expected != digest:
@@ -145,7 +152,7 @@ def campaign_check(root, generations):
                           f"{sum(h['retries'] for h in job.history)} retries", flush=True)
         if job.store.load()[3] != job.history:
             raise ValueError("Campaign checkpoint did not round trip")
-        trials = generations * training.TOTAL
+        trials = sum(map(len, job.batches))
         reached = [sum(h["reached"][i] for h in job.history) for i in range(2)]
         victories = sum(h["victories"] for h in job.history)
         steps = sum(c["steps"] for batch in job.batches for c in batch)

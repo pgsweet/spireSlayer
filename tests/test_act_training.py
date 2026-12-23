@@ -390,6 +390,23 @@ class DashboardTests(TestCase):
                 else:
                     save.assert_called_once()
 
+    def test_experiment_flags_are_boolean_and_fresh_only(self):
+        self.restart((Path("fake"),))
+        job = self.server.benchmarks.act
+        path = "/api/act-training"
+        params = dict(generation=0, run_id=0, fresh=True, generations=25, adaptive=True, embeddings=True)
+        with patch.object(training, "Thread") as worker:
+            for invalid in (dict(adaptive=1), dict(embeddings="yes"), dict(fresh=False), dict(schedule=[10])):
+                self.assertEqual(self.post(json.dumps(params | invalid), path)[0], 400)
+            self.assertEqual(self.post(json.dumps(dict(generation=0, run_id=0, adaptive=False)),
+                                       path + "/cancel")[0], 400)
+            worker.assert_not_called()
+            self.assertEqual(self.post(json.dumps(params), path)[0], 201)
+            worker.return_value.start.assert_called_once()
+            self.assertTrue(job.adaptive and job.embeddings)
+            job._finish("cancelled", None)
+            self.assertEqual((job.run_id, job.adaptive, job.embeddings), (0, False, False))
+
     def test_continue_for_400_keeps_the_resumable_population(self):
         self.restart((Path("fake"),))
         job = self.server.benchmarks.act

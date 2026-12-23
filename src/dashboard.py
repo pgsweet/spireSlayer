@@ -362,7 +362,10 @@ class Handler(BaseHTTPRequestHandler):
             elif act:
                 stop = self.path.endswith("/cancel")
                 expected = {"generation", "run_id"} if stop else {"generation", "run_id", "fresh", "generations"}
-                if not isinstance(args, dict) or set(args) != expected:
+                if not isinstance(args, dict):
+                    return self._error(400)
+                options = {"adaptive", "embeddings"} if not stop and args.get("fresh") is True else set()
+                if set(args) - options != expected:
                     return self._error(400)
                 number = self.server.benchmarks.act.request(**args, stop=stop)
             elif training:

@@ -12,7 +12,7 @@ Visible window or saved PNG -> Frame -> vision -> text / JSON / annotated PNG
 
 Dashboard -> ActTraining -> restricted Divine workers -> verified campaign results
                  ^                                            |
-                 +-- SQLite checkpoint <- breed after 50 trials+
+                 +-- SQLite checkpoint <- breed on full batch-+
 
 Synthetic trials -> FirstBattle -> NeuralPolicy -> sampled choices
        ^                                               |
@@ -368,10 +368,30 @@ see [measured coverage](notes/plan.md#act-1-boss) before claiming parity.
 
 ### Campaign training
 
-The historical act API now trains through Act 3. `seed_pair` sorts the
-20-map pool by a run/block-specific digest; ten generations cover every map
-once. Keep the pool and schedule version pinned for checkpoint replay.
-Use each saved pair and draw, never the next pair, for frozen replays.
+Policy v3 uses [act_embeddings.py](src/training/act_embeddings.py) to
+evolve two tables of 2,048 four-value rows, one each for cards and relics.
+Each identity selects one row from each of eight blocks using the first
+eight SHA-256 bytes. This keeps the input width at 32. Unseen names need
+no registration. Unrelated items can share individual rows. Only indices
+are cached. Pass the same model to `encode_act` and `Decision.sample`.
+Use one identity across hand, deck, rewards, shops and prompts. Keep
+upgrades, energy costs and legal actions separate. Evolution inherits and
+mutates these weights and crosses over whole rows. Never train on choices.
+
+`act_policy.pack` preserves untagged v2 bytes. V3 starts with an eight-byte
+tag that is invalid as a finite legacy weight, followed by the same network
+layout and both tables in C order, little-endian float64. The worker reads
+the exact byte count for the requested version, validates the digest and
+returns the post-trial digest. See `tests.test_act_embeddings` and
+`tests.test_adaptive_campaign`.
+
+The historical act API trains through Act 3. `generation_seeds` preserves
+`seed_pair` for fixed runs and the first 100 adaptive generations. The
+[schedule](README.md#three-act-training) then widens to 5, 10 and 20.
+Shuffle each block of 20 by a digest of run, stage width, block and map.
+Use the recorded maps and draw for frozen replays. Across generations,
+`act_genetics.comparable_score` compares clears and fitness per map with
+an exact common denominator. Within each generation rank raw totals.
 History polls include compact champion cases; fetch the generation detail
 for decks, routes and relics. Keep full cases in the store.
 
@@ -400,7 +420,7 @@ current fight and boss entry alive until their checks finish.
 
 The [campaign preflight](README.md#before-continuing-training) shares
 the read-only population snapshot with replay. `tests/check_act_speed.py`
-rotates the current shuffled block to start on the upcoming map pair.
+rotates the current shuffled block to start on the upcoming batch.
 Each draw checks the entire block with the same weights. An incomplete
 batch fails the check even if every subsequent batch succeeds. The
 pilot identifies a failed play from the preceding verified hand using
@@ -410,13 +430,16 @@ both card IDs. These diagnostics stay in local worker output.
 GET `/api/benchmarks` returns `act.history` for the active run and one
 `act.detail` matrix (live or latest, or pin `?act_generation=1`). POST
 `/api/act-training` with the current integer `run_id` and `generation`,
-boolean `fresh` and integer `generations`. Send only the current IDs to
+boolean `fresh` and integer `generations`. Only fresh requests accept optional
+booleans `adaptive` and `embeddings`. Omission preserves the original API
+defaults. The dashboard explicitly enables both on a new run. Resume always
+uses the stored settings. Send only the current IDs to
 `/api/act-training/cancel`. All jobs share one worker slot.
 Act 1 uses `src.act_training.LIMIT` (1,000 total generations) for requests,
 history lookup and checkpoint reload. Two-room training has its own limit.
 
 Graph `avg_fitness` and `max_fitness` in chronological order, in displayed
-points (divide by ten). Both are derived from all completed network totals
+points (divide by ten and, on adaptive runs, by the map count). Both are derived from all completed network totals
 on load or commit. Champion `fitness` is not necessarily the maximum because
 clears rank first. Never fill legacy scores with zero or graph partial batches.
 
@@ -429,7 +452,7 @@ full native observation before sending just the hand from the combat piles.
 Verify the model digest and terminal evidence before publishing.
 The pilot cross-checks permanent deck, upgrades, relics and HP against the
 terminal observation. Never reconstruct inventory from starter cards.
-All 25 parents play both seeds on action draw 20000 + generation +
+All 25 parents play every scheduled seed on action draw 20000 + generation +
 1000 times the retry index (0 through 3). Rank
 by (boss clears, fitness in tenths), using the same seeded tie shuffle for
 history and breeding. See [reward evidence](src/training/act_reward.py) and
@@ -448,6 +471,14 @@ a report. The separate files and failure status are observational only.
 Cancellation leaves the completed generation intact. The next continuation
 retries a missing evaluation at the current boundary.
 
+The pilot records [campaign metrics](src/training/campaign_metrics.py)
+after each verified transition. `validate_training` checks counters against
+the full route. `act.metrics` covers only completed cases with evidence in
+the requested generation. Legacy rows have no metrics. Snapshots are taken
+on room entry and each relic counts once per act for clear rates. These
+counts never enter features, masks, scores or selection. Historical replay
+still compares all recorded fields. See `tests.test_campaign_metrics`.
+
 `Checkpoints` commits champion weights, trial summaries and the active
 offspring in one local SQLite transaction. Only the active population is
 resumable. Schema 1 cases are bare lists, ranked by kills only. Schema 2
@@ -464,7 +495,10 @@ can initialize its options. Amalgamator's continuation can request the
 screen-shake receiver after the event's initial presentation scope ends.
 Only that event's nested callers get the existing placeholder for
 `NGame.Instance`. Card selection and deck changes still run natively.
-The prior schema 6 pin remains readable. Load only explicitly
+Schema 7 pins the schedule and policy version for experiments. Each
+checksummed record includes both flags even before map counts change.
+Checkpoint reload and frozen reads share `decode_record`. The prior
+schema 6 pin remains readable. Load only explicitly
 recognized older specifications and never recompute past scores. The prior
 schema 3 host differs only in Demon Form animation handling. Suppress
 `NDemonFormVfx.Create` only, never power application or turn effects.

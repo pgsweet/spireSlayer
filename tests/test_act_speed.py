@@ -14,9 +14,20 @@ from unittest import TestCase
 from unittest.mock import patch
 
 from src import act_training as training, act_worker as worker
+from src.training.campaign_metrics import Metrics
 from tests import check_act_speed as speed
 from tests.test_act_training import batch
 from tests.test_act_worker import result
+
+
+def campaign_case(seed, draw, network, *, track=False):
+    case = result(seed, draw, network)
+    stage = {k: case[k] for k in ("opening", "boss", "steps", "route", "hp",
+                                  "elites", "damage_bonus", "trace_sha256", "fights")}
+    case.update(clears=0, acts=[dict(stage, ancient="NEOW", act=1, kills=1, cleared=False)])
+    if track:
+        case["metrics"] = dict(Metrics().summary(), floors=[[1]], held=[["R"]])
+    return case
 
 
 class SpeedTests(TestCase):
@@ -33,8 +44,26 @@ class SpeedTests(TestCase):
             db.commit()
             self.enterContext(patch.object(worker, "unpack_policy", side_effect=bytes))
             before = path.read_bytes()
-            self.assertEqual(speed.snapshot(directory), (7, 358, weights))
+            self.assertEqual(speed.snapshot(directory), (7, 358, weights, False))
             self.assertEqual(path.read_bytes(), before)
+            model = training.act_policy.policy(1, embeddings=True)
+            for adaptive in (False, True):
+                with db:
+                    spec = training._json(training.campaign_spec(adaptive, True))
+                    db.execute("UPDATE active SET spec=?", (spec,))
+                before = path.read_bytes()
+                with self.assertRaisesRegex(ValueError, "policy"):
+                    speed.snapshot(directory)
+                with patch.object(worker, "unpack_policy", return_value=model):
+                    self.assertEqual(speed.snapshot(directory), (7, 358, [model] * training.SIZE, adaptive))
+                self.assertEqual(path.read_bytes(), before)
+            with db:
+                db.execute("UPDATE active SET spec=?", (training._json(training.SPEC),))
+            with self.assertRaisesRegex(ValueError, "campaign"):
+                speed.snapshot(directory)
+            with db:
+                db.execute("UPDATE active SET spec=?", (training._json(training.campaign_spec(True, False)),))
+            self.assertEqual(speed.snapshot(directory), (7, 358, weights, True))
             with db:
                 db.execute("UPDATE population SET model=X'FF' WHERE slot=24")
             with self.assertRaisesRegex(ValueError, "Invalid population"):
@@ -43,6 +72,64 @@ class SpeedTests(TestCase):
                 db.execute("DELETE FROM population WHERE slot=24")
             with self.assertRaisesRegex(ValueError, "Incomplete population"):
                 speed.snapshot(directory)
+
+    def test_adaptive_preflight_keeps_upcoming_batch_and_covers_each_map_once_per_draw(self):
+        for n, width in [(100, 2), (101, 5), (300, 5), (301, 10), (600, 10), (601, 20), (1000, 20)]:
+            calls = []
+
+            def simulate(runtime, models, draw, progress, cancelled, *, seeds):
+                self.assertEqual(len(seeds), width)
+                calls.append((seeds, draw))
+                return [dict(steps=1, seed=s, network=i, draw=draw)
+                        for s, i in product(seeds, range(training.SIZE))]
+
+            with self.subTest(generation=n), patch.object(worker, "run_population", simulate), \
+                    patch("builtins.print") as output:
+                speed.preflight(object(), 7, n, [], adaptive=True)
+                self.assertEqual(calls[0], (training.generation_seeds(7, n, True), 20000 + n))
+                draws = [20000 + n + 1000 * i for i in range(4)]
+                self.assertCountEqual([(s, d) for seeds, d in calls for s in seeds],
+                                      product(worker.TRAINING_POOL, draws))
+                self.assertIn("2000 trials and 2000 steps", str(output.call_args_list))
+
+    def test_replay_next_checks_adaptive_digest_across_lane_recycling(self):
+        seeds = training.generation_seeds(7, 601, True)
+        rows = [campaign_case(s, 20601, i, track=True) for s, i in product(seeds, range(training.SIZE))]
+        expected = sha256(json.dumps(sorted(rows, key=lambda c: (c["seed"], c["network"])),
+                                     sort_keys=True, allow_nan=False).encode()).hexdigest()
+        counts = []
+
+        @contextmanager
+        def launch(root, directory, *, act, pooled, campaign):
+            self.assertTrue(act and pooled and campaign)
+            trials = 0
+
+            def send(request):
+                nonlocal trials
+                trials += 1
+                seed, draw, network, version, digest, _ = request
+                self.assertEqual(version, training.act_policy.EMBEDDING_VERSION)
+                return [campaign_case(seed, draw, network, track=True), digest]
+
+            yield send
+            counts.append(trials)
+
+        parents = [training.act_policy.policy(1, embeddings=True)] * training.SIZE
+        self.enterContext(patch.object(speed, "snapshot", return_value=(7, 601, parents, True)))
+        lanes = worker._Lanes(("root", "build", "pin"), 2, campaign=True)
+        self.enterContext(patch.object(worker, "prepared", return_value=lanes))
+        self.enterContext(patch.object(worker.bridge, "_lane", launch))
+        self.enterContext(patch.object(worker.bridge, "verify_sources"))
+        self.enterContext(patch.object(worker.bridge, "_host_digest", return_value="pin"))
+        self.enterContext(patch.object(worker, "pack_policy", return_value=worker.pack_policy(parents[0])))
+        self.enterContext(patch("builtins.print"))
+        speed.replay_next("root", "snapshot", 2, expected)
+        self.assertEqual(sum(counts), 1000)
+        self.assertEqual(max(counts), worker.LANE_LIMIT)
+        rows[0]["metrics"]["elite_offered"] = 1
+        self.assertNotEqual(speed.campaign_digest(7, 601, rows, adaptive=True), expected)
+        with self.assertRaises(ValueError):
+            speed.campaign_digest(7, 601, rows[:-1], adaptive=True)
 
     def test_preflight_covers_every_map_and_draw_after_a_failed_batch(self):
         parents = [object()] * worker.NETWORKS
@@ -66,6 +153,11 @@ class SpeedTests(TestCase):
         self.assertIn("1950 trials and 1950 steps", str(output.call_args_list))
 
     def test_preflight_rejects_invalid_results_without_retry(self):
+        with patch.object(training, "generation_seeds", return_value=training.SEEDS), \
+                patch.object(worker, "run_population") as run:
+            with self.assertRaisesRegex(ValueError, "preflight map schedule"):
+                speed.preflight(object(), 7, 1000, [])
+            run.assert_not_called()
         with patch.object(worker, "run_population", side_effect=ValueError("bad trace")) as run:
             with self.assertRaisesRegex(ValueError, "bad trace"):
                 speed.preflight(object(), 7, 1000, [])
@@ -86,11 +178,7 @@ class SpeedTests(TestCase):
                 seed, draw, network, _, digest, _ = request
                 calls.append(index)
                 lanes.lanes[index]["count"] += 1
-                case = result(seed, draw, network)
-                stage = {k: case[k] for k in ("opening", "boss", "steps", "route", "hp",
-                                              "elites", "damage_bonus", "trace_sha256", "fights")}
-                case.update(clears=0, acts=[dict(stage, ancient="NEOW", act=1, kills=1, cleared=False)])
-                return [case, digest]
+                return [campaign_case(seed, draw, network), digest]
 
             def batch_run():
                 return worker.run_population(lanes, [None] * 25, 20001, lambda *_: None,
@@ -124,14 +212,23 @@ class SpeedTests(TestCase):
                 speed.compare(rows, other)
 
     def test_binary_transport_has_exact_boundaries(self):
-        header = [worker.SEEDS[0], 7, 1, worker.act.VERSION, "a" * 64]
-        payload = b"\n" * worker.POLICY_BYTES
-        encoded = json.dumps(header).encode() + b"\n" + payload
-        stream = BytesIO(encoded * 2)
+        messages = []
+        for version, size in [(worker.act.VERSION, worker.POLICY_BYTES),
+                              (worker.act.EMBEDDING_VERSION, worker.act.EMBEDDING_BYTES)]:
+            header = [worker.SEEDS[0], 7, 1, version, "a" * 64]
+            payload = b"\n" * size
+            encoded = json.dumps(header).encode() + b"\n" + payload
+            messages.append((encoded, [*header, payload]))
+            with self.assertRaises(ValueError):
+                worker.read_request(BytesIO(encoded[:-1]))
+        stream = BytesIO(b"".join(encoded for encoded, _ in messages) * 2)
         for _ in range(2):
-            self.assertEqual(worker.read_request(stream), [*header, payload])
+            for _, request in messages:
+                received = worker.read_request(stream)
+                self.assertEqual(len(received[-1]), len(request[-1]))
+                self.assertEqual(received, request)
         self.assertIsNone(worker.read_request(stream))
-        for invalid in (encoded[:-1], b" " * 512 + encoded, b"{}\n"):
+        for invalid in (b" " * 512 + encoded, b"{}\n"):
             with self.assertRaises(ValueError):
                 worker.read_request(BytesIO(invalid))
 

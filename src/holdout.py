@@ -9,7 +9,8 @@ from pathlib import Path
 import sqlite3
 
 from src import act_worker as worker
-from src.act_training import Checkpoints
+from src.act_training import Checkpoints, campaign_options, is_campaign_spec
+from src.training.act_genetics import comparable_score
 from src.frozen_champion import _winner, load_champion
 from src.training.act_one import _require
 from src.training.storage import atomic_output
@@ -20,14 +21,13 @@ def candidates(directory, count):
     path = Checkpoints(directory).path
     with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
         db.execute("BEGIN")
-        run, last = db.execute("SELECT run,gen FROM active WHERE id=1").fetchone()
+        run, last, spec = db.execute("SELECT run,gen,spec FROM active WHERE id=1").fetchone()
+        options = campaign_options(spec) if is_campaign_spec(spec) else (False, False)
         rows = db.execute("SELECT gen,cases FROM champions WHERE run=? AND gen<=?", (run, last))
-        ranked = [_winner(run, gen, raw) for gen, raw in rows]
+        ranked = [_winner(run, gen, raw, options) for gen, raw in rows]
     seen = set()
-    for winner in sorted(ranked, key=lambda w: (w["clears"], w.get("fitness", -1), w["generation"]),
-                         reverse=True):
-        if "fitness" not in winner:
-            continue
+    for winner in sorted((w for w in ranked if "fitness" in w),
+                         key=lambda w: (comparable_score(w), w["generation"]), reverse=True):
         model, info = load_champion(directory, winner["generation"])
         _require(info["run_id"] == run, "Checkpoint changed")
         data = worker.pack_policy(model)
@@ -51,7 +51,7 @@ def compare(lanes, models, draw, *, cancelled=None):
                 if cancelled is not None and cancelled.is_set():
                     raise InterruptedError
                 network = info["network"]
-                request = [seed, draw, network, worker.act.VERSION, fingerprint, data]
+                request = [seed, draw, network, worker.payload_version(data), fingerprint, data]
                 row = dict(generation=info["generation"], seed=seed)
                 try:
                     case, after = lanes.send(index, request)

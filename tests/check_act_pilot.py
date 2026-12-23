@@ -14,6 +14,7 @@ import numpy as np
 from src.training.act_one import _combat, _pilot_view, _require, _same_json, boss_result
 from src.training.act_policy import _encode_decision, encode_act, policy
 from src.training.act_prompts import check_card_transition
+from src.training.campaign_metrics import Metrics
 from src.training.act_reward import damage_bonus, fitness
 from src.training.rewards import ActOneTrial
 from src.training.room_choices import _coord
@@ -48,7 +49,7 @@ def _terminal_inventory(frame, boss, won):
     return dict(hp=hp, max_hp=maximum, deck=deck, relics=relics)
 
 
-def play(call, model, seed, draw, *, verbose=False, limit=1600, network=None, campaign=False):
+def play(call, model, seed, draw, *, verbose=False, limit=1600, network=None, campaign=False, track=False):
     hello = call("hello")
     subset = "Ironclad A0 frozen campaign v1" if campaign else "Ironclad A0 Act 1 pilot v2"
     _require(hello["server"] == "sts2-native-sim-godot" and hello["protocol_version"] == 1
@@ -66,6 +67,7 @@ def play(call, model, seed, draw, *, verbose=False, limit=1600, network=None, ca
     first = None
     opening = None
     acts = []
+    metrics = Metrics() if campaign and track else None
     act_index = 0
     cleared = False
     ancient = "NEOW"
@@ -73,6 +75,8 @@ def play(call, model, seed, draw, *, verbose=False, limit=1600, network=None, ca
     def finish(won, damage=0):
         if campaign:
             inventory = _terminal_inventory(frame, first["boss"], won)
+            if metrics is not None:
+                inventory["metrics"] = metrics.summary()
             if not won:
                 acts.append(segment(False, inventory["hp"], damage))
             return dict(seed=seed, draw=draw, network=network, acts=acts, steps=i,
@@ -129,6 +133,8 @@ def play(call, model, seed, draw, *, verbose=False, limit=1600, network=None, ca
         if i:
             previous = frames[i - 1]["observation"]
             check_card_transition(previous, action, obs)
+            if metrics is not None:
+                metrics.observe(previous, action, obs)
             # An event fight stays on the existing map node. Check the acknowledged
             # option before discarding the event frame, without changing the mask.
             event_fight = (campaign and action["kind"] == "choose_event"
@@ -233,7 +239,7 @@ def play(call, model, seed, draw, *, verbose=False, limit=1600, network=None, ca
         if i == limit:
             break
         try:
-            choice = _encode_decision(frame, legal, act_index, campaign=campaign).sample(model, rng)
+            choice = _encode_decision(frame, legal, act_index, campaign=campaign, model=model).sample(model, rng)
         except ValueError as exc:
             exc.add_note(f"Act {act_index + 1}, step {i}, {kind}, after {choice}, legal={len(legal)}")
             if "event" in obs:

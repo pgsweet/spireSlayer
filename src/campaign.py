@@ -8,7 +8,7 @@ from pathlib import Path
 
 from src import act_worker, benchmark_worker
 from src.frozen_champion import load_champion
-from src.training import act_policy
+from src.training import act_policy, campaign_metrics
 from src.training.act_one import _require
 from src.training.act_reward import fitness
 from tests.check_divine_catalog import RUNS
@@ -25,7 +25,7 @@ def frozen_request(call, request):
     from tests.check_act_pilot import play
 
     def campaign(*args, **kwargs):
-        return play(*args, **kwargs, campaign=True, limit=4800)
+        return play(*args, **kwargs, campaign=True, limit=4800, track=True)
 
     return act_worker._trial(campaign, call, request)
 
@@ -54,7 +54,7 @@ def validate_training(case):
               "relics", "route", "seed", "steps", "trace_sha256"}
     stage_fields = {"act", "ancient", "boss", "cleared", "damage_bonus", "elites", "fights",
                     "hp", "kills", "opening", "route", "steps", "trace_sha256"}
-    _require(isinstance(case, dict) and case.keys() == fields and
+    _require(isinstance(case, dict) and case.keys() in (fields, fields | {"metrics"}) and
              all(type(case[k]) is int for k in ("clears", "damage_bonus", "elites", "fights",
                                                  "fitness", "hp", "points", "steps")),
              "Invalid campaign fields")
@@ -83,6 +83,8 @@ def validate_training(case):
         act_worker.validate_case(stage, stage_number=index)
         prior = a["steps"]
     _require(case == training_case(case), "Campaign totals do not match")
+    if "metrics" in case:
+        campaign_metrics.validate(case["metrics"], acts)
 
 
 def evaluate(runtime, model, info, seed, draw):
@@ -93,7 +95,7 @@ def evaluate(runtime, model, info, seed, draw):
     fingerprint = sha256(data).hexdigest()
     network = info["network"]
     with benchmark_worker._lane(root, directory, act=True, campaign=True) as send:
-        result, after = send([seed, draw, network, act_policy.VERSION, fingerprint, data])
+        result, after = send([seed, draw, network, act_policy.version(model), fingerprint, data])
     _require(fingerprint == after and (result["seed"], result["draw"], result["network"])
              == (seed, draw, network), "Wrong frozen policy or trial")
     acts = result["acts"]
@@ -106,7 +108,10 @@ def evaluate(runtime, model, info, seed, draw):
     for case in info["cases"]:
         if (seed, draw) == (case["seed"], case["draw"]):
             if "acts" in case:
-                _require(training_case(result) == case, "Saved campaign did not match")
+                replay = training_case(result)
+                if "metrics" not in case:
+                    replay.pop("metrics", None)
+                _require(replay == case, "Saved campaign did not match")
             else:
                 _require(acts[0]["trace_sha256"] == case["trace_sha256"], "Saved Act 1 trace did not match")
     return dict(result, generation=info["generation"], policy_sha256=fingerprint)

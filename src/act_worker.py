@@ -9,10 +9,9 @@ import json
 import os
 import re
 
-import numpy as np
-
 from src import benchmark_worker as bridge
 from src.training import act_map, act_policy as act
+from src.training.act_genetics import WIDTHS
 from src.training.act_one import _require
 from src.training.room_choices import _coord
 from src.training.storage import unique_fields
@@ -29,8 +28,7 @@ NETWORKS = 25
 _WORKERS = 4
 POOL_SIZE = max(1, min(12, (os.cpu_count() or 2) - 2))
 LANE_LIMIT = 64
-_HIDDEN = 48
-POLICY_BYTES = 8 * ((act.INPUTS + 1) * _HIDDEN + (_HIDDEN + 1) * act.ACTIONS)
+POLICY_BYTES = act.POLICY_BYTES
 ENCODED_SIZE = 4 * ((POLICY_BYTES + 2) // 3)
 
 
@@ -103,6 +101,15 @@ def _read_lease(root):
         yield
 
 
+def _payload_size(version):
+    _require(type(version) is int and version in (act.VERSION, act.EMBEDDING_VERSION), "Invalid Act version")
+    return act.EMBEDDING_BYTES if version == act.EMBEDDING_VERSION else POLICY_BYTES
+
+
+def payload_version(data):
+    return act.EMBEDDING_VERSION if len(data) == act.EMBEDDING_BYTES else act.VERSION
+
+
 def read_request(stream):
     """Bound both the metadata and the exact binary payload; no pickle or file paths."""
     line = stream.readline(512)
@@ -111,36 +118,27 @@ def read_request(stream):
     _require(line.endswith(b"\n"), "Invalid Act header length")
     header = json.loads(line, object_pairs_hook=unique_fields)
     _require(isinstance(header, list) and len(header) == 5, "Invalid Act header")
-    data = stream.read(POLICY_BYTES)
-    _require(len(data) == POLICY_BYTES, "Truncated Act policy")
+    size = _payload_size(header[3])
+    data = stream.read(size)
+    _require(len(data) == size, "Truncated Act policy")
     return [*header, data]
 
 
-def pack_policy(model: act.NeuralPolicy) -> bytes:
-    """Act weights only: w1, b1, w2, b2 in C order, little-endian float64."""
-    _require(type(model) is act.NeuralPolicy
-             and model._topology() == (act.INPUTS, _HIDDEN, act.ACTIONS)
-             and all(type(p) is np.ndarray and p.dtype == np.float64 for p in model._parameters()),
-             "Expected a finite float64 Act policy with 48 hidden units")
-    return b"".join(memoryview(p.astype("<f8", order="C", copy=False)) for p in model._parameters())
-
-
-def unpack_policy(data: bytes) -> act.NeuralPolicy:
-    _require(type(data) is bytes and len(data) == POLICY_BYTES, "Invalid Act weight size")
-    values = np.frombuffer(data, dtype="<f8")
-    return act.NeuralPolicy.from_flat(values, act.INPUTS, _HIDDEN, act.ACTIONS)
+pack_policy = act.pack
+unpack_policy = act.unpack
 
 
 def _trial(play, call, request, *, holdout=False):
     seed, draw, network, version, digest, payload = request
     _require(seed in (HOLDOUTS if holdout else TRAINING_POOL) and type(draw) is int and 0 <= draw < 2**32
-             and type(network) is int and 0 <= network < NETWORKS
-             and type(version) is int and version == act.VERSION, "Invalid Act request")
+             and type(network) is int and 0 <= network < NETWORKS, "Invalid Act request")
+    size = _payload_size(version)
     if isinstance(payload, bytes):
         data = payload
     else:
-        _require(isinstance(payload, str) and len(payload) == ENCODED_SIZE, "Invalid Act request")
+        _require(isinstance(payload, str) and len(payload) == 4 * ((size + 2) // 3), "Invalid Act request")
         data = base64.b64decode(payload, validate=True)
+    _require(len(data) == size, "Wrong Act policy version or length")
     _require(sha256(data).hexdigest() == digest, "Act weight digest mismatch")
     model = unpack_policy(data)
     case = play(call, model, seed, draw, network=network)
@@ -207,11 +205,12 @@ def run_population(runtime, population, draw, progress, cancelled, *, seeds=SEED
     """Snapshot all weights, then publish each verified result on the caller thread."""
     _require(isinstance(population, list) and len(population) == NETWORKS, "Expected 25 Act policies")
     _require(type(draw) is int and 0 <= draw < 2**32, "Expected an unsigned 32-bit draw")
-    _require(len(seeds) == len(set(seeds)) == 2 and set(seeds) <= set(TRAINING_POOL),
-             "Expected two distinct training maps")
+    lanes = runtime if isinstance(runtime, _Lanes) else None
+    widths = WIDTHS if lanes and lanes.campaign else (2,)
+    _require(len(seeds) == len(set(seeds)) in widths and set(seeds) <= set(TRAINING_POOL),
+             "Expected a distinct set of training maps")
     if cancelled.is_set():
         raise InterruptedError
-    lanes = runtime if isinstance(runtime, _Lanes) else None
     root, directory, digest = lanes.runtime if lanes else runtime
     bridge.verify_sources(directory, act=True, campaign=bool(lanes and lanes.campaign))
     _require(bridge._host_digest(directory) == digest, "Act host changed after startup")
@@ -219,7 +218,7 @@ def run_population(runtime, population, draw, progress, cancelled, *, seeds=SEED
         bridge.verified_runtime(root)
     def snapshot(model):
         data = pack_policy(model)
-        return sha256(data).hexdigest(), data if lanes else base64.b64encode(data).decode("ascii")
+        return payload_version(data), sha256(data).hexdigest(), data if lanes else base64.b64encode(data).decode("ascii")
 
     if lanes:
         with ThreadPoolExecutor(max_workers=4) as pool:
@@ -230,8 +229,8 @@ def run_population(runtime, population, draw, progress, cancelled, *, seeds=SEED
     def execute(index, seed, network):
         if cancelled.is_set():
             raise InterruptedError
-        expected, payload = weights[network]
-        request = [seed, draw, network, act.VERSION, expected, payload]
+        version, expected, payload = weights[network]
+        request = [seed, draw, network, version, expected, payload]
         try:
             if lanes:
                 reply = lanes.send(index, request)

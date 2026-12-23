@@ -1,4 +1,4 @@
-"""Act 1 pilot v2 and campaign policy with one masked categorical network."""
+"""Shared masked decision network with legacy identities or evolved item embeddings."""
 
 from dataclasses import dataclass
 from functools import lru_cache
@@ -6,7 +6,8 @@ from hashlib import sha256
 
 import numpy as np
 
-from . import act_map, linked_policy as linked
+from . import act_embeddings, act_map, linked_policy as linked
+from .act_embeddings import CARD, RELIC, EmbeddingPolicy
 from .act_menus import KINDS as ROOM_KINDS, menu_options
 from .act_prompts import KINDS as PROMPTS, card_picks, follow_up
 from .act_one import _decision, _pilot_view, _require
@@ -15,8 +16,9 @@ from .policy import NeuralPolicy
 from .two_fights import _name, _number
 
 VERSION = 2
+EMBEDDING_VERSION = act_embeddings.VERSION
 KINDS = ROOM_KINDS + PROMPTS
-BITS = 32
+BITS = act_embeddings.WIDTH
 MAX_MENU = 128
 MAX_POTIONS = 5
 POTION_STRIDE = MAX_ENEMIES + 3  # discard, untargeted, self, enemies
@@ -30,10 +32,42 @@ _CONTEXT = 4 + BITS * (4 + MAX_POTIONS)
 _COMBAT = MAX_CARDS * (BITS + 1) + (1 + MAX_ENEMIES) * BITS * 3
 _OPTION = len(KINDS) + BITS + 3
 INPUTS = linked.INPUTS + _CONTEXT + _COMBAT + act_map.INPUTS + MAX_MENU * _OPTION
+_HIDDEN = 48
+# A little-endian NaN cannot be the first legacy weight. This also rejects
+# a truncated embedding payload that happens to match the old byte count.
+_HEADER = b"ACT3EM\xf8\x7f"
+POLICY_BYTES = 8 * ((INPUTS + 1) * _HIDDEN + (_HIDDEN + 1) * ACTIONS)
+EMBEDDING_BYTES = len(_HEADER) + POLICY_BYTES + 8 * act_embeddings.PARAMETERS
 
 
-def policy(seed, parent=None):
-    model = NeuralPolicy(INPUTS, ACTIONS, seed=seed, hidden_size=48)
+def version(model):
+    return EMBEDDING_VERSION if isinstance(model, EmbeddingPolicy) else VERSION
+
+
+def pack(model):
+    """Preserve the legacy C-order float64 stream. Tag the extended layout."""
+    _require(type(model) in (NeuralPolicy, EmbeddingPolicy)
+             and model._topology() == (INPUTS, _HIDDEN, ACTIONS)
+             and all(type(p) is np.ndarray and p.dtype == np.float64 for p in model._parameters()),
+             "Expected a finite float64 Act policy with 48 hidden units")
+    header = _HEADER if isinstance(model, EmbeddingPolicy) else b""
+    parts = [memoryview(p.astype("<f8", order="C", copy=False)) for p in model._parameters()]
+    return b"".join([header, *parts])
+
+
+def unpack(data):
+    _require(type(data) is bytes, "Invalid Act weight payload")
+    if len(data) == POLICY_BYTES:
+        return NeuralPolicy.from_flat(np.frombuffer(data, "<f8"), INPUTS, _HIDDEN, ACTIONS)
+    _require(len(data) == EMBEDDING_BYTES and data.startswith(_HEADER), "Invalid Act weight size or header")
+    values = np.frombuffer(data, "<f8", offset=len(_HEADER))
+    return EmbeddingPolicy.from_flat(values, INPUTS, _HIDDEN, ACTIONS)
+
+
+def policy(seed, parent=None, *, embeddings=False):
+    _require(type(embeddings) is bool, "Expected an embedding flag")
+    network = EmbeddingPolicy if embeddings else NeuralPolicy
+    model = network(INPUTS, ACTIONS, seed=seed, hidden_size=_HIDDEN)
     if parent is not None:
         _require(parent._topology() == (linked.INPUTS, 32, linked.ACTIONS), "Incompatible source policy")
         model._w1[:32] = 0
@@ -66,13 +100,14 @@ def _inventory(cards, items):
     return deck / 10, upgrades / 10, relics / 5
 
 
-def _context(state):
+def _context(state, embeddings=None):
     hp, maximum = _number(state["current_hp"]), _number(state["max_hp"])
     _require(0 < hp <= maximum and state["deck"] and len(state["potions"]) <= MAX_POTIONS,
              "Invalid visible inventory")
     # Validate before caching: True and 1 otherwise produce equal tuple keys.
     cards = tuple((c["model_id"], _number(c["upgrades"])) for c in state["deck"])
-    inventory = _inventory(cards, tuple(state["relics"]))
+    encode_inventory = _inventory if embeddings is None else embeddings.inventory
+    inventory = encode_inventory(cards, tuple(state["relics"]))
     bottles = np.zeros((MAX_POTIONS, BITS), dtype=np.float32)
     for i, item in enumerate(state["potions"]):
         if item is not None:
@@ -102,7 +137,7 @@ def _potions(obs, slots, creatures):
         slots[index] = action["action_id"]
 
 
-def _combat_features(frame, prefix, extra, slots, legal, overflow, campaign):
+def _combat_features(frame, prefix, extra, slots, legal, overflow, campaign, embeddings):
     obs, player = _pilot_view(frame["observation"])
     _require(obs.get("outstanding_choice") is None and obs.get("outstanding_rewards") is None,
              "Unexpected combat prompt")
@@ -160,7 +195,7 @@ def _combat_features(frame, prefix, extra, slots, legal, overflow, campaign):
         prefix[start:start + linked.CARD_WIDTH] = [
             *(name == k for k in linked.CARDS), _number(card["upgrades"]), cost / 5]
         start = (MAX_ENEMIES + 1) * 3 * BITS + i * (BITS + 1)
-        extra[start:start + BITS] = _identity(name)
+        extra[start:start + BITS] = _identity(name) if embeddings is None else embeddings.embedding(CARD, name)
         extra[start + BITS] = card["costs_x"]
     return extended
 
@@ -170,12 +205,15 @@ class Decision:
     vector: np.ndarray
     slots: tuple
     extended_combat: bool = False
+    embeddings: EmbeddingPolicy | None = None
 
     @property
     def mask(self):
         return np.array([s is not None for s in self.slots])
 
     def sample(self, model, rng):
+        _require(self.embeddings is (model if isinstance(model, EmbeddingPolicy) else None),
+                 "Decision was encoded with different embeddings")
         if self.slots.count(None) == ACTIONS - 1:
             # Categorical sampling still consumes a draw for a forced action.
             rng.random()
@@ -190,11 +228,37 @@ class Decision:
         return self.slots[rng.choice(ACTIONS, p=probs)]
 
 
-def encode_act(frame, *, act_index=0, campaign=False):
-    return _encode_decision(frame, None, act_index, campaign=campaign)
+def _menu_identity(embeddings, obs, action, params, identity):
+    if embeddings is None:
+        return _identity(identity)
+    if action in ("choose_cards", "choose_option"):
+        # The native option picker presents a relic or a bundle of cards.
+        # Combine individual visible IDs, never a concatenated label or RPC ID.
+        options = obs["outstanding_choice"]["options"]
+        codes = np.zeros(BITS)
+        for item in options:
+            if item["option_id"] not in params["option_ids"]:
+                continue
+            if "cards" in item:
+                for card in item["cards"]:
+                    codes += embeddings.embedding(CARD, card["model_id"])
+            else:
+                kind = CARD if action == "choose_cards" else RELIC
+                codes += embeddings.embedding(kind, item["model_id"])
+        return codes
+    kind = params.get("reward_kind") or params.get("entry_kind")
+    if kind == "card":
+        return embeddings.embedding(CARD, identity)
+    if kind == "relic" or action == "choose_treasure":
+        return embeddings.embedding(RELIC, identity)
+    return _identity(identity)
 
 
-def _encode_decision(frame, legal, act_index, *, campaign=False):
+def encode_act(frame, *, act_index=0, campaign=False, model=None):
+    return _encode_decision(frame, None, act_index, campaign=campaign, model=model)
+
+
+def _encode_decision(frame, legal, act_index, *, campaign=False, model=None):
     """The simulator's transition check already validates both legal-action copies."""
     try:
         obs = frame["observation"]
@@ -204,13 +268,14 @@ def _encode_decision(frame, legal, act_index, *, campaign=False):
         vector = np.zeros(INPUTS, dtype=np.float32)
         slots = [None] * ACTIONS
         offset = linked.INPUTS
-        vector[offset:offset + _CONTEXT] = _context(obs["visible"])
+        embeddings = model if isinstance(model, EmbeddingPolicy) else None
+        vector[offset:offset + _CONTEXT] = _context(obs["visible"], embeddings)
         offset += _CONTEXT
         kind = obs["decision"]["kind"]
         extended = False
         if kind == "combat_action":
             extended = _combat_features(frame, vector[:linked.INPUTS], vector[offset:offset + _COMBAT],
-                                        slots, legal, vector[-MAX_MENU * _OPTION:], campaign)
+                                        slots, legal, vector[-MAX_MENU * _OPTION:], campaign, embeddings)
         elif kind == "map_choice":
             _require(obs["map"]["boss"] == obs["visible"]["boss"], "Conflicting boss")
             values, choices = act_map.encode_map(frame, act_index=act_index)
@@ -227,7 +292,8 @@ def _encode_decision(frame, legal, act_index, *, campaign=False):
             rows[0, -3:] = (choice["min_select"] / MAX_MENU, choice["max_select"] / MAX_MENU,
                             len(choice["selected_ids"]) / MAX_MENU)
             for i, item in enumerate(choice["options"], 1):
-                rows[i, len(KINDS):-3] = _identity(_name(item["model_id"]))
+                name = _name(item["model_id"])
+                rows[i, len(KINDS):-3] = _identity(name) if embeddings is None else embeddings.embedding(CARD, name)
                 rows[i, -1] = picks[i] is None
         else:
             nested = obs.get("outstanding_choice") is not None or obs.get("outstanding_rewards") is not None
@@ -239,10 +305,10 @@ def _encode_decision(frame, legal, act_index, *, campaign=False):
                 slots[MENU + i] = key
                 rows[i, KINDS.index(action)] = 1
                 if identity:
-                    rows[i, len(KINDS):len(KINDS) + BITS] = _identity(identity)
+                    rows[i, len(KINDS):-3] = _menu_identity(embeddings, obs, action, params, identity)
                 rows[i, -3:] = cost / 100, params.get("option_index") == -1, params.get("is_proceed", False)
         _require({s for s in slots if s is not None} == legal.keys() and np.isfinite(vector).all(),
                  "Incomplete policy menu")
-        return Decision(vector, tuple(slots), extended)
+        return Decision(vector, tuple(slots), extended, embeddings)
     except (KeyError, AttributeError, TypeError, IndexError, OverflowError) as exc:
         raise ValueError("Unsupported Act 1 input") from exc

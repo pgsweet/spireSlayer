@@ -2,42 +2,28 @@
 
 from contextlib import closing
 from hashlib import sha256
-import json
 from pathlib import Path
 import sqlite3
 
 from . import act_training as training, act_worker
 from .training.policy import NeuralPolicy
-from .training.storage import unique_fields
+from .training.act_genetics import comparable_score
 
 
-def _winner(run_id, gen, raw):
-    if not isinstance(raw, str):
-        raise ValueError("Invalid Act 1 trial payload")
-    record = json.loads(raw, object_pairs_hook=unique_fields)
-    legacy = isinstance(record, list)
-    seeds = training.SEEDS
-    if isinstance(record, dict) and "seeds" in record:
-        seeds = training.seed_pair(run_id, gen)
-        if record.pop("seeds") != list(seeds):
-            raise ValueError("Unexpected Act 1 map pair")
-    if not legacy:
-        if not (isinstance(record, dict) and record.keys() == {"cases", "diversity"}
-                and type(record["diversity"]) in (int, float) and 0 <= record["diversity"] <= 1):
-            raise ValueError("Invalid Act 1 champion record")
-    cases = record if legacy else record["cases"]
-    _, winner = training.evaluate(run_id, gen, cases, legacy=legacy, seeds=seeds)
+def _winner(run_id, gen, raw, options=(False, False)):
+    cases, diversity, seeds = training.decode_record(run_id, gen, raw, options)
+    _, winner = training.evaluate(run_id, gen, cases, legacy=diversity is None, seeds=seeds or training.SEEDS)
     return winner
 
 
-def _select(db, run_id, last, generation, modern):
+def _select(db, run_id, last, generation, modern, options):
     if generation is not None:
         if type(generation) is not int or not 1 <= generation <= last:
             raise ValueError("Invalid Act 1 generation")
         row = db.execute("SELECT cases FROM champions WHERE run=? AND gen=?", (run_id, generation)).fetchone()
         if row is None:
             raise ValueError("Missing Act 1 generation")
-        winner = _winner(run_id, generation, row[0])
+        winner = _winner(run_id, generation, row[0], options)
         if ("fitness" in winner and not modern) or (generation == last and ("fitness" in winner) != modern):
             raise ValueError("Act 1 champion does not match the active specification")
         return winner, row[0]
@@ -48,12 +34,12 @@ def _select(db, run_id, last, generation, modern):
         if type(gen) is not int or gen != previous + 1 or gen > last:
             raise ValueError("Invalid Act 1 generation sequence")
         previous = gen
-        winner = _winner(run_id, gen, raw)
+        winner = _winner(run_id, gen, raw, options)
         if "fitness" not in winner:
             if best is not None:
                 raise ValueError("Legacy generation after scored Act 1 generation")
             continue
-        rank = "acts" in winner["cases"][0], winner["clears"], winner["fitness"], gen
+        rank = "acts" in winner["cases"][0], comparable_score(winner), gen
         if best is None or rank > best[0]:
             best = rank, winner, raw
     if previous != last or not modern or best is None:
@@ -85,11 +71,15 @@ def load_champion(directory: Path, generation: int | None = None) -> tuple[Neura
                 and type(run_id) is int and 0 < run_id < 2**52
                 and type(last) is int and 1 <= last <= training.LIMIT):
             raise ValueError("Invalid active Act 1 checkpoint")
-        winner, raw = _select(db, run_id, last, generation, modern)
+        options = training.campaign_options(spec) if training.is_campaign_spec(spec) else (False, False)
+        winner, raw = _select(db, run_id, last, generation, modern, options)
         model, digest = db.execute("SELECT model,digest FROM champions WHERE run=? AND gen=?",
                                    (run_id, winner["generation"])).fetchone()
     if not isinstance(model, bytes) or sha256(raw.encode() + model).digest() != digest:
         raise ValueError("Act 1 champion digest mismatch")
     info = dict(run_id=run_id, generation=winner["generation"], network=winner["network"],
                 fitness=winner.get("fitness"), clears=winner["clears"], cases=winner["cases"])
-    return act_worker.unpack_policy(model), info
+    parent = act_worker.unpack_policy(model)
+    if not training.model_matches(parent, options[1]):
+        raise ValueError("Champion policy does not match the active specification")
+    return parent, info
