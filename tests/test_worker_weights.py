@@ -3,8 +3,10 @@
 import base64
 from contextlib import contextmanager
 from hashlib import sha256
+from io import StringIO
 from itertools import product
 import json
+from pathlib import Path
 from threading import Event, get_ident
 import unittest
 from unittest.mock import Mock, patch
@@ -25,6 +27,18 @@ def policy(seed=0):
 
 
 class WeightTests(unittest.TestCase):
+    def test_nonpooled_worker_dispatches_linked_request_without_loading_act_trial(self):
+        request = [SEEDS[0], 42, 3]
+        output = StringIO()
+        with (patch.object(bridge, "_restrict"), patch.object(bridge, "verify_sources"),
+              patch.object(bridge, "runtime_paths", return_value=("engine", "dll")),
+              patch.object(bridge, "run_worker", side_effect=lambda *a, **kw: a[3](None)),
+              patch.object(bridge, "_trial", return_value=["case", "opening"]) as linked,
+              patch("sys.stdin", StringIO(json.dumps(request) + "\n")), patch("sys.stdout", output)):
+            bridge._child(Path("root"), Path("build"), Path("scratch"))
+        self.assertEqual(linked.call_args.args[1], request)
+        self.assertEqual(json.loads(output.getvalue()), ["case", "opening"])
+
     def test_canonical_bytes_and_independent_round_trip(self):
         original = policy(17)
         original._b1[1] = -0.0

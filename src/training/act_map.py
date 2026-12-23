@@ -1,5 +1,7 @@
 """Visible Act 1 map decisions, indexed by absolute destination column."""
 
+from functools import lru_cache
+
 import numpy as np
 
 from .act_one import _decision, _require, _same_json
@@ -13,17 +15,28 @@ _WIDTH = len(_ROOMS) + ACTIONS + 2
 INPUTS = _ROWS * ACTIONS * _WIDTH + ACTIONS
 
 
-def _graph(points):
+def _layout(points):
+    # Check types before looking up a layout. True and 1 compare equal in tuple keys.
     _require(isinstance(points, list) and 0 < len(points) <= _ROWS * ACTIONS, "Invalid map size")
-    rooms, edges = {}, {}
+    layout = []
     for point in points:
-        col, row = node = _coord(point["coord"])
         kind, children = point["point_type"], point["children"]
+        _require(type(kind) is str and isinstance(children, list) and len(children) <= ACTIONS,
+                 "Invalid map point or children")
+        layout.append((_coord(point["coord"]), kind, tuple(map(_coord, children))))
+    return tuple(layout)
+
+
+@lru_cache(maxsize=32)
+def _graph(layout):
+    """Cache the checked topology and static features only, never a route or legal menu."""
+    rooms, edges = {}, {}
+    for node, kind, children in layout:
+        col, row = node
         _require(0 <= col < ACTIONS and 1 <= row <= _ROWS and node not in rooms
                  and kind in _ROOMS, "Invalid or duplicate map point")
-        _require(isinstance(children, list) and len(children) <= ACTIONS, "Invalid map children")
         rooms[node] = kind
-        edges[node] = {_coord(child) for child in children}
+        edges[node] = frozenset(children)
         _require(len(edges[node]) == len(children), "Duplicate map edge")
 
     bosses = [node for node, kind in rooms.items() if kind == "Boss"]
@@ -41,7 +54,15 @@ def _graph(points):
     # every point is reachable from a start and every path ends at the boss.
     starts = {node for node in rooms if node[1] == 1}
     _require(incoming == rooms.keys() - starts, "Unreachable map point")
-    return rooms, edges, starts
+    vector = np.zeros(INPUTS, dtype=np.float32)
+    cells = vector[:-ACTIONS].reshape(_ROWS, ACTIONS, _WIDTH)
+    for (col, row), kind in rooms.items():
+        cell = cells[row - 1, col]
+        cell[_ROOMS.index(kind)] = 1
+        for destination, _ in edges[col, row]:
+            cell[len(_ROOMS) + destination] = 1
+    vector.flags.writeable = False
+    return rooms, edges, starts, vector
 
 
 def _history(path, floor, edges, starts):
@@ -74,7 +95,7 @@ def encode_map(frame: dict, *, act_index=0) -> tuple[np.ndarray, tuple[str | Non
         _require(obs["decision"]["kind"] == "map_choice" and not obs["terminal"]
                  and obs["run"]["act_index"] == act_index, "Expected a current act map choice")
         path = obs["map"]
-        rooms, edges, starts = _graph(path["points"])
+        rooms, edges, starts, template = _graph(_layout(path["points"]))
         floor = obs["run"]["act_floor"]
         if act_index and not path["visited"]:
             _require(type(floor) is int and floor == 1, "Expected the Ancient floor")
@@ -91,15 +112,10 @@ def encode_map(frame: dict, *, act_index=0) -> tuple[np.ndarray, tuple[str | Non
                      "Mismatched map action")
             slots[col] = key
 
-        vector = np.zeros(INPUTS, dtype=np.float32)
+        vector = template.copy()
         cells = vector[:-ACTIONS].reshape(_ROWS, ACTIONS, _WIDTH)
-        for node, kind in rooms.items():
-            col, row = node
-            cell = cells[row - 1, col]
-            cell[_ROOMS.index(kind)] = 1
-            for destination, _ in edges[node]:
-                cell[len(_ROOMS) + destination] = 1
-            cell[-2:] = node in seen, node == current
+        for col, row in seen:
+            cells[row - 1, col, -2:] = True, (col, row) == current
         vector[-ACTIONS:] = [key is not None for key in slots]
         return vector, tuple(slots)
     except (KeyError, TypeError, AttributeError) as exc:

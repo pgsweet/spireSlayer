@@ -12,8 +12,11 @@ from tests.check_divine_catalog import RUNS, VENDOR
 
 
 ROOT = RUNS.parent
-CAMPAIGN_PIN = "20AE6226741E93C909DFFAB05D904BBBDA573DE50BAA5F6D32E0B57A7A5D89DC"
-ACT_PIN = "3262847894ABC955A11B36E501BDEF3F70CE14BE3EDB10F0DA24152DCF365DDA"
+CAMPAIGN_PIN = "EF9B5FB4D4D00D0C5779DD24F03604C86BA095678E2CE72FB0E942D27E8918CB"
+ACT_PIN = "513C2B04CA21C0D7C977A5447FE8EE665B61B7A68C2C8C1550F8CC12D84AFA32"
+# Historical metadata only. Never use these to accept a worker build.
+PRE_COMPACT_CAMPAIGN = "20AE6226741E93C909DFFAB05D904BBBDA573DE50BAA5F6D32E0B57A7A5D89DC"
+PRE_COMPACT_ACT = "3262847894ABC955A11B36E501BDEF3F70CE14BE3EDB10F0DA24152DCF365DDA"
 PINS = {
     "Core/PersistentNativeCombatEnvironment.cs":
         "1043393789A95779ADA2D3B6B009438B550B761A66B59852C264C2BF0D44EA0E",
@@ -29,7 +32,10 @@ PINS = {
 def verify_sources(directory, *, act=False, campaign=False):
     if campaign and not act:
         raise ValueError("Campaign requires the Act host")
-    for name, expected in PINS.items():
+    pins = dict(PINS)
+    if act:
+        pins["Core/ReflectionTools.cs"] = "7131D2F480928E5D0C35C45ECC11E0CFE13D69B994980A8CCE60B6C8E8ADA8A5"
+    for name, expected in pins.items():
         if act and name == "Core/PersistentNativeCombatEnvironment.cs":
             expected = CAMPAIGN_PIN if campaign else ACT_PIN
         if act and name == "GodotHost/Main.cs":

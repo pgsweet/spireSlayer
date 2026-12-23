@@ -1,6 +1,7 @@
 """Neow-to-boss evolution. No partial trials, strategic features or live inputs."""
 
-from contextlib import closing
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack, closing, contextmanager
 from hashlib import sha256
 import json
 import logging
@@ -15,7 +16,7 @@ from .training import act_genetics, act_policy, campaign_metrics
 from .training.evolution import _rank
 from .training.storage import unique_fields
 from tests.check_divine_catalog import BUILD
-from tests.check_linked_build import ACT_PIN, CAMPAIGN_PIN
+from tests.check_linked_build import ACT_PIN, CAMPAIGN_PIN, PRE_COMPACT_ACT, PRE_COMPACT_CAMPAIGN
 from tests.linked_diagnostic import SEEDS
 
 LOG = logging.getLogger(__name__)
@@ -163,7 +164,8 @@ def campaign_options(spec):
         return False, False
     for adaptive in (False, True):
         for embeddings in (False, True):
-            if spec == _json(campaign_spec(adaptive, embeddings)):
+            current = campaign_spec(adaptive, embeddings)
+            if spec in (_json(current), _json(dict(current, host=PRE_COMPACT_CAMPAIGN))):
                 return adaptive, embeddings
     raise ValueError("Unknown campaign checkpoint")
 
@@ -177,7 +179,8 @@ def is_campaign_spec(spec):
 
 
 def is_modern_spec(spec):
-    versions = (SPEC, POOL_SPEC, PRE_POOL_SPEC, PRE_HOLDOUT_SPEC, PRE_TOOLBOX_SPEC, PRE_BOULDER_SPEC,
+    versions = (SPEC, POOL_SPEC, dict(SPEC, host=PRE_COMPACT_ACT), dict(POOL_SPEC, host=PRE_COMPACT_ACT),
+                PRE_POOL_SPEC, PRE_HOLDOUT_SPEC, PRE_TOOLBOX_SPEC, PRE_BOULDER_SPEC,
                 PRE_GREED_SPEC, PRE_FORM_SPEC, SCHEMA_2_SPEC)
     return is_campaign_spec(spec) or any(spec == _json(version) for version in versions)
 
@@ -188,6 +191,11 @@ def _json(value):
 
 class CheckpointFailure(RuntimeError):
     """A completed matrix could not be committed."""
+
+
+def _packed_child(child):
+    model = act_worker.pack_policy(child)
+    return model, sha256(model).digest()
 
 
 def decode_record(run_id, generation, raw, options):
@@ -247,11 +255,17 @@ class Checkpoints:
         champion = act_worker.pack_policy(parent)
         checksum = sha256(raw.encode() + champion).digest()
         with closing(self._connect()) as db, db:
+            # Large weight blobs need fewer page writes. SQLite applies this only
+            # to newly created databases. Never VACUUM a user's existing history.
+            db.execute("PRAGMA page_size=65536")
+            db.execute("BEGIN IMMEDIATE")
             db.execute("CREATE TABLE IF NOT EXISTS champions (run INTEGER, gen INTEGER, cases TEXT, "
                        "model BLOB, digest BLOB, PRIMARY KEY(run,gen))")
             db.execute("CREATE TABLE IF NOT EXISTS active (id INTEGER PRIMARY KEY, run INTEGER, "
                        "gen INTEGER, spec TEXT)")
-            db.execute("CREATE TABLE IF NOT EXISTS population (slot INTEGER PRIMARY KEY, "
+            # Write into free pages before releasing the previous population.
+            # Overwriting in place journals ~100 MB of old weights per save.
+            db.execute("CREATE TABLE incoming (slot INTEGER PRIMARY KEY, "
                        "model BLOB, digest BLOB)")
             db.execute("INSERT INTO champions VALUES (?,?,?,?,?)",
                        (run_id, generation, raw, champion, checksum))
@@ -260,9 +274,13 @@ class Checkpoints:
                 _require(seeds is not None)
                 spec = campaign_spec(adaptive, embeddings)
             db.execute("INSERT OR REPLACE INTO active VALUES (1,?,?,?)", (run_id, generation, _json(spec)))
-            for i, child in enumerate(children):
-                model = act_worker.pack_policy(child)
-                db.execute("INSERT OR REPLACE INTO population VALUES (?,?,?)", (i, model, sha256(model).digest()))
+            # Compute digests while SQLite writes the previous slots. Only this
+            # thread touches the database and map preserves the exact slot order.
+            with ThreadPoolExecutor(max_workers=3) as pool:
+                for i, (model, digest) in enumerate(pool.map(_packed_child, children)):
+                    db.execute("INSERT INTO incoming VALUES (?,?,?)", (i, model, digest))
+            db.execute("DROP TABLE IF EXISTS population")
+            db.execute("ALTER TABLE incoming RENAME TO population")
 
     def load(self):
         if not self.path.exists():
@@ -297,7 +315,7 @@ class Checkpoints:
                 history.append(winner)
             _require(modern == modern_spec)
             _require(campaign == is_campaign_spec(spec))
-            _require(rotating == (campaign or spec == _json(POOL_SPEC)))
+            _require(rotating == (campaign or spec in (_json(POOL_SPEC), _json(dict(POOL_SPEC, host=PRE_COMPACT_ACT)))))
             _require(len(batches) == gen)
             population = []
             for i, data, digest in db.execute("SELECT slot,model,digest FROM population ORDER BY slot"):
@@ -342,7 +360,7 @@ class ActTraining:
         trials = SIZE * sum(len(row["cases"]) for row in self.history[:report["generation"]])
         self.measurements = [*self.measurements, dict(report, trials=trials)]
 
-    def _assess(self):
+    def _assess(self, prepare=None):
         """Use a separate Act 1 pool after commit. Scores never flow back into selection."""
         from . import measurements
         n = self.generation
@@ -353,7 +371,7 @@ class ActTraining:
         with self.runs.lock:
             self.assessing = n
         try:
-            with act_worker.prepared(self.runtime[0]) as lanes:
+            with (prepare or act_worker.prepared)(self.runtime[0]) as lanes:
                 report = measurements.measure(lanes, self.runs.directory, self.run_id, n, self.cancelled)
             with self.runs.lock:
                 self._publish_measurement(report)
@@ -503,14 +521,30 @@ class ActTraining:
 
     def _run(self):
         status, error = "completed", None
+        assessments = ExitStack()
+        holdout = None
+
+        @contextmanager
+        def assessment_pool(root):
+            # Lazily retain only this job's separate Act 1 host. Each report
+            # still verifies the build, and _Lanes enforces its lifetime cap.
+            nonlocal holdout
+            if holdout is None:
+                holdout = assessments.enter_context(act_worker.prepared(root))
+            try:
+                yield holdout
+            except Exception as exc:
+                holdout = None
+                assessments.__exit__(type(exc), exc, exc.__traceback__)
+                raise
+
         try:
-            # Build the separate pinned Act host only when explicitly requested.
-            self._assess()  # A previous stop may have interrupted the last evaluation.
+            self._assess(assessment_pool)  # A previous stop may have interrupted the last evaluation.
             with act_worker.prepared(self.runtime[0], campaign=True) as runtime:
                 while self.generation < self.target:
                     self._check_stop()
                     self._generation(runtime)
-                    self._assess()
+                    self._assess(assessment_pool)
         except Exception as exc:
             if self.cancelled.is_set() or self.runs.closed:
                 status = "cancelled"
@@ -528,5 +562,11 @@ class ActTraining:
                     error = f"Generation {n} stopped before saving. Check the local training log."
                 error += " No incomplete generation was scored."
         finally:
+            try:
+                assessments.close()
+            except Exception:
+                LOG.exception("Independent evaluation pool shutdown failed")
+                with self.runs.lock:
+                    self.measurement_error = "The independent evaluation pool failed to shut down cleanly."
             with self.runs.lock:
                 self._finish(status, error)

@@ -120,7 +120,7 @@ def _child(root, directory, scratch, *, act=False, pooled=False, campaign=False)
     verify_sources(directory, act=act, campaign=campaign)
     engine, dll = runtime_paths(root)
 
-    def process(call):
+    def process(call, waiting_for_parent=None):
         if campaign and not pooled:
             from src.act_worker import read_request
             from src.campaign import frozen_request
@@ -129,14 +129,17 @@ def _child(root, directory, scratch, *, act=False, pooled=False, campaign=False)
                 print(json.dumps(frozen_request(call, request), allow_nan=False), flush=True)
             return
         if pooled:
-            from src.act_worker import HOLDOUTS, _trial, read_request
+            from src.act_worker import HOLDOUTS, _trial as act_trial, read_request
             from src.campaign import training_request
             from tests.check_act_pilot import play
-            while (request := read_request(sys.stdin.buffer)) is not None:
+            while True:
+                with waiting_for_parent():
+                    request = read_request(sys.stdin.buffer)
+                if request is None:
+                    return
                 result = (training_request(call, request) if campaign else
-                          _trial(play, call, request, holdout=request[0] in HOLDOUTS))
+                          act_trial(play, call, request, holdout=request[0] in HOLDOUTS))
                 print(json.dumps(result, allow_nan=False), flush=True)
-            return
         if act:
             from src.act_worker import ENCODED_SIZE
             from tests.check_act_pilot import pilot_request
@@ -158,7 +161,7 @@ def _child(root, directory, scratch, *, act=False, pooled=False, campaign=False)
             print(json.dumps(result, allow_nan=False), flush=True)
 
     run_worker(engine, dll, directory / "src/Sts2.NativeSim.GodotHost", process,
-               scratch=scratch, batch=True, act=act)
+               scratch=scratch, batch=True, act=act, pooled=pooled)
 
 
 @contextmanager

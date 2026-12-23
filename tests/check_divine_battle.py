@@ -1,6 +1,7 @@
 """Opt-in headless simulator diagnostic. Never use these results for fitness."""
 
 import argparse
+from contextlib import contextmanager
 import hashlib
 import json
 from pathlib import Path
@@ -157,7 +158,7 @@ def execute(engine, dll, reference=None, **options):
                       lambda call: battle(call, reference, **options))
 
 
-def run_worker(engine, dll, project, diagnostic, *, scratch=RUNS, batch=False, act=False):
+def run_worker(engine, dll, project, diagnostic, *, scratch=RUNS, batch=False, act=False, pooled=False):
     with TemporaryDirectory(dir=scratch) as temp:
         cmd = [engine, "--headless", "--log-file", Path(temp) / "godot.log",
                "--path", project, "--", "--server", dll]
@@ -171,22 +172,25 @@ def run_worker(engine, dll, project, diagnostic, *, scratch=RUNS, batch=False, a
                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                               text=True, encoding="utf-8", errors="replace") as worker:
             serial = 0
+            # One sequential RPC stream. Reuse the scanner while retaining duplicate-key rejection.
+            decode = json.JSONDecoder(object_pairs_hook=unique_fields).decode
+            encode = json.JSONEncoder().encode
 
             def call(method, params=None):
                 nonlocal serial, deadline
-                if act and method == "hello" and serial:
+                if act and not pooled and method == "hello" and serial:
                     # Keep the timeout per trial even when reusing a host.
                     deadline.cancel()
                     deadline = Timer(30, worker.kill)
                     deadline.start()
                 serial += 1
                 request = dict(id=str(serial), method=method, params=params or {})
-                worker.stdin.write(json.dumps(request) + "\n")
+                worker.stdin.write(encode(request) + "\n")
                 worker.stdin.flush()
                 for line in worker.stdout:
                     if not line.lstrip().startswith("{"):
                         continue
-                    reply = json.loads(line, object_pairs_hook=unique_fields)
+                    reply = decode(line)
                     require(reply["id"] == request["id"], "Unexpected reply ID")
                     if reply["ok"] is not True:
                         error = reply["error"]
@@ -195,10 +199,23 @@ def run_worker(engine, dll, project, diagnostic, *, scratch=RUNS, batch=False, a
                     return reply["result"]
                 raise RuntimeError("Worker timed out or closed before reply")
 
+            @contextmanager
+            def waiting_for_parent():
+                # A pooled host has no pending native call between complete trials.
+                # Assessments may be separated by minutes. Always bound the next
+                # trial and the close handshake, including after an idle interval.
+                nonlocal deadline
+                deadline.cancel()
+                try:
+                    yield
+                finally:
+                    deadline = Timer(30, worker.kill)
+                    deadline.start()
+
             deadline = Timer(30, worker.kill)
             deadline.start()
             try:
-                trace = diagnostic(call)
+                trace = diagnostic(call, waiting_for_parent) if pooled else diagnostic(call)
                 require(call("close")["closed"] is True, "Missing shutdown confirmation")
                 worker.communicate(timeout=5)
                 require(worker.returncode == 0, "Worker failed on shutdown")

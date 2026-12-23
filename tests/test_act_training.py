@@ -117,6 +117,32 @@ class RankingTests(TestCase):
 
 
 class PersistenceTests(TestCase):
+    def test_population_swap_is_atomic_on_disk_failure_and_retries_cleanly(self):
+        folder = Path(self.enterContext(TemporaryDirectory()))
+        store = training.Checkpoints(folder)
+        original = training.act_policy.policy(1)
+        child = training.act_policy.policy(2)
+        store.save(7, 1, batch(20001), original, [original] * training.SIZE, diversity=0)
+        with closing(sqlite3.connect(store.path)) as db:
+            self.assertEqual(db.execute("PRAGMA page_size").fetchone()[0], 65536)
+        packed = training.act_worker.pack_policy(child)
+        with patch.object(training.act_worker, "pack_policy",
+                          side_effect=[packed] * training.SIZE + [OSError("full disk")]):
+            with self.assertRaises(OSError):
+                store.save(7, 2, batch(20002), child, [child] * training.SIZE, diversity=0)
+        with closing(sqlite3.connect(store.path)) as db:
+            self.assertEqual(db.execute("SELECT gen FROM active").fetchone(), (1,))
+            self.assertEqual(db.execute("SELECT count(*) FROM champions").fetchone(), (1,))
+            self.assertIsNone(db.execute("SELECT name FROM sqlite_master WHERE name='incoming'").fetchone())
+        before = store.load()[2]
+        expected = training.act_worker.pack_policy(original)
+        self.assertTrue(all(training.act_worker.pack_policy(c) == expected for c in before))
+        store.save(7, 2, batch(20002), child, [child] * training.SIZE, diversity=0)
+        _, rows, restored, _ = store.load()
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(len(restored), training.SIZE)
+        self.assertTrue(all(training.act_worker.pack_policy(c) == packed for c in restored))
+
     def test_retry_discards_all_partial_scores_and_reloads_same_pair(self):
         from src.campaign import training_case
         folder = Path(self.enterContext(TemporaryDirectory()))

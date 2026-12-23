@@ -64,6 +64,7 @@ def play(call, model, seed, draw, *, verbose=False, limit=1600, network=None, ca
     fights = elites = 0
     fight_start = None
     trace = sha256()
+    encode_trace = json.JSONEncoder(sort_keys=True, allow_nan=False).encode
     first = None
     opening = None
     acts = []
@@ -116,8 +117,7 @@ def play(call, model, seed, draw, *, verbose=False, limit=1600, network=None, ca
                 raise
             _require(frame["transition"]["action_id"] == choice, "Wrong step acknowledged")
         frames.append(frame)
-        trace.update(json.dumps([choice, frame["state_hash"], frame.get("enemy_outcomes")],
-                                sort_keys=True, allow_nan=False).encode())
+        trace.update(encode_trace([choice, frame["state_hash"], frame.get("enemy_outcomes")]).encode())
         advancing = choice == "advance_act"
         if advancing:
             _require(campaign and cleared and act_index < 2, "Unverified act advance")
@@ -200,8 +200,9 @@ def play(call, model, seed, draw, *, verbose=False, limit=1600, network=None, ca
                 _require(roster, "Missing initial enemies")
                 fights += 1
                 fight_start = i
-            for key, name in _enemy_roster(obs).items():
-                _require(roster.setdefault(key, name) == name, "Reused combat ID")
+            else:
+                for key, name in _enemy_roster(obs).items():
+                    _require(roster.setdefault(key, name) == name, "Reused combat ID")
             view, _ = _pilot_view(obs)
             won = None if obs.get("outstanding_choice") else _combat(view, legal)
             if won is not None:

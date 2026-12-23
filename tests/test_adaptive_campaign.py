@@ -93,7 +93,12 @@ class AdaptiveCampaignTests(TestCase):
 
     def test_versioned_reload_frozen_read_and_tamper_detection(self):
         for flags in product((True, False), repeat=2):
-            self.assertEqual(training.campaign_options(training._json(training.campaign_spec(*flags))), flags)
+            spec = training.campaign_spec(*flags)
+            self.assertEqual(training.campaign_options(training._json(spec)), flags)
+            previous = dict(spec, host=training.PRE_COMPACT_CAMPAIGN)
+            self.assertEqual(training.campaign_options(training._json(previous)), flags)
+            with self.assertRaises(ValueError):
+                training.campaign_options(training._json(dict(spec, host="other")))
         with self.assertRaises(ValueError):
             training.campaign_options(training._json(training.POOL_SPEC))
         folder = Path(self.enterContext(TemporaryDirectory()))

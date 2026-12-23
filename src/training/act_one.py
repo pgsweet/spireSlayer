@@ -13,10 +13,19 @@ def _same_json(left, right):
     if type(left) is not type(right):
         return False
     if type(left) is dict:
-        return (left.keys() == right.keys()
-                and all(type(k) is str and _same_json(v, right[k]) for k, v in left.items()))
+        if len(left) != len(right):
+            return False
+        for key, value in left.items():
+            if type(key) is not str or key not in right or not _same_json(value, right[key]):
+                return False
+        return True
     if type(left) is list:
-        return len(left) == len(right) and all(_same_json(a, b) for a, b in zip(left, right))
+        if len(left) != len(right):
+            return False
+        for a, b in zip(left, right):
+            if not _same_json(a, b):
+                return False
+        return True
     if left is None or type(left) in (str, bool, int):
         return left == right
     return json.dumps(left, sort_keys=True, allow_nan=False) == json.dumps(

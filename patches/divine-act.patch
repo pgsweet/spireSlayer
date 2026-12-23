@@ -181,12 +181,29 @@ index 3101634..aaabe58 100644
 +            visible = VisibleInventory(),
              inventory = new { relics = ReflectionTools.Enumerate(ReflectionTools.Get(_player!, "Relics")).Where(x => x is not null).Select(x => new { model_id = Entry(x!), counter = (bool)ReflectionTools.Get(x!, "ShowCounter")! ? ReflectionTools.Get(x!, "DisplayAmount") : null, native_state = SavedNativeState(x!) }).ToArray(), potions = ReflectionTools.Enumerate(ReflectionTools.Get(_player!, "PotionSlots")).Select((x, i) => x is null ? null : new { slot = i, model_id = Entry(x) }).ToArray() },
              outstanding_choice = choiceState,
-@@ -864,3 +898,7 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
+@@ -864,3 +898,24 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
          _hash = ComputeStateHash(observation); string handle = GetOrAddCurrentBranch();
 +        // Preserve the complete native fingerprint, but the policy only consumes
 +        // the first (Hand) pile. Do not transmit hidden pile contents.
 +        combatObservation["piles"] = new[] { piles[0] };
 +        _combatMenu = actions;
++        // The terminal inventory must be independently cross-checked. During live
++        // combat only run identity and coordinates are consumed from the diagnostic
++        // score projection. The hashed observation and legal actions are unchanged.
++        if (playerAlive && enemyAlive)
++        {
++            object? point = ReflectionTools.Get(_run!, "CurrentMapPoint");
++            object? coord = point is null ? null : ReflectionTools.Get(point, "coord");
++            var location = new
++            {
++                character = Entry(ReflectionTools.Get(_player!, "Character")!),
++                act_index = ReflectionTools.Get(_run!, "CurrentActIndex"),
++                act_floor = ReflectionTools.Get(_run!, "ActFloor"),
++                map_col = coord is null ? null : ReflectionTools.Get(coord, "col"),
++                map_row = coord is null ? null : ReflectionTools.Get(coord, "row")
++            };
++            return new(observation, _hash, actions, terminal, terminal && playerAlive, handle, transition, location);
++        }
          return new(observation, _hash, actions, terminal, terminal && playerAlive, handle, transition, ScoringFeatures());
      }
 @@ -929,4 +919,7 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
@@ -448,3 +465,26 @@ diff --git a/src/Sts2.NativeSim.GodotHost/Main.cs b/src/Sts2.NativeSim.GodotHost
 +            output.WriteByte(10);
 +            output.Flush();
              if (!response.Ok) return 1;
+diff --git a/src/Sts2.NativeSim.Core/ReflectionTools.cs b/src/Sts2.NativeSim.Core/ReflectionTools.cs
+--- a/src/Sts2.NativeSim.Core/ReflectionTools.cs
++++ b/src/Sts2.NativeSim.Core/ReflectionTools.cs
+@@ -209,4 +209,19 @@ internal static class ReflectionTools
++    // The hot path resolves the same methods on every card and creature.
++    // Avoid rebuilding type-name strings and LINQ enumerators for cache hits.
++    private static readonly ConcurrentDictionary<(Type, string, bool, int, Type?), MethodInfo> ShortMethods = new();
++
+     private static MethodInfo FindMethod(Type type, string name, bool isStatic, object?[] args)
+     {
++        if (args.Length <= 1)
++        {
++            var signature = (type, name, isStatic, args.Length, args.Length == 0 ? null : args[0]?.GetType());
++            if (ShortMethods.TryGetValue(signature, out MethodInfo? method)) return method;
++            return ShortMethods.GetOrAdd(signature, ResolveMethod(type, name, isStatic, args));
++        }
++        return ResolveMethod(type, name, isStatic, args);
++    }
++
++    private static MethodInfo ResolveMethod(Type type, string name, bool isStatic, object?[] args)
++    {
+         string key = BuildMethodCacheKey(type, name, isStatic, args);
+         return MethodCache.GetOrAdd(key, _ =>
