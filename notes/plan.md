@@ -367,6 +367,26 @@ breakthroughs that enter the top ten earn a smaller bonus.
   held-out clears and time per generation. Check whether record holders'
   descendants keep their advantage on new maps.
 
+### Proposed experiment — hybrid CPU and GPU training
+
+The current campaign uses CPU workers and NumPy on a Ryzen 7 9800X3D.
+The local RTX 5070 Ti has 16 GB of VRAM. GPU speedup is unmeasured.
+
+- Profile a representative campaign first. Separate simulation, observation
+  encoding, neural inference, breeding, species classification and saves.
+  The fixed Act 1 benchmark's 1.020 s warm evaluation includes simulation.
+  Its 1.234 s full generation is not a GPU performance estimate.
+- If inference takes a substantial share, keep game simulation on the CPU
+  and prototype batching independent workers' decisions on the GPU with
+  PyTorch or CuPy. Measure transfer and queue delays. With 48 hidden units,
+  waiting for a batch could cost more than the computation saves. Test
+  GPU mutation and crossover separately if profiling warrants it.
+- Compare CPU and hybrid runs in disposable databases with identical
+  checkpoints, maps and action draws at 50 and 100 models. Check legal
+  masks, decisions, replay traces and checkpoint reload. Report cold startup,
+  warm trials per second and full generation times including saves. Keep
+  a CPU fallback and adopt GPU work only for repeatable end-to-end gains.
+
 ### Earlier experiments
 
 Both completed runs are backed up locally. Each used 25,000 scored trials.
