@@ -10,7 +10,10 @@ stopped unless requested.
   [Dashboard](http://127.0.0.1:8766/#simulator) on the PC, or the existing
   private [Tailscale route](../README.md#phone-access) on the phone. No
   live game window required. Never send live input or change the game save.
-- The latest dashboard checkpoint has **260 completed generations** with
+- At the speed check the dashboard was idle at **500 completed generations**
+  on run `3244083835622030`, with two rotating maps, learned embeddings
+  and 20 assessments. All benchmark generations after 500 were disposable.
+- The earlier run had **260 completed generations** with
   adaptive maps and learned embeddings. Its verified backup is under
   `runs/baseline-1400816693619869-g260` with all ten assessments. The
   [experiment summary](plan.md#experiments-after-the-500-generation-baseline)
@@ -71,14 +74,41 @@ maps, draw, steps and full result digest. Generation 515's old digest is
 **not** the expected digest for the next generation of a later checkpoint.
 Time cold starts, warm batches and total elapsed time separately.
 
+On the 16-thread Windows machine, generations 501–516 of run
+`3244083835622030` gave 800 scored trials with 123,666 steps. Each
+generation timed the full matrix through breeding and SQLite commit.
+The baseline and first optimized check used temporary databases with
+the saved parents and ranking history. The dashboard check ran the job
+on a full SQLite backup. All three agreed on every summary and trace.
+
+| Seconds | First | Warm median | Maximum | Sum of 16 | Within 2 s |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Before (45a54c5) | 5.56 | 2.67 | 6.74 | 51.78 | 1 |
+| Optimized, same timing harness | 6.28 | 1.96 | 6.28 | 40.51 | 10 |
+| Optimized, dashboard job | 6.42 | 1.99 | 6.42 | 40.90 | 8 |
+
+The full job took 48.46 s including setup and shutdown. All offspring
+reloaded byte for byte. No assessment fell in this interval. No generation
+beat one second. More workers delayed the 64-trial restart beyond this
+window, so the total gain can vary over long runs. The retry on generation
+504 reproduced an invalid death/revival sequence on SPIRETRAIN08, network
+21, draw 20504 at step 229. The whole attempt was discarded.
+
+For this exact checkpoint only, add `--expect-digest 98c600f18d346d461adc964407e84ba14ee0d7bd365f2ce0847069ecdfa9eff0`
+to the 16-generation check. Its two-second maximum gate failed.
+The separate 50-map assessment matched the saved generation 500 report
+twice. Build took 5.13 s, first assessment 5.86 s and reuse after 31 s
+idle 1.77 s. Reuse keeps up to 12 additional workers resident after the
+first assessment of a training job.
+
 - Generation 515: 50 trials, 8,141 steps. Median warm evaluation 1.877 to
   1.770 s. With the same frame/menu optimization, grouping host restarts
   reduced 24 batches from 58.835 to 50.342 s (51.137 s repeat). These are
   evaluation timings only. [Evidence](plan.md#act-1-boss).
 - The [fixed Act 1 benchmark](../README.md#act-1-performance) compares
-  against fresh processes. The latest check measured 43.473 s fresh,
-  5.551 s cold pool and 1.038 s median warm. The 41.90x result missed
-  the 50x gate. Median full warm training took 1.719 s.
+  against fresh processes. The latest check measured 5.319 s preparation,
+  38.774 s fresh, 4.693 s cold pool and 0.888 s median warm evaluation.
+  The 43.64x result missed the 50x gate. Median full warm training took 1.115 s.
   Do not confuse that ratio with incremental campaign speed gains.
 - A disposable copy saved and reloaded generations 515 and 516.
   For new changes run:

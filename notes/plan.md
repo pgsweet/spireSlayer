@@ -15,6 +15,11 @@ See [current handoff](handoff.md) for the active run. The experiments below
 are historical unless stated otherwise. The dashboard now trains through
 death or Act 3 victory, not just the first battle or the Act 1 boss.
 
+- [x] Benchmark resumed campaign training with real workers and disposable
+  checkpoint writes. Verify trace equivalence and reload. The [16-generation
+  check](handoff.md#speed-checks) reduced warm median time from 2.67 s to
+  1.99 s on two maps. The two-second maximum remains unmet.
+
 - [x] Give it eyes. Capture a monitor or a named window region with `mss`.
 - [x] Expose a Pillow RGB image and a NumPy BGR frame through `ScreenCapture`.
 - [x] Run `py src/main.py`, wait five seconds, and save one `screen.png` when

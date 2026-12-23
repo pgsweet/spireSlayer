@@ -213,6 +213,25 @@ the best ranked champion, or add --draw 42 for a different action draw):
 
 ### Campaign performance
 
+For full training timings, leave the dashboard idle and run this command.
+It makes a disposable SQLite backup under `runs/` and requires enough
+free space for the database plus new generations. The active run must
+have at least 16 generations remaining, or set `--generations` to a
+smaller number (minimum 2).
+
+```powershell
+.\.venv\Scripts\python.exe -B -W error -m tests.check_campaign_speed --isolated-simulator "D:\Steam\steamapps\common\Slay the Spire 2" --generations 16 --max-seconds 2
+```
+
+Each timed generation includes all trials, retries, breeding and saving.
+The maximum includes cold workers. The job clock also includes host builds,
+assessments and shutdown. Copying and checking the backup are outside both
+clocks. The check reloads every result and compares all 25 offspring byte
+for byte. Repeat with `--expect-digest <printed-sha256>` on the same source
+and generation count to verify matching summaries and traces.
+The optional time limit fails on **any** slower generation, even when the
+median passes. See [measured results](notes/handoff.md#speed-checks).
+
 While the dashboard is idle, replay the next generation from the active
 campaign without writing to it. Requires a current campaign checkpoint
 below the generation limit. The default 24 batches exercise worker restarts.

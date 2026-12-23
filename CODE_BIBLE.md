@@ -444,12 +444,17 @@ points (divide by ten and, on adaptive runs, by the map count). Both are derived
 on load or commit. Champion `fitness` is not necessarily the maximum because
 clears rank first. Never fill legacy scores with zero or graph partial batches.
 
-`src/act_worker.py` sends exact weights to up to 12 restricted lanes. The
+`src/act_worker.py` sends exact weights to up to 16 restricted campaign
+workers or 12 Act 1 workers. The
 read lease precedes build verification and lasts through worker shutdown.
 Pooled requests use a bounded header then exactly POLICY_BYTES raw bytes.
 Reset only after confirmed end, at most 64 trials per host. Only the initial
 map graph is reused: verify its hash, fresh player, path and RNG. Hash the
 full native observation before sending just the hand from the combat piles.
+During live combat the diagnostic score projection carries only identity
+and coordinates. Retain the complete projection at terminal checks.
+Worker copies freeze embedding tables for read-only lookup reuse. The
+policy still sees the current inventory, path and legal actions at each step.
 Verify the model digest and terminal evidence before publishing.
 The pilot cross-checks permanent deck, upgrades, relics and HP against the
 terminal observation. Never reconstruct inventory from starter cards.
@@ -471,6 +476,16 @@ host, run, generation, weight digest and 50-map coverage before surfacing
 a report. The separate files and failure status are observational only.
 Cancellation leaves the completed generation intact. The next continuation
 retries a missing evaluation at the current boundary.
+The job opens this separate pool on demand and reuses it until failure or
+shutdown. The native watchdog pauses between pooled requests and runs for
+each trial and close. Old host pins are accepted only for historical data.
+
+`Checkpoints.save` writes the new population before dropping the old table
+in the same transaction as champion and active metadata. The database thread
+inserts children in slot order while three threads pack and hash weights.
+New databases use 64 KiB pages. Existing databases keep their page size.
+`tests.check_campaign_speed` runs the dashboard training job on a temporary
+backup and checks reload, campaign digests and an optional worst-case limit.
 
 The pilot records [campaign metrics](src/training/campaign_metrics.py)
 after each verified transition. `validate_training` checks counters against
