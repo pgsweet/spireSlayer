@@ -13,7 +13,7 @@ from threading import Event, Thread
 import numpy as np
 
 from . import act_worker
-from .training import act_genetics, act_policy, campaign_metrics, species
+from .training import act_genetics, act_policy, campaign_metrics, champion_archive, species
 from .training.evolution import _rank
 from .training.storage import unique_fields
 from tests.check_divine_catalog import BUILD
@@ -145,6 +145,7 @@ def _history_row(winner):
         cases.append(summary)
     row = dict(winner, cases=cases)
     row.pop("_lineage", None)
+    row.pop("_model_hash", None)
     return row
 
 
@@ -192,7 +193,8 @@ def campaign_spec(adaptive, embeddings, species_size=None):
     _require(type(adaptive) is bool and type(embeddings) is bool)
     if species_size is not None:
         _require(type(species_size) is int and species_size in species.SIZES)
-        return dict(campaign_spec(adaptive, embeddings), schema=8, networks=species_size, genetics="species-v1")
+        return dict(campaign_spec(adaptive, embeddings), schema=9, networks=species_size,
+                    genetics="species-v1", retention="top-ten-v1")
     if not (adaptive or embeddings):
         return CAMPAIGN_SPEC
     return dict(CAMPAIGN_SPEC, schema=7, policy=act_policy.EMBEDDING_VERSION if embeddings else act_policy.VERSION,
@@ -209,7 +211,8 @@ def campaign_config(spec):
                    for pin in (CAMPAIGN_PIN, PRE_EVENTS_CAMPAIGN, PRE_COMPACT_CAMPAIGN)):
                 return CampaignConfig(adaptive, embeddings)
             for size in species.SIZES:
-                if spec == _json(campaign_spec(adaptive, embeddings, size)):
+                previous = dict(current, schema=8, networks=size, genetics="species-v1")
+                if spec in (_json(previous), _json(campaign_spec(adaptive, embeddings, size))):
                     return CampaignConfig(adaptive, embeddings, size)
     raise ValueError("Unknown campaign checkpoint")
 
@@ -297,7 +300,7 @@ class Checkpoints:
         return db
 
     def save(self, run_id, generation, cases, parent, children, *, diversity, seeds=None, adaptive=False,
-             lineage=None):
+             lineage=None, history=None):
         size = len(children)
         if lineage is None:
             _require(size == SIZE)
@@ -318,7 +321,17 @@ class Checkpoints:
                 record["lineage"] = lineage
         raw = _json(record)
         champion = act_worker.pack_policy(parent)
-        checksum = sha256(raw.encode() + champion).digest()
+        stored = champion
+        if lineage is not None:
+            policy_hash = sha256(champion).digest()
+            _require(history and len(history) == generation
+                     and history[-1]["_model_hash"] == policy_hash.hex())
+            keep = {row["generation"] for row in champion_archive.top(history)}
+            if generation not in keep:
+                stored = None
+                checksum = champion_archive.receipt(raw, policy_hash)
+        if stored is not None:
+            checksum = sha256(raw.encode() + stored).digest()
         with closing(self._connect()) as db, db:
             # Large weight blobs need fewer page writes. SQLite applies this only
             # to newly created databases. Never VACUUM a user's existing history.
@@ -333,7 +346,9 @@ class Checkpoints:
             db.execute("CREATE TABLE incoming (slot INTEGER PRIMARY KEY, "
                        "model BLOB, digest BLOB)")
             db.execute("INSERT INTO champions VALUES (?,?,?,?,?)",
-                       (run_id, generation, raw, champion, checksum))
+                       (run_id, generation, raw, stored, checksum))
+            if lineage is not None:
+                champion_archive.prune(db, run_id, history, keep)
             spec = POOL_SPEC if seeds is not None else SPEC
             if "acts" in cases[0]:
                 _require(seeds is not None)
@@ -343,6 +358,9 @@ class Checkpoints:
             # thread touches the database and map preserves the exact slot order.
             with ThreadPoolExecutor(max_workers=3) as pool:
                 for i, (model, digest) in enumerate(pool.map(_packed_child, children)):
+                    if lineage is not None and i == 0:
+                        # The latest champion remains available for assessment via this clone.
+                        _require(model == champion)
                     db.execute("INSERT INTO incoming VALUES (?,?,?)", (i, model, digest))
             db.execute("DROP TABLE IF EXISTS population")
             db.execute("ALTER TABLE incoming RENAME TO population")
@@ -360,6 +378,8 @@ class Checkpoints:
             config = campaign_config(spec) if is_campaign_spec(spec) else CampaignConfig()
             self.adaptive, self.embeddings = config.adaptive, config.embeddings
             self.species_size = config.species_size
+            compact = self.species_size is not None and spec == _json(
+                campaign_spec(self.adaptive, self.embeddings, self.species_size))
             batches, history = [], []
             lineage = None
             modern = False
@@ -367,8 +387,10 @@ class Checkpoints:
             campaign = False
             for n, raw, champion, digest in db.execute(
                     "SELECT gen,cases,model,digest FROM champions WHERE run=? ORDER BY gen", (run_id,)):
-                _require(n == len(batches) + 1 and sha256(raw.encode() + champion).digest() == digest)
-                _require(model_matches(act_worker.unpack_policy(champion), self.embeddings))
+                _require(n == len(batches) + 1 and (champion is not None or compact))
+                policy_hash = champion_archive.verify(raw, champion, digest)
+                if champion is not None:
+                    _require(model_matches(act_worker.unpack_policy(champion), self.embeddings))
                 cases, diversity, seeds, lineage = decode_record(run_id, n, raw, config, lineage)
                 legacy = diversity is None
                 _require(not (modern and legacy) and not (rotating and seeds is None))
@@ -376,6 +398,8 @@ class Checkpoints:
                 scores, winner = evaluate(run_id, n, cases, legacy=legacy, seeds=seeds or SEEDS, size=config.size)
                 _require(not campaign or "acts" in cases[0])
                 campaign = "acts" in cases[0]
+                if campaign:
+                    winner.update(_model_hash=policy_hash, weights_saved=champion is not None)
                 if not legacy:
                     _metrics(history, winner, diversity, lineage, scores, cases)
                 batches.append(cases)
@@ -384,9 +408,14 @@ class Checkpoints:
             _require(campaign == is_campaign_spec(spec))
             _require(rotating == (campaign or any(spec == _json(old) for old in POOL_SPECS)))
             _require(len(batches) == gen)
+            if compact:
+                retained = {h["generation"] for h in champion_archive.top(history)}
+                _require({h["generation"] for h in history if h["weights_saved"]} == retained)
             population = []
             for i, data, digest in db.execute("SELECT slot,model,digest FROM population ORDER BY slot"):
                 _require(i == len(population) and sha256(data).digest() == digest)
+                if self.species_size is not None and i == 0:
+                    _require(digest.hex() == history[-1]["_model_hash"])
                 population.append(act_worker.unpack_policy(data))
                 _require(model_matches(population[-1], self.embeddings))
             _require(len(population) == config.size)
@@ -595,18 +624,30 @@ class ActTraining:
             children = act_genetics.breed(parents, scores, rng=_rng(self.run_id, n), temperature=best["temperature"])
         else:
             previous = self.history[-1]["_lineage"] if self.history else None
+            best["_model_hash"] = sha256(act_worker.pack_policy(parents[best["network"]])).hexdigest()
             children, lineage = species.evolve(parents, scores, rng=_rng(self.run_id, n),
-                                               generation=n, width=len(seeds), previous=previous)
+                                               generation=n, width=len(seeds), previous=previous,
+                                               bonus=champion_archive.breakthrough(self.history, best))
             _metrics(self.history, best, diversity, lineage, scores, cases)
         with self.runs.lock:
             self._check_stop()
+            if "acts" in cases[0] and "_model_hash" not in best:
+                best["_model_hash"] = sha256(act_worker.pack_policy(parents[best["network"]])).hexdigest()
+            history = [*self.history, best]
             try:
                 self.store.save(self.run_id, n, cases, parents[best["network"]], children,
-                                diversity=best["diversity"], seeds=seeds, adaptive=self.adaptive, lineage=lineage)
+                                diversity=best["diversity"], seeds=seeds, adaptive=self.adaptive, lineage=lineage,
+                                history=history)
             except (sqlite3.Error, OSError, ValueError) as exc:
                 raise CheckpointFailure from exc
             self.population, self.previous = children, None
-            self.history = [*self.history, best]
+            if lineage is not None:
+                retained = {h["generation"] for h in champion_archive.top(history)}
+                for row in history:
+                    row["weights_saved"] = row["generation"] in retained
+            elif "_model_hash" in best:
+                best["weights_saved"] = True
+            self.history = history
             self.batches.append(cases)
             self.live = [] if n < self.target else None
 

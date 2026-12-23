@@ -23,7 +23,7 @@ def candidates(directory, count):
         db.execute("BEGIN")
         run, last, spec = db.execute("SELECT run,gen,spec FROM active WHERE id=1").fetchone()
         options = campaign_config(spec) if is_campaign_spec(spec) else CampaignConfig()
-        rows = db.execute("SELECT gen,cases FROM champions WHERE run=? AND gen<=?", (run, last))
+        rows = db.execute("SELECT gen,cases FROM champions WHERE run=? AND gen<=? AND model IS NOT NULL", (run, last))
         ranked = [_winner(run, gen, raw, options) for gen, raw in rows]
     seen = set()
     for winner in sorted((w for w in ranked if "fitness" in w),

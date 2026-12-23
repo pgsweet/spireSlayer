@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 import numpy as np
 
-from src.training import evolution, species
+from src.training import champion_archive, evolution, species
 from src.training.act_embeddings import EmbeddingPolicy
 from src.training.policy import NeuralPolicy
 
@@ -26,6 +26,28 @@ def weights(policy):
 
 
 class SpeciesTests(TestCase):
+    def test_breakthrough_applies_once_to_small_mutations_in_winning_family(self):
+        history = [dict(_model_hash=str(i), generation=i, fitness=i*10, clears=0) for i in range(1, 11)]
+        winner = dict(generation=11, _model_hash="new", clears=0)
+        for score, bonus in ((101, 4), (99, 2), (81, 2), (79, 1.5), (11, 1.5), (10, 1)):
+            self.assertEqual(champion_archive.breakthrough(history, dict(winner, fitness=score)), bonus)
+        self.assertEqual(champion_archive.breakthrough(history, dict(winner, fitness=102, _model_hash="1")), 1)
+        self.assertEqual(champion_archive.breakthrough(history[:-1], dict(winner, fitness=101)), 1)
+        models = population()
+        with patch.object(species, "_child", wraps=species._child) as child:
+            species.evolve(models, [(0, i) for i in range(25)], rng=np.random.default_rng(3),
+                           generation=1, width=2, bonus=4)
+        self.assertEqual({c.kwargs["bonus"] for c in child.call_args_list}, {1, 4})
+        for c in child.call_args_list:
+            self.assertEqual(c.kwargs["bonus"], 4 if c.args[1][0] == 24 else 1)
+        with patch("numpy.random.default_rng") as mock:
+            rng = mock.return_value
+            rng.random.return_value = 0.5
+            rng.choice.return_value = 0
+            with patch.object(models[0], "clone", return_value=models[0]):
+                species._child(models, list(range(5)), 1, rng, bonus=4)
+            np.testing.assert_array_equal(rng.choice.call_args.kwargs["p"], [.5, .125, .125, .125, .125])
+
     def test_top_half_only_first_draw_champion_and_immutable_parents(self):
         models = population(50)
         scores = [(i % 2, (50 - i) // 6) for i in range(50)]

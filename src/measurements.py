@@ -10,7 +10,7 @@ import sqlite3
 
 from . import act_worker as worker
 from .act_training import ACT_HOSTS, Checkpoints, LIMIT
-from .frozen_champion import load_champion
+from .frozen_champion import WeightsEvicted, load_champion
 from .holdout import compare, summarize
 from .training.act_one import _require, _same_json
 from .training.storage import atomic_output, unique_fields
@@ -61,7 +61,12 @@ def read(directory, run, generation):
         return None
     _require(not path.is_symlink() and path.stat().st_size <= 128 * 1024, "Invalid measurement file")
     report = json.loads(path.read_bytes(), object_pairs_hook=unique_fields)
-    header, _ = _frozen(directory, run, generation)
+    try:
+        header, _ = _frozen(directory, run, generation)
+    except WeightsEvicted as saved:
+        _require((saved.run_id, saved.generation) == (run, generation), "Changed campaign")
+        header = dict(run_id=run, generation=generation, network=saved.network,
+                      draw=DRAW, policy=saved.policy_hash, host=ACT_PIN)
     _require(any(_same_json(report["header"], dict(header, host=pin)) for pin in ACT_HOSTS),
              "Measurement does not match the frozen champion")
     return _summary(header, report["rows"])
@@ -89,7 +94,10 @@ def main():
     _require(INTERVAL <= last <= LIMIT, "No completed measurement interval")
     with worker.prepared(args.isolated_simulator) as lanes:
         for n in range(INTERVAL, last + 1, INTERVAL):
-            result = read(args.history, run, n) or measure(lanes, args.history, run, n)
+            try:
+                result = read(args.history, run, n) or measure(lanes, args.history, run, n)
+            except WeightsEvicted:
+                result = dict(generation=n, unavailable="Champion weights no longer retained")
             print(json.dumps(result), flush=True)
 
 

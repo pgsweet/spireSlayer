@@ -119,20 +119,26 @@ def _allocate(groups, size, generation):
     return seats
 
 
-def _child(population, parents, temperature, rng):
+def _child(population, parents, temperature, rng, *, bonus=1.0):
     choice = rng.random()
     if choice < 0.2 and len(parents) > 1:
         a, b = rng.choice(parents, size=2, replace=False)
         return genetics._crossover(population[a], population[b], rng), "crossover"
     kind = "large" if choice >= 0.7 else "small"
     rate, strength = genetics._MUTATIONS[kind]
-    parent = population[parents[rng.integers(len(parents))]]
+    if kind == "small" and bonus > 1 and len(parents) > 1:
+        weights = np.ones(len(parents))
+        weights[0] = bonus
+        parent = population[rng.choice(parents, p=weights / weights.sum())]
+    else:
+        parent = population[parents[rng.integers(len(parents))]]
     return parent.clone(rng=rng, mutation_rate=rate, mutation_strength=strength * temperature), kind
 
 
-def evolve(population, scores, *, rng, generation, width, previous=None):
+def evolve(population, scores, *, rng, generation, width, previous=None, bonus=1.0):
     """Breed only from the top half (rounded up) of each species."""
     size = len(population)
+    _require(bonus in (1.0, 1.5, 2.0, 4.0))
     _require(size in SIZES and size == len(scores) and isinstance(rng, np.random.Generator))
     _require(type(width) is int and width in genetics.WIDTHS and type(generation) is int and generation > 0)
     _require(all(type(s) is tuple and len(s) == 2 and genetics._valid_score(*s) for s in scores))
@@ -165,7 +171,9 @@ def evolve(population, scores, *, rng, generation, width, previous=None):
             children.append(population[parents[0]].clone(rng=rng))
             origins.append("elite")
             for _ in range(count - 1):
-                child, kind = _child(population, parents, group["temperature"], rng)
+                # Only the overall winner's family gets the breakthrough bonus.
+                child, kind = _child(population, parents, group["temperature"], rng,
+                                     bonus=bonus if parents[0] == ranked[0] else 1.0)
                 children.append(child)
                 origins.append(kind)
     record = dict(generation=generation, members=members, groups=groups, next_origins=origins,

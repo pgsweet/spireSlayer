@@ -8,6 +8,16 @@ import sqlite3
 from . import act_training as training, act_worker
 from .training.policy import NeuralPolicy
 from .training.act_genetics import comparable_score
+from .training import champion_archive
+
+
+class WeightsEvicted(ValueError):
+    """The signed trial summary remains available for assessment verification."""
+
+    def __init__(self, run_id, generation, network, policy_hash):
+        super().__init__("Champion weights were not retained in the top ten")
+        self.run_id, self.generation = run_id, generation
+        self.network, self.policy_hash = network, policy_hash
 
 
 def _winner(run_id, gen, raw, options=training.CampaignConfig()):
@@ -76,8 +86,20 @@ def load_champion(directory: Path, generation: int | None = None) -> tuple[Neura
         winner, raw = _select(db, run_id, last, generation, modern, options)
         model, digest = db.execute("SELECT model,digest FROM champions WHERE run=? AND gen=?",
                                    (run_id, winner["generation"])).fetchone()
-    if not isinstance(model, bytes) or sha256(raw.encode() + model).digest() != digest:
-        raise ValueError("Act 1 champion digest mismatch")
+        if model is None and options.species_size and spec == training._json(training.campaign_spec(
+                options.adaptive, options.embeddings, options.species_size)):
+            fingerprint = champion_archive.verify(raw, model, digest)
+            if winner["generation"] != last:
+                raise WeightsEvicted(run_id, winner["generation"], winner["network"], fingerprint)
+            # The latest champion is cloned without mutation for the next batch.
+            # Assess that clone without keeping an eleventh historical model.
+            row = db.execute("SELECT model,digest FROM population WHERE slot=0").fetchone()
+            if (not row or not isinstance(row[0], bytes) or sha256(row[0]).digest() != row[1]
+                    or row[1].hex() != fingerprint):
+                raise ValueError("Latest champion clone mismatch")
+            model = row[0]
+        elif not isinstance(model, bytes) or sha256(raw.encode() + model).digest() != digest:
+            raise ValueError("Act 1 champion digest mismatch")
     info = dict(run_id=run_id, generation=winner["generation"], network=winner["network"],
                 fitness=winner.get("fitness"), clears=winner["clears"], cases=winner["cases"])
     parent = act_worker.unpack_policy(model)

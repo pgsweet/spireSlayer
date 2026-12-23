@@ -14,6 +14,20 @@ from tests.test_act_worker import result
 
 
 class MeasurementsTests(TestCase):
+    def test_archived_policy_verifies_old_assessment_without_replaying(self):
+        from src.frozen_champion import WeightsEvicted
+        from hashlib import sha256
+        report = measurements.measure(None, self.folder, 6, 25)
+        digest = sha256(act_worker.pack_policy(self.model)).hexdigest()
+        for expected in (digest, "0" * 64):
+            with patch.object(measurements, "load_champion", side_effect=WeightsEvicted(6, 25, 11, expected)):
+                if expected == digest:
+                    self.assertEqual(measurements.read(self.folder, 6, 25), report)
+                else:
+                    with self.assertRaises(ValueError):
+                        measurements.read(self.folder, 6, 25)
+        self.compare.assert_called_once()
+
     def setUp(self):
         self.folder = Path(self.enterContext(TemporaryDirectory()))
         self.info = dict(run_id=6, generation=25, network=11)
