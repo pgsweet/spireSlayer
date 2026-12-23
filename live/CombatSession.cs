@@ -2,6 +2,9 @@ using Godot;
 using MegaCrit.Sts2.Core.Combat;
 using MegaCrit.Sts2.Core.Entities.Actions;
 using MegaCrit.Sts2.Core.GameActions;
+using MegaCrit.Sts2.Core.Multiplayer.Game;
+using MegaCrit.Sts2.Core.Nodes;
+using MegaCrit.Sts2.Core.Nodes.Debug;
 using MegaCrit.Sts2.Core.Runs;
 using Environment = System.Environment;
 
@@ -12,6 +15,8 @@ internal sealed class CombatSession(SceneTree tree, string directory)
     private readonly Pilot pilot = new(directory);
     private CombatHud? hud;
     private CombatState? fight;
+    private RunState? active;
+    private RoomPilot rooms = new();
     private ActionExecutor? executor;
     private bool f7, f8, f9;
     private long nextCheck;
@@ -41,21 +46,33 @@ internal sealed class CombatSession(SceneTree tree, string directory)
             if (now < nextCheck && !toggle && !faster && !slower) return;
             nextCheck = now + 80;
             var manager = CombatManager.Instance;
-            var state = manager?.IsInProgress == true ? manager.DebugOnlyGetState() : null;
+            var owner = RunManager.Instance;
+            var run = owner is { IsInProgress: true, IsCleaningUp: false, IsGameOver: false }
+                && owner.NetService?.Type == NetGameType.Singleplayer ? owner.DebugOnlyGetState() : null;
+            if (run is not { AscensionLevel: 0, Players.Count: 1, CurrentActIndex: >= 0 and <= 2 }
+                || run.Players[0].Character.Id.Entry != "IRONCLAD") run = null;
+            if (!ReferenceEquals(active, run))
+            {
+                active = run;
+                pilot.NewRun();
+                rooms = new();
+                CardPilot.Reset();
+            }
+            var state = run != null && manager?.IsInProgress == true ? manager.DebugOnlyGetState() : null;
             if (state?.Players.Count != 1) state = null;
             if (!ReferenceEquals(fight, state))
             {
                 if (executor != null) executor.AfterActionExecuted -= Completed;
                 fight = state;
                 executor = null;
-                pilot.NewFight();
+                pilot.Wait("Changing rooms");
                 if (state != null)
                 {
                     executor = RunManager.Instance.ActionExecutor;
                     executor.AfterActionExecuted += Completed;
                 }
             }
-            if (state == null)
+            if (run == null)
             {
                 hud?.Render(false, false, "", "", pilot.History, pilot.DelayMs / 1000d);
                 return;
@@ -69,8 +86,13 @@ internal sealed class CombatSession(SceneTree tree, string directory)
             pilot.CheckTimeout(now);
             if (pilot.Running)
             {
-                string? reason = CombatGate.BlockReason(state);
-                if (reason != null) pilot.Wait(reason);
+                if (!focused || owner.IsPaused || NDevConsole.IsConsoleVisible ||
+                    NGame.Instance?.Transition?.InTransition != false || !run.Players[0].Creature.IsAlive)
+                    pilot.Wait("Waiting for game");
+                else if (state == null)
+                    rooms.Tick(pilot, now, run);
+                else if (CombatGate.BlockReason(state) is { } reason)
+                    pilot.Wait(reason);
                 else
                 {
                     var commands = new Dictionary<string, Action>();
@@ -78,6 +100,7 @@ internal sealed class CombatSession(SceneTree tree, string directory)
                     pilot.Tick(now, frame, commands);
                 }
             }
+            if (!pilot.Running) rooms.Cancel();
             hud.Render(true, pilot.Running, pilot.Status, pilot.Next, pilot.History, pilot.DelayMs / 1000d);
             string status = $"{(pilot.Running ? "Auto" : "Paused")} · {pilot.DelayMs} ms · {pilot.Status}";
             if (lastStatus != status)
@@ -88,6 +111,7 @@ internal sealed class CombatSession(SceneTree tree, string directory)
         }
         catch (Exception e)
         {
+            rooms.Cancel();
             pilot.Pause("Observation failed · manual play required");
             GD.PrintErr($"Spire Observer paused: {e}");
         }

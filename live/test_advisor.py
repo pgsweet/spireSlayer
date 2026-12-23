@@ -1,6 +1,7 @@
 """Synthetic decisions and isolated checkpoint reads. No game access."""
 
 from contextlib import closing
+from copy import deepcopy
 from hashlib import sha256
 from pathlib import Path
 import sqlite3
@@ -14,13 +15,125 @@ from live.advisor import Champion, advise, load_champion
 from live.play import answer
 from src import act_training, act_worker
 from src.training import act_policy
-from tests.test_act_policy import visible
+from tests.test_act_map import frame_for
+from tests.test_act_menus import event, rest, shop, treasure
+from tests.test_act_policy import card_prompt, visible
 from tests.test_act_training import batch
 from tests.test_linked_policy import combat_frame
-from tests.test_room_choices import action
+from tests.test_room_choices import action, menu, rewards
+
+
+def opening():
+    options = []
+    actions = []
+    for i, name in enumerate(("CHOICE_A", "CHOICE_B", "CHOICE_C")):
+        key = f"NEOW.pages.INITIAL.options.{name}"
+        params = dict(option_index=i, text_key=key, is_proceed=False)
+        options.append(dict(params, locked=i == 1, chosen=False))
+        if not options[-1]["locked"]:
+            actions.append(action(f"choose_event:{i}:{key}", "choose_event", **params))
+    return menu("event_choice", actions, event=dict(model_id="NEOW", finished=False, options=options))
 
 
 class AdvisorTests(TestCase):
+    def test_custom_rewards_bind_buttons_before_full_inventory_mask(self):
+        item = dict(selected=False, implementation="PotionReward", kind="potion", model_id="P")
+        offer = dict(can_skip=True, rewards=[dict(reward_index=0, reward=item, children=[])])
+        frame = visible(menu("custom_reward_choice", [], outstanding_rewards=offer))
+        del frame["legal_actions"], frame["observation"]["decision"]["legal_actions"]
+        frame["observation"]["run"]["act_index"] = 0
+        frame.update(build_menu=True, command_ids=["take", "proceed"])
+        champion = Champion(1, 2, 3, act_policy.policy(3, embeddings=True))
+        self.assertEqual({r["action_id"] for r in advise(champion, frame)}, {"take", "proceed"})
+        frame["observation"]["visible"]["potions"] = ["P", "P", "P"]
+        self.assertEqual([r["action_id"] for r in advise(champion, frame)], ["proceed"])
+        frame["command_ids"] = ["take"]
+        with self.assertRaises(ValueError):
+            advise(champion, frame)
+
+    def test_projected_buttons_bind_to_canonical_option_order(self):
+        model = act_policy.policy(3, embeddings=True)
+        champion = Champion(1, 2, 3, model)
+        single = menu("card_choice", [
+            action("choose_cards:live:0", "choose_cards", choice_id="live", option_ids=["0"]),
+            action("choose_cards:live:skip", "choose_cards", choice_id="live", option_ids=[]),
+        ], outstanding_choice=dict(choice_id="live", kind="choose_cards", min_select=0, max_select=1,
+                                   options=[dict(option_id="0", model_id="BASH")]))
+        for frame in (opening(), rest(), shop(), treasure(), rewards(), single, card_prompt(selected=("1",))):
+            visible(frame)
+            obs = frame["observation"]
+            obs["run"]["act_index"] = 0
+            with self.subTest(prompt=obs["decision"]["kind"]):
+                encoded = act_policy.encode_act(frame, model=model, campaign=True)
+                keys = [k for k in encoded.slots if k is not None]
+                commands = [f"button-{i}" for i in range(len(keys))]
+                projected = dict(deepcopy(frame), build_menu=True, command_ids=commands)
+                del projected["legal_actions"], projected["observation"]["decision"]["legal_actions"]
+                before = deepcopy(projected)
+                native = {r["action_id"]: (r["label"], r["probability"]) for r in advise(champion, frame)}
+                result = {r["action_id"]: (r["label"], r["probability"]) for r in advise(champion, projected)}
+                self.assertEqual(result, {cmd: native[k] for k, cmd in zip(keys, commands, strict=True)})
+                self.assertEqual(projected, before)
+                expected = encoded.sample(model, np.random.default_rng(1))
+                packet = dict(request=str(uuid4()), frame=projected)
+                self.assertEqual(answer(packet, champion, np.random.default_rng(1))["action_id"],
+                                 commands[keys.index(expected)])
+                for invalid in (commands[:-1], commands + ["extra"], ["same"] * len(commands)):
+                    packet["frame"] = dict(projected, command_ids=invalid)
+                    self.assertEqual(set(answer(packet, champion, np.random.default_rng(1))), {"request", "error"})
+                with self.assertRaises(ValueError):
+                    advise(champion, dict(projected, legal_actions=[]))
+
+    def test_campaign_menu_matches_training_slots_labels_and_sampling(self):
+        for embeddings in (False, True):
+            model = act_policy.policy(31, embeddings=embeddings)
+            champion = Champion(1, 2, 3, model)
+            for frame, expected in (
+                (opening(), "Choice C"),
+                (event(), "Proceed"),
+                (menu("event_complete", [action("leave_event", "leave_event")],
+                      event=dict(model_id="NEOW", options=[], finished=True)), "Leave event"),
+                (frame_for(), "Monster"),
+                (frame_for(2), "Elite"),
+                (shop(), "Card Removal"),
+                (treasure(), "Skip treasure"),
+                (rest(), "Smith"),
+                (rewards(), "Skip card"),
+                (card_prompt(selected=("1",)), "Strike"),
+            ):
+                with self.subTest(embeddings=embeddings, expected=expected):
+                    visible(frame)
+                    obs = frame["observation"]
+                    obs["run"].setdefault("act_index", 0)
+                    if expected == "Elite":
+                        obs["run"]["act_index"] = 2
+                    before = deepcopy(frame)
+                    decision = act_policy.encode_act(frame, campaign=True, act_index=obs["run"]["act_index"],
+                                                     model=model)
+                    probabilities = model.probabilities(decision.vector, decision.mask)
+                    rows = advise(champion, frame)
+                    self.assertEqual({r["action_id"]: r["probability"] for r in rows},
+                                     {k: probabilities[i] for i, k in enumerate(decision.slots) if k is not None})
+                    self.assertTrue(any(expected in row["label"] for row in rows), rows)
+                    native, pilot = np.random.default_rng(12), np.random.default_rng(12)
+                    for _ in range(4):
+                        response = answer(dict(request=str(uuid4()), frame=frame), champion, pilot)
+                        self.assertEqual(response["action_id"], decision.sample(model, native))
+                    self.assertEqual(pilot.random(), native.random())
+                    self.assertEqual(frame, before)
+
+    def test_reject_conflicting_map_and_opening_evidence(self):
+        champion = Champion(1, 2, 3, act_policy.policy(1))
+        for frame in (opening(), frame_for()):
+            visible(frame)
+            frame["legal_actions"].pop()
+            with self.assertRaises(ValueError):
+                advise(champion, frame)
+        frame = visible(frame_for())
+        frame["observation"]["event"] = opening()["observation"]["event"]
+        with self.assertRaises(ValueError):
+            advise(champion, frame)
+
     def test_species_defaults_to_ranked_champion_and_honors_explicit_selection(self):
         directory = Path(self.enterContext(TemporaryDirectory()))
         path = directory / "act-training.sqlite3"

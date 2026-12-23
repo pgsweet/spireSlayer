@@ -9,5 +9,8 @@
   <ItemGroup>
     <Compile Include="../TurnLog.cs" Link="TurnLog.cs" />
     <Compile Include="../Pilot.cs" Link="Pilot.cs" />
+    <Compile Include="../EventMenu.cs" Link="EventMenu.cs" />
+    <Compile Include="../CardMenu.cs" Link="CardMenu.cs" />
+    <Compile Include="../MapProjection.cs" Link="MapProjection.cs" />
   </ItemGroup>
 </Project>

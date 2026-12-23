@@ -8,12 +8,13 @@ run of Slay the Spire 2. It captures the game, replays local PNGs and reads HP,
 energy, starter card titles, costs, slot numbers and some enemy intents on an Ironclad
 combat screen. This screenshot reader sends no game input.
 
-The separate [Spire Observer combat pilot](live/README.md) can play solo
-Ironclad combat with a frozen champion. On the game PC, open
+The separate [Spire Observer campaign pilot](live/README.md) uses a
+frozen champion for solo Ironclad decisions. On the game PC, open
 [Live Play](http://127.0.0.1:8766/#live), select a champion from the active
 run's top ten and click **Launch game**. Keep the server running during play.
 The standalone `live\Play.cmd` also defaults to the best species champion.
-F8 starts or pauses each fight. F7 and F9 adjust the move preview delay.
+Start a Standard Ascension 0 run and press F8 at the opening. F8 pauses
+or resumes the run. F7 and F9 adjust the move preview delay.
 
 The [campaign](#three-act-training) trains Ironclad on Standard, Ascension 0,
 from Neow through death or the Act 3 boss. The isolated simulator supplies

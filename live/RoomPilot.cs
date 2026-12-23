@@ -1,0 +1,151 @@
+using Godot;
+using MegaCrit.Sts2.Core.Map;
+using MegaCrit.Sts2.Core.Nodes.Rooms;
+using MegaCrit.Sts2.Core.Nodes.Screens;
+using MegaCrit.Sts2.Core.Nodes.Screens.CardSelection;
+using MegaCrit.Sts2.Core.Nodes.Screens.Map;
+using MegaCrit.Sts2.Core.Nodes.Screens.ScreenContext;
+using MegaCrit.Sts2.Core.Nodes.Screens.Shops;
+using MegaCrit.Sts2.Core.Nodes.Screens.TreasureRoomRelic;
+using MegaCrit.Sts2.Core.Nodes.TreasureRooms;
+using MegaCrit.Sts2.Core.Runs;
+using static SpireObserver.CampaignProjection;
+
+namespace SpireObserver;
+
+internal sealed class RoomPilot
+{
+    private readonly MerchantPilot shop = new();
+    private readonly RewardPilot rewards = new();
+
+    public void Cancel()
+    {
+        CardPilot.Reset();
+        rewards.Cancel();
+    }
+
+    public void Tick(Pilot pilot, long now, RunState run)
+    {
+        // Never guess through an inspect screen, modal or animation. Rebuild the
+        // current button list on the same game-thread tick that dispatches.
+        if (ActiveScreenContext.Instance?.GetCurrentScreen() is not Control screen ||
+            !screen.IsVisibleInTree() || screen.IsQueuedForDeletion())
+        {
+            pilot.Wait("Waiting for screen");
+            return;
+        }
+        var commands = new Dictionary<string, Action>();
+        object? frame = null;
+        (string Token, Action Execute)? navigation = null;
+        string? label = null;
+        if (NMapScreen.Instance?.IsOpen == true)
+        {
+            navigation = MapPilot.Opening(run);
+            if (navigation == null) frame = MapPilot.Capture(run, commands);
+        }
+        else switch (screen)
+        {
+            case NEventRoom:
+                navigation = EventPilot.Dialogue(run);
+                label = "Continue dialogue";
+                if (navigation == null) frame = EventPilot.Capture(run, commands);
+                break;
+            case NRewardsScreen offers:
+                if (run.CurrentActIndex == 2 && run.CurrentMapPoint?.PointType == MapPointType.Boss)
+                {
+                    pilot.Pause("Final boss complete");
+                    return;
+                }
+                frame = rewards.Capture(run, offers, commands);
+                break;
+            case NCardRewardSelectionScreen pick:
+                navigation = rewards.Confirm(pick);
+                label = "Confirm card reward";
+                break;
+            case NRestSiteRoom rest:
+                frame = Rest(run, rest, commands);
+                break;
+            case NTreasureRoom chest:
+                frame = Treasure(run, chest, commands);
+                break;
+            case NMerchantRoom merchant:
+                navigation = shop.Navigate(merchant);
+                break;
+            case NMerchantInventory inventory when NMerchantRoom.Instance is { } room &&
+                                                     ReferenceEquals(room.Inventory, inventory):
+                frame = shop.Capture(run, room, commands);
+                break;
+            default:
+                navigation = CardPilot.Confirm(screen);
+                label = "Confirm card selection";
+                if (navigation == null) frame = CardPilot.Capture(run, screen, commands);
+                break;
+        }
+        if (navigation is { } step)
+        {
+            commands.Add(step.Token, step.Execute);
+            pilot.Tick(now, new { step.Token }, commands, true, screen.GetInstanceId(), label ?? step.Token);
+        }
+        else if (frame != null && commands.Count > 0)
+            pilot.Tick(now, frame, commands, true, screen.GetInstanceId());
+        else
+            pilot.Wait("Waiting for controls · manual if needed");
+    }
+
+    private static object? Rest(RunState run, NRestSiteRoom room, Dictionary<string, Action> commands)
+    {
+        if (Read<bool>(room, "_roomExiting")) return null;
+        var options = room.Options.OrderBy(o => o.OptionId, StringComparer.Ordinal).ToArray();
+        bool selected = Ready(room.ProceedButton);
+        if (selected)
+            commands.Add("leave_rest", room.ProceedButton.ForceClick);
+        else
+        {
+            foreach (var option in options.Where(o => o.IsEnabled))
+            {
+                var button = room.GetButtonForOption(option);
+                if (button == null || !Ready(button) || !ReferenceEquals(button.Option, option)) return null;
+                commands.Add(option.OptionId, button.ForceClick);
+            }
+        }
+        return Menu(run, selected ? "rest_complete" : "rest_choice", "rest_site",
+            new { selected, options = options.Select(o => new { option_id = o.OptionId, enabled = o.IsEnabled }) }, commands);
+    }
+
+    private static object? Treasure(RunState run, NTreasureRoom room, Dictionary<string, Action> commands)
+    {
+        var options = new List<object>();
+        bool opened = Read<bool>(room, "_hasChestBeenOpened");
+        bool resolved = false;
+        string kind;
+        if (!opened)
+        {
+            var button = Read<NTreasureButton>(room, "_chestButton");
+            if (!Ready(button)) return null;
+            commands.Add("open_treasure", button.ForceClick);
+            kind = "treasure_open";
+        }
+        else
+        {
+            if (!Ready(room.ProceedButton)) return null;
+            if (Read<bool>(room, "_isRelicCollectionOpen"))
+            {
+                var collection = Read<NTreasureRoomRelicCollection>(room, "_relicCollection");
+                var holder = collection.SingleplayerRelicHolder;
+                if (!Ready(holder) || holder.Relic?.Model == null || !room.ProceedButton.IsSkip) return null;
+                options.Add(new { option_index = 0, model_id = holder.Relic.Model.Id.Entry });
+                commands.Add("take", holder.ForceClick);
+                commands.Add("skip", room.ProceedButton.ForceClick);
+                kind = "treasure_relic_choice";
+            }
+            else
+            {
+                if (room.ProceedButton.IsSkip) return null;
+                resolved = true;
+                commands.Add("leave_treasure", room.ProceedButton.ForceClick);
+                kind = "treasure_complete";
+            }
+        }
+        return Menu(run, kind, "treasure", new { opened, resolved, relic_options = options }, commands);
+    }
+}

@@ -51,7 +51,11 @@ death or Act 3 victory, not just the first battle or the Act 1 boss.
   The generation 497 champion played Strike, Defend, Defend and End turn
   against Fuzzy Wurm Crawler. Confirmed F7/F9 changes during the preview,
   F8 pause and four completed moves on the turn two overlay.
-- [ ] Verify live multi-enemy targeting, potion actions, prompts and fight
+- [x] Compile Spire Observer 0.3.0 and compare synthetic opening and map
+  frames against the campaign policy in both network layouts. Preserve
+  run-level pause, delay and history across rooms.
+- [ ] Verify live Neow options, routing, rewards, rest, shops, treasure,
+  multi-enemy targeting, potion actions, prompts and fight
   boundaries in future authorized tests. Keep unsupported menus manual.
 
 **Live capture conditions only.** Use Windows, a visible unobstructed game, English UI,

@@ -10,12 +10,16 @@ stopped unless requested.
   [Dashboard](http://127.0.0.1:8766/#simulator) on the PC, or the existing
   private [Tailscale route](../README.md#phone-access) on the phone. No
   live game window required. Never send live input or change the game save.
-- Run `1177517786996430` completed **500 generations** under schema 10.
+- Run `1005279504291770` completed **500 generations**. Generation 472,
+  model #19 led qualification. The supported game assembly is back.
+  Spire Observer 0.3.0 is installed with 0.2.0 backed up under
+  `runs/SpireObserver-0.2.0-20261223-122721`. Opening and map frames passed
+  offline checks. No live campaign test yet. Use the [campaign pilot
+  guide](../live/README.md). Do not launch or control the game for checks.
+- Previous run `1177517786996430` completed **500 generations** under schema 10.
   Generation 392, model #08 led qualification. The new schema 11 schedule,
   archive descendants and exploration apply to new runs only. The public
-  beta failed both build fingerprints. Leave the running dashboard and
-  game alone during play. Recheck compatibility before native tests or
-  restarting the simulator dashboard. SpireObserver remains disabled.
+  beta failed both build fingerprints. Recheck compatibility on branch changes.
 - Previous run `271521073690616` finished 500 generations. The generation 498
   [potion reward fix](plan.md#dynamic-species-and-simulator-regressions)
   passed on a disposable checkpoint copy. Generation 417, model 35 ranked

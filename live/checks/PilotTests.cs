@@ -74,7 +74,38 @@ static class PilotTests
         Check(pilot.DelayMs == 5000, "max delay");
         foreach (string label in new[] { "one", "two", "three", "four" }) pilot.Completed(label);
         Check(pilot.History.Count == 4 && pilot.History[0] == "one", "rolling history");
-        pilot.NewFight();
-        Check(!pilot.Running && pilot.History.Count == 0 && pilot.DelayMs == 5000, "new fight");
+        pilot.NewRun();
+        Check(!pilot.Running && pilot.History.Count == 0 && pilot.DelayMs == 5000, "new run");
+        pilot.Adjust(-30);
+        pilot.Toggle();
+        void Navigate(long now, int line) => pilot.Tick(now, new { line }, commands,
+            menu: true, screen: 4, mechanical: "Dialogue");
+        Navigate(10000, 1);
+        Navigate(10100, 1);
+        Navigate(10400, 1);
+        Navigate(10500, 1);
+        Check(calls == 2 && !pilot.History.Any(), "wait for changed decision");
+        Navigate(10600, 2);
+        Check(pilot.History.Single() == "Dialogue" && pilot.Running, "dialogue advanced");
+        Navigate(10700, 2);
+        pilot.Pause("focus lost");
+        Navigate(11100, 2);
+        Check(calls == 2, "navigation cancelled on pause");
+        pilot.Toggle();
+        void Menu(long now, ulong screen) => pilot.Tick(now, new { kind = "event" }, commands, true, screen);
+        Menu(12000, 5);
+        Menu(12100, 5);
+        Answer();
+        Menu(12200, 5);
+        Menu(12500, 6);
+        Check(calls == 2, "replaced screen invalidates preview even with identical text");
+        Menu(12600, 6);
+        Answer();
+        Menu(12700, 6);
+        Menu(13000, 6);
+        Menu(13100, 6);
+        Check(calls == 3 && pilot.History.Count == 1, "room button dispatch waits for response");
+        Tick(13300);
+        Check(pilot.History.Last() == "Strike" && pilot.Running, "combat follows room without reset");
     }
 }

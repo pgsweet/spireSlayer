@@ -1,0 +1,192 @@
+using Godot;
+using MegaCrit.Sts2.Core.CardSelection;
+using MegaCrit.Sts2.Core.Models;
+using MegaCrit.Sts2.Core.Nodes.Cards;
+using MegaCrit.Sts2.Core.Nodes.Cards.Holders;
+using MegaCrit.Sts2.Core.Nodes.GodotExtensions;
+using MegaCrit.Sts2.Core.Nodes.Relics;
+using MegaCrit.Sts2.Core.Nodes.Screens;
+using MegaCrit.Sts2.Core.Nodes.Screens.CardSelection;
+using MegaCrit.Sts2.Core.Runs;
+using static SpireObserver.CampaignProjection;
+
+namespace SpireObserver;
+
+internal static class CardPilot
+{
+    // Never confirm a selection made by the player, or one changed during the delay.
+    private sealed record Picks(ulong Screen, HashSet<CardModel> Cards, bool Complete);
+    private static Picks? picks;
+    private static (ulong Screen, ulong Bundle)? bundlePick;
+    public static void Reset()
+    {
+        picks = null;
+        bundlePick = null;
+    }
+
+    private static bool IsGrid(Control screen) => screen is NDeckCardSelectScreen
+        or NDeckUpgradeSelectScreen or NDeckEnchantSelectScreen or NDeckTransformSelectScreen
+        or NSimpleCardSelectScreen;
+
+    private static bool Waiting(Control screen) => screen.IsVisibleInTree() && !screen.IsQueuedForDeletion()
+        && !Read<TaskCompletionSource<IEnumerable<CardModel>>>(screen, "_completionSource").Task.IsCompleted;
+
+    private static bool Usable(NGridCardHolder holder) =>
+        holder.IsVisibleInTree() && !holder.IsQueuedForDeletion() && Ready(holder.Hitbox)
+        && Read<bool>(holder, "_isClickable");
+
+    public static (string Token, Action Execute)? Confirm(Control screen)
+    {
+        if (screen is NChooseABundleSelectionScreen && bundlePick is { } chosen
+            && chosen.Screen == screen.GetInstanceId())
+        {
+            var confirm = Read<NClickableControl>(screen, "_previewConfirmButton");
+            if (!Ready(confirm) || !Read<Control>(screen, "_bundlePreviewContainer").IsVisibleInTree()
+                || Read<NCardBundle>(screen, "_selectedBundle").GetInstanceId() != chosen.Bundle) return null;
+            return ($"Confirm bundle:{chosen.Screen}:{chosen.Bundle}", () =>
+            {
+                Reset();
+                confirm.ForceClick();
+            });
+        }
+        if (picks is not { Complete: true } plan || plan.Screen != screen.GetInstanceId()
+            || !IsGrid(screen) || !Waiting(screen)
+            || !plan.Cards.SetEquals(Read<HashSet<CardModel>>(screen, "_selectedCards"))) return null;
+        string field = screen switch
+        {
+            NSimpleCardSelectScreen => "_confirmButton",
+            NDeckUpgradeSelectScreen or NDeckEnchantSelectScreen =>
+                Read<CardSelectorPrefs>(screen, "_prefs").MaxSelect == 1
+                    ? "_singlePreviewConfirmButton" : "_multiPreviewConfirmButton",
+            _ => "_previewConfirmButton"
+        };
+        var button = Read<NClickableControl>(screen, field);
+        if (!Ready(button)) return null;
+        return ($"Confirm cards:{plan.Screen}:{button.GetInstanceId()}", () =>
+        {
+            Reset();
+            button.ForceClick();
+        });
+    }
+
+    public static object? Capture(RunState run, Control screen, Dictionary<string, Action> commands)
+    {
+        if (screen is NChooseARelicSelection relics) return Relics(run, relics, commands);
+        if (screen is NChooseABundleSelectionScreen bundles) return Bundles(run, bundles, commands);
+        bool grid = IsGrid(screen);
+        if ((!grid && screen is not NChooseACardSelectionScreen) || !Waiting(screen)) return null;
+        ulong id = screen.GetInstanceId();
+        if (picks?.Screen != id) Reset();
+        var cards = Read<IReadOnlyList<CardModel>>(screen, "_cards");
+        var selected = new HashSet<CardModel>();
+        int min, max;
+        Action? done = null;
+        IEnumerable<NGridCardHolder> holders;
+        if (grid)
+        {
+            var view = Read<NCardGrid>(screen, "_grid");
+            if (!view.IsVisibleInTree() || view.IsAnimatingOut || view.IsShowingUpgrades) return null;
+            var prefs = Read<CardSelectorPrefs>(screen, "_prefs");
+            min = prefs.MinSelect;
+            max = Math.Min(prefs.MaxSelect, cards.Count);
+            selected = Read<HashSet<CardModel>>(screen, "_selectedCards");
+            if (picks is null ? selected.Count != 0 : picks.Complete || !picks.Cards.SetEquals(selected)) return null;
+            holders = view.CurrentlyDisplayedCardHolders;
+            if (selected.Count >= min && selected.Count < max)
+            {
+                if (screen is NDeckUpgradeSelectScreen) return null;
+                var button = Read<NClickableControl>(screen, "_confirmButton");
+                if (!Ready(button)) return null;
+                done = () =>
+                {
+                    picks = new(id, new(selected), true);
+                    button.ForceClick();
+                };
+            }
+        }
+        else
+        {
+            // The native choose-a-card screen ignores clicks during its entry animation.
+            if (Read<bool>(screen, "_screenComplete")
+                || Time.GetTicksMsec() <= Read<ulong>(screen, "_openedTicks") + 350) return null;
+            min = Read<bool>(screen, "_canSkip") ? 0 : 1;
+            max = 1;
+            holders = Nodes<NGridCardHolder>(screen);
+            if (min == 0)
+            {
+                var skip = Read<NClickableControl>(screen, "_skipButton");
+                if (!Ready(skip)) return null;
+                done = skip.ForceClick;
+            }
+        }
+
+        // Match each model instance, not its name or its sorted display position.
+        // A virtualized or incomplete grid must never become a partial menu.
+        var byCard = new Dictionary<CardModel, NGridCardHolder>(ReferenceEqualityComparer.Instance);
+        foreach (var holder in holders)
+            if (holder.CardModel is { } model && !byCard.TryAdd(model, holder)) return null;
+        if (byCard.Count != cards.Count || !selected.IsSubsetOf(cards)) return null;
+        var options = new List<CardMenu.Option>();
+        foreach (var card in cards)
+        {
+            if (!byCard.Remove(card, out var holder)) return null;
+            bool picked = selected.Contains(card);
+            if (!picked && !Usable(holder)) return null;
+            options.Add(new(card.Id.Entry, picked, () =>
+            {
+                if (grid) picks = new(id, new(selected) { card }, selected.Count + 1 == max);
+                // Card holders subscribe to Pressed rather than the button's Released.
+                if (holder.EmitSignal(NCardHolder.SignalName.Pressed, holder) != Error.Ok)
+                    throw new InvalidOperationException("Card selection was declined");
+            }));
+        }
+        var choice = CardMenu.Choice($"live-{id}", options, min, max, done, commands);
+        return choice is null ? null : Menu(run, "card_choice", "outstanding_choice", choice, commands);
+    }
+
+    private static object? Relics(RunState run, NChooseARelicSelection screen, Dictionary<string, Action> commands)
+    {
+        var relics = Read<IReadOnlyList<RelicModel>>(screen, "_relics");
+        var row = Read<Control>(screen, "_relicRow");
+        var buttons = row.GetChildren().OfType<NRelicBasicHolder>().ToArray();
+        var skip = Read<NClickableControl>(screen, "_skipButton");
+        if (!Ready(skip) || Read<bool>(screen, "_screenComplete") || relics.Count == 0
+            || buttons.Length != relics.Count || buttons.Where((b, i) =>
+                !Ready(b) || !ReferenceEquals(b.Relic?.Model, relics[i])).Any()) return null;
+        commands.Add("skip-relic", skip.ForceClick);
+        var options = relics.Select((r, i) => new { option_id = $"relic-{i}", model_id = r.Id.Entry }).ToArray();
+        for (int i = 0; i < buttons.Length; i++) commands.Add(options[i].option_id, buttons[i].ForceClick);
+        return Menu(run, "option_choice", "outstanding_choice", new
+        {
+            choice_id = $"live-{screen.GetInstanceId()}", kind = "choose_option", min_select = 0, max_select = 1, options
+        }, commands);
+    }
+
+    private static object? Bundles(RunState run, NChooseABundleSelectionScreen screen, Dictionary<string, Action> commands)
+    {
+        var bundles = Read<IReadOnlyList<IReadOnlyList<CardModel>>>(screen, "_bundles");
+        var row = Read<Control>(screen, "_bundleRow");
+        var buttons = row.GetChildren().OfType<NCardBundle>().ToArray();
+        if (!row.IsVisibleInTree() || bundles.Count == 0 || buttons.Length != bundles.Count
+            || buttons.Where((b, i) => !Ready(b.Hitbox) || !ReferenceEquals(b.Bundle, bundles[i])
+                || b.Bundle.Count == 0).Any()) return null;
+        bundlePick = null;
+        var options = bundles.Select((bundle, i) => new
+        {
+            option_id = $"bundle-{i}", cards = bundle.Select(c => new { model_id = c.Id.Entry }).ToArray()
+        }).ToArray();
+        for (int i = 0; i < buttons.Length; i++)
+        {
+            var button = buttons[i];
+            commands.Add(options[i].option_id, () =>
+            {
+                bundlePick = (screen.GetInstanceId(), button.GetInstanceId());
+                button.Hitbox.ForceClick();
+            });
+        }
+        return Menu(run, "option_choice", "outstanding_choice", new
+        {
+            choice_id = $"live-{screen.GetInstanceId()}", kind = "choose_option", min_select = 1, max_select = 1, options
+        }, commands);
+    }
+}

@@ -12,7 +12,7 @@ from uuid import UUID, uuid4
 
 import numpy as np
 
-from live.advisor import advise, load_champion
+from live.advisor import choose, load_champion
 
 ROOT = Path(__file__).resolve().parents[1]
 GAME = Path(r"D:\Steam\steamapps\common\Slay the Spire 2")
@@ -22,9 +22,7 @@ ASSEMBLY = "3fb1fa1bf0249087b706a5d0f062a60579e2f5b08df4ee477ddd6f2607f654d5"
 def answer(packet, champion, rng):
     token = str(UUID(packet["request"]))
     try:
-        options = advise(champion, packet["frame"])
-        selected = rng.choice(len(options), p=[row["probability"] for row in options])
-        return dict(request=token, **options[selected])
+        return dict(request=token, **choose(champion, packet["frame"], rng))
     except (KeyError, ValueError, TypeError) as error:
         return dict(request=token, error=str(error)[:256] or "Unsupported frame")
 
@@ -72,8 +70,8 @@ def _start(generation, selection=None):
         raise ValueError("Game build changed. Recheck mod compatibility first.")
     manifest = GAME / "mods" / "SpireObserver" / "SpireObserver.json"
     mod = json.loads(manifest.read_bytes()) if manifest.is_file() else None
-    if not isinstance(mod, dict) or mod.get("version") != "0.2.0" or not manifest.with_suffix(".dll").is_file():
-        raise ValueError("Install Spire Observer 0.2.0 first")
+    if not isinstance(mod, dict) or mod.get("version") != "0.3.0" or not manifest.with_suffix(".dll").is_file():
+        raise ValueError("Install Spire Observer 0.3.0 first")
     if game_open():
         raise ValueError("Close the existing game before starting a pilot session")
     champion = load_champion(ROOT / "runs/simulator-dashboard/act-training.sqlite3", generation)
@@ -105,7 +103,7 @@ def monitor(folder, champion, game):
 def launch(generation=None):
     folder, champion, game = _start(generation)
     print(f"Frozen generation {champion.generation}, network {champion.network}. "
-          "F8 starts or pauses this fight. F7 faster, F9 slower.", flush=True)
+          "F8 starts or pauses the run. F7 faster, F9 slower.", flush=True)
     monitor(folder, champion, game)
 
 

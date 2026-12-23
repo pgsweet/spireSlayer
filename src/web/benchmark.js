@@ -1015,7 +1015,7 @@ const livePlay = {
       });
       if (!response.ok) this.notice = response.status === 409
         ? "Selection unavailable or another job started. Check the refreshed list."
-        : "Launch failed. Check Steam and the combat mod on the game PC.";
+        : "Launch failed. Check Steam and Spire Observer on the game PC.";
     } catch {
       this.notice = "Connection lost. Check the game before retrying.";
     } finally {

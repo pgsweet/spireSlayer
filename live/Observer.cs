@@ -26,7 +26,7 @@ public static class Observer
                 string folder = Path.Combine(root, "SpireSlayer", "observer", session.ToString("N"));
                 if (!Directory.Exists(folder)) return;
                 tree.ProcessFrame += new CombatSession(tree, folder).Process;
-                Godot.GD.Print("Spire Observer combat pilot loaded (paused)");
+                Godot.GD.Print("Spire Observer campaign pilot loaded (paused)");
             }
         }
         catch (Exception error)

@@ -13,6 +13,7 @@ internal sealed class Pilot(string directory)
     private Reply? preview;
     private long requestedAt, previewAt, sentAt;
     private bool pending;
+    private string? menuMove;
     private byte[]? sent;
     private readonly List<string> history = [];
 
@@ -41,17 +42,18 @@ internal sealed class Pilot(string directory)
     public void Toggle()
     {
         if (Running) Pause("Paused by player");
-        else if (!pending)
+        else if (!pending || menuMove != null)
         {
-            Wait("Checking hand");
+            Wait("Checking decision");
             Running = true;
         }
     }
 
-    public void NewFight()
+    public void NewRun()
     {
         Pause("Ready");
         pending = false;
+        menuMove = null;
         sent = null;
         history.Clear();
     }
@@ -59,6 +61,7 @@ internal sealed class Pilot(string directory)
     public void Completed(string description)
     {
         pending = false;
+        menuMove = null;
         history.Add(description);
         if (history.Count > 4) history.RemoveAt(0);
         Wait("Resolving move");
@@ -67,25 +70,39 @@ internal sealed class Pilot(string directory)
     public void CheckTimeout(long now)
     {
         if (pending && now - sentAt > 15000)
+        {
+            pending = false;
+            menuMove = null;
             Pause("Move unconfirmed · manual play required");
+        }
     }
 
-    public void Tick(long now, object frame, Dictionary<string, Action> commands)
+    public void Tick(long now, object frame, Dictionary<string, Action> commands,
+                     bool menu = false, ulong screen = 0, string? mechanical = null)
     {
-        if (!Running || pending) return;
-        byte[] current = JsonSerializer.SerializeToUtf8Bytes(frame, Json);
+        if (!Running || (pending && menuMove == null)) return;
+        byte[] current = JsonSerializer.SerializeToUtf8Bytes(new { screen, frame }, Json);
         if (sent is not null)
         {
             if (current.AsSpan().SequenceEqual(sent)) return;
+            // Noncombat buttons don't produce combat executor events. Wait for
+            // a different actionable screen/offer before advancing the history.
+            if (menuMove != null) Completed(menuMove);
             sent = null;
         }
         if (!current.AsSpan().SequenceEqual(last))
         {
-            Wait("Checking hand");
+            Wait("Checking decision");
             last = current;
             return;
         }
-        if (request == Guid.Empty)
+        if (mechanical != null && preview == null)
+        {
+            if (!menu || commands.Count != 1) throw new InvalidOperationException("Ambiguous navigation");
+            preview = new Reply(Guid.Empty, commands.Keys.Single(), mechanical, null);
+            previewAt = now;
+        }
+        if (request == Guid.Empty && preview == null)
         {
             request = Guid.NewGuid();
             requestedAt = now;
@@ -129,6 +146,7 @@ internal sealed class Pilot(string directory)
         sent = current;
         sentAt = now;
         pending = true;
+        menuMove = menu ? preview.Label : null;
         Wait("Resolving move");
         execute();
     }

@@ -1,31 +1,40 @@
-# Spire Observer combat pilot
+# Spire Observer campaign pilot
 
 With Steam open and the game closed, use [Live Play](http://127.0.0.1:8766/#live)
 on the game PC. Pick a champion from the current run and click **Launch game**.
 Keep the dashboard server running for the whole session. The phone view is
 for browsing only. Alternatively run [Play.cmd](Play.cmd) and keep the
 companion running. Use a separate test profile and choose solo Ironclad
-on Standard, Ascension 0. Enter a fight yourself. Each fight starts paused.
+on Standard, Ascension 0. Start the run yourself. Press F8 at the opening
+map or Neow dialogue. The pilot starts paused for each run and stays on
+between rooms until paused.
 
 | Key | Effect |
 | --- | --- |
-| F8 | Start or pause combat autoplay |
+| F8 | Start or pause campaign autoplay |
 | F7 | Shorten the current preview by 0.25 seconds |
 | F9 | Lengthen the current preview by 0.25 seconds |
 
 The delay starts at 1.50 seconds, ranges from 0.25 to 5 seconds and lasts
 for this game session. Animation and model time are additional. The panel
-shows the upcoming move and four recent completed actions, newest first.
+shows the upcoming move and four recent actions, newest first.
 Pausing cancels a pending preview. An already submitted action can finish.
 Switching away from the game or pressing Escape pauses autoplay.
 
-The model may play cards, use or discard potions, and end turns. Pause
-before taking over. Handle menus, card selection prompts, rewards and routes
-yourself. A blocked combat can resume after a prompt closes if AUTO is on.
-For unsupported decisions or a missing model, continue manually.
+The same frozen policy selects event options (including Neow), map routes,
+supported reward and card offers, treasure, rest actions, shop purchases,
+combat cards and potions. Forced navigation such as advancing dialogue and
+confirming an already chosen card uses the same preview delay. A skipped
+room reward can remain visible until the model proceeds.
 
-Species campaigns default to the best generation champion by act clears
-per map, then fitness per map. The standalone launcher keeps the latest
+Pause with F8 before taking over. The pilot waits on unrecognized screens
+and can resume as soon as a supported screen returns. Special event boards,
+modified map paths, incomplete card grids and in-combat selection prompts
+can require manual input. A pending action that cannot be confirmed pauses
+the pilot. No live end-to-end campaign has been verified yet.
+
+Selective campaigns default to the best 20-map qualifier by mean fitness,
+then act clears. Earlier species runs use their saved rankings. The standalone launcher keeps the latest
 default for earlier formats. To select a retained champion, use the project
 interpreter with `-m live.play --generation 417` from the repository root. The companion
 samples the policy's legal move probabilities. Training and checkpoint
@@ -38,7 +47,7 @@ the installed game directory. The build only reads the local assemblies.
 
 ```powershell
 dotnet build live/SpireObserver.csproj -c Release
-.\.venv\Scripts\python.exe -B -W error -m unittest live.test_observer live.test_advisor -v
+.\.venv\Scripts\python.exe -B -W error -m unittest live.test_observer live.test_advisor live.test_campaign_frames live.test_launch -v
 ```
 
 With the game closed, install SpireObserver.dll and SpireObserver.json

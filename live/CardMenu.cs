@@ -1,0 +1,35 @@
+namespace SpireObserver;
+
+internal static class CardMenu
+{
+    public sealed record Option(string Model, bool Selected, Action? Pick);
+
+    // Command order mirrors act_prompts.card_picks/_selections: optional
+    // finish first, followed by the remaining cards in original slot order.
+    public static object? Choice(string choiceId, IReadOnlyList<Option> cards, int min, int max,
+                                 Action? done, Dictionary<string, Action> commands)
+    {
+        max = Math.Min(max, cards.Count);
+        int count = cards.Count(c => c.Selected);
+        if (min < 0 || max < min || count >= max || (count >= min) != (done is not null)
+            || cards.Any(c => string.IsNullOrWhiteSpace(c.Model) || !c.Selected && c.Pick is null))
+            return null;
+        if (done is not null) commands.Add("cards:done", done);
+        var selected = new List<string>();
+        var options = new List<object>();
+        for (int i = 0; i < cards.Count; i++)
+        {
+            string slot = $"card-{i}";
+            options.Add(new { option_id = slot, model_id = cards[i].Model });
+            if (cards[i].Selected) selected.Add(slot);
+            else commands.Add($"cards:{i}", cards[i].Pick!);
+        }
+        var choice = new Dictionary<string, object>
+        {
+            ["choice_id"] = choiceId, ["kind"] = "choose_cards",
+            ["min_select"] = min, ["max_select"] = max, ["options"] = options
+        };
+        if (max > 1) choice.Add("selected_ids", selected);
+        return choice;
+    }
+}

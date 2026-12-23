@@ -19,7 +19,7 @@ class LaunchTests(TestCase):
         dll.write_bytes(b"test assembly")
         self.manifest = self.game / "mods" / "SpireObserver" / "SpireObserver.json"
         self.manifest.parent.mkdir(parents=True)
-        self.manifest.write_text('{"version":"0.2.0"}')
+        self.manifest.write_text('{"version":"0.3.0"}')
         self.manifest.with_suffix(".dll").touch()
         self.enterContext(patch.multiple(play, GAME=self.game, ROOT=self.root,
                                          ASSEMBLY=sha256(dll.read_bytes()).hexdigest()))
@@ -60,7 +60,7 @@ class LaunchTests(TestCase):
         with self.assertRaisesRegex(ValueError, "Close"):
             play.launch_selected(11, 417, 35)
         self.open.return_value = False
-        for manifest in ('{"version":"0.1.0"}', '[]'):
+        for manifest in ('{"version":"0.1.0"}', '{"version":"0.2.0"}', '[]'):
             self.manifest.write_text(manifest)
             with self.assertRaisesRegex(ValueError, "Install"):
                 play.launch_selected(11, 417, 35)
