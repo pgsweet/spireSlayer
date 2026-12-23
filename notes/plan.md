@@ -43,10 +43,16 @@ death or Act 3 victory, not just the first battle or the Act 1 boss.
   fixed joint evaluation rose from 11.8% to 68.0%. Different seeds also
   change the task. This is neither a controlled comparison nor game evidence.
 - [x] Train and evaluate a policy on verified isolated simulator transitions.
-- [ ] Recognize and verify a live decision loop. No gameplay input authorized.
+- [x] Verify an opt-in live combat turn using the game mod. The screenshot
+  reader remains diagnostic only.
 - [x] Compile the [standalone observer](../live/README.md) against v0.111.1
   and verify C# observation replacement and Python reading on synthetic turns.
-- [ ] Verify mod loading and turn snapshots in a separate authorized profile.
+- [x] Verify mod loading and a turn-start snapshot against the visible hand.
+  The generation 497 champion played Strike, Defend, Defend and End turn
+  against Fuzzy Wurm Crawler. Confirmed F7/F9 changes during the preview,
+  F8 pause and four completed moves on the turn two overlay.
+- [ ] Verify live multi-enemy targeting, potion actions, prompts and fight
+  boundaries in future authorized tests. Keep unsupported menus manual.
 
 **Live capture conditions only.** Use Windows, a visible unobstructed game, English UI,
 one character (Ironclad, single-player Standard), and one recorded window

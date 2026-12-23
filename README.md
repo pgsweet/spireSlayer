@@ -6,7 +6,11 @@ and [code bible](CODE_BIBLE.md).
 Spire Slayer is a Python project to build an AI that can win a single-player
 run of Slay the Spire 2. It captures the game, replays local PNGs and reads HP,
 energy, starter card titles, costs, slot numbers and some enemy intents on an Ironclad
-combat screen. It sends no game input.
+combat screen. This screenshot reader sends no game input.
+
+The separate [Spire Observer combat pilot](live/README.md) can play solo
+Ironclad combat with a frozen champion. Launch with `live\Play.cmd`.
+F8 starts or pauses each fight. F7 and F9 adjust the move preview delay.
 
 The [campaign](#three-act-training) trains Ironclad on Standard, Ascension 0,
 from Neow through death or the Act 3 boss. The isolated simulator supplies

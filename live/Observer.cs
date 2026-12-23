@@ -20,6 +20,14 @@ public static class Observer
             log = new TurnLog(Path.Combine(root, "SpireSlayer", "observer"));
             CombatManager.Instance.TurnStarted += Observe;
             attached = true;
+            if (Guid.TryParseExact(Environment.GetEnvironmentVariable("SPIRE_PILOT"), "N", out var session)
+                && Godot.Engine.GetMainLoop() is Godot.SceneTree tree)
+            {
+                string folder = Path.Combine(root, "SpireSlayer", "observer", session.ToString("N"));
+                if (!Directory.Exists(folder)) return;
+                tree.ProcessFrame += new CombatSession(tree, folder).Process;
+                Godot.GD.Print("Spire Observer combat pilot loaded (paused)");
+            }
         }
         catch (Exception error)
         {

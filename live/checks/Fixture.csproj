@@ -3,8 +3,11 @@
     <TargetFramework>net9.0</TargetFramework>
     <OutputType>Exe</OutputType>
     <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../TurnLog.cs" Link="TurnLog.cs" />
+    <Compile Include="../Pilot.cs" Link="Pilot.cs" />
   </ItemGroup>
 </Project>

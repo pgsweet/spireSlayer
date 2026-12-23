@@ -7,9 +7,14 @@ first-fight diagnostic still stops before rewards; it cannot run an act.
 
 **Campaign training uses the isolated simulator. Live capture is read-only.**
 
-The independent [Spire Observer prototype](live/README.md) exports one
-historical player-turn observation per game process to a local JSON file.
-Its reader has no connection to training or policy execution.
+The separate opt-in [Spire Observer combat pilot](live/README.md) keeps
+turn-start diagnostics independent of native execution. CombatSession handles
+game-thread polling, F7/F8/F9 and action completion. CombatGate checks
+screen and queue readiness. CombatProjection pairs legal action IDs with
+current native callbacks. Pilot checks stable frames, reply identity and
+the preview timer before dispatch. The local live.play companion uses
+live.advisor to read a frozen champion and encode each full combat decision
+with the campaign policy. See live.test_observer and live.test_advisor.
 
 ```text
 Visible window or saved PNG -> Frame -> vision -> text / JSON / annotated PNG

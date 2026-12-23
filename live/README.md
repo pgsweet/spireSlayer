@@ -1,17 +1,50 @@
-# Spire Observer prototype
+# Spire Observer combat pilot
+
+With Steam open and the game closed, run [Play.cmd](Play.cmd). Keep the
+companion running. Use a separate test profile and choose solo Ironclad
+on Standard, Ascension 0. Enter a fight yourself. Each fight starts paused.
+
+| Key | Effect |
+| --- | --- |
+| F8 | Start or pause combat autoplay |
+| F7 | Shorten the current preview by 0.25 seconds |
+| F9 | Lengthen the current preview by 0.25 seconds |
+
+The delay starts at 1.50 seconds, ranges from 0.25 to 5 seconds and lasts
+for this game session. Animation and model time are additional. The panel
+shows the upcoming move and four recent completed actions, newest first.
+Pausing cancels a pending preview. An already submitted action can finish.
+Switching away from the game or pressing Escape pauses autoplay.
+
+The model may play cards, use or discard potions, and end turns. Pause
+before taking over. Handle menus, card selection prompts, rewards and routes
+yourself. A blocked combat can resume after a prompt closes if AUTO is on.
+For unsupported decisions or a missing model, continue manually.
+
+The launcher uses the latest saved generation's winning parent. To select
+a generation from the active training run, use the project interpreter
+with `-m live.play --generation 497` from the repository root. The companion
+samples the policy's legal move probabilities. Training and checkpoint
+writes are disabled in this process.
+
+## Install and check
 
 Build from the repository root with .NET 9 and STS2_GAME_ROOT pointing to
 the installed game directory. The build only reads the local assemblies.
 
 ```powershell
 dotnet build live/SpireObserver.csproj -c Release
-.\.venv\Scripts\python.exe -B -W error live/test_observer.py -v
+.\.venv\Scripts\python.exe -B -W error -m unittest live.test_observer live.test_advisor -v
 ```
 
-The candidate pair is SpireObserver.dll and SpireObserver.json in
-live/bin/Release/net9.0. No installation or launch occurs. Loading the
-mod in a separate test profile and verifying event timing remain untested.
-No trainer or dashboard code references this project.
+With the game closed, install SpireObserver.dll and SpireObserver.json
+from live/bin/Release/net9.0 into mods/SpireObserver under the game root.
+The launcher checks the v0.111.1 assembly and uses the local Steam path in
+play.py. The manifest marks the mod as affecting gameplay. A normal Steam
+launch leaves the pilot dormant but the game still sees the mod. To remove
+it, move this mod folder outside mods while the game is closed.
+
+## Diagnostic data
 
 If loaded, the mod only subscribes when the game process inherits
 SPIRE_OBSERVER=1. On a single-player player-turn start it replaces
@@ -19,8 +52,10 @@ SPIRE_OBSERVER=1. On a single-player player-turn start it replaces
 event with `python live/read_turn.py <pid>`. Files persist after exit.
 Check session, sequence and capture time for stale data or reused PIDs.
 
-The record describes the instant the event fired. Hand order and enemy
-order are internal enumeration order. They provide no key or target
-mapping. There is no legal action set, model inference or input channel.
-Before expanding coverage, verify the loader, manager lifecycle, hand
-after drawing and visible values against a separately authorized test run.
+The turn-start record is diagnostic only. The launcher also sets SPIRE_PILOT
+to a unique local session directory name. The mod writes request.json there
+with a fresh ID and a complete supported decision. The companion atomically
+replaces reply.json with the selected action ID or an error. A changed
+snapshot or a pause invalidates the request. The game can only execute a
+delegate rebuilt from the current legal action set. Session files normally
+disappear on game exit. Interrupted sessions may leave local observations.

@@ -4,7 +4,7 @@ import subprocess
 import tempfile
 import unittest
 
-from read_turn import read_turn
+from live.read_turn import read_turn
 
 
 class ObserverTest(unittest.TestCase):
@@ -13,7 +13,7 @@ class ObserverTest(unittest.TestCase):
             project = Path(__file__).parent / "checks" / "Fixture.csproj"
             subprocess.run(["dotnet", "run", "--project", str(project),
                             "-p:UseSharedCompilation=false", "--", folder], check=True)
-            path, = Path(folder).iterdir()
+            path, = Path(folder).glob("turn-*.json")
             self.assertEqual(path.suffix, ".json")
             event = read_turn(path)
             self.assertEqual(event["sequence"], 2)
