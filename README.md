@@ -130,6 +130,19 @@ play includes the selected card name when the simulator reports an error.
 
 ### Unseen maps
 
+After saving every 25th generation, campaign training evaluates its
+frozen champion on the 50 Act 1 evaluation maps with action draw 71001.
+The reports live in separate `measurement-<run>-<generation>.json` files.
+Invalid attempts stay separate from deaths and never affect breeding.
+To fill missing intervals while idle, run
+
+```powershell
+.\.venv\Scripts\python.exe -B -W error -m src.measurements --isolated-simulator "D:\Steam\steamapps\common\Slay the Spire 2"
+```
+
+Restart the dashboard to reload reports generated via the command line.
+The separate ranked comparison below samples champions by training results.
+
 With training idle, compare up to ten distinct saved champions on 50 Act 1
 evaluation-only maps. This reads the active checkpoint without updating
 it. The fixed action draw is 71001. Restart the dashboard after the command

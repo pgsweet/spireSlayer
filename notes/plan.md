@@ -311,11 +311,15 @@ enable native training or exceed the simulator budget in [AGENTS.md](../AGENTS.m
 Preserve the completed two-seed run as a baseline. Introduce these changes
 in order so we can measure the effect of each one separately.
 
-1. **Independent learning measurements.** Compare frozen champions every
-   25 generations on the same evaluation-only maps and draws. Start with
-   the existing Act 1 evaluation. Report valid trials, errors, average
-   depth, boss encounters and clears. Track later acts separately once
-   supported. Never use these results for breeding.
+1. **Independent learning measurements.** [Frozen Act 1 assessments](../README.md#unseen-maps)
+   now run every 25 generations. The completed two-world baseline supplied
+   20 champions on 50 fixed evaluation-only maps at draw 71001. Of 1,000
+   attempts, 975 completed with 14 clears. The Act 1 host rejected 25
+   attempts including nested combat and concurrent prompts. Generation 25
+   averaged row 5.69 over 48 valid attempts with no boss encounters.
+   Generation 500 averaged 9.84 over 50 with nine boss encounters and one
+   clear. Shared maps and ancestry limit comparisons. Evaluation never
+   selects parents. Later acts still need independent evaluation.
 2. **Adaptive world seed counts.** Test the [schedule below](#proposed-experiment-with-adaptive-world-seed-counts)
    against the fixed two-seed baseline at equal simulation budgets.
 3. **Learned card embeddings.** Try a shared trainable vector per card

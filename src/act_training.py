@@ -259,6 +259,48 @@ class ActTraining:
         self.previous = None
         self.cancelled = Event()
         self.retry = 0
+        self.assessing = None
+        self.measurements = []
+        self.measurement_error = None
+        from . import measurements
+        self.interval = measurements.INTERVAL
+        for n in range(self.interval, self.generation + 1, self.interval):
+            try:
+                report = measurements.read(self.runs.directory, self.run_id, n)
+                if report is not None:
+                    self._publish_measurement(report)
+            except (OSError, sqlite3.Error, ValueError, TypeError, KeyError, OverflowError, RecursionError):
+                self.measurement_error = f"Could not verify the generation {n} evaluation."
+                LOG.warning("Ignoring an invalid measurement for generation %s", n, exc_info=True)
+
+    def _publish_measurement(self, report):
+        trials = SIZE * sum(len(row["cases"]) for row in self.history[:report["generation"]])
+        self.measurements = [*self.measurements, dict(report, trials=trials)]
+
+    def _assess(self):
+        """Use a separate Act 1 pool after commit. Scores never flow back into selection."""
+        from . import measurements
+        n = self.generation
+        if (not n or n % self.interval or
+                any(item["generation"] == n for item in self.measurements)):
+            return
+        self._check_stop()
+        with self.runs.lock:
+            self.assessing = n
+        try:
+            with act_worker.prepared(self.runtime[0]) as lanes:
+                report = measurements.measure(lanes, self.runs.directory, self.run_id, n, self.cancelled)
+            with self.runs.lock:
+                self._publish_measurement(report)
+                self.measurement_error = None
+        except Exception:
+            self._check_stop()
+            LOG.exception("Independent evaluation failed for generation %s", n)
+            with self.runs.lock:
+                self.measurement_error = f"Generation {n} was saved but its evaluation failed."
+        finally:
+            with self.runs.lock:
+                self.assessing = None
 
     @property
     def generation(self):
@@ -266,7 +308,7 @@ class ActTraining:
 
     def view(self, selection=None):
         detail = None
-        if self.live is not None and selection is None:
+        if self.live is not None and selection is None and self.assessing is None:
             detail = dict(generation=self.generation + 1, complete=False, cases=self.live.copy())
         elif 0 < (n := selection or self.generation) <= self.generation:
             detail = dict(generation=n, complete=True, cases=self.batches[n - 1])
@@ -279,6 +321,8 @@ class ActTraining:
                     legacy=bool(self.history and "fitness" not in self.history[-1]),
                     target=self.target, limit=LIMIT, error=self.error, seeds=list(seeds), networks=SIZE,
                     pool_size=len(act_worker.TRAINING_POOL), upcoming=list(upcoming),
+                    interval=self.interval, assessing=self.assessing, measurements=self.measurements,
+                    measurement_error=self.measurement_error,
                     retry=self.retry,
                     cancelling=self.status == "running" and self.cancelled.is_set(),
                     done=len(self.live) if self.live is not None else TOTAL if self.generation else 0,
@@ -302,8 +346,10 @@ class ActTraining:
             if fresh:
                 new_id = secrets.randbelow(2**52 - 1) + 1
                 _require(new_id != self.run_id)
-                self.previous = self.run_id, self.population, self.batches, self.history
+                self.previous = (self.run_id, self.population, self.batches, self.history,
+                                 self.measurements, self.measurement_error)
                 self.run_id, self.population, self.batches, self.history = new_id, None, [], []
+                self.measurements, self.measurement_error = [], None
             elif not self.population:
                 return None
             self.error = None
@@ -319,7 +365,8 @@ class ActTraining:
 
     def _finish(self, status, error):
         if self.previous is not None:
-            self.run_id, self.population, self.batches, self.history = self.previous
+            (self.run_id, self.population, self.batches, self.history,
+             self.measurements, self.measurement_error) = self.previous
             self.previous = None
             self.target = self.generation
         self.live, self.status, self.error = None, status, error
@@ -384,10 +431,12 @@ class ActTraining:
         status, error = "completed", None
         try:
             # Build the separate pinned Act host only when explicitly requested.
+            self._assess()  # A previous stop may have interrupted the last evaluation.
             with act_worker.prepared(self.runtime[0], campaign=True) as runtime:
                 while self.generation < self.target:
                     self._check_stop()
                     self._generation(runtime)
+                    self._assess()
         except Exception as exc:
             if self.cancelled.is_set() or self.runs.closed:
                 status = "cancelled"

@@ -39,7 +39,7 @@ def candidates(directory, count):
                 return
 
 
-def compare(lanes, models, draw):
+def compare(lanes, models, draw, *, cancelled=None):
     _, directory, digest = lanes.runtime
     worker.bridge.verify_sources(directory, act=True)
     _require(worker.bridge._host_digest(directory) == digest, "Act host changed")
@@ -48,6 +48,8 @@ def compare(lanes, models, draw):
         results = []
         for seed in worker.HOLDOUTS[index::lanes.workers]:
             for info, fingerprint, data in models:
+                if cancelled is not None and cancelled.is_set():
+                    raise InterruptedError
                 network = info["network"]
                 request = [seed, draw, network, worker.act.VERSION, fingerprint, data]
                 row = dict(generation=info["generation"], seed=seed)

@@ -441,6 +441,13 @@ run. An interrupted worker invalidates that attempt; recycle the worker
 before continuing. Do not replace unsupported seeds or rank on holdouts
 when breeding. See [instructions](README.md#unseen-maps).
 
+[`measurements.py`](src/measurements.py) evaluates committed champions at
+25-generation intervals on the Act 1 holdout pool. It validates the draw,
+host, run, generation, weight digest and 50-map coverage before surfacing
+a report. The separate files and failure status are observational only.
+Cancellation leaves the completed generation intact. The next continuation
+retries a missing evaluation at the current boundary.
+
 `Checkpoints` commits champion weights, trial summaries and the active
 offspring in one local SQLite transaction. Only the active population is
 resumable. Schema 1 cases are bare lists, ranked by kills only. Schema 2
