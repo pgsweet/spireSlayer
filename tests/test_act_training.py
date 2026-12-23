@@ -433,6 +433,24 @@ class DashboardTests(TestCase):
             job._finish("cancelled", None)
             self.assertEqual((job.run_id, job.adaptive, job.embeddings), (0, False, False))
 
+    def test_species_sizes_are_fresh_only_and_rollback_restores_legacy_mode(self):
+        self.restart((Path("fake"),))
+        job = self.server.benchmarks.act
+        path = "/api/act-training"
+        params = dict(generation=0, run_id=0, fresh=True, generations=25)
+        with patch.object(training, "Thread") as worker:
+            for bad in (None, 0, True, 25.0, "50", 49, 101):
+                self.assertEqual(self.post(json.dumps(dict(params, population_size=bad)), path)[0], 400)
+            self.assertEqual(self.post(json.dumps(dict(params, fresh=False, population_size=50)), path)[0], 400)
+            worker.assert_not_called()
+            for size in (25, 50, 100):
+                self.assertEqual(self.post(json.dumps(dict(params, population_size=size)), path)[0], 201)
+                view = job.view()
+                self.assertEqual((view["networks"], view["total"], view["species_enabled"]), (size, 2 * size, True))
+                job._finish("cancelled", None)
+                self.assertEqual((job.view()["networks"], job.view()["species_enabled"]), (25, False))
+                self.server.runs.worker = None
+
     def test_continue_for_400_keeps_the_resumable_population(self):
         self.restart((Path("fake"),))
         job = self.server.benchmarks.act

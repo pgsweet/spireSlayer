@@ -10,7 +10,7 @@ import os
 import re
 
 from src import benchmark_worker as bridge
-from src.training import act_map, act_policy as act
+from src.training import act_map, act_policy as act, species
 from src.training.act_genetics import WIDTHS
 from src.training.act_one import _require
 from src.training.room_choices import _coord
@@ -129,10 +129,11 @@ pack_policy = act.pack
 unpack_policy = act.unpack
 
 
-def _trial(play, call, request, *, holdout=False):
+def _trial(play, call, request, *, holdout=False, campaign=False):
     seed, draw, network, version, digest, payload = request
+    limit = max(species.SIZES) if campaign or holdout else NETWORKS
     _require(seed in (HOLDOUTS if holdout else TRAINING_POOL) and type(draw) is int and 0 <= draw < 2**32
-             and type(network) is int and 0 <= network < NETWORKS, "Invalid Act request")
+             and type(network) is int and 0 <= network < limit, "Invalid Act request")
     size = _payload_size(version)
     if isinstance(payload, bytes):
         data = payload
@@ -152,7 +153,7 @@ def _model_id(value):
     return re.fullmatch("[A-Za-z0-9_.-]{1,128}", _name(value))
 
 
-def validate_case(case, *, legacy=False, holdout=False, stage_number=1):
+def validate_case(case, *, legacy=False, holdout=False, stage_number=1, campaign_stage=False):
     """Reject incomplete or contradictory results before publishing progress."""
     from .training.act_reward import validate_reward
 
@@ -165,7 +166,8 @@ def validate_case(case, *, legacy=False, holdout=False, stage_number=1):
     if not legacy:
         fields.update(("fitness", "elites", "damage_bonus"))
     _require(isinstance(case, dict) and case.keys() == fields, "Invalid Act case fields")
-    _require(_number(case["network"]) < NETWORKS and case["seed"] in (HOLDOUTS if holdout else TRAINING_POOL)
+    limit = max(species.SIZES) if campaign_stage or holdout else NETWORKS
+    _require(_number(case["network"]) < limit and case["seed"] in (HOLDOUTS if holdout else TRAINING_POOL)
              and _number(case["draw"]) < 2**32 and _model_id(case["boss"]) and _model_id(case["opening"])
              and re.fullmatch("[0-9a-f]{64}", _name(case["trace_sha256"])), "Invalid Act case identity")
     route = case["route"]
@@ -206,9 +208,11 @@ def validate_case(case, *, legacy=False, holdout=False, stage_number=1):
 
 def run_population(runtime, population, draw, progress, cancelled, *, seeds=SEEDS):
     """Snapshot all weights, then publish each verified result on the caller thread."""
-    _require(isinstance(population, list) and len(population) == NETWORKS, "Expected 25 Act policies")
-    _require(type(draw) is int and 0 <= draw < 2**32, "Expected an unsigned 32-bit draw")
     lanes = runtime if isinstance(runtime, _Lanes) else None
+    sizes = species.SIZES if lanes and lanes.campaign else (NETWORKS,)
+    _require(isinstance(population, list) and len(population) in sizes, "Invalid Act population size")
+    size = len(population)
+    _require(type(draw) is int and 0 <= draw < 2**32, "Expected an unsigned 32-bit draw")
     widths = WIDTHS if lanes and lanes.campaign else (2,)
     _require(len(seeds) == len(set(seeds)) in widths and set(seeds) <= set(TRAINING_POOL),
              "Expected a distinct set of training maps")
@@ -257,8 +261,8 @@ def run_population(runtime, population, draw, progress, cancelled, *, seeds=SEED
         return case
 
     # Interleave seeds to spread costly maps and reduce the tail of each batch.
-    schedule = ((seed, slot) for slot, seed in product(range(NETWORKS), seeds)) if lanes else product(seeds, range(NETWORKS))
-    total = len(seeds) * NETWORKS
+    schedule = ((seed, slot) for slot, seed in product(range(size), seeds)) if lanes else product(seeds, range(size))
+    total = len(seeds) * size
     cases = []
     workers = lanes.workers if lanes else _WORKERS
     with ThreadPoolExecutor(max_workers=workers) as pool:

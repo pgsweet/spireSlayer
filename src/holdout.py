@@ -9,7 +9,7 @@ from pathlib import Path
 import sqlite3
 
 from src import act_worker as worker
-from src.act_training import Checkpoints, campaign_options, is_campaign_spec
+from src.act_training import CampaignConfig, Checkpoints, campaign_config, is_campaign_spec
 from src.training.act_genetics import comparable_score
 from src.frozen_champion import _winner, load_champion
 from src.training.act_one import _require
@@ -22,7 +22,7 @@ def candidates(directory, count):
     with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
         db.execute("BEGIN")
         run, last, spec = db.execute("SELECT run,gen,spec FROM active WHERE id=1").fetchone()
-        options = campaign_options(spec) if is_campaign_spec(spec) else (False, False)
+        options = campaign_config(spec) if is_campaign_spec(spec) else CampaignConfig()
         rows = db.execute("SELECT gen,cases FROM champions WHERE run=? AND gen<=?", (run, last))
         ranked = [_winner(run, gen, raw, options) for gen, raw in rows]
     seen = set()

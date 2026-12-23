@@ -9,13 +9,13 @@ import re
 import sqlite3
 
 from . import act_worker as worker
-from .act_training import Checkpoints, LIMIT
+from .act_training import ACT_HOSTS, Checkpoints, LIMIT
 from .frozen_champion import load_champion
 from .holdout import compare, summarize
 from .training.act_one import _require, _same_json
 from .training.storage import atomic_output, unique_fields
 from tests.check_divine_catalog import RUNS
-from tests.check_linked_build import ACT_PIN, PRE_COMPACT_ACT
+from tests.check_linked_build import ACT_PIN
 
 INTERVAL = 25
 DRAW = 71001
@@ -62,7 +62,7 @@ def read(directory, run, generation):
     _require(not path.is_symlink() and path.stat().st_size <= 128 * 1024, "Invalid measurement file")
     report = json.loads(path.read_bytes(), object_pairs_hook=unique_fields)
     header, _ = _frozen(directory, run, generation)
-    _require(_same_json(report["header"], header) or _same_json(report["header"], dict(header, host=PRE_COMPACT_ACT)),
+    _require(any(_same_json(report["header"], dict(header, host=pin)) for pin in ACT_HOSTS),
              "Measurement does not match the frozen champion")
     return _summary(header, report["rows"])
 

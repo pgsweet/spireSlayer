@@ -125,6 +125,29 @@ def validate(metrics, acts=None):
                  "Campaign counters disagree with route")
 
 
+def species_profiles(cases, members):
+    """Group verified trials by lineage. Keep counts so a comparison can pool
+    opportunities across many species without averaging percentages.
+    """
+    counters = ("elite_offered", "elite_taken", "relic_offered", "relic_taken", "shop_offered", "shop_bought")
+    profiles = {}
+    for identity in set(members):
+        profiles[identity] = dict.fromkeys((*counters, "trials", "deck_cards", "bosses", "wins", "floors", "steps"), 0)
+    for case in cases:
+        _require("metrics" in case, "Missing species observations")
+        row = profiles[members[case["network"]]]
+        for name in counters:
+            row[name] += case["metrics"][name]
+        first = case["acts"][0]
+        row["trials"] += 1
+        row["deck_cards"] += len(case["deck"])
+        row["bosses"] += first["route"][-1]["point_type"] == "Boss"
+        row["wins"] += first["cleared"]
+        row["floors"] += len(first["route"])
+        row["steps"] += case["steps"]
+    return profiles
+
+
 def summarize(cases):
     """Aggregate completed, instrumented cases only. Legacy observations remain unknown."""
     totals = dict.fromkeys(_COUNTS, 0)

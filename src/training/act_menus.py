@@ -11,6 +11,8 @@ from .two_fights import _name, _number
 KINDS = ("choose_rest", "leave_rest", "buy_shop", "leave_shop",
          "choose_event", "leave_event", "open_treasure", "choose_treasure",
          "skip_treasure", "leave_treasure", "choose_room_reward", "leave_room_rewards")
+SPHERE_EDGE = 11
+SPHERE_TOOLS = ("Select", "Small", "Big")
 
 
 def _flag(value):
@@ -57,9 +59,54 @@ def _shop(shop, prompt):
     yield "leave_shop", "leave_shop", {}
 
 
+def _sphere(event):
+    """Rebuild the complete tool or hidden-cell menu from the visible fog grid."""
+    board = event["sphere"]
+    _require(event["model_id"] == "CRYSTAL_SPHERE" and not event["finished"]
+             and set(event) == {"model_id", "finished", "sphere"}
+             and set(board) == {"hidden", "remaining", "tool"}
+             and 1 <= _number(board["remaining"]) <= 6 and board["tool"] in SPHERE_TOOLS,
+             "Unexpected Crystal Sphere prompt")
+    hidden = _items(board["hidden"])
+    _require(len(hidden) == SPHERE_EDGE**2 and all(type(cell) is bool for cell in hidden) and any(hidden),
+             "Invalid Crystal Sphere fog")
+    if board["tool"] == "Select":
+        options = enumerate(SPHERE_TOOLS[1:])
+    else:
+        options = ((i, f"Cell.{i % SPHERE_EDGE}.{i // SPHERE_EDGE}") for i, covered in enumerate(hidden) if covered)
+    for i, label in options:
+        key = f"CRYSTAL_SPHERE.{label}"
+        yield f"choose_event:{i}:{key}", "choose_event", dict(option_index=i, text_key=key, is_proceed=False)
+
+
+def check_sphere_transition(previous, action, current):
+    """Only a policy cell click can consume one divination and clear fog."""
+    before = previous.get("sphere")
+    after = current.get("sphere")
+    key = action["parameters"]["text_key"]
+    if before is None:
+        count = {"CRYSTAL_SPHERE.pages.INITIAL.options.UNCOVER_FUTURE": 3,
+                 "CRYSTAL_SPHERE.pages.INITIAL.options.PAYMENT_PLAN": 6}.get(key)
+        _require(count and after and after["tool"] == "Select" and after["remaining"] == count,
+                 "Missing Crystal Sphere tool prompt")
+    elif before["tool"] == "Select":
+        _require(_same_json(after, dict(before, tool=key.split(".")[-1])), "Unexpected tool change")
+    elif before["remaining"] == 1:
+        _require(after is None and current["model_id"] == "CRYSTAL_SPHERE", "Unfinished Crystal Sphere")
+    else:
+        i = action["parameters"]["option_index"]
+        _require(after and after["tool"] == "Select" and after["remaining"] == before["remaining"] - 1
+                 and len(after["hidden"]) == len(before["hidden"]) and after["hidden"][i] is False
+                 and all(old or not new for old, new in zip(before["hidden"], after["hidden"])),
+                 "Invalid Crystal Sphere reveal")
+
+
 def _event(event, prompt):
     finished = _flag(event["finished"])
     _require(prompt == ("event_complete" if finished else "event_choice"), "Unexpected event phase")
+    if "sphere" in event:
+        yield from _sphere(event)
+        return
     previous = -1
     for option in _items(event["options"]):
         # CaptureEvent drops null options after indexing, so gaps are possible.

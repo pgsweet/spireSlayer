@@ -8,7 +8,7 @@ import numpy as np
 
 from . import act_embeddings, act_map, linked_policy as linked
 from .act_embeddings import CARD, RELIC, EmbeddingPolicy
-from .act_menus import KINDS as ROOM_KINDS, menu_options
+from .act_menus import KINDS as ROOM_KINDS, SPHERE_TOOLS, menu_options
 from .act_prompts import KINDS as PROMPTS, card_picks, follow_up
 from .act_one import _decision, _pilot_view, _require
 from .observations import MAX_CARDS, MAX_ENEMIES
@@ -288,6 +288,19 @@ def _encode_decision(frame, legal, act_index, *, campaign=False, model=None):
             offset += _COMBAT
             vector[offset:offset + act_map.INPUTS] = values
             slots[MAP:MENU] = choices
+        elif kind == "event_choice" and "sphere" in obs["event"]:
+            # Use the same network for both tool and cell selection. Keep the
+            # board spatially stable, including cells whose fog has cleared.
+            options = menu_options(frame, act_index=act_index)
+            board = obs["event"]["sphere"]
+            rows = vector[-MAX_MENU * _OPTION:].reshape(MAX_MENU, _OPTION)
+            rows[:len(board["hidden"]), -1] = board["hidden"]
+            rows[0, -3:-1] = board["remaining"] / 6, SPHERE_TOOLS.index(board["tool"]) / 2
+            for key, action, identity, _ in options:
+                i = legal[key]["parameters"]["option_index"]
+                slots[MENU + i] = key
+                rows[i, KINDS.index(action)] = 1
+                rows[i, len(KINDS):-3] = _identity(identity)
         elif kind == "card_choice" and _number(obs["outstanding_choice"]["max_select"]) > 1:
             choice = obs["outstanding_choice"]
             picks = card_picks(obs, legal, MAX_MENU)

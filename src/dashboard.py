@@ -364,7 +364,9 @@ class Handler(BaseHTTPRequestHandler):
                 expected = {"generation", "run_id"} if stop else {"generation", "run_id", "fresh", "generations"}
                 if not isinstance(args, dict):
                     return self._error(400)
-                options = {"adaptive", "embeddings"} if not stop and args.get("fresh") is True else set()
+                options = {"adaptive", "embeddings", "population_size"} if not stop and args.get("fresh") is True else set()
+                if "population_size" in args and type(args["population_size"]) is not int:
+                    return self._error(400)
                 if set(args) - options != expected:
                     return self._error(400)
                 number = self.server.benchmarks.act.request(**args, stop=stop)

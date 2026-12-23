@@ -32,7 +32,7 @@ diff --git a/src/Sts2.NativeSim.Core/PersistentNativeCombatEnvironment.cs b/src/
 -        supported_subset = "Ironclad A0 Act 1 pilot v2"
 +        supported_subset = "Ironclad A0 frozen campaign v1"
      };
-@@ -309,5 +309,5 @@
+@@ -311,5 +311,5 @@
          ThrowIfPoisoned();
 -        if (!_runMode || _finished || _history.Count >= 1600 ||
 -            ReflectionTools.Get(_run!, "CurrentActIndex") is not 0)
@@ -41,53 +41,138 @@ diff --git a/src/Sts2.NativeSim.Core/PersistentNativeCombatEnvironment.cs b/src/
 +            ReflectionTools.Get(_run!, "CurrentActIndex") is not (0 or 1 or 2))
 +            throw new ProtocolException("invalid_state", "Outside frozen campaign");
          Stopwatch timer = Stopwatch.StartNew();
-@@ -323,2 +323,3 @@
+@@ -325,2 +325,3 @@
              "choose_map" => _runStage == "map",
 +            "advance_act" => _runStage == "act_transition" && ReflectionTools.Get(_run!, "CurrentActIndex") is 0 or 1,
              "play_card" or "end_turn" or "use_potion" or "discard_potion" => _probe != null,
-@@ -397,3 +398,4 @@
+@@ -399,3 +400,4 @@
                  _probe = null;
 -                _finished = result.Terminated || IsActEndingBoss(ReflectionTools.Get(_run!, "CurrentRoom")!);
 +                _finished = result.Terminated || (ReflectionTools.Get(_run!, "CurrentActIndex") is 2 &&
 +                    IsActEndingBoss(ReflectionTools.Get(_run!, "CurrentRoom")!));
              }
-@@ -1450,3 +1452,8 @@
-         if (room is null || ReflectionTools.Get(room, "RoomType")?.ToString() is not ("Monster" or "Elite" or "Boss")) return;
--        throw new ProtocolException("unsupported_room", "Nested event combat");
-+        if (_eventId != "DENSE_VEGETATION" || ReflectionTools.Get(room, "RoomType")?.ToString() != "Monster" ||
-+            ReflectionTools.Get(_run!, "CurrentRoomCount") is not 2)
-+            throw new ProtocolException("unsupported_room", "Nested event combat");
-+        // Reuse map combat setup, including the defeat probe and any turn-start prompt.
-+        _eventMode = false;
-+        await StartTransitionAsync(() => StartLinkedCombatAsync(room));
-     }
-@@ -1562,8 +1569,18 @@
-     {
-+        bool nested = _eventId == "DENSE_VEGETATION";
-         if (_roomRewardsSet == null || _rewardCompletion == null ||
--            ReflectionTools.Get(_run!, "CurrentRoomCount") is not 1)
-+            !Equals(ReflectionTools.Get(_run!, "CurrentRoomCount"), nested ? 2 : 1))
+@@ -1390,2 +1392,80 @@
+
++    // Pause the original event at its screen boundary. The native minigame owns
++    // the grid, tool effects, currency, curse, reward offer and continuation.
++    private object? _sphere;
++    private string? _sphereTool;
++
++    private static bool CaptureSphere(object __0, ref object? __result)
++    {
++        var env = _activeEnvironment;
++        if (env == null || env._eventId != "CRYSTAL_SPHERE" || !env._eventMode ||
++            env._choiceBegun == null || env._sphere != null || env._pendingChoice != null ||
++            env._pendingRewardsSet != null || ReflectionTools.Get(__0, "DivinationCount") is not (3 or 6))
++            throw new ProtocolException("invalid_state", "Unexpected Crystal Sphere screen");
++        env._sphere = __0;
++        env._sphereTool = null;
++        env._choiceBegun.SetResult();
++        __result = null;
++        return false;
++    }
++
++    // The game presents two tools and then a clickable fog grid. Never read
++    // items under the fog. Row-major cell IDs stay fixed after each click.
++    private (bool[] Hidden, int Remaining) SphereBoard()
++    {
++        var cells = (Array)ReflectionTools.Get(_sphere!, "cells")!;
++        if (cells.Rank != 2 || cells.GetLength(0) != 11 || cells.GetLength(1) != 11 ||
++            ReflectionTools.Get(_sphere!, "DivinationCount") is not int remaining || remaining is < 1 or > 6)
++            throw new ProtocolException("invalid_state", "Invalid Crystal Sphere board");
++        bool[] hidden = Enumerable.Range(0, 121)
++            .Select(i => (bool)ReflectionTools.Get(cells.GetValue(i % 11, i / 11)!, "IsHidden")!).ToArray();
++        if (!hidden.Any(x => x)) throw new ProtocolException("invalid_state", "No selectable cells");
++        return (hidden, remaining);
++    }
++
++    private IReadOnlyList<LegalAction> SphereActions()
++    {
++        var board = SphereBoard();
++        var actions = new List<LegalAction>();
++        for (int i = 0; i < (_sphereTool == null ? 2 : board.Hidden.Length); i++)
++        {
++            if (_sphereTool != null && !board.Hidden[i]) continue;
++            string label = _sphereTool == null ? (i == 0 ? "Small" : "Big") : $"Cell.{i % 11}.{i / 11}";
++            string key = "CRYSTAL_SPHERE." + label;
++            actions.Add(new($"choose_event:{i}:{key}", "choose_event", new Dictionary<string, object?>
++            {
++                ["option_index"] = i, ["text_key"] = key, ["is_proceed"] = false
++            }));
++        }
++        return actions;
++    }
++
++    private async Task ChooseSphereAsync(int index)
++    {
++        object grid = _sphere!;
++        if (_sphereTool == null)
++        {
++            _sphereTool = index == 0 ? "Small" : "Big";
++            object tool = ReflectionTools.Get(grid, "CrystalSphereTool")!;
++            ReflectionTools.Invoke(grid, "SetTool", Enum.Parse(tool.GetType(), _sphereTool));
++            return;
++        }
++        var before = SphereBoard();
++        var cells = (Array)ReflectionTools.Get(grid, "cells")!;
++        object cell = cells.GetValue(index % 11, index / 11)!;
++        if (!before.Hidden[index] || ReflectionTools.Get(grid, "CrystalSphereTool")?.ToString() != _sphereTool)
++            throw new ProtocolException("invalid_action", "Invalid Crystal Sphere click");
++        _sphereTool = null;
++        _choiceBegun = new(TaskCreationOptions.RunContinuationsAsynchronously);
++        await (Task)ReflectionTools.Invoke(grid, "CellClicked", cell)!;
++        if (!Equals(ReflectionTools.Get(grid, "DivinationCount"), before.Remaining - 1) ||
++            ReflectionTools.Get(cell, "IsHidden") is not false)
++            throw new ProtocolException("invalid_state", "Unconfirmed Crystal Sphere click");
++        if (before.Remaining == 1)
++        {
++            _sphere = null;
++            await WaitForDecisionOrCompletionAsync();
++        }
++    }
++
+     private IReadOnlyList<LegalAction> BuildEventActions()
+@@ -1394,2 +1474,3 @@
+         if (_pendingChoice is not null) return BuildChoiceActions(_pendingChoice);
++        if (_sphere != null) return SphereActions();
+         if (_event is null) return [];
+@@ -1423,2 +1504,7 @@
+         if (_event is null) throw new ProtocolException("invalid_action", "No native event is active.");
++        if (_sphere != null)
++        {
++            await ChooseSphereAsync(optionIndex);
++            return;
++        }
+         object? option = ReflectionTools.Enumerate(ReflectionTools.Get(_event, "CurrentOptions")).ElementAtOrDefault(optionIndex);
+@@ -1438,2 +1524,3 @@
+         finally { _eventPresentationScope = false; _scopedScheduledTask = null; }
++        if (_sphere != null) return;
+         if (completesVictoryRoom)
+@@ -1489,2 +1576,9 @@
+         bool finished = (bool)ReflectionTools.Get(_event, "IsFinished")!;
++        object prompt = new { model_id = _eventId, options, finished };
++        if (_sphere != null)
++        {
++            var board = SphereBoard();
++            prompt = new { model_id = _eventId, finished = false,
++                sphere = new { hidden = board.Hidden, remaining = board.Remaining, tool = _sphereTool ?? "Select" } };
++        }
+         object observation = new
+@@ -1501,3 +1595,3 @@
+             },
+-            @event = new { model_id = _eventId, options, finished },
++            @event = prompt,
+             visible = VisibleInventory(),
+@@ -1591,2 +1685,3 @@
              throw new InvalidOperationException("Not in one normal reward room");
 +        bool boss = IsActEndingBoss(ReflectionTools.Get(_run!, "CurrentRoom")!);
          object runManager = ReflectionTools.GetStatic(T("MegaCrit.Sts2.Core.Runs.RunManager"), "Instance")!;
-         await (Task)ReflectionTools.Invoke(runManager, "ExitCurrentRoom")!;
-         await _rewardCompletion.WaitAsync(TimeSpan.FromSeconds(5));
-+        if (nested)
-+        {
-+            object? parent = ReflectionTools.Get(_run!, "CurrentRoom");
-+            if (parent == null || !ReferenceEquals(ReflectionTools.Get(parent, "LocalMutableEvent"), _event))
-+                throw new InvalidOperationException("Unexpected parent event");
-+            await (Task)ReflectionTools.Invoke(runManager, "ExitCurrentRoom")!;
-+        }
-+        _event = null; _eventId = null;
-         if (ReflectionTools.Get(_run!, "CurrentRoomCount") is not 0)
-@@ -1574,3 +1591,3 @@
+@@ -1608,3 +1703,3 @@
          _cardInstanceIds.Clear();
 -        _runStage = "map";
 +        _runStage = boss ? "act_transition" : "map";
      }
-@@ -1601,5 +1604,17 @@
-             if (ReflectionTools.Invoke(runManager, "ExitCurrentRooms") is Task exit) await exit.ConfigureAwait(false);
+@@ -1636,4 +1731,16 @@
              if (ReflectionTools.Invoke(runManager, "SetActInternal", priorAct + 1) is Task setAct) await setAct.ConfigureAwait(false);
 +            if (actCount != 3 || !Equals(ReflectionTools.Get(_run!, "CurrentActIndex"), priorAct + 1))
 +                throw new InvalidOperationException("Unexpected act sequence");
@@ -105,8 +190,12 @@ diff --git a/src/Sts2.NativeSim.Core/PersistentNativeCombatEnvironment.cs b/src/
 -            _runStage = "map";
 +            _runStage = "event";
              return;
-@@ -2492,5 +2521,13 @@
-     private static bool ReturnScopedPresentationObject(MethodBase __originalMethod, ref object? __result)
+@@ -2312,2 +2419,4 @@
+         P(T("MegaCrit.Sts2.Core.Commands.RelicSelectCmd").GetMethod("FromChooseARelicScreen", BindingFlags.Public | BindingFlags.Static)!, nameof(CaptureRelicChoice));
++        P(T("MegaCrit.Sts2.Core.Nodes.Events.Custom.CrystalSphere.NCrystalSphereScreen")
++            .GetMethod("ShowScreen", BindingFlags.Public | BindingFlags.Static)!, nameof(CaptureSphere));
+         P(T("MegaCrit.Sts2.Core.Nodes.Screens.NRewardsScreen").GetMethod("ShowScreen", BindingFlags.Public | BindingFlags.Static)!, nameof(CaptureRewardsScreen));
+@@ -2524,3 +2633,11 @@
      {
 -        if (!_eventPresentationScope) return true;
 +        // Amalgamator resumes after the card picker, outside the initial event scope.
@@ -119,8 +208,8 @@ diff --git a/src/Sts2.NativeSim.Core/PersistentNativeCombatEnvironment.cs b/src/
 +                    "MegaCrit.Sts2.Core.Models.Events.Amalgamator") return true;
 +        }
          __result = RuntimeHelpers.GetUninitializedObject(((MethodInfo)__originalMethod).ReturnType);
-         return false;
-@@ -2545,2 +2582,6 @@
+@@ -2575,3 +2692,7 @@
+     {
 -        string? caller = new StackFrame(3).GetMethod()?.DeclaringType?.FullName;
 +        var method = new StackFrame(3).GetMethod();
 +        string? caller = method?.DeclaringType?.FullName;

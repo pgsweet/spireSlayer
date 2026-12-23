@@ -85,7 +85,7 @@ class SpeedTests(TestCase):
 
             with self.subTest(generation=n), patch.object(worker, "run_population", simulate), \
                     patch("builtins.print") as output:
-                speed.preflight(object(), 7, n, [], adaptive=True)
+                speed.preflight(object(), 7, n, [object()] * training.SIZE, adaptive=True)
                 self.assertEqual(calls[0], (training.generation_seeds(7, n, True), 20000 + n))
                 draws = [20000 + n + 1000 * i for i in range(4)]
                 self.assertCountEqual([(s, d) for seeds, d in calls for s in seeds],

@@ -46,9 +46,9 @@ def measure(runtime, parents):
     return rows, seconds
 
 
-def campaign_digest(run, generation, cases, *, adaptive=False):
+def campaign_digest(run, generation, cases, *, adaptive=False, size=training.SIZE):
     seeds = training.generation_seeds(run, generation, adaptive)
-    training.evaluate(run, generation, cases, seeds=seeds)
+    training.evaluate(run, generation, cases, seeds=seeds, size=size)
     ordered = sorted(cases, key=lambda c: (c["seed"], c["network"]))
     return sha256(json.dumps(ordered, sort_keys=True, allow_nan=False).encode()).hexdigest()
 
@@ -67,7 +67,8 @@ def snapshot(directory):
         run, last, spec = active
         if not (type(run) is int and 0 < run < 2**52 and type(last) is int and 1 <= last < training.LIMIT):
             raise ValueError("Expected a resumable campaign")
-        adaptive, embeddings = training.campaign_options(spec)
+        config = training.campaign_config(spec)
+        adaptive, embeddings = config.adaptive, config.embeddings
         parents = []
         for slot, data, checksum in db.execute("SELECT slot,model,digest FROM population ORDER BY slot"):
             if slot != len(parents) or sha256(data).digest() != checksum:
@@ -76,7 +77,7 @@ def snapshot(directory):
             if not training.model_matches(model, embeddings):
                 raise ValueError("Campaign policy does not match checkpoint")
             parents.append(model)
-    if len(parents) != training.SIZE:
+    if len(parents) != config.size:
         raise ValueError("Incomplete population")
     return run, last + 1, parents, adaptive
 
@@ -100,7 +101,7 @@ def preflight(lanes, run, generation, parents, adaptive=False):
                 print(f"Incomplete batch on {seeds}: {exc}", flush=True)
                 failed += 1
                 continue
-            expected = {(seed, slot, draw) for seed in seeds for slot in range(training.SIZE)}
+            expected = {(seed, slot, draw) for seed in seeds for slot in range(len(parents))}
             if (len(rows) != len(expected) or
                     {(r["seed"], r["network"], r["draw"]) for r in rows} != expected):
                 raise ValueError("Incomplete preflight results")
@@ -123,7 +124,7 @@ def replay_next(root, directory, repeats, expected):
             rows = worker.run_population(lanes, parents, training.SPEC["draw_start"] + n,
                                          lambda *_: None, Event(), seeds=seeds)
             elapsed.append(perf_counter() - start)
-            digest = campaign_digest(run, n, rows, adaptive=adaptive)
+            digest = campaign_digest(run, n, rows, adaptive=adaptive, size=len(parents))
             if expected is None:
                 expected = digest
             if expected != digest:
@@ -134,11 +135,13 @@ def replay_next(root, directory, repeats, expected):
           f"{median(elapsed[1:]):.3f}s median after startup")
 
 
-def campaign_check(root, generations):
+def campaign_check(root, generations, population_size=None):
     """Time the production campaign path without touching the dashboard checkpoint."""
     with TemporaryDirectory(dir=RUNS) as temp:
         job = training.ActTraining(Runs(Path(temp)), (root,))
         job.run_id, job.target = RUN_ID, generations
+        job.species_size = population_size
+        job.embeddings = population_size is not None
         elapsed = []
         start = perf_counter()
         with worker.prepared(root, campaign=True) as lanes:
@@ -212,7 +215,11 @@ if __name__ == "__main__":
     mode.add_argument("--preflight", type=Path, help="Check all training maps on frozen checkpoint weights")
     parser.add_argument("--batches", type=int, help="Replay repetitions, default 24")
     parser.add_argument("--expect-digest")
+    parser.add_argument("--population-size", type=int, choices=training.species.SIZES,
+                        help="Test a fresh species campaign with learned embeddings")
     args = parser.parse_args()
+    if args.population_size is not None and args.campaign_generations is None:
+        parser.error("--population-size requires --campaign-generations")
     if not math.isfinite(args.target) or args.target <= 0:
         parser.error("Expected positive speedup")
     if args.replay_next is None and (args.expect_digest is not None or args.batches is not None):
@@ -230,6 +237,6 @@ if __name__ == "__main__":
     elif args.campaign_generations is None:
         check(args.isolated_simulator, args.repeats, args.target)
     elif 1 <= args.campaign_generations <= training.LIMIT:
-        campaign_check(args.isolated_simulator, args.campaign_generations)
+        campaign_check(args.isolated_simulator, args.campaign_generations, args.population_size)
     else:
         parser.error(f"Expected 1 to {training.LIMIT} campaign generations")

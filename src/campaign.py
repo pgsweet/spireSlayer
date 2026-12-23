@@ -27,7 +27,7 @@ def frozen_request(call, request):
     def campaign(*args, **kwargs):
         return play(*args, **kwargs, campaign=True, limit=4800, track=True)
 
-    return act_worker._trial(campaign, call, request)
+    return act_worker._trial(campaign, call, request, campaign=True)
 
 
 def training_request(call, request):
@@ -80,7 +80,7 @@ def validate_training(case):
                      outcome="boss_clear" if a["cleared"] else "death", points=a["kills"],
                      elites=a["elites"], damage_bonus=a["damage_bonus"])
         stage["fitness"] = fitness(stage)
-        act_worker.validate_case(stage, stage_number=index)
+        act_worker.validate_case(stage, stage_number=index, campaign_stage=True)
         prior = a["steps"]
     _require(case == training_case(case), "Campaign totals do not match")
     if "metrics" in case:

@@ -11,6 +11,7 @@ from tempfile import TemporaryDirectory
 
 import numpy as np
 
+from src.training.act_menus import check_sphere_transition
 from src.training.act_one import _combat, _pilot_view, _require, _same_json, boss_result
 from src.training.act_policy import _encode_decision, encode_act, policy
 from src.training.act_prompts import check_card_transition
@@ -133,11 +134,13 @@ def play(call, model, seed, draw, *, verbose=False, limit=1600, network=None, ca
         if i:
             previous = frames[i - 1]["observation"]
             check_card_transition(previous, action, obs)
+            if action["kind"] == "choose_event" and previous["event"]["model_id"] == "CRYSTAL_SPHERE":
+                check_sphere_transition(previous["event"], action, obs["event"])
             if metrics is not None:
                 metrics.observe(previous, action, obs)
             # An event fight stays on the existing map node. Check the acknowledged
             # option before discarding the event frame, without changing the mask.
-            event_fight = (campaign and action["kind"] == "choose_event"
+            event_fight = (action["kind"] == "choose_event"
                            and previous["decision"]["kind"] == "event_choice"
                            and previous["event"]["model_id"] == "DENSE_VEGETATION"
                            and action["parameters"]["text_key"] == "DENSE_VEGETATION.pages.REST.options.FIGHT"

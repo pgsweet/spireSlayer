@@ -41,9 +41,10 @@ class MeasurementsTests(TestCase):
         saved = measurements.measure(None, self.folder, 6, 25)
         path = measurements._path(self.folder, 6, 25)
         report = json.loads(path.read_bytes())
-        report["header"]["host"] = measurements.PRE_COMPACT_ACT
-        path.write_text(json.dumps(report))
-        self.assertEqual(measurements.read(self.folder, 6, 25), saved)
+        for host in measurements.ACT_HOSTS:
+            report["header"]["host"] = host
+            path.write_text(json.dumps(report))
+            self.assertEqual(measurements.read(self.folder, 6, 25), saved)
         for field, changed in (("host", "other"), ("policy", "0" * 64)):
             bad = dict(report, header=dict(report["header"], **{field: changed}))
             path.write_text(json.dumps(bad))
