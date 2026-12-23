@@ -10,7 +10,12 @@ stopped unless requested.
   [Dashboard](http://127.0.0.1:8766/#simulator) on the PC, or the existing
   private [Tailscale route](../README.md#phone-access) on the phone. No
   live game window required. Never send live input or change the game save.
-- At the speed check the dashboard was idle at **500 completed generations**
+- Latest run `2132110296526118` completed **500 generations** on fixed
+  pairs with 25 models and learned embeddings. Its 20 historical reports
+  are unchanged. Continue retains the pre-species breeding schedule.
+  Use **New run** for [dynamic species](../README.md#three-act-training).
+  All new species tests used separate databases.
+- At the earlier speed check the dashboard was idle at **500 completed generations**
   on run `3244083835622030`, with two rotating maps, learned embeddings
   and 20 assessments. All benchmark generations after 500 were disposable.
 - The earlier run had **260 completed generations** with
@@ -25,8 +30,8 @@ stopped unless requested.
   generation 501 matched and were never saved. The 20 frozen assessment
   reports are separate from the database.
 - Check current state first. If busy, leave it running. **Continue** adds
-  generations with the original settings. **New run** defaults to 500
-  generations with two rotating maps and learned card and relic embeddings.
+  generations with the original settings. **New run** defaults to 50 models,
+  500 generations with two rotating maps and learned card and relic embeddings.
   It replaces the resumable population on first successful save.
   Do not start either without user
   direction. A cancelled job can resume from the last completed generation.
@@ -52,7 +57,7 @@ One network makes all strategic choices, including Ancient prompts, map,
 combat and rewards. No hand-coded strategy, action labels or seed inputs.
 The legal mask comes from verified simulator data, never screenshots.
 
-- The [scheduler](../src/act_training.py) gives all 25 parents the same
+- The [scheduler](../src/act_training.py) gives all parents the same
   2, 5, 10 or 20 maps. A failed trial
   can trigger up to three whole-batch retries on the same maps with a new
   common draw. Validation errors stop the job. Never score partial batches.
@@ -106,9 +111,9 @@ first assessment of a training job.
   reduced 24 batches from 58.835 to 50.342 s (51.137 s repeat). These are
   evaluation timings only. [Evidence](plan.md#act-1-boss).
 - The [fixed Act 1 benchmark](../README.md#act-1-performance) compares
-  against fresh processes. The latest check measured 5.319 s preparation,
-  38.774 s fresh, 4.693 s cold pool and 0.888 s median warm evaluation.
-  The 43.64x result missed the 50x gate. Median full warm training took 1.115 s.
+  against fresh processes. The species release check measured 5.467 s preparation,
+  40.024 s fresh, 5.411 s cold pool and 1.020 s median warm evaluation.
+  The 39.24x result missed the 50x gate. Median full warm training took 1.234 s.
   Do not confuse that ratio with incremental campaign speed gains.
 - A disposable copy saved and reloaded generations 515 and 516.
   For new changes run:
@@ -123,7 +128,7 @@ node --test tests/trial_progress.test.cjs
 1. Verify an Act 2 clear and Act 3 entry, Ancient, map and boss on native
    traces. Synthetic victory tests are not proof that the policy can win.
 2. Investigate remaining simulator errors from the first worker traceback:
-   event fights beyond Dense Vegetation, Crystal Sphere, ambiguous roster/hand, death or
+   event fights beyond Dense Vegetation, ambiguous roster/hand, death or
    revival evidence, concurrent prompts and exhausted action budgets.
    Preserve rejected cases as errors. Never silently substitute maps.
 3. Measure learning on [Act 1 holdouts](../README.md#unseen-maps), separate

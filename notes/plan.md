@@ -313,6 +313,30 @@ enable native training or exceed the simulator budget in [AGENTS.md](../AGENTS.m
 
 ## Experiments after the 500-generation baseline
 
+### Dynamic species and simulator regressions
+
+The last two 25-model fixed-pair runs with embeddings (`3244083835622030`
+and `2132110296526118`) scored 25,000 trials each. They reached the
+Act 1 boss 3,327 and 4,013 times and cleared it 184 and 166 times
+respectively. Neither cleared Act 2. Of the 977 matching valid evaluation
+attempts across the 20 assessment intervals they cleared 10 and 3.
+These are repeated measurements on 50 maps and one draw.
+
+- [x] Reconstruct the latest run's parents offline, matching all 500
+  champions and the final 25 children. All 16 rejected Crystal Sphere
+  trials on SPIRETRAIN13 finished under the corrected restricted host.
+  Reversing the order reproduced all traces (5,512 steps each pass).
+  All 16 rejected Dense Vegetation evaluations also finished on replay.
+  Historical assessments and training scores remain unchanged.
+- [x] Exercise 25, 50 and 100 networks through a disposable dashboard.
+  With 50 models on fixed pairs, 25 generations completed 2,500 trials
+  and a 50-map assessment with no invalid results. The species count
+  varied from six to eight. Checkpoint reload matched all children.
+- [ ] Compare species and original breeding at equal trial budgets across
+  multiple initial populations. These checks establish functionality only.
+
+### Earlier experiments
+
 Both completed runs are backed up locally. Each used 25,000 scored trials.
 
 | Completed run | Act 1 boss encounters | Act 1 clears | Act 2 clears |
@@ -326,9 +350,7 @@ The adaptive run retried four batches due to Crystal Sphere on SPIRETRAIN13.
 Each retry discarded a batch that had reached Act 2. The results are
 from one population per configuration and two settings changed together.
 
-The next comparison defaults to 500 generations with fixed pairs and
-embeddings. Keep scoring and mutation unchanged. This setup has yet to
-be measured over the full budget.
+The subsequent fixed-pair comparisons with embeddings are summarized above.
 
 1. **Independent learning measurements.** [Frozen Act 1 assessments](../README.md#unseen-maps)
    now run every 25 generations. The completed two-world baseline supplied

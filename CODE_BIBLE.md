@@ -372,8 +372,9 @@ Policy v3 uses [act_embeddings.py](src/training/act_embeddings.py) to
 evolve two tables of 2,048 four-value rows, one each for cards and relics.
 Each identity selects one row from each of eight blocks using the first
 eight SHA-256 bytes. This keeps the input width at 32. Unseen names need
-no registration. Unrelated items can share individual rows. Only indices
-are cached. Pass the same model to `encode_act` and `Decision.sample`.
+no registration. Unrelated items can share individual rows.
+Mutable models cache only indices. Frozen workers also cache immutable
+lookups. Pass the same model to `encode_act` and `Decision.sample`.
 Use one identity across hand, deck, rewards, shops and prompts. Keep
 upgrades, energy costs and legal actions separate. Evolution inherits and
 mutates these weights and crosses over whole rows. Never train on choices.
@@ -431,10 +432,11 @@ GET `/api/benchmarks` returns `act.history` for the active run and one
 `act.detail` matrix (live or latest, or pin `?act_generation=1`). POST
 `/api/act-training` with the current integer `run_id` and `generation`,
 boolean `fresh` and integer `generations`. Only fresh requests accept optional
-booleans `adaptive` and `embeddings`. Omission preserves the original API
-defaults. On a new campaign the dashboard preselects 500 generations,
-`adaptive=false` and `embeddings=true`. Resume always uses the stored
-settings and omits both flags. Send only the current IDs to
+booleans `adaptive` and `embeddings` and integer `population_size` (25, 50 or
+100). The size opts into dynamic species even for 25. Omitting it preserves
+the original fixed 25-slot API. The dashboard sends 50 by default with
+500 generations, `adaptive=false` and `embeddings=true`. Resume always uses
+the stored settings and omits all three fields. Send only the current IDs to
 `/api/act-training/cancel`. All jobs share one worker slot.
 Act 1 uses `src.act_training.LIMIT` (1,000 total generations) for requests,
 history lookup and checkpoint reload. Two-room training has its own limit.
@@ -458,7 +460,7 @@ policy still sees the current inventory, path and legal actions at each step.
 Verify the model digest and terminal evidence before publishing.
 The pilot cross-checks permanent deck, upgrades, relics and HP against the
 terminal observation. Never reconstruct inventory from starter cards.
-All 25 parents play every scheduled seed on action draw 20000 + generation +
+All parents play every scheduled seed on action draw 20000 + generation +
 1000 times the retry index (0 through 3). Rank
 by (boss clears, fitness in tenths), using the same seeded tie shuffle for
 history and breeding. See [reward evidence](src/training/act_reward.py) and
@@ -513,6 +515,41 @@ Only that event's nested callers get the existing placeholder for
 `NGame.Instance`. Card selection and deck changes still run natively.
 Schema 7 pins the schedule and policy version for experiments. Each
 checksummed record includes both flags even before map counts change.
+Schema 8 binds `species-v1`, the population size, schedule, policy and
+lineage state. [Species breeding](src/training/species.py) samples 256
+weights per tensor at most and initially finds up to floor(sqrt(N))
+founders by genetic distance. Descendants stay in their own contiguous
+family blocks. After ten generations a block of at least eight may split
+if the farthest child differs from the surviving representative by more
+than 0.06 RMS and each side has at least two members. IDs never recycle.
+Rank by the same complete results and seeded tiebreak as the champion.
+Use the top half of each group rounded up. Each surviving family copies
+its best member first. The global champion always takes slot zero.
+
+Fitness sharing averages tied population percentiles over members, then
+over up to ten generations. Cube that average for proportional allocation
+by highest averages. Reserve two slots for new species through age ten
+and at least one for the global champion's species thereafter. Compare
+adjacent five-generation windows for each species to adapt its mutation
+strength. These thresholds are experimental. The dashboard publishes
+`history[].species` and `species_id` for species runs and `detail.members`
+only on completed generations. Each species profile uses
+`campaign_metrics.species_profiles` to pool the same generation's trials
+by network slot. The chart compares opportunity counts across all acts,
+Act 1 depth and boss results, and final deck sizes. The dashboard
+computes percentages after pooling counts. Profiles never enter breeding.
+`_lineage` stays internal. See
+`tests.test_species`, `tests.test_species_campaign` and `tests/trial_progress.test.cjs`.
+
+The shared Act host handles the verified Dense Vegetation fight as one
+map node, including reward completion before leaving its parent event.
+Campaign Crystal Sphere suspends native screen presentation and passes
+the visible fog grid, tool and remaining divinations through existing
+event menu slots. The same policy chooses a tool and covered cell on
+each turn. Native code processes clicks, payment and rewards.
+`tests.test_event_regressions` checks menus and transitions. Historical
+host digests are valid only for reading old records and reports.
+
 Checkpoint reload and frozen reads share `decode_record`. The prior
 schema 6 pin remains readable. Load only explicitly
 recognized older specifications and never recompute past scores. The prior

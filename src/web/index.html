@@ -87,6 +87,58 @@
               <div class="trend-range"><span id="actMaxPeak"></span><span class="act-range"></span></div>
             </figure>
           </div>
+          <section id="actSpecies" aria-labelledby="speciesTitle" hidden>
+            <div class="row">
+              <h3 id="speciesTitle">Species population</h3>
+              <button id="speciesLatest" type="button">Latest</button>
+            </div>
+            <div class="species-layout">
+              <div>
+                <div class="species-axes">
+                  <div class="species-scale" aria-hidden="true"><span id="speciesMax"></span><span>0</span></div>
+                  <div id="speciesPlot" role="slider" tabindex="0" aria-label="Generation shown in species table"
+                       aria-describedby="speciesHelp" aria-valuemin="1">
+                    <svg id="speciesAreas" preserveAspectRatio="none" aria-hidden="true"></svg>
+                    <div id="speciesCursor"></div>
+                  </div>
+                </div>
+                <div id="speciesTicks" aria-hidden="true"></div>
+                <p id="speciesHelp">Hover to preview. Tap or use the arrow keys to pin a generation. Choose a species in the table to compare trials.</p>
+              </div>
+              <div>
+                <div id="speciesSummary"></div>
+                <div class="generation-scroll" role="region" aria-labelledby="speciesSummary" tabindex="0">
+                  <table aria-label="Species by population size">
+                    <thead><tr><th>Species</th><th>Models</th><th>Fitness/map</th><th>Clears</th><th>Mutation</th></tr></thead>
+                    <tbody id="speciesRows"></tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+            <section id="speciesComparison" aria-labelledby="speciesName" hidden>
+              <div class="row">
+                <h3 id="speciesName"></h3>
+                <span id="speciesOrigin"></span>
+                <label id="speciesAgainstLabel">Compare with
+                  <span class="select small">
+                    <select id="speciesAgainst"></select><i data-icon="chevron-down"></i>
+                  </span>
+                </label>
+              </div>
+              <p id="speciesDifference"></p>
+              <p id="speciesSamples"></p>
+              <div class="species-comparisons">
+                <table aria-label="Observed choices and final decks">
+                  <thead><tr id="speciesChoiceLabels"></tr></thead>
+                  <tbody id="speciesChoices"></tbody>
+                </table>
+                <table aria-label="Observed outcomes">
+                  <thead><tr id="speciesOutcomeLabels"></tr></thead>
+                  <tbody id="speciesOutcomes"></tbody>
+                </table>
+              </div>
+            </section>
+          </section>
           <section class="training-results" aria-labelledby="actHistoryTitle">
             <h3 id="actHistoryTitle">Champion history</h3>
             <p>Champions are selected by boss clears, then fitness. Legacy generations use kills after clears.</p>
@@ -447,6 +499,17 @@
         <p id="trainingSummary"></p>
         <fieldset id="campaignSettings" hidden>
           <legend>New campaign settings</legend>
+          <label for="actSize" class="row">
+            Population size
+            <span class="select small">
+              <select id="actSize" aria-describedby="speciesNote">
+                <option value="25">25 networks</option>
+                <option value="50" selected>50 networks</option>
+                <option value="100">100 networks</option>
+              </select><i data-icon="chevron-down"></i>
+            </span>
+          </label>
+          <p id="speciesNote">Species can grow, split or die out while the population size stays fixed.</p>
           <label><input type="checkbox" id="actAdaptive" aria-describedby="seedSchedule" />Adaptive map count</label>
           <p id="seedSchedule"></p>
           <label><input type="checkbox" id="actEmbeddings" checked />Learn card and relic embeddings</label>

@@ -8,6 +8,9 @@ const progress = vm.runInNewContext(source + "\ntrialProgress", { document: { ad
 
 function actFixture() {
   const element = () => ({
+    dataset: {},
+    style: { setProperty(key, value) { this[key] = value; } },
+    setAttribute(key, value) { this[key] = String(value); },
     append(...children) { this.children = children; },
     replaceChildren(...children) { this.children = children; },
   });
@@ -18,7 +21,7 @@ function actFixture() {
   };
   $("#actHistory").rows = [];
   $("#actSort").value = "rank";
-  const view = vm.runInNewContext(source + "\n({ actView, actScore, actTrends, simulator, assessments, decisionMetrics })", {
+  const view = vm.runInNewContext(source + "\n({ actView, actScore, actTrends, simulator, assessments, decisionMetrics, speciesChart, speciesBands, speciesColor })", {
     document: { addEventListener() {}, createElement: element, querySelectorAll: () => [] },
     $, show(selector, visible) { $(selector).hidden = !visible; },
     pct: (n) => (100 * n).toFixed(1) + "%",
@@ -82,8 +85,13 @@ test("New campaign options are independent, estimate scheduled trials and never 
   assert.equal($("#campaignSettings").hidden, false);
   assert.equal($("#actAdaptive").checked, false);
   assert.equal($("#actEmbeddings").checked, true);
+  assert.equal($("#actSize").value, "50");
+  assert.match($("#trainingPreview").textContent, /50,000 training trials · 20 Act 1 assessments/);
   assert.deepEqual({ ...simulator.trainingOptions() },
-    { kind: "act", fresh: true, generations: 500, adaptive: false, embeddings: true });
+    { kind: "act", fresh: true, generations: 500, adaptive: false, embeddings: true, population_size: 50 });
+  $("#actSize").value = "25";
+  $("#actSize").onchange();
+  assert.equal(simulator.trainingOptions().population_size, 25);
   assert.match($("#seedSchedule").textContent, /2 maps per generation/);
   assert.match($("#trainingPreview").textContent, /25,000 training trials · 20 Act 1 assessments/);
   assert.equal($("#add400").hidden, true);
@@ -99,12 +107,16 @@ test("New campaign options are independent, estimate scheduled trials and never 
   $("#actAdaptive").onchange();
   assert.match($("#trainingPreview").textContent, /50,000 training trials/);
   assert.deepEqual({ ...simulator.trainingOptions() },
-    { kind: "act", fresh: true, generations: 1000, adaptive: false, embeddings: true });
+    { kind: "act", fresh: true, generations: 1000, adaptive: false, embeddings: true, population_size: 25 });
   $("#actEmbeddings").checked = false;
   $("#actAdaptive").checked = true;
+  $("#actSize").value = "100";
+  $("#actSize").onchange();
+  assert.match($("#trainingPreview").textContent, /1,220,000 training trials/);
+  assert.equal(simulator.trainingOptions().population_size, 100);
   simulator.openLaunch(true, "act");
   assert.deepEqual({ ...simulator.trainingOptions() },
-    { kind: "act", fresh: true, generations: 500, adaptive: false, embeddings: true });
+    { kind: "act", fresh: true, generations: 500, adaptive: false, embeddings: true, population_size: 50 });
   simulator.openLaunch(false, "act");
   assert.equal($("#add400").hidden, false);
   assert.equal($("#campaignSettings").hidden, true);
@@ -114,12 +126,150 @@ test("New campaign options are independent, estimate scheduled trials and never 
   simulator.openLaunch(false, "act");
   assert.match($("#trainingPreview").textContent, /625 training trials · 1 Act 1 assessment\./);
   simulator.data.act.measurements = [{ generation: 100 }];
+  simulator.data.act.population_size = 100;
+  simulator.data.act.species_enabled = true;
   simulator.openLaunch(false, "act");
   assert.match($("#trainingPreview").textContent, /0 Act 1 assessments/);
+  assert.match($("#trainingPreview").textContent, /2,500 training trials/);
+  assert.match($("#trainingSummary").textContent, /100 networks/);
+  assert.deepEqual({ ...simulator.trainingOptions() }, { kind: "act", fresh: false, generations: 5 });
   simulator.data.act.schedule = undefined;
   simulator.openLaunch(true, "act");
   assert.equal($("#campaignSettings").hidden, true);
   assert.deepEqual({ ...simulator.trainingOptions() }, { kind: "act", fresh: true, generations: 5 });
+});
+
+test("Large populations preserve species membership by slot while ranking trials", () => {
+  const { view } = actFixture();
+  const members = Array.from({ length: 100 }, (_, i) => i < 60 ? 1 : 17);
+  const cases = [{ network: 99, seed: "A", points: 3, fitness: 320 }];
+  view.actView.population({ population_size: 100, seeds: ["A"], history: [],
+    detail: { generation: 1, complete: false, members, cases } });
+  assert.equal(view.rows.length, 100);
+  assert.equal(view.rows[0].id, 99);
+  assert.equal(view.rows[0].species, 17);
+  assert.equal(view.rows[1].species, 1);
+});
+
+function speciesHistory() {
+  const group = (id, size, parent = null) => ({
+    id, size, born: parent ? 2 : 1, parent, fitness: 21.74, clears: 0, temperature: 1.25,
+  });
+  return [
+    { generation: 1, species: [group(1, 10), group(2, 15)], species_id: 1 },
+    { generation: 2, species: [group(1, 5), group(2, 7), group(3, 13, 2)], species_id: 3 },
+    { generation: 3, species: [group(1, 15), group(3, 10, 2)], species_id: 3 },
+  ];
+}
+
+test("Species areas retain identity and join exactly at splits and extinctions", () => {
+  const { view: { speciesBands, speciesColor } } = actFixture();
+  const history = speciesHistory();
+  const paths = (rows) => Array.from(speciesBands(rows, 25), (band) => band.path);
+  assert.deepEqual(paths(history.slice(0, 1)), ["M0,15 1,15 1,25 0,25Z", "M0,0 1,0 1,15 0,15Z"]);
+  assert.deepEqual(paths(history), [
+    "M0,15 1,20 2,10 2,25 1,25 0,25Z",
+    "M0,0 1,13 2,10 2,10 1,20 0,15Z",
+    "M0,0 1,0 2,0 2,10 1,13 0,0Z",
+  ]);
+  assert.deepEqual(paths(history), paths(history.map((h) => ({ ...h, species: h.species.slice().reverse() }))));
+  assert.equal(new Set(Array.from({ length: 100 }, (_, i) => speciesColor(i + 1))).size, 100);
+});
+
+test("Species inspection previews, pins, follows committed generations and resets for a different campaign", () => {
+  const { view: { speciesChart, actView, speciesColor }, $ } = actFixture();
+  const history = speciesHistory();
+  const run = { species_enabled: true, population_size: 25, history };
+  const plot = $("#speciesPlot");
+  plot.getBoundingClientRect = () => ({ left: 10, width: 100 });
+  speciesChart.bind();
+  speciesChart.render({ ...run, history: [] });
+  assert.equal($("#actSpecies").hidden, true);
+  speciesChart.render({ ...run, history: history.slice(0, 2) });
+  assert.equal($("#actSpecies").hidden, false);
+  assert.equal($("#speciesComparison").hidden, true);
+  assert.equal(plot["aria-valuenow"], "2");
+  const top = $("#speciesRows").children[0];
+  assert.equal(top.style["--swatch"], speciesColor(3));
+  assert.equal(top.children[0].children[0].textContent, "S2 → Gen 2");
+  assert.deepEqual(top.children.map((node) => node.textContent), ["S3", 13, "21.7", 0, "1.25×"]);
+  plot.onpointermove({ pointerType: "mouse", clientX: 9 });
+  assert.equal(plot["aria-valuenow"], "1");
+  plot.onpointerleave();
+  assert.equal(plot["aria-valuenow"], "2");
+  plot.onpointerdown({ pointerType: "touch", button: 0, clientX: 10 });
+  speciesChart.render(run);
+  assert.equal(plot["aria-valuenow"], "1");
+  const press = (key) => plot.onkeydown({ key, preventDefault() {} });
+  press("ArrowLeft");
+  assert.equal(plot["aria-valuenow"], "1");
+  press("ArrowRight");
+  assert.equal(plot["aria-valuenow"], "2");
+  $("#speciesLatest").onclick();
+  assert.equal(plot["aria-valuenow"], "3");
+  assert.equal($("#speciesLatest").disabled, true);
+  assert.match($("#speciesSummary").textContent, /2 species · Champion in S3/);
+  press("Home");
+  actView.reset();
+  speciesChart.render({ ...run, species_enabled: false });
+  assert.equal($("#actSpecies").hidden, true);
+  plot.onpointerleave();
+  speciesChart.render(run);
+  assert.equal(plot["aria-valuenow"], "3");
+});
+
+test("Species profiles compare real opportunities, pool counts and follow lineage across generations", () => {
+  const { view: { speciesChart, actView }, $ } = actFixture();
+  const history = speciesHistory();
+  for (const h of history) {
+    for (const s of h.species) {
+      const trials = s.size * 2;
+      s.profile = { trials, elite_offered: 0, elite_taken: 0, relic_offered: 0, relic_taken: 0,
+        shop_offered: 0, shop_bought: 0, deck_cards: 16 * trials, floors: 12 * trials, steps: 240 * trials,
+        bosses: 2, wins: 0 };
+    }
+  }
+  const [a, b, c] = history[1].species;
+  Object.assign(a.profile, { elite_taken: 1, elite_offered: 1 });
+  Object.assign(b.profile, { elite_taken: 0, elite_offered: 9, relic_taken: 0, relic_offered: 1 });
+  Object.assign(c.profile, { elite_taken: 2, elite_offered: 4, floors: 260, bosses: 3, wins: 1 });
+  const run = { history, species_enabled: true, population_size: 25 };
+  const values = (selector) => $(selector).children.map((row) => row.children.map((node) => node.textContent));
+  speciesChart.bind();
+  speciesChart.render(run);
+  speciesChart.pin(1);
+  assert.equal($("#speciesComparison").hidden, false);
+  assert.match($("#speciesName").textContent, /S3/);
+  assert.match($("#speciesOrigin").textContent, /S2/);
+  assert.match($("#speciesDifference").textContent, /optional elite.*2 of 4.*1 of 10/i);
+  assert.match($("#speciesSamples").textContent, /26 trials.*24 trials/);
+  assert.deepEqual(values("#speciesChoices")[0], ["Optional elites chosen", "2/4 · 50.0%", "1/10 · 10.0%"]);
+  assert.deepEqual(values("#speciesChoices")[1], ["Relic rewards taken", "—", "0/1 · 0.0%"]);
+  assert.deepEqual(values("#speciesOutcomes")[0], ["Act 1 boss reached", "3/26 · 11.5%", "4/24 · 16.7%"]);
+  $("#speciesAgainst").value = "2";
+  $("#speciesAgainst").onchange();
+  assert.deepEqual(values("#speciesChoices")[0], ["Optional elites chosen", "2/4 · 50.0%", "0/9 · 0.0%"]);
+  const button = $("#speciesRows").children[2].children[0].children[0];
+  button.onclick();
+  assert.equal(button["aria-pressed"], "true");
+  assert.match($("#speciesName").textContent, /S1/);
+  assert.match($("#speciesDifference").textContent, /1 of 1.*0 of 9/);
+  assert.deepEqual(values("#speciesChoices")[0], ["Optional elites chosen", "1/1 · 100.0%", "0/9 · 0.0%"]);
+  speciesChart.show(2);
+  assert.match($("#speciesName").textContent, /S1/);
+  assert.equal($("#speciesAgainst").value, "");
+  assert.doesNotMatch($("#speciesDifference").textContent, /optional elite|NaN|Infinity/i);
+  speciesChart.show(1);
+  assert.equal($("#speciesAgainst").value, "2");
+  actView.reset();
+  speciesChart.render({ ...run, history: [{ ...history[0], species: [history[0].species[0]] }] });
+  assert.equal($("#speciesAgainstLabel").hidden, true);
+  assert.match($("#speciesDifference").textContent, /only species/i);
+  assert.equal(values("#speciesChoices")[0].length, 2);
+  actView.reset();
+  speciesChart.render(run);
+  assert.match($("#speciesName").textContent, /S3/);
+  assert.equal($("#speciesAgainst").value, "");
 });
 
 test("Assessment failures and zero outcomes remain distinct and clear across runs", () => {

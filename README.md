@@ -28,7 +28,7 @@ py -m venv .venv
 
 Open [Simulator](http://127.0.0.1:8766/#simulator) using the
 [Windows simulator setup](#simulator-benchmark). **Campaign** is the default.
-Choose **Start training** or **New run** for 25 random Ironclad A0 networks.
+Choose **Start training** or **New run** for 25, 50 or 100 Ironclad A0 networks.
 **Continue** uses the saved offspring and original training settings. Enter
 up to 1,000 generations total per run. Allow several GB for champion weights
 and additional space for trial history, especially with adaptive maps.
@@ -37,30 +37,30 @@ For a longer continuation choose **Continue > 400 generations**, check the
 target, then **Continue training**. This adds 400 to the saved generation
 without replacing the population.
 
-**New run** defaults to 500 generations with two rotating maps per network
-and learned card and relic embeddings. This gives 25,000 scored trials
+**New run** defaults to 50 networks, 500 generations, two rotating maps
+per network and learned card and relic embeddings. This gives 50,000 scored trials
 and 20 Act 1 assessments. The dialog previews both totals before you start.
 You can change the generation count and either setting independently.
 
 - **Adaptive map count** is off by default. Enable it for the schedule
-  below. Both modes give all 25 networks the same maps and action draw.
+  below. Both modes give every network the same maps and action draw.
   Each block covers all 20 training maps before reshuffling.
 - **Learn card and relic embeddings** is on by default. It lets the network evolve how
   it represents each card and relic across the deck, hand, inventory,
   shops and choices. It learns from outcomes alone. Turn it off to use
   the original fixed identity features.
 
-| Generations | Maps per network | Trials per generation |
-| --- | ---: | ---: |
-| 1–100 | 2 | 50 |
-| 101–300 | 5 | 125 |
-| 301–600 | 10 | 250 |
-| 601–1,000 | 20 | 500 |
+| Adaptive generations | Maps per network | 25 networks | 50 networks | 100 networks |
+| --- | ---: | ---: | ---: | ---: |
+| 1–100 | 2 | 50 | 100 | 200 |
+| 101–300 | 5 | 125 | 250 | 500 |
+| 301–600 | 10 | 250 | 500 | 1,000 |
+| 601–1,000 | 20 | 500 | 1,000 | 2,000 |
 
-At 1,000 generations this costs 305,000 training trials, compared with
-50,000 for fixed pairs, before retries and assessments. For the same
-25,000-trial budget as a 500-generation fixed run, use 260 adaptive
-generations. The regular [assessments](#unseen-maps) occur every 25 generations.
+The last three columns count trials per generation. At 50 networks, 260
+adaptive generations and 500 fixed-pair generations both cost 50,000
+training trials before retries and [assessments](#unseen-maps). At 100
+networks, 1,000 adaptive generations cost 1,220,000 training trials.
 
 The same network chooses at Neow, navigates the map, plays fights and makes
 room and reward choices. A single jump in fitness may reflect easier maps.
@@ -69,7 +69,7 @@ is idle. This uses a temporary database and includes retries, breeding and
 saves. It reports actual act reach, not a projection of Act 3 speed.
 
 ```powershell
-.\.venv\Scripts\python.exe -B -W error -m tests.check_act_speed --isolated-simulator "D:\Steam\steamapps\common\Slay the Spire 2" --campaign-generations 10
+.\.venv\Scripts\python.exe -B -W error -m tests.check_act_speed --isolated-simulator "D:\Steam\steamapps\common\Slay the Spire 2" --campaign-generations 10 --population-size 50
 ```
 
 Each trial continues until death or the Act 3 boss result. Total boss clears
@@ -80,7 +80,31 @@ fight earns up to 10 more for the fraction of initial HP removed from
 surviving enemies. Kills don't also earn damage credit. No points for
 individual actions. Old generations retain their original kill ranking.
 
-Three elites survive unchanged. From the top six, create ten small
+**Dynamic species** are enabled on new dashboard runs. Networks are
+grouped by sampled weight distance. A family can split as descendants
+diverge. The top half of each species (rounded up) can reproduce. Each
+surviving species keeps its best model and fills its other slots with
+mutations or crossovers from that species. Relative performance over
+the last ten generations determines how many slots a species receives.
+New species have ten generations of protection. Mature species can die
+out. The overall champion always survives. Each species adjusts its own
+mutation strength as its relative performance changes.
+
+**Species population** shows how the fixed population is divided at
+each completed generation. Hover, tap or use the arrow keys to inspect
+the table. **Latest** returns to the newest generation. Colors and IDs
+follow lineages within a run. The table shows the parent, birth generation,
+population, mean fitness per map, total boss clears and mutation multiplier.
+Weight distance does not establish that two species play differently.
+
+Choose a species in the table to compare how its models played against
+all others, or select a second species. The comparison uses completed
+trials from the same generation. Elite choices exclude forced fights.
+Relic reward and shop counts use separate opportunities. Larger decks
+can reflect longer survival. No comparison influences selection.
+
+**Continuing a pre-species checkpoint** keeps the original 25 networks
+and breeding rules. Three elites survive unchanged. From the top six, create ten small
 mutations, five large mutations and four two-parent crossovers. Three
 completely new networks enter every generation. A record cools mutation
 strength by 20%; five generations without a record raise it by 50%
@@ -125,8 +149,9 @@ picks and can finish once the minimum is met. This supports up to 127 cards
 without enumerating combinations. Continue an existing run normally: the
 saved weights still fit and earlier generations keep their original scores.
 
-Campaigns support Dense Vegetation fights, Doll Room choices, Amalgamator
-card combinations and up to six living enemies. Use **Continue** with
+Campaigns support Dense Vegetation fights, Crystal Sphere tool and tile
+choices, Doll Room choices, Amalgamator card combinations and up to six
+living enemies. Act 1 assessments also handle Dense Vegetation. Use **Continue** with
 existing campaign weights.
 Unsupported decisions or missing evidence
 stop training without scoring the partial generation. A 17-generation continuation on an isolated checkpoint copy
@@ -137,7 +162,7 @@ with 8 HP remaining. This was reproduced in isolation, not in the live game.
 ### Before continuing training
 
 With training idle and a resumable campaign, run the optional preflight
-from the repository root. It reads the checkpoint once, freezes all 25
+from the repository root. It reads the checkpoint once, freezes all saved
 networks and uses the restricted headless workers. It never breeds, saves
 results, changes the dashboard history or controls the live game.
 
@@ -147,9 +172,9 @@ results, changes the dashboard history or controls the live game.
 
 The first batch matches the next scheduled generation. The check covers
 all 20 training maps using the upcoming action draw and three retry draws,
-for up to 2,000 trials. Draws change how the policy samples legal actions.
+for up to 80 trials per network. Draws change how the policy samples legal actions.
 They do not force specific cards into a hand. New routes, decks and later
-populations can still hit unsupported decisions such as Crystal Sphere.
+populations can still hit unsupported decisions, including other nested event fights.
 
 A failed worker ends that batch. The check reports its map, draw and
 network, continues with the other batches and exits unsuccessfully. Only

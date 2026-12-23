@@ -156,7 +156,7 @@ const simulator = {
       : fresh ? "New simulator run" : "Continue training";
     const summary = $("#trainingSummary");
     if (act && replacing)
-      summary.textContent = "Replace generation " + t.generation + " with a fresh population of " + t.networks + " networks?";
+      summary.textContent = "Start with a fresh population? The first save replaces your generation " + t.generation + " checkpoint.";
     else if (replacing)
       summary.textContent =
         "Start with a fresh population? The generation " + t.generation +
@@ -167,6 +167,7 @@ const simulator = {
     const settings = act && fresh && !!t.schedule;
     show("#campaignSettings", settings);
     if (settings) {
+      $("#actSize").value = "50";
       $("#actAdaptive").checked = false;
       $("#actEmbeddings").checked = true;
     }
@@ -195,13 +196,15 @@ const simulator = {
       const preview = act && t.schedule && input.validity.valid;
       show("#trainingPreview", preview);
       if (!preview) return;
-      const trials = campaignTrials(t, adaptive, start, target);
+      const size = settings ? Number($("#actSize").value) : campaignSize(t);
+      const trials = campaignTrials(t.schedule, size, adaptive, start, target);
       const due = start > 0 && start % t.interval === 0 && !t.measurements?.some((s) => s.generation === start);
       const checks = Math.floor(target / t.interval) - Math.floor(start / t.interval) + Number(due);
       $("#trainingPreview").textContent = `${fmt(trials)} training trials · ${checks} Act 1 assessment${checks === 1 ? "" : "s"}. ` +
         `Every ${t.interval} generations, the frozen champion plays 50 unseen maps.`;
     };
     $("#actAdaptive").onchange = input.oninput;
+    $("#actSize").onchange = input.oninput;
     $("#add400").onclick = () => {
       input.value = 400;
       input.oninput();
@@ -215,6 +218,7 @@ const simulator = {
     const { training, fresh, kind } = this.launch;
     const options = { fresh, kind, generations: $("#trainingGenerations").valueAsNumber };
     if (kind === "act" && fresh && training.schedule) {
+      options.population_size = Number($("#actSize").value);
       options.adaptive = $("#actAdaptive").checked;
       options.embeddings = $("#actEmbeddings").checked;
     }
@@ -546,17 +550,20 @@ const slotLabel = (id) => "#" + String(id).padStart(2, "0");
 const legacyContinuation = "Continue uses the saved offspring with new fitness scoring. Earlier generations keep their original kill totals.";
 const fitnessLabel = (tenths, digits = 1) => Number.isFinite(tenths) ? (tenths / 10).toFixed(digits) : "–";
 
+const campaignSize = (t) => t.population_size ?? t.networks;
+
 function campaignConfig(t) {
-  return (t.adaptive ? "Adaptive map count" : "Fixed at 2 maps") +
+  return campaignSize(t) + " networks · " + (t.species_enabled ? "Dynamic species · " : "") +
+    (t.adaptive ? "Adaptive map count" : "Fixed at 2 maps") +
     (t.embeddings ? " · Learned card and relic embeddings" : " · Fixed card and relic features");
 }
 
-function campaignTrials(t, adaptive, start, target) {
-  if (!adaptive) return (target - start) * 2 * t.networks;
+function campaignTrials(schedule, size, adaptive, start, target) {
+  if (!adaptive) return (target - start) * 2 * size;
   let previous = 0, trials = 0;
-  for (const [end, count] of t.schedule) {
+  for (const [end, count] of schedule) {
     const generations = Math.max(0, Math.min(end, target) - Math.max(previous, start));
-    trials += generations * count * t.networks;
+    trials += generations * count * size;
     previous = end;
   }
   return trials;
@@ -598,6 +605,232 @@ function actTrends(history, adaptive = false) {
   });
 }
 
+// Stable IDs keep both the stack order and colors independent of the current standings.
+function speciesColor(id) {
+  const colors = ["#66c6ba", "#9384eb", "#efad56", "#669fe7", "#ec7c8a", "#9bcd62", "#cc81d3", "#54badd"];
+  return colors[id - 1] ?? `hsl(${(id * 137.508) % 360} 62% ${51 + (id % 3) * 7}%)`;
+}
+
+function speciesBands(history, size) {
+  const bands = new Map();
+  // Only draw a lineage over its lifetime. Add zero-width endpoints one generation
+  // before a birth and after an extinction so neighboring bands meet without gaps.
+  history.forEach(({ species }, i) => {
+    const counts = new Map(species.map((s) => [s.id, s.size]));
+    const ids = new Set(counts.keys());
+    for (const neighbor of [history[i - 1], history[i + 1]]) {
+      for (const s of neighbor?.species ?? []) ids.add(s.id);
+    }
+    let y = size;
+    for (const id of [...ids].sort((a, b) => a - b)) {
+      if (!bands.has(id)) bands.set(id, { id, top: [], bottom: [] });
+      const band = bands.get(id);
+      const count = counts.get(id) ?? 0;
+      band.bottom.push(`${i},${y}`);
+      band.top.push(`${i},${y - count}`);
+      if (history.length === 1) {
+        band.bottom.push(`1,${y}`);
+        band.top.push(`1,${y - count}`);
+      }
+      y -= count;
+    }
+  });
+  return [...bands.values()].map(({ id, top, bottom }) =>
+    ({ id, path: "M" + top.join(" ") + " " + bottom.reverse().join(" ") + "Z" }));
+}
+
+const speciesChoices = [
+  ["Optional elites chosen", "elite_taken", "elite_offered", "chose optional elite fights"],
+  ["Relic rewards taken", "relic_taken", "relic_offered", "took relic rewards"],
+  ["Affordable relics bought", "shop_bought", "shop_offered", "bought affordable shop relics"],
+  ["Mean final deck size", "deck_cards"],
+];
+const speciesOutcomes = [
+  ["Act 1 boss reached", "bosses", "trials"],
+  ["Act 1 cleared", "wins", "trials"],
+  ["Mean Act 1 rooms reached", "floors"],
+  ["Mean steps per trial", "steps"],
+];
+
+// Compare observed opportunities. A species with one offer should not carry as
+// much weight as a species with 50, and zero offers is different from zero takes.
+function profileDifference(id, profile, other, label) {
+  if (!other) return `S${id} is the only species in this generation.`;
+  const choices = speciesChoices.filter(([, , count]) => profile[count] && other[count]);
+  const gap = ([, key, count]) => Math.abs(profile[key] / profile[count] - other[key] / other[count]);
+  const choice = choices.sort((a, b) => gap(b) - gap(a))[0];
+  const depth = (p) => (p.floors / p.trials).toFixed(1);
+  let note = "";
+  if (choice && gap(choice) > 0) {
+    const [, key, count, action] = choice;
+    const rate = (p) => `${p[key]} of ${p[count]} opportunities (${pct(p[key] / p[count])})`;
+    note = `S${id} ${action} on ${rate(profile)}, compared with ${rate(other)} for ${label}. `;
+  }
+  return note + `S${id} reached an average of ${depth(profile)} rooms in Act 1 versus ${depth(other)} for ${label}.`;
+}
+
+function renderComparison(h, selected, against) {
+  const others = h.species.filter((s) => s.id !== selected.id);
+  const opponent = others.find((s) => s.id === against);
+  const picker = $("#speciesAgainst");
+  show("#speciesAgainstLabel", others.length > 0);
+  picker.replaceChildren(...[null, ...others].map((s) => {
+    const option = actNode("option", s ? "S" + s.id : "All other species");
+    option.value = s?.id ?? "";
+    return option;
+  }));
+  picker.value = String(opponent?.id ?? "");
+  const id = "S" + selected.id;
+  const label = opponent ? "S" + opponent.id : "all other species";
+  const age = h.generation - selected.born + 1;
+  $("#speciesName").textContent = id + " · Generation " + h.generation;
+  $("#speciesName").style.setProperty("--swatch", speciesColor(selected.id));
+  const source = selected.parent ? `Split from S${selected.parent} in generation ${selected.born}` : "Founding species";
+  $("#speciesOrigin").textContent = source + ` · ${age} generation${age === 1 ? "" : "s"} old`;
+  const profiles = [selected.profile];
+  const labels = [id];
+  if (others.length) {
+    const combined = {};
+    for (const s of opponent ? [opponent] : others) {
+      for (const [key, count] of Object.entries(s.profile)) combined[key] = (combined[key] ?? 0) + count;
+    }
+    profiles.push(combined);
+    labels.push(opponent ? label : "Others");
+  }
+  $("#speciesDifference").textContent = profileDifference(selected.id, profiles[0], profiles[1], label);
+  $("#speciesSamples").textContent = profiles.map((p, i) => `${labels[i]} · ${fmt(p.trials)} trials`).join("   /   ") +
+    " · Same maps · — means no opportunity";
+  const display = (p, key, count) => {
+    if (!count) return (p[key] / p.trials).toFixed(1);
+    return p[count] ? `${p[key]}/${p[count]} · ${pct(p[key] / p[count])}` : "—";
+  };
+  for (const [name, metrics] of [["Choice", speciesChoices], ["Outcome", speciesOutcomes]]) {
+    $("#species" + name + "Labels").replaceChildren(...[name + "s", ...labels].map((l) => actNode("th", l)));
+    renderRows("#species" + name + "s", metrics.map(([title, key, count]) =>
+      [title, ...profiles.map((p) => display(p, key, count))]));
+  }
+}
+
+const speciesChart = {
+  pinned: null,
+  render(t) {
+    const history = t.history;
+    const visible = t.species_enabled && history.length > 0;
+    show("#actSpecies", visible);
+    if (!visible || this.history?.length === history.length) return;
+    const size = campaignSize(t);
+    this.history = history;
+    const svg = $("#speciesAreas");
+    svg.setAttribute("viewBox", `0 0 ${Math.max(1, history.length - 1)} ${size}`);
+    svg.innerHTML = speciesBands(history, size).map(({ id, path }) =>
+      `<path data-species="${id}" fill="${speciesColor(id)}" d="${path}"/>`).join("");
+    $("#speciesMax").textContent = size;
+    $("#speciesPlot").setAttribute("aria-valuemax", history.length);
+    const ticks = Math.min(5, history.length);
+    $("#speciesTicks").replaceChildren(...Array.from({ length: ticks }, (_, i) => {
+      const n = 1 + Math.round(i * (history.length - 1) / Math.max(1, ticks - 1));
+      return actNode("span", i === 0 ? "Gen 1" : n);
+    }));
+    this.index = null;
+    $("#speciesLatest").disabled = this.pinned == null;
+    this.show(this.pinned ?? history.length - 1);
+  },
+  show(index) {
+    if (this.index === index) return;
+    this.index = index;
+    const h = this.history[index];
+    const position = this.history.length === 1 ? 1 : index / (this.history.length - 1);
+    $("#speciesCursor").style.left = position * 100 + "%";
+    $("#speciesPlot").setAttribute("aria-valuenow", h.generation);
+    const summary = `Generation ${h.generation} · ${h.species.length} species · Champion in S${h.species_id}`;
+    $("#speciesPlot").setAttribute("aria-valuetext", summary);
+    $("#speciesSummary").textContent = summary;
+    const sorted = [...h.species].sort((a, b) => b.size - a.size || a.id - b.id);
+    const compare = h.species.every((s) => s.profile?.trials > 0);
+    const focused = document.activeElement?.closest("#speciesRows tr")?.dataset.species;
+    show("#speciesComparison", compare);
+    const buttons = new Map();
+    const update = () => {
+      const selected = h.species.find((s) => s.id === this.selected) ?? h.species.find((s) => s.id === h.species_id);
+      for (const [id, button] of buttons) button.setAttribute("aria-pressed", id === selected.id);
+      renderComparison(h, selected, this.against);
+    };
+    $("#speciesRows").replaceChildren(...sorted.map((s) => {
+      const row = actNode("tr");
+      row.style.setProperty("--swatch", speciesColor(s.id));
+      row.dataset.species = s.id;
+      const name = actNode("td", compare ? null : "S" + s.id);
+      const origin = s.parent ? `S${s.parent} → Gen ${s.born}` : `Gen ${s.born}`;
+      const lineage = actNode("small", origin);
+      if (compare) {
+        const button = actNode("button", "S" + s.id);
+        button.setAttribute("aria-label", "Compare species " + s.id);
+        button.setAttribute("aria-controls", "speciesComparison");
+        button.onclick = () => {
+          this.selected = s.id;
+          if (this.against === s.id) this.against = null;
+          update();
+        };
+        row.onclick = (e) => {
+          if (e.target !== button) button.click();
+        };
+        buttons.set(s.id, button);
+        name.append(button, lineage);
+      } else name.append(lineage);
+      row.append(name, actNode("td", s.size), actNode("td", s.fitness.toFixed(1)),
+        actNode("td", s.clears), actNode("td", s.temperature.toFixed(2) + "×"));
+      return row;
+    }));
+    if (compare) {
+      if (focused) buttons.get(Number(focused))?.focus({ preventScroll: true });
+      $("#speciesAgainst").onchange = () => {
+        this.against = Number($("#speciesAgainst").value) || null;
+        update();
+      };
+      update();
+    }
+  },
+  pin(index) {
+    this.pinned = index;
+    $("#speciesLatest").disabled = index == null;
+    this.show(index ?? this.history.length - 1);
+  },
+  bind() {
+    const plot = $("#speciesPlot");
+    const position = (e) => {
+      const { left, width } = plot.getBoundingClientRect();
+      const fraction = Math.max(0, Math.min(1, (e.clientX - left) / width));
+      return Math.round(fraction * (this.history.length - 1));
+    };
+    plot.onpointerdown = (e) => {
+      if (e.button === 0) this.pin(position(e));
+    };
+    plot.onpointermove = (e) => {
+      if (e.buttons === 1) this.pin(position(e));
+      else if (e.pointerType === "mouse") this.show(position(e));
+    };
+    plot.onpointerleave = () => {
+      if (this.history) this.show(this.pinned ?? this.history.length - 1);
+    };
+    plot.onkeydown = (e) => {
+      const last = this.history.length - 1;
+      const keys = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: 1, ArrowDown: -1, Home: -last, End: last };
+      if (!Object.hasOwn(keys, e.key)) return;
+      e.preventDefault();
+      this.pin(Math.max(0, Math.min(last, this.index + keys[e.key])));
+    };
+    $("#speciesLatest").onclick = () => this.pin(null);
+    const svg = $("#speciesAreas");
+    $("#speciesRows").onpointerover = (e) => {
+      const id = e.target.closest("tr")?.dataset.species;
+      for (const path of svg.children) path.style.opacity = !id || path.dataset.species === id ? 1 : 0.24;
+    };
+    $("#speciesRows").onpointerleave = () => {
+      for (const path of svg.children) path.style.opacity = 1;
+    };
+  },
+};
+
 function campaignPanel(t, champion) {
   show("#campaign", !!champion);
   if (!champion) return;
@@ -635,8 +868,8 @@ function actStats(h, adaptive) {
     ["Max / mean row", `${h.max_row} / ${h.avg_row.toFixed(2)}`],
     ["First fight survival", pct(h.survival)],
     ["Diversity", pct(h.diversity)],
-    ["Next breeding temp.", h.temperature + "×"],
-    ["Stagnation", h.stagnation],
+    [h.species_id ? `Species ${h.species_id} mutation` : "Next breeding temp.", h.temperature + "×"],
+    [h.species_id ? "Gens since record" : "Stagnation", h.stagnation],
   ];
   if (h.reached) stats.push(["Reached Act 2", h.reached[0]], ["Reached Act 3", h.reached[1]],
     ["Campaign wins", h.victories], ["Retries", h.retries]);
@@ -784,6 +1017,8 @@ const actView = {
   cell: null,
   reset() {
     this.generation = this.network = this.cell = null;
+    speciesChart.pinned = speciesChart.history = null;
+    speciesChart.selected = speciesChart.against = null;
     this.historyKey = this.summaryGeneration = this.optionsKey = this.trialKey = this.assessmentKey = null;
     $("#actHistory").replaceChildren();
     $("#holdoutScores").replaceChildren();
@@ -815,10 +1050,11 @@ const actView = {
       ? `Generation ${Math.min(t.generation + 1, t.target)} / ${t.target} · ${t.generation} committed` +
         (t.retry ? " · Retry " + t.retry : "")
       : `Generation ${t.generation} / ${t.limit}`;
-    const mapCount = `${t.total / t.networks} of ${t.pool_size} seeds`;
+    const mapCount = `${t.total / campaignSize(t)} of ${t.pool_size} seeds`;
     $("#actCount").textContent = t.assessing ? "Frozen champion · 50 unseen maps"
       : running ? `${t.done} / ${t.total} trials · ${t.upcoming.length > 2 ? mapCount : t.upcoming.join(" + ")}`
-      : simulator.data.busy ? "Another job is running" : `${t.networks} networks · ${t.total} trials · ${mapCount}`;
+      : simulator.data.busy ? "Another job is running" : !t.run_id ? "Choose your population size at launch"
+      : `${t.total} trials · ${mapCount}`;
     show("#actConfig", !!(t.run_id && t.schedule));
     $("#actConfig").textContent = campaignConfig(t);
     show("#actProgress", running && !t.assessing);
@@ -843,6 +1079,7 @@ const actView = {
     if (this.historyKey !== key) {
       this.historyKey = key;
       actTrends(t.history, t.adaptive);
+      speciesChart.render(t);
       show("#actPerMap", !!t.adaptive);
       for (const button of document.querySelectorAll("#actHistoryHead button")) {
         const header = button.parentElement;
@@ -918,10 +1155,11 @@ const actView = {
 
     const cases = d?.cases ?? champion.cases;
     const seeds = champion ? champion.cases.map((c) => c.seed) : t.seeds;
-    const rows = Array.from({ length: t.networks }, (_, id) => {
+    const rows = Array.from({ length: campaignSize(t) }, (_, id) => {
       const results = cases.filter((r) => r.network === id);
       return {
         id,
+        species: d?.members?.[id] ?? (id === champion?.network ? champion.species_id : null),
         results,
         cells: seeds.map((seed) => results.find((r) => r.seed === seed)),
         clears: results.reduce((total, r) => total + (r.clears ?? Number(r.outcome === "boss_clear")), 0),
@@ -933,7 +1171,7 @@ const actView = {
     const selected = rows[this.network ?? champion?.network] ?? rows.find((r) => r.results.length) ?? rows[0];
     const active = selected.cells[this.cell] ? this.cell : selected.cells.findIndex(Boolean);
     const order = $("#actSort").value;
-    const key = [generation, d?.complete, champion?.network, order, selected.id, active,
+    const key = [generation, d?.complete, d?.members, champion?.network, order, selected.id, active,
       ...cases.map((r) => r.trace_sha256)].join(":");
     if (key === this.optionsKey) return;
     this.optionsKey = key;
@@ -953,12 +1191,14 @@ const actView = {
       const score = row.results.length === count
         ? (row.fitness == null ? "" : fitnessLabel(row.fitness) + unit) + row.points + " kills"
         : row.results.length + " / " + count + " trials";
-      return new Option(slotLabel(row.id) + " · " + score, row.id);
+      const species = row.species ? ` · S${row.species}` : "";
+      return new Option(slotLabel(row.id) + species + " · " + score, row.id);
     }));
     pick.value = selected.id;
   },
   inspect(seeds, selected, active, champion, generation) {
-    $("#actNetwork").textContent = (selected.id === champion?.network ? "Champion " : "Network ") + slotLabel(selected.id);
+    $("#actNetwork").textContent = (selected.id === champion?.network ? "Champion " : "Network ") + slotLabel(selected.id) +
+      (selected.species ? ` · Species ${selected.species}` : "");
     $("#actInspector .network-count").textContent = `${selected.results.length} / ${seeds.length} trials`;
     const trial = selected.cells[active];
     const trialKey = [generation, selected.id, active, ...selected.cells.map((r) => r?.trace_sha256)].join(":");
@@ -1024,6 +1264,7 @@ document.addEventListener("DOMContentLoaded", () => {
     refresh();
   }
   $("#actMode").onclick = () => switchMode("act");
+  speciesChart.bind();
   $("#twoFightMode").onclick = () => switchMode("two");
   $("#startAct").onclick = () => {
     const t = simulator.data.act;
@@ -1065,7 +1306,7 @@ document.addEventListener("DOMContentLoaded", () => {
     if (!button || !simulator.data?.act) return;
     actView.sortBy(button.dataset.sort);
     actView.history(simulator.data.act);
-    $("#actTraining .generation-scroll").scrollTop = 0;
+    $("#actTraining .training-results .generation-scroll").scrollTop = 0;
   };
   $("#actHistory").onclick = (event) => {
     const row = event.target.closest("[data-generation]");

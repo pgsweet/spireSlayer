@@ -67,9 +67,16 @@
   margin: 0;
   accent-color: var(--accent);
 }
-#seedSchedule {
-  margin: 4px 0 0 24px;
+#speciesNote, #seedSchedule {
+  margin: 4px 0 0;
   font-size: 12px;
+}
+#seedSchedule {
+  margin-left: 24px;
+}
+#campaignSettings label[for="actSize"] {
+  flex-wrap: wrap;
+  justify-content: space-between;
 }
 #trainingPreview {
   font-size: 13px;
@@ -576,6 +583,178 @@
   color: var(--sub);
   font-size: 12px;
 }
+#actSpecies {
+  padding-block: 14px 18px;
+  border-bottom: 1px solid var(--line);
+}
+#actSpecies h3 {
+  margin: 0;
+  font-size: 15px;
+}
+#speciesLatest {
+  padding: 6px 12px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  font-weight: 550;
+  color: var(--accent);
+}
+#speciesLatest:enabled:hover {
+  background: var(--hover);
+}
+.species-layout {
+  margin-top: 14px;
+  display: grid;
+  grid-template-columns: minmax(0, 1.7fr) minmax(385px, 1fr);
+  gap: 22px 3%;
+  align-items: start;
+}
+.species-axes {
+  display: grid;
+  grid-template-columns: 30px 1fr;
+}
+.species-scale,
+#speciesTicks {
+  display: flex;
+  justify-content: space-between;
+  font-size: 12px;
+  color: var(--dim);
+}
+.species-scale {
+  flex-direction: column;
+}
+#speciesPlot {
+  position: relative;
+  height: 264px;
+  cursor: crosshair;
+  touch-action: pan-y;
+}
+#speciesPlot:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 4px;
+}
+#speciesAreas {
+  width: 100%;
+  height: 100%;
+  display: block;
+  border-radius: 5px;
+}
+#speciesCursor {
+  position: absolute;
+  inset-block: 0;
+  width: 2px;
+  transform: translateX(-1px);
+  background: white;
+  box-shadow: 0 0 0 1px #12141a66;
+  pointer-events: none;
+}
+#speciesTicks {
+  margin: 6px 0 0 30px;
+}
+#speciesHelp {
+  margin: 8px 0 0;
+  font-size: 12px;
+  color: var(--sub);
+}
+#speciesSummary {
+  margin-bottom: 8px;
+  font-size: 13px;
+  font-weight: 600;
+}
+#actTraining #actSpecies .generation-scroll {
+  max-height: 342px;
+}
+#actTraining #actSpecies table {
+  min-width: auto;
+  font-size: 12px;
+}
+#actSpecies :is(td, th) {
+  padding: 5px;
+  text-align: right;
+}
+#actSpecies th {
+  position: sticky;
+  top: 0;
+  background: var(--panel);
+}
+#actSpecies :is(th, td):first-child {
+  text-align: left;
+}
+#speciesRows small {
+  display: block;
+  font-size: 11px;
+  font-weight: 450;
+  color: var(--sub);
+}
+#speciesRows td:first-child::before,
+#speciesName::before {
+  content: "";
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 6px;
+  border-radius: 2px;
+  background: var(--swatch);
+}
+#speciesRows tr:hover {
+  background: var(--hover);
+}
+#speciesRows button {
+  padding: 4px 6px;
+  margin: -4px -6px;
+  color: var(--text);
+  font-weight: 650;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+#speciesRows tr:has(button) {
+  cursor: pointer;
+}
+#speciesRows tr:has([aria-pressed="true"]) {
+  background: color-mix(in srgb, var(--swatch) 15%, transparent);
+}
+#speciesComparison {
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+  margin-top: 16px;
+}
+#speciesComparison .row {
+  gap: 8px 14px;
+  justify-content: flex-start;
+  flex-wrap: wrap;
+}
+#speciesAgainstLabel {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-left: auto;
+}
+#speciesDifference {
+  margin: 8px 0 4px;
+  font-size: 13px;
+}
+#speciesSamples, #speciesOrigin, #speciesAgainstLabel {
+  font-size: 12px;
+  color: var(--sub);
+}
+.species-comparisons {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 410px), 1fr));
+  margin-top: 10px;
+  gap: 10px 3%;
+}
+#actTraining #speciesComparison :is(th, td) {
+  position: static;
+  white-space: normal;
+}
+#speciesComparison :is(th, td):nth-child(2) {
+  color: var(--text);
+  font-weight: 600;
+}
+@media (max-width: 560px) {
+  #speciesAgainstLabel {
+    margin-left: 0;
+  }
+}
 #actTraining .training-results {
   display: block;
   margin-block: 24px;
@@ -726,6 +905,12 @@
   }
 }
 @media (max-width: 900px) {
+  .species-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  #speciesPlot {
+    height: 164px;
+  }
   .training-results {
     grid-template-columns: minmax(0, 1fr);
   }
