@@ -123,6 +123,36 @@
               <div class="trend-range"><span id="actMaxPeak"></span><span class="act-range"></span></div>
             </figure>
           </div>
+          <section id="populationTrends" aria-labelledby="fitnessTitle" hidden>
+            <div class="row sim-heading">
+              <h3 id="fitnessTitle">Fitness per map</h3>
+              <label class="select small">
+                <select id="fitnessWindow" aria-label="Fitness averaging period">
+                  <option value="1">Each generation</option>
+                  <option value="10" selected>10-generation mean</option>
+                  <option value="50">50-generation mean</option>
+                </select><i data-icon="chevron-down"></i>
+              </label>
+            </div>
+            <div class="fitness-legend">
+              <strong id="fitnessRange"></strong>
+              <span style="--tone:var(--accent)">Best <b id="fitnessBest"></b></span>
+              <span style="--tone:var(--gold)">Top 10% <b id="fitnessTop"></b></span>
+              <span style="--tone:var(--sky)">Mean <b id="fitnessMean"></b></span>
+              <span style="--tone:var(--red)">Bottom 50% <b id="fitnessLow"></b></span>
+              <span id="fitnessQualification" style="--tone:var(--violet)">Qualification <b id="fitnessQualified"></b></span>
+            </div>
+            <div class="species-axes">
+              <div class="species-scale" id="fitnessScale" aria-hidden="true"></div>
+              <div id="fitnessPlot" role="slider" tabindex="0" aria-label="Fitness by generation" aria-describedby="fitnessHelp">
+                <svg id="fitnessLines" viewBox="0 0 1000 200" preserveAspectRatio="none" aria-hidden="true"></svg>
+                <div id="fitnessCursor"></div>
+              </div>
+            </div>
+            <div id="fitnessTicks" aria-hidden="true"></div>
+            <p id="fitnessPeaks"></p>
+            <p id="fitnessHelp">Hover, tap or use the arrow keys to compare scores. Averages end at the selected generation.</p>
+          </section>
           <section id="actSpecies" aria-labelledby="speciesTitle" hidden>
             <div class="row">
               <h3 id="speciesTitle">Species population</h3>
@@ -252,6 +282,23 @@
                 <i data-icon="chevron-down"></i>
               </label>
             </div>
+            <details id="bossMetrics" hidden>
+              <summary>Boss encounters <span id="bossSummary"></span></summary>
+              <div id="bossResults">
+                <p>HP, deck size and relics are averages before entering the boss room. Energy is the mean left
+                  when the model chose to end its turn. A dash means the observation was unavailable.</p>
+                <div class="generation-scroll" role="region" aria-label="Boss encounters by act" tabindex="0">
+                  <table aria-label="Boss outcomes">
+                    <thead><tr><th>Act</th><th>Boss</th><th>Wins / fights</th><th>Win rate</th>
+                      <th>Entry HP</th><th>HP removed</th><th>Cards</th><th>Relics</th><th>Energy left</th><th>Damage samples</th></tr></thead>
+                    <tbody id="bossRows"></tbody>
+                  </table>
+                </div>
+                <p>HP removed measures net damage to a single starting enemy across fights with tracking data.
+                  Card counts combine all recorded decks at boss entry.</p>
+                <div id="bossDecks"></div>
+              </div>
+            </details>
             <details id="actMetrics" hidden>
               <summary>Elites and relics <span id="metricSummary"></span></summary>
               <p>An elite is optional when another room type is available. Relic rewards include treasure.
@@ -546,9 +593,9 @@
             </span>
           </label>
           <p id="speciesNote">Species can grow, split or die out while the population size stays fixed.
-            Each winner plays 20 shared qualification maps. Once the top ten fills, a new entrant
-            gets a one-generation breeding bonus. Mean fitness ranks first, then act clears.</p>
-          <label><input type="checkbox" id="actAdaptive" aria-describedby="seedSchedule" />Adaptive map count</label>
+            Each winner plays 20 shared qualification maps. Breeding reserves offspring for historical
+            champions and new breakthroughs. Mean fitness ranks first, then act clears.</p>
+          <label><input type="checkbox" id="actAdaptive" aria-describedby="seedSchedule" checked />Adaptive map count</label>
           <p id="seedSchedule"></p>
           <label><input type="checkbox" id="actEmbeddings" checked />Learn card and relic embeddings</label>
         </fieldset>

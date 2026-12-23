@@ -44,14 +44,15 @@ For a longer continuation choose **Continue > 400 generations**, check the
 target, then **Continue training**. This adds 400 to the saved generation
 without replacing the population.
 
-**New run** defaults to 50 networks, 500 generations, two rotating maps
-per network and learned card and relic embeddings. This gives 50,000 scored trials
-and 20 Act 1 assessments. The dialog previews both totals before you start.
+**New run** defaults to 50 networks, 500 generations, adaptive maps and
+learned card and relic embeddings. This gives 120,000 population trials,
+10,000 qualification trials and 20 Act 1 assessments of 50 games each.
 You can change the generation count and either setting independently.
 
-- **Adaptive map count** is off by default. Enable it for the schedule
-  below. Both modes give every network the same maps and action draw.
-  Each block covers all 20 training maps before reshuffling.
+- **Adaptive map count** is on by default. Turn it off for two rotating
+  maps throughout. Both modes give every network the same maps and action
+  draw. Three-map batches rotate through a shuffled list of 20 maps three
+  times before reshuffling. No batch repeats a map.
 - **Learn card and relic embeddings** is on by default. It lets the network evolve how
   it represents each card and relic across the deck, hand, inventory,
   shops and choices. It learns from outcomes alone. Turn it off to use
@@ -60,14 +61,13 @@ You can change the generation count and either setting independently.
 | Adaptive generations | Maps per network | 25 networks | 50 networks | 100 networks |
 | --- | ---: | ---: | ---: | ---: |
 | 1–100 | 2 | 50 | 100 | 200 |
-| 101–300 | 5 | 125 | 250 | 500 |
-| 301–600 | 10 | 250 | 500 | 1,000 |
-| 601–1,000 | 20 | 500 | 1,000 | 2,000 |
+| 101–250 | 3 | 75 | 150 | 300 |
+| 251–400 | 5 | 125 | 250 | 500 |
+| 401–1,000 | 10 | 250 | 500 | 1,000 |
 
-The last three columns count trials per generation. At 50 networks, 260
-adaptive generations and 500 fixed-pair generations both cost 50,000
-training trials before retries and [assessments](#unseen-maps). At 100
-networks, 1,000 adaptive generations cost 1,220,000 training trials.
+The last three columns count population trials per generation. Qualification,
+retries and [assessments](#unseen-maps) are separate. Continuing an old run
+keeps its original map schedule and breeding rules.
 
 The same network chooses at Neow, navigates the map, plays fights and makes
 room and reward choices. A single jump in fitness may reflect easier maps.
@@ -90,8 +90,8 @@ individual actions. Old generations retain their original kill ranking.
 **Dynamic species** are enabled on new dashboard runs. Networks are
 grouped by sampled weight distance. A family can split as descendants
 diverge. The top half of each species (rounded up) can reproduce. Each
-surviving species keeps its best model and fills its other slots with
-mutations or crossovers from that species. Relative performance over
+surviving species keeps its best model. Other slots can receive local
+mutations, crossovers or descendants of archived champions. Relative performance over
 the last ten generations determines how many slots a species receives.
 New species have ten generations of protection. Mature species can die
 out. The overall champion always survives. Each species adjusts its own
@@ -150,15 +150,28 @@ the ten best distinct generation champions. In a new run, each generation
 winner plays 20 additional trials on the same 20 training maps with a fixed
 draw. Live Play and breeding use qualification mean fitness, then act clears.
 Exact ties favor incumbents. An incomplete panel prevents the generation
-from saving. Resuming an older campaign preserves its original clear-rate,
+from saving. Resuming a pre-qualification campaign preserves its original clear-rate,
 mean-fitness and recency order without qualification. SQLite can reuse released pages without shrinking the file.
 Only retained weights support historical replay.
 
-Once ten distinct champions qualify, a new entrant beating the cutoff gets
-a one-generation bonus when choosing a parent for small mutations within
-its species. A new record earns 4× weight, ranks 2–3 earn 2× and ranks
-4–10 earn 1.5×. Equal scores give incumbents priority for bonuses.
-Repeated weights receive no bonus. Assessment results never affect ranking.
+New 50-model runs reserve five slots for broad exploratory mutations.
+Once ten distinct champions qualify, ten slots normally go to tiny and small
+mutations of archived champions, leaving 35 ordinary species slots. Reserve
+3 descendants for a new top-ten entrant, 5 for a top-three entrant, 7 for
+a record and 12 for a record at least 10% higher. These counts include the
+exact champion. Targets scale with population and halve, then quarter, over
+the next two generations while retained. Newer records take priority when
+the 24% cap binds. Repeated weights do not restart bonuses. Older selective
+runs retain their one-generation weighted parent draws. Independent
+assessment results never affect ranking.
+
+Compare the generation best, top tenth, mean, bottom half and qualification
+fitness per map on the population chart. Choose raw values or trailing
+10- or 50-generation averages. Boss encounters for the selected generation
+show attempts and wins by act and boss, HP, relics and decks at entry,
+energy remaining on explicit end turns and net HP removed for a single
+starting enemy. Missing observations from older runs stay blank. These
+measurements do not change rewards or policy inputs.
 
 Starting a new run switches the visible history and replaces the
 resumable population on its first successful commit. Older champions remain

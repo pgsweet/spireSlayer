@@ -18,6 +18,8 @@ _MUTATIONS = {"small": (0.05, 0.02), "large": (0.15, 0.06)}
 _PARENTS = 6
 SCHEDULE = ((100, 2), (300, 5), (600, 10), (1000, 20))
 WIDTHS = tuple(width for _, width in SCHEDULE)
+ARCHIVE_SCHEDULE = ((100, 2), (250, 3), (400, 5), (1000, 10))
+CAMPAIGN_WIDTHS = frozenset(WIDTHS).union(width for _, width in ARCHIVE_SCHEDULE)
 
 
 def comparable_score(row):

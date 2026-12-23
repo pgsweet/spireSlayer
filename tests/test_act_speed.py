@@ -104,6 +104,19 @@ class SpeedTests(TestCase):
             with self.assertRaisesRegex(ValueError, "Incomplete population"):
                 speed.snapshot(directory)
 
+    def test_archive_preflight_handles_partial_block_and_stage_boundaries(self):
+        for n in (101, 249, 250, 251, 400, 401):
+            calls = []
+
+            def simulate(runtime, models, draw, progress, cancelled, *, seeds):
+                calls.append((seeds, draw))
+                return [dict(steps=1, seed=s, network=0, draw=draw) for s in seeds]
+
+            with patch.object(worker, "run_population", simulate), patch("builtins.print"):
+                speed.preflight(object(), 7, n, [object()], adaptive=True, archive=True)
+            self.assertEqual(calls[0][0], training.generation_seeds(7, n, True, archive=True))
+            self.assertCountEqual([s for seeds, d in calls if d == 20000+n for s in seeds], worker.TRAINING_POOL)
+
     def test_adaptive_preflight_keeps_upcoming_batch_and_covers_each_map_once_per_draw(self):
         for n, width in [(100, 2), (101, 5), (300, 5), (301, 10), (600, 10), (601, 20), (1000, 20)]:
             calls = []
@@ -146,7 +159,7 @@ class SpeedTests(TestCase):
             counts.append(trials)
 
         parents = [training.act_policy.policy(1, embeddings=True)] * training.SIZE
-        self.enterContext(patch.object(speed, "snapshot", return_value=(7, 601, parents, True)))
+        self.enterContext(patch.object(speed, "snapshot", return_value=(7, 601, parents, True, False)))
         lanes = worker._Lanes(("root", "build", "pin"), 2, campaign=True)
         self.enterContext(patch.object(worker, "prepared", return_value=lanes))
         self.enterContext(patch.object(worker.bridge, "_lane", launch))

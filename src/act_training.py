@@ -14,7 +14,7 @@ import numpy as np
 
 from . import act_worker
 from . import qualification
-from .training import act_genetics, act_policy, campaign_metrics, champion_archive, species
+from .training import archive_breeding, act_genetics, act_policy, campaign_metrics, champion_archive, species
 from .training.evolution import _rank
 from .training.storage import unique_fields
 from tests.check_divine_catalog import BUILD
@@ -75,13 +75,22 @@ def seed_pair(run_id, generation):
     return tuple(order[2 * offset:2 * offset + 2])
 
 
-def generation_seeds(run_id, generation, adaptive=False):
+def generation_seeds(run_id, generation, adaptive=False, *, archive=False):
     """Every member plays each map once. Shuffle independently from breeding and action draws."""
-    if not adaptive or generation <= SCHEDULE[0][0]:
+    stages = act_genetics.ARCHIVE_SCHEDULE if archive else SCHEDULE
+    if not adaptive or generation <= stages[0][0]:
         return seed_pair(run_id, generation)
-    previous = SCHEDULE[0][0]
-    for end, width in SCHEDULE[1:]:
+    previous = stages[0][0]
+    for end, width in stages[1:]:
         if generation <= end:
+            if width == 3:
+                # Walk a shuffled ring three times before reshuffling. Each map
+                # appears exactly three times per 20 generations, never twice in a batch.
+                count = len(act_worker.TRAINING_POOL)
+                block, offset = divmod(generation - previous - 1, count)
+                prefix = f"adaptive-v2:{run_id}:{width}:{block}:".encode()
+                order = sorted(act_worker.TRAINING_POOL, key=lambda s: sha256(prefix + s.encode()).digest())
+                return tuple(order[(offset * width + i) % count] for i in range(width))
             block, offset = divmod(generation - previous - 1, len(act_worker.TRAINING_POOL) // width)
             prefix = f"adaptive-v1:{run_id}:{width}:{block}:".encode()
             order = sorted(act_worker.TRAINING_POOL, key=lambda s: sha256(prefix + s.encode()).digest())
@@ -97,7 +106,7 @@ def selection_scores(scores, selective):
 
 def evaluate(run_id, generation, cases, *, legacy=False, seeds=SEEDS, size=SIZE, selective=False):
     """The isolated pilot verifies deaths and boss evidence; require a complete common matrix."""
-    _require(len(seeds) == len(set(seeds)) in act_genetics.WIDTHS)
+    _require(len(seeds) == len(set(seeds)) in act_genetics.CAMPAIGN_WIDTHS)
     _require(type(size) is int and size in species.SIZES and isinstance(cases, list)
              and len(cases) == size * len(seeds))
     _require(size == SIZE or (not legacy and isinstance(cases[0], dict) and "acts" in cases[0]))
@@ -129,7 +138,10 @@ def evaluate(run_id, generation, cases, *, legacy=False, seeds=SEEDS, size=SIZE,
             return sum(len(a["route"]) for a in case.get("acts", [case]))
         rows = [depth(c) for c in cases]
         winner["furthest"] = max(map(depth, trials))
-        winner.update(fitness=scores[best][1], max_fitness=max(s[1] for s in scores),
+        fitness = sorted(score for _, score in scores)
+        bottom, top = fitness[:size // 2], fitness[-((size + 9) // 10):]
+        winner.update(fitness=scores[best][1], max_fitness=fitness[-1],
+                      bottom_fitness=sum(bottom) / len(bottom), top_fitness=sum(top) / len(top),
                       avg_fitness=sum(s[1] for s in scores) / size,
                       avg_row=sum(rows) / len(cases), max_row=max(rows), survival=sum(r > 1 for r in rows) / len(cases))
     return scores, winner
@@ -190,13 +202,20 @@ class CampaignConfig:
     # Absent for the original fixed 25-slot breeding schedule.
     species_size: int | None = None
     selective: bool = False
+    archive: bool = False
 
     @property
     def size(self):
         return self.species_size or SIZE
 
 
-def campaign_spec(adaptive, embeddings, species_size=None, *, selective=False):
+def campaign_spec(adaptive, embeddings, species_size=None, *, selective=False, archive=False):
+    if archive:
+        _require(selective)
+        base = campaign_spec(adaptive, embeddings, species_size, selective=True)
+        return dict(base, schema=11, genetics="archive-breeding-v1",
+                    schedule=dict(name="adaptive-v2", stages=act_genetics.ARCHIVE_SCHEDULE)
+                    if adaptive else base["schedule"])
     if selective:
         _require(species_size is not None)
         return dict(campaign_spec(adaptive, embeddings, species_size), schema=10,
@@ -222,6 +241,8 @@ def campaign_config(spec):
                    for pin in (CAMPAIGN_PIN, PRE_EVENTS_CAMPAIGN, PRE_COMPACT_CAMPAIGN)):
                 return CampaignConfig(adaptive, embeddings)
             for size in species.SIZES:
+                if spec == _json(campaign_spec(adaptive, embeddings, size, selective=True, archive=True)):
+                    return CampaignConfig(adaptive, embeddings, size, selective=True, archive=True)
                 if spec == _json(campaign_spec(adaptive, embeddings, size, selective=True)):
                     return CampaignConfig(adaptive, embeddings, size, selective=True)
                 previous = dict(current, schema=8, networks=size, genetics="species-v1")
@@ -233,7 +254,7 @@ def campaign_config(spec):
 def compact_archive(spec, config):
     """Only retention-enabled species checkpoints permit receipt-only rows."""
     return config.species_size is not None and spec == _json(campaign_spec(
-        config.adaptive, config.embeddings, config.species_size, selective=config.selective))
+        config.adaptive, config.embeddings, config.species_size, selective=config.selective, archive=config.archive))
 
 
 def campaign_options(spec):
@@ -285,11 +306,13 @@ def decode_record(run_id, generation, raw, config, previous=None):
         if config.species_size is not None:
             experiment["species_size"] = config.size
             lineage = record.pop("lineage", None)
-            species.validate(lineage, config.size, generation, previous=previous)
+            if config.archive:
+                experiment["archive"] = True
+            species.validate(lineage, config.size, generation, previous=previous, archive=config.archive)
         _require(_json(record.pop("experiment", None)) == _json(experiment))
         _require("seeds" in record)
     if "seeds" in record:
-        seeds = generation_seeds(run_id, generation, adaptive)
+        seeds = generation_seeds(run_id, generation, adaptive, archive=config.archive)
         _require(record.pop("seeds") == list(seeds))
     trials = record.pop("qualification", None) if config.selective else None
     _require(not config.selective or isinstance(trials, list))
@@ -313,6 +336,7 @@ class Checkpoints:
         self.adaptive = self.embeddings = False
         self.species_size = None
         self.selective = False
+        self.archive = False
 
     def _connect(self):
         if self.path.is_symlink():
@@ -322,24 +346,27 @@ class Checkpoints:
         return db
 
     def save(self, run_id, generation, cases, parent, children, *, diversity, seeds=None, adaptive=False,
-             lineage=None, history=None, trials=None):
+             lineage=None, history=None, trials=None, archive=False):
+        _require(not archive or trials is not None)
         size = len(children)
         if lineage is None:
             _require(size == SIZE)
         else:
-            species.validate(lineage, size, generation)
+            species.validate(lineage, size, generation, archive=archive)
             _require(seeds is not None and len(cases) == size * len(seeds))
         embeddings = act_policy.version(parent) == act_policy.EMBEDDING_VERSION
         _require(type(adaptive) is bool and all(model_matches(child, embeddings) for child in children))
         record = dict(cases=cases, diversity=diversity)
         if seeds is not None:
-            _require(seeds == generation_seeds(run_id, generation, adaptive))
+            _require(seeds == generation_seeds(run_id, generation, adaptive, archive=archive))
             record["seeds"] = list(seeds)
         if adaptive or embeddings or lineage is not None:
             _require("acts" in cases[0] and seeds is not None)
             record["experiment"] = dict(adaptive=adaptive, embeddings=embeddings)
             if lineage is not None:
                 record["experiment"]["species_size"] = size
+                if archive:
+                    record["experiment"]["archive"] = True
                 record["lineage"] = lineage
         if trials is not None:
             _require(lineage is not None and history and
@@ -379,7 +406,7 @@ class Checkpoints:
             if "acts" in cases[0]:
                 _require(seeds is not None)
                 spec = campaign_spec(adaptive, embeddings, size if lineage is not None else None,
-                                     selective=trials is not None)
+                                     selective=trials is not None, archive=archive)
             db.execute("INSERT OR REPLACE INTO active VALUES (1,?,?,?)", (run_id, generation, _json(spec)))
             # Compute digests while SQLite writes the previous slots. Only this
             # thread touches the database and map preserves the exact slot order.
@@ -406,6 +433,7 @@ class Checkpoints:
             self.adaptive, self.embeddings = config.adaptive, config.embeddings
             self.species_size = config.species_size
             self.selective = config.selective
+            self.archive = config.archive
             compact = compact_archive(spec, config)
             batches, history = [], []
             lineage = None
@@ -463,6 +491,7 @@ class ActTraining:
         self.adaptive, self.embeddings = self.store.adaptive, self.store.embeddings
         self.species_size = self.store.species_size
         self.selective = self.store.selective
+        self.archive = self.store.archive
         self.target = self.generation
         self.status = "completed" if self.batches else "ready"
         self.error = None
@@ -527,7 +556,8 @@ class ActTraining:
             detail = dict(generation=self.generation + 1, complete=False, cases=self.live.copy())
         elif 0 < (n := selection or self.generation) <= self.generation:
             detail = dict(generation=n, complete=True, cases=self.batches[n - 1])
-        upcoming = generation_seeds(self.run_id, self.generation + 1, self.adaptive) if self.generation < LIMIT else ()
+        upcoming = generation_seeds(self.run_id, self.generation + 1, self.adaptive,
+                                    archive=self.archive) if self.generation < LIMIT else ()
         seeds = upcoming
         if detail and detail["complete"]:
             champion = self.history[detail["generation"] - 1]
@@ -539,7 +569,9 @@ class ActTraining:
         live = self.live is not None and self.assessing is None
         total = self.population_size * len(upcoming if live else seeds)
         return dict(run_id=self.run_id, status=self.status, generation=self.generation,
-                    adaptive=self.adaptive, embeddings=self.embeddings, schedule=SCHEDULE, metrics=metrics,
+                    adaptive=self.adaptive, embeddings=self.embeddings, metrics=metrics,
+                    archive_breeding=self.archive, fresh_schedule=act_genetics.ARCHIVE_SCHEDULE,
+                    schedule=act_genetics.ARCHIVE_SCHEDULE if self.archive else SCHEDULE,
                     legacy=bool(self.history and "fitness" not in self.history[-1]),
                     target=self.target, limit=LIMIT, error=self.error, seeds=list(seeds), networks=self.population_size,
                     population_size=self.population_size, selective=self.selective, species_enabled=self.species_size is not None,
@@ -578,11 +610,11 @@ class ActTraining:
                 _require(new_id != self.run_id)
                 self.previous = (self.run_id, self.population, self.batches, self.history,
                                  self.measurements, self.measurement_error, self.adaptive, self.embeddings,
-                                 self.species_size, self.selective)
+                                 self.species_size, self.selective, self.archive)
                 self.run_id, self.population, self.batches, self.history = new_id, None, [], []
                 self.adaptive, self.embeddings = adaptive, embeddings
                 self.species_size = population_size
-                self.selective = population_size is not None
+                self.selective = self.archive = population_size is not None
                 self.measurements, self.measurement_error = [], None
             elif not self.population:
                 return None
@@ -601,7 +633,7 @@ class ActTraining:
         if self.previous is not None:
             (self.run_id, self.population, self.batches, self.history,
              self.measurements, self.measurement_error, self.adaptive, self.embeddings,
-             self.species_size, self.selective) = self.previous
+             self.species_size, self.selective, self.archive) = self.previous
             self.previous = None
             self.target = self.generation
         self.live, self.status, self.error = None, status, error
@@ -610,11 +642,24 @@ class ActTraining:
         if self.cancelled.is_set() or self.runs.closed:
             raise InterruptedError
 
+    def _archive_parent(self, generation):
+        """Match the retained weights to this run's verified in-memory history."""
+        _require(1 <= generation <= self.generation)
+        expected = self.history[generation - 1]
+        _require(expected["weights_saved"])
+        with closing(self.store._connect()) as db:
+            row = db.execute("SELECT cases, model, digest FROM champions WHERE run=? AND gen=?",
+                             (self.run_id, generation)).fetchone()
+        _require(row and row[1] is not None and champion_archive.verify(*row) == expected["_model_hash"])
+        model = act_worker.unpack_policy(row[1])
+        _require(model_matches(model, self.embeddings))
+        return model
+
     def _generation(self, runtime):
         n = self.generation + 1
         size = self.population_size
         draw = SPEC["draw_start"] + n
-        seeds = generation_seeds(self.run_id, n, self.adaptive)
+        seeds = generation_seeds(self.run_id, n, self.adaptive, archive=self.archive)
         seen = set()
 
         def progress(index, total, case):
@@ -666,7 +711,13 @@ class ActTraining:
             ranked_scores = selection_scores(scores, self.selective)
             children, lineage = species.evolve(parents, ranked_scores, rng=_rng(self.run_id, n),
                                                generation=n, width=len(seeds), previous=previous,
-                                               bonus=champion_archive.breakthrough(self.history, best))
+                                               archive=self.archive,
+                                               bonus=1.0 if self.archive else
+                                               champion_archive.breakthrough(self.history, best))
+            if self.archive:
+                children, lineage = archive_breeding.apply(
+                    children, lineage, [*self.history, best],
+                    rng=np.random.default_rng([self.run_id, n, 11]), load=self._archive_parent)
             _metrics(self.history, best, diversity, lineage, scores, cases)
         with self.runs.lock:
             self._check_stop()
@@ -676,7 +727,7 @@ class ActTraining:
             try:
                 self.store.save(self.run_id, n, cases, parents[best["network"]], children,
                                 diversity=best["diversity"], seeds=seeds, adaptive=self.adaptive, lineage=lineage,
-                                history=history, trials=trials)
+                                history=history, trials=trials, archive=self.archive)
             except (sqlite3.Error, OSError, ValueError) as exc:
                 raise CheckpointFailure from exc
             self.population, self.previous = children, None

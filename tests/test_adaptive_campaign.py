@@ -21,6 +21,21 @@ def matrix(seeds, draw):
 
 
 class AdaptiveCampaignTests(TestCase):
+    def test_archive_schedule_balances_three_map_batches_and_preserves_legacy(self):
+        batches = [training.generation_seeds(9, n, True, archive=True) for n in range(1, 1001)]
+        self.assertEqual(list(map(len, batches)), [2]*100 + [3]*150 + [5]*150 + [10]*600)
+        self.assertEqual(sum(map(len, batches[:500])) * 50, 120000)
+        for n, seeds in enumerate(batches, 1):
+            self.assertEqual(len(seeds), len(set(seeds)))
+            self.assertTrue(set(seeds) <= set(worker.TRAINING_POOL))
+            self.assertEqual(seeds, training.generation_seeds(9, n, True, archive=True))
+        for start in range(100, 240, 20):
+            self.assertCountEqual([s for batch in batches[start:start+20] for s in batch],
+                                  list(worker.TRAINING_POOL) * 3)
+        self.assertEqual(len(training.generation_seeds(9, 101, True)), 5)
+        self.assertEqual(len(training.generation_seeds(9, 601, True, archive=True)), 10)
+        self.assertEqual(training.generation_seeds(9, 601, False, archive=True), training.seed_pair(9, 601))
+
     def test_rotation_covers_all_maps_and_preserves_every_original_pair(self):
         count = 0
         start = 1

@@ -583,11 +583,59 @@
   color: var(--sub);
   font-size: 12px;
 }
-#actSpecies {
+#populationTrends {
+  margin-top: 20px;
+  border-top: 1px solid var(--line);
+}
+.fitness-legend {
+  display: flex;
+  gap: 8px 22px;
+  flex-wrap: wrap;
+  color: var(--sub);
+  font-size: 13px;
+  margin-block: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.fitness-legend span::before {
+  content: "";
+  display: inline-block;
+  width: 16px;
+  margin: 0 6px 4px 0;
+  border-top: 2px solid var(--tone);
+}
+#fitnessQualification::before {
+  border-top-style: dashed;
+}
+.fitness-legend b {
+  color: var(--tone);
+  font-weight: 650;
+}
+#fitnessPlot {
+  height: clamp(170px, 22vw, 245px);
+  background: linear-gradient(var(--grid) 1px, transparent 1px) 0 0 / 100% 25%;
+  border-bottom: 1px solid var(--grid);
+}
+#fitnessLines {
+  width: 100%;
+  height: 100%;
+  display: block;
+  overflow: visible;
+  fill: none;
+  stroke-width: 2;
+  stroke-linejoin: round;
+}
+#fitnessCursor {
+  background: var(--sub);
+  opacity: .65;
+}
+#bossDecks {
+  overflow-wrap: anywhere;
+}
+#actSpecies, #populationTrends {
   padding-block: 14px 18px;
   border-bottom: 1px solid var(--line);
 }
-#actSpecies h3 {
+#actSpecies h3, #populationTrends h3 {
   margin: 0;
   font-size: 15px;
 }
@@ -613,7 +661,7 @@
   grid-template-columns: 30px 1fr;
 }
 .species-scale,
-#speciesTicks {
+#speciesTicks, #fitnessTicks {
   display: flex;
   justify-content: space-between;
   font-size: 12px;
@@ -622,13 +670,15 @@
 .species-scale {
   flex-direction: column;
 }
-#speciesPlot {
+#speciesPlot, #fitnessPlot {
   position: relative;
-  height: 264px;
   cursor: crosshair;
   touch-action: pan-y;
 }
-#speciesPlot:focus-visible {
+#speciesPlot {
+  height: 264px;
+}
+#speciesPlot:focus-visible, #fitnessPlot:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 4px;
 }
@@ -638,19 +688,21 @@
   display: block;
   border-radius: 5px;
 }
-#speciesCursor {
+#speciesCursor, #fitnessCursor {
   position: absolute;
   inset-block: 0;
   width: 2px;
   transform: translateX(-1px);
-  background: white;
-  box-shadow: 0 0 0 1px #12141a66;
   pointer-events: none;
 }
-#speciesTicks {
+#speciesCursor {
+  background: white;
+  box-shadow: 0 0 0 1px #12141a66;
+}
+#speciesTicks, #fitnessTicks {
   margin: 6px 0 0 30px;
 }
-#speciesHelp {
+#speciesHelp, #fitnessHelp, #fitnessPeaks {
   margin: 8px 0 0;
   font-size: 12px;
   color: var(--sub);

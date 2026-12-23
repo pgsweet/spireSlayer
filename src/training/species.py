@@ -135,17 +135,18 @@ def _child(population, parents, temperature, rng, *, bonus=1.0):
     return parent.clone(rng=rng, mutation_rate=rate, mutation_strength=strength * temperature), kind
 
 
-def evolve(population, scores, *, rng, generation, width, previous=None, bonus=1.0):
+def evolve(population, scores, *, rng, generation, width, previous=None, bonus=1.0, archive=False):
     """Breed only from the top half (rounded up) of each species."""
     size = len(population)
     _require(bonus in (1.0, 1.5, 2.0, 4.0))
     _require(size in SIZES and size == len(scores) and isinstance(rng, np.random.Generator))
-    _require(type(width) is int and width in genetics.WIDTHS and type(generation) is int and generation > 0)
+    widths = genetics.CAMPAIGN_WIDTHS if archive else genetics.WIDTHS
+    _require(type(width) is int and width in widths and type(generation) is int and generation > 0)
     _require(all(type(s) is tuple and len(s) == 2 and genetics._valid_score(*s) for s in scores))
     if generation == 1:
         _require(previous is None)
     else:
-        validate(previous, size, generation - 1)
+        validate(previous, size, generation - 1, archive=archive)
     genetics._topology(population)
     ranked = evolution._rank(scores, rng)
     members, branches = _classify(population, previous)
@@ -179,11 +180,11 @@ def evolve(population, scores, *, rng, generation, width, previous=None, bonus=1
     record = dict(generation=generation, members=members, groups=groups, next_origins=origins,
                   origins=previous["next_origins"].copy() if previous else ["random"] * size,
                   next_id=(previous["next_id"] if previous else 1) + len(branches))
-    validate(record, size, generation, previous)
+    validate(record, size, generation, previous, archive=archive)
     return children, record
 
 
-def validate(record, size, generation, previous=None):
+def validate(record, size, generation, previous=None, *, archive=False):
     """Check a stored generation, including lineage continuity on ordered reload."""
     _require(type(size) is int and size in SIZES and type(generation) is int and generation > 0)
     _require(type(record) is dict and set(record) == {
@@ -194,7 +195,8 @@ def validate(record, size, generation, previous=None):
         _require(type(record[key]) is list and len(record[key]) == size)
     _require(all(type(i) is int and 0 < i < record["next_id"] for i in record["members"]))
     kinds = ("elite", "small", "large", "crossover")
-    _require(all(k in (("random",) if generation == 1 else kinds) for k in record["origins"]))
+    migrants = ("archive tiny", "archive small", "explore") if archive else ()
+    _require(all(k in (("random",) if generation == 1 else kinds + migrants) for k in record["origins"]))
     counts = Counter(record["members"])
     groups = record["groups"]
     _require(type(groups) is list and len(counts) == len(groups) <= size // 2)
@@ -226,7 +228,7 @@ def validate(record, size, generation, previous=None):
         if count:
             _require(record["next_origins"][offset] == "elite")
             allowed = kinds[1:] if g["size"] > 2 else ("small", "large")
-            _require(all(k in allowed for k in record["next_origins"][offset + 1:offset + count]))
+            _require(all(k in allowed + migrants for k in record["next_origins"][offset + 1:offset + count]))
         offset += count
     _require(offset == size and [g["offspring"] for g in groups] == _allocate(groups, size, generation))
     if generation == 1:

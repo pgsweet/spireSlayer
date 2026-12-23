@@ -114,6 +114,9 @@ def evaluate(runtime, model, info, seed, draw):
                 replay = training_case(result)
                 if "metrics" not in case:
                     replay.pop("metrics", None)
+                elif "bosses" not in case["metrics"] and "metrics" in replay:
+                    # Historical trials predate boss-entry observations.
+                    replay["metrics"] = {k: v for k, v in replay["metrics"].items() if k != "bosses"}
                 _require(replay == case, "Saved campaign did not match")
             else:
                 _require(acts[0]["trace_sha256"] == case["trace_sha256"], "Saved Act 1 trace did not match")

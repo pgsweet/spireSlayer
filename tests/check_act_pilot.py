@@ -221,6 +221,8 @@ def play(call, model, seed, draw, *, verbose=False, limit=ACT_STEPS, network=Non
                                              f, act_index=act_index, campaign=campaign)) is won,
                              "Boss check disagrees")
                     _require(not won or confirmed_kill, "No confirmed boss-room defeat")
+                    if metrics is not None:
+                        metrics.record_boss(frames[boss_start:])
                 if not won:
                     return finish(False, damage_bonus(frames, fight_start))
                 if boss_start is not None:

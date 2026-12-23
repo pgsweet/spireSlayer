@@ -3,6 +3,7 @@
 from collections import Counter, defaultdict
 import re
 
+from . import boss_stats
 from .act_map import _ROWS
 from .act_one import _require
 
@@ -18,6 +19,7 @@ class Metrics:
         self.counts = dict.fromkeys(_COUNTS, 0)
         self.floors = []
         self.held = []
+        self.bosses = []
         self._stock = set()
         self._pending = None
 
@@ -93,14 +95,21 @@ class Metrics:
         self.counts["relic_taken"] += taken
         self.counts["relic_skipped"] += offered - taken
 
+    def record_boss(self, frames):
+        self.bosses.append(boss_stats.snapshot(frames))
+
     def summary(self):
-        return dict(self.counts, floors=[row.copy() for row in self.floors],
-                    held=[sorted(items) for items in self.held])
+        result = dict(self.counts, floors=[row.copy() for row in self.floors],
+                      held=[sorted(items) for items in self.held])
+        if self.bosses:
+            result["bosses"] = self.bosses.copy()
+        return result
 
 
 def validate(metrics, acts=None):
     """Reject inconsistent counts, malformed inventory IDs and invalid floor coverage."""
-    _require(isinstance(metrics, dict) and metrics.keys() == {*_COUNTS, "floors", "held"}
+    fields = {*_COUNTS, "floors", "held"}
+    _require(isinstance(metrics, dict) and metrics.keys() in (fields, fields | {"bosses"})
              and all(type(metrics[k]) is int and metrics[k] >= 0 for k in _COUNTS)
              and metrics["elite_taken"] <= metrics["elite_offered"]
              and metrics["shop_bought"] <= metrics["shop_offered"]
@@ -123,6 +132,8 @@ def validate(metrics, acts=None):
         _require(all(len(a["route"]) == len(row) for a, row in zip(acts, floors))
                  and visits == metrics["elite_taken"] + metrics["elite_forced"],
                  "Campaign counters disagree with route")
+    if "bosses" in metrics:
+        boss_stats.validate(metrics["bosses"], acts)
 
 
 def species_profiles(cases, members):
@@ -174,5 +185,5 @@ def summarize(cases):
         return None
     floors = [dict(act=act, row=row, trials=n, mean_relics=round(amounts[act, row] / n, 2))
               for (act, row), n in sorted(visits.items())]
-    return dict(totals, trials=trials, elite_wins=wins, floors=floors,
+    return dict(totals, trials=trials, elite_wins=wins, floors=floors, bosses=boss_stats.summarize(cases),
                 relics=[dict(model_id=name, **values) for name, values in sorted(relics.items())])

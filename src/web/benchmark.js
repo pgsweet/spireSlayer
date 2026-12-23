@@ -169,7 +169,7 @@ const simulator = {
     show("#campaignSettings", settings);
     if (settings) {
       $("#actSize").value = "50";
-      $("#actAdaptive").checked = false;
+      $("#actAdaptive").checked = true;
       $("#actEmbeddings").checked = true;
     }
     if (act && !fresh && t.schedule) summary.textContent += " " + campaignConfig(t) + ".";
@@ -185,10 +185,11 @@ const simulator = {
     $("#add400").disabled = max < 400;
     input.oninput = () => {
       const adaptive = fresh ? $("#actAdaptive").checked : t.adaptive;
+      const schedule = fresh ? t.fresh_schedule ?? t.schedule : t.schedule;
       if (settings) {
         $("#seedSchedule").textContent = adaptive
-          ? t.schedule.map(([end, count], i) =>
-            `${count} maps in generations ${i ? t.schedule[i - 1][0] + 1 : 1}–${end}`).join(", ") + "."
+          ? schedule.map(([end, count], i) =>
+            `${count} maps in generations ${i ? schedule[i - 1][0] + 1 : 1}–${end}`).join(", ") + "."
           : "2 maps per generation. Every network plays the same two maps, which rotate each generation.";
       }
       const start = fresh ? 0 : t.generation;
@@ -198,10 +199,11 @@ const simulator = {
       show("#trainingPreview", preview);
       if (!preview) return;
       const size = settings ? Number($("#actSize").value) : campaignSize(t);
-      const trials = campaignTrials(t.schedule, size, adaptive, start, target);
+      const trials = campaignTrials(schedule, size, adaptive, start, target);
       const due = start > 0 && start % t.interval === 0 && !t.measurements?.some((s) => s.generation === start);
       const checks = Math.floor(target / t.interval) - Math.floor(start / t.interval) + Number(due);
       $("#trainingPreview").textContent = `${fmt(trials)} training trials · ${checks} Act 1 assessment${checks === 1 ? "" : "s"}. ` +
+        (fresh || t.selective ? `${fmt((target - start) * 20)} qualification trials. ` : "") +
         `Every ${t.interval} generations, the frozen champion plays 50 unseen maps.`;
     };
     $("#actAdaptive").onchange = input.oninput;
@@ -555,6 +557,7 @@ const campaignSize = (t) => t.population_size ?? t.networks;
 
 function campaignConfig(t) {
   return campaignSize(t) + " networks · " + (t.species_enabled ? "Dynamic species · " : "") +
+    (t.archive_breeding ? "Archive breeding · " : "") +
     (t.adaptive ? "Adaptive map count" : "Fixed at 2 maps") +
     (t.embeddings ? " · Learned card and relic embeddings" : " · Fixed card and relic features");
 }
@@ -581,7 +584,7 @@ function actScore(trial) {
 function historyScores(h) {
   if (!h.cases?.length) return h;
   const scores = { ...h };
-  for (const key of ["fitness", "avg_fitness", "max_fitness", "clears", "points"]) {
+  for (const key of ["fitness", "avg_fitness", "max_fitness", "top_fitness", "bottom_fitness", "clears", "points"]) {
     if (Number.isFinite(h[key])) scores[key] /= h.cases.length;
   }
   return scores;
@@ -590,7 +593,11 @@ function historyScores(h) {
 function actTrends(history) {
   const scored = history.filter((h) => Number.isFinite(h.avg_fitness) && Number.isFinite(h.max_fitness))
     .map(historyScores);
-  show("#actTrends", scored.length >= 2);
+  const distribution = scored.length >= 2 && scored.every((h) =>
+    Number.isFinite(h.top_fitness) && Number.isFinite(h.bottom_fitness));
+  show("#populationTrends", distribution);
+  show("#actTrends", !distribution && scored.length >= 2);
+  if (distribution) return populationTrends(scored);
   if (scored.length < 2) return;
   const last = scored.at(-1);
   for (const [name, key, digits] of [["Mean", "avg_fitness", 2], ["Max", "max_fitness", 1]]) {
@@ -604,6 +611,80 @@ function actTrends(history) {
   document.querySelectorAll("#actTrends .act-range").forEach((label) => {
     label.textContent = `Gen ${scored[0].generation}–${last.generation}`;
   });
+}
+
+function populationTrends(rows) {
+  const series = [
+    ["Best", "accent", (h) => h.max_fitness],
+    ["Top", "gold", (h) => h.top_fitness],
+    ["Mean", "sky", (h) => h.avg_fitness],
+    ["Low", "red", (h) => h.bottom_fitness],
+  ];
+  const qualified = rows.every((h) => h.qualification?.maps > 0 && Number.isFinite(h.qualification.fitness));
+  show("#fitnessQualification", qualified);
+  if (qualified) series.push(["Qualified", "violet", (h) => h.qualification.fitness / h.qualification.maps]);
+  $("#fitnessPeaks").textContent = "Single-generation peaks · " + series
+    .filter(([id]) => ["Best", "Mean", "Qualified"].includes(id))
+    .map(([id, , score]) => {
+      const peak = rows.reduce((a, b) => score(a) > score(b) ? a : b);
+      return `${id} ${fitnessLabel(score(peak))} (Gen ${peak.generation})`;
+    }).join(" · ");
+  const window = $("#fitnessWindow");
+  const width = Number(window.value) || 10;
+  window.onchange = () => populationTrends(rows);
+  // Each generation gets equal weight, even when the map count increases.
+  const lines = series.map(([id, color, score]) => {
+    let sum = 0;
+    const values = rows.map((row, i) => {
+      sum += score(row);
+      if (i >= width) sum -= score(rows[i - width]);
+      return sum / Math.min(i + 1, width);
+    });
+    return { id, color, values };
+  });
+  const last = rows.length - 1;
+  const peak = Math.max(1, ...lines.map(({ values }) => Math.max(...values)));
+  const step = Math.ceil(peak / 400) * 10;
+  $("#fitnessScale").replaceChildren(...[4, 3, 2, 1, 0].map((n) => actNode("span", n * step)));
+  $("#fitnessLines").innerHTML = lines.map(({ id, color, values }) => {
+    const points = values.map((value, i) =>
+      (1000 * i / last).toFixed(2) + "," + (200 - 200 * value / (40 * step)).toFixed(2));
+    const dash = id === "Qualified" ? ' stroke-dasharray="6 4"' : "";
+    return `<polyline stroke="var(--${color})"${dash} vector-effect="non-scaling-stroke" points="${points.join(" ")}"/>`;
+  }).join("");
+  $("#fitnessTicks").replaceChildren(...Array.from({ length: Math.min(rows.length, 5) }, (_, i) =>
+    actNode("span", rows[Math.round(i * last / Math.min(last, 4))].generation)));
+  const plot = $("#fitnessPlot");
+  plot.setAttribute("aria-valuemin", rows[0].generation);
+  plot.setAttribute("aria-valuemax", rows[last].generation);
+  let index;
+  function inspect(i) {
+    index = Math.max(0, Math.min(last, i));
+    const start = Math.max(0, index - width + 1);
+    const label = start === index ? "Gen " + rows[index].generation
+      : `Gen ${rows[start].generation}–${rows[index].generation}`;
+    $("#fitnessRange").textContent = label;
+    $("#fitnessCursor").style.left = 100 * index / last + "%";
+    const summary = lines.map(({ id, values }) => {
+      const value = fitnessLabel(values[index]);
+      $("#fitness" + id).textContent = value;
+      return id + " " + value;
+    });
+    plot.setAttribute("aria-valuenow", rows[index].generation);
+    plot.setAttribute("aria-valuetext", label + ", " + summary.join(", "));
+  }
+  plot.onpointermove = plot.onpointerdown = (e) => {
+    const box = plot.getBoundingClientRect();
+    inspect(Math.round(last * (e.clientX - box.left) / box.width));
+  };
+  plot.onpointerleave = (e) => { if (e.pointerType === "mouse") inspect(last); };
+  plot.onkeydown = (e) => {
+    const next = { ArrowLeft: index - 1, ArrowRight: index + 1, Home: 0, End: last }[e.key];
+    if (!Number.isInteger(next)) return;
+    e.preventDefault();
+    inspect(next);
+  };
+  inspect(last);
 }
 
 // Stable IDs keep both the stack order and colors independent of the current standings.
@@ -1033,6 +1114,22 @@ function assessments(t) {
 
 function decisionMetrics(t) {
   const m = t.metrics;
+  show("#bossMetrics", Array.isArray(m?.bosses));
+  if (Array.isArray(m?.bosses)) {
+    const count = m.bosses.reduce((sum, b) => sum + b.attempts, 0);
+    $("#bossSummary").textContent = `Gen ${t.detail.generation} · ` +
+      (count ? `${fmt(count)} fight${count === 1 ? "" : "s"}` : "No boss encounters");
+    show("#bossResults", count > 0);
+    const name = (b) => itemName(b.boss.replace(/_BOSS$/, ""));
+    renderRows("#bossRows", m.bosses.map((b) => [
+      b.act, name(b), `${b.wins} / ${b.attempts}`, pct(b.wins / b.attempts),
+      b.hp?.toFixed(1), b.damage == null ? null : pct(b.damage / 100),
+      b.deck?.toFixed(1), b.relics?.toFixed(1), b.energy?.toFixed(2), b.damage_samples,
+    ]));
+    $("#bossDecks").replaceChildren(...m.bosses.filter((b) => b.cards?.length).map((b) =>
+      actNode("p", `Act ${b.act} · ${name(b)} — ` +
+        b.cards.map((c) => itemName(c.model_id) + " ×" + c.count).join(", "))));
+  }
   show("#actMetrics", !!m);
   if (!m) return;
   const ratio = (n, total) => total ? `${n} / ${total} · ${pct(n / total)}` : "—";
@@ -1262,7 +1359,10 @@ const actView = {
       this.summaryGeneration = summary?.generation;
       actStats(summary);
     }
-    if (!d) show("#actMetrics", false);
+    if (!d) {
+      show("#actMetrics", false);
+      show("#bossMetrics", false);
+    }
     show("#actPopulation", !!(d || champion));
     if (!d && !champion) return;
     $("#actPopulationTitle").textContent = "Generation " + generation +

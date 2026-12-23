@@ -405,7 +405,7 @@ returns the post-trial digest. See `tests.test_act_embeddings` and
 
 The historical act API trains through Act 3. `generation_seeds` preserves
 `seed_pair` for fixed runs and the first 100 adaptive generations. The
-[schedule](README.md#three-act-training) then widens to 5, 10 and 20.
+[schedule](README.md#three-act-training) then widens to 3, 5 and 10 for new runs, or 5, 10 and 20 for older runs.
 Shuffle each block of 20 by a digest of run, stage width, block and map.
 Use the recorded maps and draw for frozen replays. Across generations,
 `act_genetics.comparable_score` compares clears and fitness per map with
@@ -452,14 +452,14 @@ boolean `fresh` and integer `generations`. Only fresh requests accept optional
 booleans `adaptive` and `embeddings` and integer `population_size` (25, 50 or
 100). The size opts into dynamic species even for 25. Omitting it preserves
 the original fixed 25-slot API. The dashboard sends 50 by default with
-500 generations, `adaptive=false` and `embeddings=true`. Resume always uses
+500 generations, `adaptive=true` and `embeddings=true`. Resume always uses
 the stored settings and omits all three fields. Send only the current IDs to
 `/api/act-training/cancel`. All jobs share one worker slot.
 Act 1 uses `src.act_training.LIMIT` (1,000 total generations) for requests,
 history lookup and checkpoint reload. Two-room training has its own limit.
 
 Graph `avg_fitness` and `max_fitness` in chronological order, in displayed
-points (divide by ten and, on adaptive runs, by the map count). Both are derived from all completed network totals
+points (divide by ten and by the map count). Both are derived from all completed network totals
 on load or commit. Champion `fitness` is not necessarily the maximum because
 clears rank first. Never fill legacy scores with zero or graph partial batches.
 
@@ -543,7 +543,23 @@ Rank by the same complete results and seeded tiebreak as the champion.
 Use the top half of each group rounded up. Each surviving family copies
 its best member first. The global champion always takes slot zero.
 
-Schema 10 enables mean fitness first for new species runs. Rank shared
+Schema 11 adds `archive-breeding-v1`. Bind the archive flag into each
+experiment record. Publish the saved schedule and the fresh schedule separately.
+At width three, rotate around a 20-map permutation for 20 generations.
+After species breeding, [archive breeding](src/training/archive_breeding.py)
+uses a separate RNG seeded by run, generation and 11. Keep species elites,
+reconstruct three-generation descendant targets from qualified history and
+verify policy hashes before loading historical parents. Origins identify
+archive tiny, archive small and explore slots. The displayed species is the
+receiving family. See tests.test_archive_breeding and tests.test_species_campaign.
+
+History also includes bottom_fitness and top_fitness in mean per-network
+total tenths for the lower half (rounded down) and top tenth (rounded up).
+Optional [boss measurements](src/training/boss_stats.py) follow boss_result
+verification and aggregate into act.metrics.bosses. Preserve legacy replay
+when the saved trial predates these fields. See tests.test_boss_stats.
+
+Schema 10 enables mean fitness first for selective species runs. Rank shared
 generation scores as (fitness tenths, clears) for both winner and family
 selection. Keep raw ledger totals in their original order. Before breeding,
 [qualification](src/qualification.py) tests the winner on all 20 training

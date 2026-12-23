@@ -28,6 +28,35 @@ def simulate(runtime, parents, draw, progress, cancelled, *, seeds):
 
 
 class SpeciesCampaignTests(TestCase):
+    def test_archive_breeding_crosses_capacity_and_replays_after_reload(self):
+        folder = Path(self.enterContext(TemporaryDirectory()))
+        job = training.ActTraining(Runs(folder), (None,))
+        job.run_id, job.target, job.species_size = 19, 11, 25
+        job.archive = job.selective = job.adaptive = True
+        self.enterContext(patch.object(act_worker, "run_population", simulate))
+        panel = [campaign_case(seed, training.qualification.DRAW, 24, track=True)
+                 for seed in act_worker.TRAINING_POOL]
+        self.enterContext(patch.object(training.qualification, "evaluate", return_value=panel))
+        for i in range(10):
+            if job.population:
+                job.population[-1] = training.act_policy.policy(100+i)
+            job._generation(None)
+        origins = job.history[-1]["_lineage"]["next_origins"]
+        self.assertEqual(sum(o.startswith("archive ") for o in origins), 5)
+        resumed = training.ActTraining(Runs(folder), (None,))
+        self.assertEqual(resumed.history, job.history)
+        with patch.object(job.store, "save"):
+            job._generation(None)
+        with patch.object(resumed, "_archive_parent", side_effect=ValueError("bad archive")):
+            with self.assertRaisesRegex(ValueError, "bad archive"):
+                resumed._generation(None)
+        self.assertEqual(resumed.store.load()[3], resumed.history)
+        resumed._generation(None)
+        self.assertEqual(job.history, resumed.history)
+        self.assertEqual(resumed.store.load()[3], resumed.history)
+        for a, b in zip(job.population, resumed.population, strict=True):
+            self.assertEqual(act_worker.pack_policy(a), act_worker.pack_policy(b))
+
     def test_selective_evaluation_uses_verified_clone_for_unretained_winner(self):
         from src import measurements
         from src.frozen_champion import WeightsEvicted
@@ -108,6 +137,9 @@ class SpeciesCampaignTests(TestCase):
         row = view["history"][0]
         self.assertNotIn("_lineage", row)
         self.assertTrue(view["selective"])
+        self.assertTrue(view["archive_breeding"])
+        self.assertEqual(view["schedule"], ((100, 2), (250, 3), (400, 5), (1000, 10)))
+        self.assertEqual((row["bottom_fitness"], row["top_fitness"]), (60, 72))
         self.assertEqual(row["qualification"], dict(maps=20, fitness=600, clears=0))
         self.assertEqual(row["network"], 49)
         self.assertEqual(row["species_id"], view["detail"]["members"][49])

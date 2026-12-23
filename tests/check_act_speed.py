@@ -46,14 +46,14 @@ def measure(runtime, parents):
     return rows, seconds
 
 
-def campaign_digest(run, generation, cases, *, adaptive=False, size=training.SIZE):
-    seeds = training.generation_seeds(run, generation, adaptive)
+def campaign_digest(run, generation, cases, *, adaptive=False, size=training.SIZE, archive=False):
+    seeds = training.generation_seeds(run, generation, adaptive, archive=archive)
     training.evaluate(run, generation, cases, seeds=seeds, size=size)
     ordered = sorted(cases, key=lambda c: (c["seed"], c["network"]))
     return sha256(json.dumps(ordered, sort_keys=True, allow_nan=False).encode()).hexdigest()
 
 
-def snapshot(directory):
+def snapshot(directory, *, include_archive=False):
     """Read the next campaign population without opening the checkpoint for writing."""
     path = training.Checkpoints(directory).path
     if path.is_symlink():
@@ -79,16 +79,25 @@ def snapshot(directory):
             parents.append(model)
     if len(parents) != config.size:
         raise ValueError("Incomplete population")
-    return run, last + 1, parents, adaptive
+    result = run, last + 1, parents, adaptive
+    return (*result, config.archive) if include_archive else result
 
 
-def preflight(lanes, run, generation, parents, adaptive=False):
+def preflight(lanes, run, generation, parents, adaptive=False, archive=False):
     """Exercise the frozen population on every training map with each scheduled draw."""
-    width = len(training.generation_seeds(run, generation, adaptive))
-    size = len(worker.TRAINING_POOL) // width
-    block, offset = divmod(generation - 1, size)
-    batches = [training.generation_seeds(run, block * size + 1 + i, adaptive) for i in range(size)]
-    batches = batches[offset:] + batches[:offset]  # Start with the exact upcoming batch.
+    upcoming = training.generation_seeds(run, generation, adaptive, archive=archive)
+    width = len(upcoming)
+    if archive and adaptive:
+        # Exercise the exact upcoming batch. A stage may end mid-shuffle,
+        # and three-map groups leave a final pair in the 20-map pool.
+        rest = tuple(seed for seed in worker.TRAINING_POOL if seed not in upcoming)
+        batches = [upcoming, *(rest[i:i+width] for i in range(0, len(rest), width))]
+    else:
+        size = len(worker.TRAINING_POOL) // width
+        start = generation - (generation - 1) % size
+        batches = [training.generation_seeds(run, start + i, adaptive, archive=archive) for i in range(size)]
+        offset = generation - start
+        batches = batches[offset:] + batches[:offset]
     if sorted(s for seeds in batches for s in seeds) != sorted(worker.TRAINING_POOL):
         raise ValueError("Incomplete preflight map schedule")
     failed = steps = completed = 0
@@ -115,8 +124,8 @@ def preflight(lanes, run, generation, parents, adaptive=False):
 
 def replay_next(root, directory, repeats, expected):
     """Time identical full batches from a read-only snapshot, including host rollovers."""
-    run, n, parents, adaptive = snapshot(directory)
-    seeds = training.generation_seeds(run, n, adaptive)
+    run, n, parents, adaptive, archive = snapshot(directory, include_archive=True)
+    seeds = training.generation_seeds(run, n, adaptive, archive=archive)
     elapsed = []
     with worker.prepared(root, campaign=True) as lanes:
         for i in range(repeats):
@@ -124,7 +133,7 @@ def replay_next(root, directory, repeats, expected):
             rows = worker.run_population(lanes, parents, training.SPEC["draw_start"] + n,
                                          lambda *_: None, Event(), seeds=seeds)
             elapsed.append(perf_counter() - start)
-            digest = campaign_digest(run, n, rows, adaptive=adaptive, size=len(parents))
+            digest = campaign_digest(run, n, rows, adaptive=adaptive, size=len(parents), archive=archive)
             if expected is None:
                 expected = digest
             if expected != digest:
@@ -141,7 +150,7 @@ def campaign_check(root, generations, population_size=None):
         job = training.ActTraining(Runs(Path(temp)), (root,))
         job.run_id, job.target = RUN_ID, generations
         job.species_size = population_size
-        job.selective = population_size is not None
+        job.selective = job.archive = population_size is not None
         job.embeddings = population_size is not None
         elapsed = []
         start = perf_counter()
@@ -226,7 +235,7 @@ if __name__ == "__main__":
     if args.replay_next is None and (args.expect_digest is not None or args.batches is not None):
         parser.error("--expect-digest and --batches require --replay-next")
     if args.preflight is not None:
-        current = snapshot(args.preflight)
+        current = snapshot(args.preflight, include_archive=True)
         with worker.prepared(args.isolated_simulator, campaign=True) as runtime:
             preflight(runtime, *current)
         print(f"Preflight passed for the frozen generation {current[1]} population.", flush=True)

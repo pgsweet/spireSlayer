@@ -376,6 +376,10 @@ breakthroughs that enter the top ten earn a smaller bonus.
   per draw rises from 20% to 50%. Preserve champion copies, species protection
   and the population size. A species with only one eligible parent gains
   nothing from reweighting.
+- [x] New runs use the 2/3/5/10 schedule by default. Reserve archive
+  descendants for three generations with decay, keep exploration slots and
+  display fitness distributions and boss diagnostics. Offline coverage
+  verifies allocation and replay. Native beta compatibility remains unverified.
 - [ ] Compare with ordinary breeding at equal simulator trial budgets, including
   confirmation games. Track actual offspring counts, species diversity,
   held-out clears and time per generation. Check whether record holders'

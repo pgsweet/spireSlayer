@@ -11,7 +11,7 @@ import re
 
 from src import benchmark_worker as bridge
 from src.training import act_map, act_policy as act, species
-from src.training.act_genetics import WIDTHS
+from src.training.act_genetics import CAMPAIGN_WIDTHS
 from src.training.act_one import _require
 from src.training.room_choices import _coord
 from src.training.storage import unique_fields
@@ -216,7 +216,7 @@ def run_population(runtime, population, draw, progress, cancelled, *, seeds=SEED
     sizes = species.SIZES if lanes and lanes.campaign else (NETWORKS,)
     _require(isinstance(population, list) and len(population) in sizes, "Invalid Act population size")
     _require(type(draw) is int and 0 <= draw < 2**32, "Expected an unsigned 32-bit draw")
-    widths = WIDTHS if lanes and lanes.campaign else (2,)
+    widths = CAMPAIGN_WIDTHS if lanes and lanes.campaign else (2,)
     _require(len(seeds) == len(set(seeds)) in widths and set(seeds) <= set(TRAINING_POOL),
              "Expected a distinct set of training maps")
     return _run_trials(runtime, dict(enumerate(population)), draw, progress, cancelled, seeds)

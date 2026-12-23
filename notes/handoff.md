@@ -10,13 +10,16 @@ stopped unless requested.
   [Dashboard](http://127.0.0.1:8766/#simulator) on the PC, or the existing
   private [Tailscale route](../README.md#phone-access) on the phone. No
   live game window required. Never send live input or change the game save.
-- Run `271521073690616` saved generation **497**. The generation 498
+- Run `1177517786996430` completed **500 generations** under schema 10.
+  Generation 392, model #08 led qualification. The new schema 11 schedule,
+  archive descendants and exploration apply to new runs only. The public
+  beta failed both build fingerprints. Leave the running dashboard and
+  game alone during play. Recheck compatibility before native tests or
+  restarting the simulator dashboard. SpireObserver remains disabled.
+- Previous run `271521073690616` finished 500 generations. The generation 498
   [potion reward fix](plan.md#dynamic-species-and-simulator-regressions)
-  passed on a disposable checkpoint copy. The active run has not been
-  advanced by that test.
-  The [Live Play tab](http://127.0.0.1:8766/#live) ranks generation 417,
-  model 35 first. The next successful species save applies top-ten
-  retention. The verified local backup under `runs/pre-top10-271521073690616-g497`
+  passed on a disposable checkpoint copy. Generation 417, model 35 ranked
+  first in that run. The verified local backup under `runs/pre-top10-271521073690616-g497`
   contains this run's 497 champions and all 50 offspring. Measurement
   files remain in the original dashboard directory. A disposable migration
   reloaded all 19 assessments, 497 generations and 50 offspring.

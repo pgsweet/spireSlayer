@@ -103,19 +103,21 @@ test("New campaign options are independent, estimate scheduled trials and never 
   const { view: { simulator }, $ } = actFixture();
   const schedule = [[100, 2], [300, 5], [600, 10], [1000, 20]];
   simulator.data = { act: { generation: 99, run_id: 14, interval: 25, networks: 25, limit: 1000,
-    adaptive: true, embeddings: false, schedule } };
+    adaptive: true, embeddings: false, schedule, fresh_schedule: [[100, 2], [250, 3], [400, 5], [1000, 10]] } };
   $("#trainingLaunch").showModal = () => {};
   const input = $("#trainingGenerations");
   input.validity = { valid: true };
   Object.defineProperty(input, "valueAsNumber", { get: () => Number(input.value) });
   simulator.openLaunch(true, "act");
   assert.equal($("#campaignSettings").hidden, false);
-  assert.equal($("#actAdaptive").checked, false);
+  assert.equal($("#actAdaptive").checked, true);
   assert.equal($("#actEmbeddings").checked, true);
   assert.equal($("#actSize").value, "50");
-  assert.match($("#trainingPreview").textContent, /50,000 training trials · 20 Act 1 assessments/);
+  assert.match($("#trainingPreview").textContent, /120,000 training trials · 20 Act 1 assessments/);
+  assert.match($("#trainingPreview").textContent, /10,000 qualification trials/);
   assert.deepEqual({ ...simulator.trainingOptions() },
-    { kind: "act", fresh: true, generations: 500, adaptive: false, embeddings: true, population_size: 50 });
+    { kind: "act", fresh: true, generations: 500, adaptive: true, embeddings: true, population_size: 50 });
+  $("#actAdaptive").checked = false;
   $("#actSize").value = "25";
   $("#actSize").onchange();
   assert.equal(simulator.trainingOptions().population_size, 25);
@@ -124,11 +126,11 @@ test("New campaign options are independent, estimate scheduled trials and never 
   assert.equal($("#add400").hidden, true);
   $("#actAdaptive").checked = true;
   $("#actAdaptive").onchange();
-  assert.match($("#seedSchedule").textContent, /5 maps in generations 101–300/);
-  assert.match($("#trainingPreview").textContent, /80,000 training trials/);
+  assert.match($("#seedSchedule").textContent, /3 maps in generations 101–250/);
+  assert.match($("#trainingPreview").textContent, /60,000 training trials/);
   input.value = 1000;
   input.oninput();
-  assert.match($("#trainingPreview").textContent, /305,000 training trials/);
+  assert.match($("#trainingPreview").textContent, /185,000 training trials/);
   assert.match($("#trainingPreview").textContent, /40 .*assessments/);
   $("#actAdaptive").checked = false;
   $("#actAdaptive").onchange();
@@ -139,11 +141,11 @@ test("New campaign options are independent, estimate scheduled trials and never 
   $("#actAdaptive").checked = true;
   $("#actSize").value = "100";
   $("#actSize").onchange();
-  assert.match($("#trainingPreview").textContent, /1,220,000 training trials/);
+  assert.match($("#trainingPreview").textContent, /740,000 training trials/);
   assert.equal(simulator.trainingOptions().population_size, 100);
   simulator.openLaunch(true, "act");
   assert.deepEqual({ ...simulator.trainingOptions() },
-    { kind: "act", fresh: true, generations: 500, adaptive: false, embeddings: true, population_size: 50 });
+    { kind: "act", fresh: true, generations: 500, adaptive: true, embeddings: true, population_size: 50 });
   simulator.openLaunch(false, "act");
   assert.equal($("#add400").hidden, false);
   assert.equal($("#campaignSettings").hidden, true);
@@ -333,6 +335,52 @@ test("Elite choices exclude forced paths, survival includes them and missing off
     ["Burning Blood", "50", "2", "4.0%"]);
   view.decisionMetrics({ metrics: null });
   assert.equal($("#actMetrics").hidden, true);
+});
+
+test("Boss diagnostics preserve zero values and distinguish unavailable measurements", () => {
+  const { view, $ } = actFixture();
+  const metrics = { floors: [], relics: [], trials: 50, bosses: [
+    { act: 1, boss: "TEST_BOSS", attempts: 2, wins: 1, damage: 80, damage_samples: 2, hp: 50,
+      deck: 15, relics: 3, energy: 0, cards: [{ model_id: "BASH", count: 2 }] },
+    { act: 2, boss: "OTHER_BOSS", attempts: 1, wins: 0, relics: 4 },
+  ] };
+  view.decisionMetrics({ metrics, detail: { generation: 100 } });
+  assert.deepEqual($("#bossRows").children[0].children.map((el) => el.textContent),
+    ["1", "Test", "1 / 2", "50.0%", "50.0", "80.0%", "15.0", "3.0", "0.00", "2"]);
+  assert.deepEqual($("#bossRows").children[1].children.map((el) => el.textContent),
+    ["2", "Other", "0 / 1", "0.0%", "—", "—", "—", "4.0", "—", "—"]);
+  assert.match($("#bossDecks").children[0].textContent, /Bash ×2/);
+  view.decisionMetrics({ metrics: { ...metrics, bosses: [] }, detail: { generation: 101 } });
+  assert.equal($("#bossRows").children.length, 0);
+  assert.match($("#bossSummary").textContent, /No boss encounters/);
+  view.decisionMetrics({ metrics: null });
+  assert.equal($("#bossMetrics").hidden, true);
+});
+
+test("Population trends use per-map group means and independent qualification denominators", () => {
+  const { view, $ } = actFixture();
+  const history = [2, 3].map((maps, i) => ({
+    generation: 100 + i, cases: Array(maps), bottom_fitness: 0, avg_fitness: 500 * maps,
+    top_fitness: 700 * maps, max_fitness: (900 + 100 * i) * maps,
+    qualification: { maps: 20, fitness: 12000 },
+  }));
+  $("#fitnessWindow").value = "10";
+  view.actTrends(history);
+  assert.equal($("#populationTrends").hidden, false);
+  assert.equal($("#fitnessBest").textContent, "95.0");
+  assert.equal($("#fitnessTop").textContent, "70.0");
+  assert.equal($("#fitnessMean").textContent, "50.0");
+  assert.equal($("#fitnessLow").textContent, "0.0");
+  assert.equal($("#fitnessQualified").textContent, "60.0");
+  assert.match($("#fitnessPeaks").textContent, /Best 100.0 \(Gen 101\)/);
+  assert.doesNotMatch($("#fitnessLines").innerHTML, /NaN|undefined/);
+  $("#fitnessWindow").value = "1";
+  $("#fitnessWindow").onchange();
+  assert.equal($("#fitnessBest").textContent, "100.0");
+  $("#fitnessPlot").onkeydown({ key: "ArrowLeft", preventDefault() {} });
+  assert.equal($("#fitnessBest").textContent, "90.0");
+  view.actTrends([]);
+  assert.equal($("#populationTrends").hidden, true);
 });
 
 test("Inspecting a generation with fewer maps selects an available trial", () => {
