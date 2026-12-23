@@ -10,9 +10,10 @@ stopped unless requested.
   [Dashboard](http://127.0.0.1:8766/#simulator) on the PC, or the existing
   private [Tailscale route](../README.md#phone-access) on the phone. No
   live game window required. Never send live input or change the game save.
-- Run `271521073690616` saved generation **497**. Generation 498 hit the
-  1,600-step per-act validator with 1,650 steps on SPIRETRAIN06, network
-  0, draw 20498. This remains unresolved after the dashboard restart.
+- Run `271521073690616` saved generation **497**. The generation 498
+  [potion reward fix](plan.md#dynamic-species-and-simulator-regressions)
+  passed on a disposable checkpoint copy. The active run has not been
+  advanced by that test.
   The [Live Play tab](http://127.0.0.1:8766/#live) ranks generation 417,
   model 35 first. The next successful species save applies top-ten
   retention. The verified local backup under `runs/pre-top10-271521073690616-g497`

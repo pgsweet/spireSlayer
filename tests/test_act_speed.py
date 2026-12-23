@@ -31,6 +31,37 @@ def campaign_case(seed, draw, network, *, track=False):
 
 
 class SpeedTests(TestCase):
+    def test_generation_498_long_act_uses_campaign_budget(self):
+        case = campaign_case("SPIRETRAIN06", 20498, 0, track=True)
+        for steps in (1650, 4800):
+            case["steps"] = case["acts"][0]["steps"] = steps
+            worker.validate_case(case)
+        case["steps"] = case["acts"][0]["steps"] = 4801
+        with self.assertRaisesRegex(ValueError, "step budget"):
+            worker.validate_case(case)
+
+    def test_pilot_and_assessment_keep_the_single_act_limit(self):
+        for holdout, seed in ((False, "SPIRETRAIN06"), (True, worker.HOLDOUTS[0])):
+            case = result(seed, 20498, 0)
+            case["steps"] = 1600
+            worker.validate_case(case, holdout=holdout)
+            case["steps"] += 1
+            with self.assertRaisesRegex(ValueError, "step budget"):
+                worker.validate_case(case, holdout=holdout)
+
+    def test_campaign_limit_is_shared_across_acts(self):
+        from src.campaign import training_case
+        case = campaign_case("SPIRETRAIN06", 20498, 0)
+        second = case["acts"][0]
+        second.update(act=2, ancient="OTHER", steps=4800)
+        route = [dict(row=i, col=3, point_type="Boss" if i == 16 else "Monster") for i in range(1, 17)]
+        first = dict(second, act=1, ancient="NEOW", cleared=True, hp=10, steps=3100, route=route)
+        case.update(acts=[first, second], steps=4800)
+        worker.validate_case(training_case(case))
+        case["steps"] = second["steps"] = 4801
+        with self.assertRaisesRegex(ValueError, "step budget"):
+            worker.validate_case(training_case(case))
+
     def test_snapshot_reads_frozen_weights_and_rejects_bad_or_missing_slots(self):
         directory = Path(self.enterContext(TemporaryDirectory()))
         path = training.Checkpoints(directory).path

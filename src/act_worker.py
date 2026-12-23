@@ -25,6 +25,8 @@ TRAINING_POOL = SEEDS + tuple(f"SPIRETRAIN{i:02d}" for i in (
 
 
 NETWORKS = 25
+ACT_STEPS = 1600
+CAMPAIGN_STEPS = 4800
 _WORKERS = 4
 POOL_SIZE = max(1, min(12, (os.cpu_count() or 2) - 2))
 CAMPAIGN_WORKERS = min(16, os.cpu_count() or 2)
@@ -171,8 +173,10 @@ def validate_case(case, *, legacy=False, holdout=False, stage_number=1, campaign
              and _number(case["draw"]) < 2**32 and _model_id(case["boss"]) and _model_id(case["opening"])
              and re.fullmatch("[0-9a-f]{64}", _name(case["trace_sha256"])), "Invalid Act case identity")
     route = case["route"]
+    steps = _number(case["steps"])
+    _require(steps <= (CAMPAIGN_STEPS if campaign_stage else ACT_STEPS), "Exceeded Act step budget")
     _require(isinstance(route, list) and 1 <= len(route) <= act_map._ROWS
-             and len(route) <= _number(case["steps"]) <= 1600
+             and len(route) <= steps
              and 1 <= _number(case["fights"]) <= len(route), "Invalid Act route")
     # The pilot checks the boss against the native graph before reporting it.
     # Later acts can end one row before the input grid's maximum height.

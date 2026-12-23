@@ -25,7 +25,7 @@ def frozen_request(call, request):
     from tests.check_act_pilot import play
 
     def campaign(*args, **kwargs):
-        return play(*args, **kwargs, campaign=True, limit=4800, track=True)
+        return play(*args, **kwargs, campaign=True, limit=act_worker.CAMPAIGN_STEPS, track=True)
 
     return act_worker._trial(campaign, call, request, campaign=True)
 
@@ -58,6 +58,9 @@ def validate_training(case):
              all(type(case[k]) is int for k in ("clears", "damage_bonus", "elites", "fights",
                                                  "fitness", "hp", "points", "steps")),
              "Invalid campaign fields")
+    # Segment counters are cumulative. The host budgets the entire campaign,
+    # so a long act may use more than a third of the available steps.
+    _require(0 < case["steps"] <= act_worker.CAMPAIGN_STEPS, "Exceeded campaign step budget")
     acts = case["acts"]
     _require(isinstance(acts, list) and 1 <= len(acts) <= 3 and
              all(isinstance(a, dict) and a.keys() == stage_fields and

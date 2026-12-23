@@ -328,6 +328,13 @@ def _encode_decision(frame, legal, act_index, *, campaign=False, model=None):
                 rows[i, -3:] = cost / 100, params.get("option_index") == -1, params.get("is_proceed", False)
         _require({s for s in slots if s is not None} == legal.keys() and np.isfinite(vector).all(),
                  "Incomplete policy menu")
+        if kind == "custom_reward_choice" and None not in obs["visible"]["potions"]:
+            # The host enumerates every unclaimed potion even when pickup is a
+            # no-op. Validate the complete offer first and preserve slot order.
+            for i, (key, action, _, _) in enumerate(options):
+                if action == "choose_custom_reward" and legal[key]["parameters"]["reward_kind"] == "potion":
+                    slots[MENU + i] = None
+            _require(any(s is not None for s in slots), "No available custom reward")
         return Decision(vector, tuple(slots), extended, embeddings)
     except (KeyError, AttributeError, TypeError, IndexError, OverflowError) as exc:
         raise ValueError("Unsupported Act 1 input") from exc

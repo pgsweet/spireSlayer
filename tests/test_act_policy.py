@@ -198,8 +198,30 @@ class PolicyTests(unittest.TestCase):
                    action("skip_custom_rewards", "skip_custom_rewards")]
         frame = visible(menu("custom_reward_choice", actions, outstanding_rewards=offer))
         self.assertEqual(act.encode_act(frame).mask.sum(), 2)
+        inventory = frame["observation"]["visible"]
+        inventory["potions"] = ["BLOCK_POTION", "ENERGY_POTION", "ATTACK_POTION"]
+        full = deepcopy(frame)
+        decision = act.encode_act(frame, campaign=True)
+        self.assertEqual(decision.mask.sum(), 1)
+        self.assertEqual(decision.slots[act.MENU + 1], "skip_custom_rewards")
+        self.assertEqual(frame, full)
+        mixed = deepcopy(frame)
+        mixed["observation"]["outstanding_rewards"]["rewards"].append(dict(
+            reward_index=1, reward=dict(selected=False, implementation="RelicReward", kind="relic", model_id="R"),
+            children=[]))
+        relic = "choose_custom_reward:1:-1:0:relic:R"
+        mixed["legal_actions"].insert(1, action(relic, "choose_custom_reward",
+            reward_index=1, child_index=-1, option_index=0, reward_kind="relic", model_id="R"))
+        self.assertEqual(act.encode_act(mixed).slots[act.MENU:act.MENU + 3],
+                         (None, relic, "skip_custom_rewards"))
+        inventory["potions"][1] = None
+        self.assertEqual(act.encode_act(frame, campaign=True).mask.sum(), 2)
         offer["can_skip"] = False
         with self.assertRaises(ValueError):
+            act.encode_act(frame)
+        actions.pop()
+        inventory["potions"][1] = "P"
+        with self.assertRaisesRegex(ValueError, "No available custom reward"):
             act.encode_act(frame)
 
 

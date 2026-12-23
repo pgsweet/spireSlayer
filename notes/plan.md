@@ -324,6 +324,14 @@ enable native training or exceed the simulator budget in [AGENTS.md](../AGENTS.m
 
 ### Dynamic species and simulator regressions
 
+- [x] Reproduce generation 498 on SPIRETRAIN06, network 0, draw 20498.
+  The simulator offered Heart of Iron after all three potion slots filled.
+  The trial spent 1,467 of 1,650 steps on custom rewards, then failed
+  single-act budget validation. With unavailable pickups masked, the same
+  trial took 120 steps including four reward decisions. All 100 campaign
+  trials matched on worker reuse. A disposable generation 498 checkpoint
+  reloaded all 50 children and retained ten distinct champions.
+
 The last two 25-model fixed-pair runs with embeddings (`3244083835622030`
 and `2132110296526118`) scored 25,000 trials each. They reached the
 Act 1 boss 3,327 and 4,013 times and cleared it 184 and 166 times

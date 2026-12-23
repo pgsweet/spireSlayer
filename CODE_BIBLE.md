@@ -377,6 +377,14 @@ see [measured coverage](notes/plan.md#act-1-boss) before claiming parity.
 
 ### Campaign training
 
+The campaign host and validator share a 4,800-step total budget across all
+acts. Standalone Act 1 and assessment trials retain their 1,600-step limit.
+For custom rewards, `act_policy` verifies the host's entire menu, then
+masks potion pickups if the visible inventory has no empty slot. Preserve
+all other action positions. If nothing remains selectable, reject the
+trial. Old traces that sampled impossible pickups can diverge on replay.
+Regression coverage lives in `tests.test_act_policy` and `tests.test_act_speed`.
+
 Policy v3 uses [act_embeddings.py](src/training/act_embeddings.py) to
 evolve two tables of 2,048 four-value rows, one each for cards and relics.
 Each identity selects one row from each of eight blocks using the first

@@ -21,6 +21,7 @@ from src.training.rewards import ActOneTrial
 from src.training.room_choices import _coord
 from src.training.two_fights import _credit, _enemy_roster, _link, _name, _number
 from src.benchmark_worker import _lane, pack_policy, unpack_policy
+from src.act_worker import ACT_STEPS
 from tests.check_divine_catalog import BUILD, RUNS, verified_runtime
 from tests.check_linked import verify_decision
 from tests.check_linked_build import build, verify_sources
@@ -50,7 +51,7 @@ def _terminal_inventory(frame, boss, won):
     return dict(hp=hp, max_hp=maximum, deck=deck, relics=relics)
 
 
-def play(call, model, seed, draw, *, verbose=False, limit=1600, network=None, campaign=False, track=False):
+def play(call, model, seed, draw, *, verbose=False, limit=ACT_STEPS, network=None, campaign=False, track=False):
     hello = call("hello")
     subset = "Ironclad A0 frozen campaign v1" if campaign else "Ironclad A0 Act 1 pilot v2"
     _require(hello["server"] == "sts2-native-sim-godot" and hello["protocol_version"] == 1
