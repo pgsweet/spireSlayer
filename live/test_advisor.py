@@ -8,6 +8,7 @@ from uuid import uuid4
 import numpy as np
 from tempfile import TemporaryDirectory
 from unittest import TestCase
+from unittest.mock import patch
 
 from live.advisor import Champion, advise, load_champion
 from live.play import answer
@@ -20,6 +21,29 @@ from tests.test_room_choices import action
 
 
 class AdvisorTests(TestCase):
+    def test_species_defaults_to_ranked_champion_and_honors_explicit_selection(self):
+        directory = Path(self.enterContext(TemporaryDirectory()))
+        path = directory / "act-training.sqlite3"
+        db = self.enterContext(closing(sqlite3.connect(path)))
+        with db:
+            db.execute("CREATE TABLE active (id, run, gen, spec)")
+            db.execute("INSERT INTO active VALUES (1, 47, 497, ?)",
+                       (act_training._json(act_training.campaign_spec(False, True, 50)),))
+        champion = act_policy.policy(3, embeddings=True)
+        info = dict(run_id=47, generation=417, network=35)
+        with patch("live.advisor.frozen_champion.load_champion", return_value=(champion, info)) as read:
+            best = load_champion(path)
+            read.assert_called_once_with(directory, None)
+            self.assertEqual((best.generation, best.network), (417, 35))
+            load_champion(path, 417)
+            read.assert_called_with(directory, 417)
+            with db:
+                db.execute("UPDATE active SET spec=?",
+                           (act_training._json(act_training.campaign_spec(False, True)),))
+            read.return_value = champion, dict(info, generation=497, network=13)
+            self.assertEqual(load_champion(path).generation, 497)
+            read.assert_called_with(directory, 497)
+
     def test_request_token_and_legal_choice_or_refusal(self):
         champion = Champion(1, 2, 3, act_policy.policy(10, embeddings=True))
         frame = visible(combat_frame())

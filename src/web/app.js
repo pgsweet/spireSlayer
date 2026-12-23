@@ -22,6 +22,7 @@ const pages = {
   runs: "Training runs",
   model: "Model details",
   simulator: "Simulator",
+  live: "Live Play",
 };
 let page,
   runs = [],
@@ -47,6 +48,7 @@ function route() {
   const key = location.hash.slice(1);
   page = Object.hasOwn(pages, key) ? key : simulator.data ? "simulator" : "overview";
   if (config && page === "simulator" && !simulator.data) page = "overview";
+  if (config && page === "live" && !simulator.data?.act?.live_play) page = "overview";
   $("h1").textContent = pages[page];
   document.querySelectorAll("nav a").forEach((link) => {
     if (link.dataset.page === page) link.setAttribute("aria-current", "page");
@@ -98,12 +100,14 @@ $("#history tbody").onclick = (event) => {
 
 function render() {
   if (!config) return;
-  const native = page === "simulator";
+  const live = page === "live";
+  const native = page === "simulator" || live;
   show("#new", !native);
   show(".heading .actions", !native);
-  show("#simMode", native && simulator.data?.act);
-  show("#benchmarkPanel", native);
-  show("#startBench", native);
+  show("#simMode", !live && native && simulator.data?.act);
+  show("#benchmarkPanel", native && !live);
+  show("#startBench", native && !live);
+  show("#livePanel", live);
   show("#benchMenu", false);
   show("#download", false);
   show("#runMenu", !native && current && page !== "runs");
@@ -114,6 +118,7 @@ function render() {
     "#empty",
     !native && page !== "model" && (!runs.length || (page === "overview" && !current?.completed)),
   );
+  if (live) return livePlay.render(simulator.data?.act);
   if (native) return simulator.render();
   $("#empty").textContent = !runs.length
     ? "No synthetic runs yet"
@@ -455,6 +460,7 @@ async function refresh() {
     }
     simulator.data = benchmark;
     show('[data-page="simulator"]', !!benchmark);
+    show('[data-page="live"]', !!benchmark?.act?.live_play);
     if (detail?.id !== current?.id) pinnedGen = null;
     current = detail;
     if (idsChanged || first)
@@ -471,7 +477,7 @@ async function refresh() {
     $("#connection").className = "online";
     show("#problem", false);
     if (first) route();
-    else if (changed || page === "simulator") render();
+    else if (changed || page === "simulator" || page === "live") render();
     else if (page !== "model" && runs.length) table();
   } catch (error) {
     if (request !== revision) return;
@@ -483,6 +489,7 @@ async function refresh() {
     $("#startAct").disabled = true;
     $("#testChampion").disabled = true;
     $("#newAct").disabled = true;
+    $("#liveLaunch").disabled = true;
     $("#problem").textContent = "Update unavailable. Retrying automatically.";
     show("#problem", true);
     console.error(error);

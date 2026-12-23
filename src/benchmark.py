@@ -8,6 +8,8 @@ import time
 from threading import Event, Thread
 
 from .training.linked_policy import VERSION
+from .training import champion_archive
+from live import play
 from .linked_cases import compact, validate_cases
 from .linked_training import Training
 from .act_training import ActTraining
@@ -53,6 +55,9 @@ class Benchmarks:
         self.last_id = 0
         self.training = Training(runs, root, read)
         self.act = ActTraining(runs, root)
+        self.pilot = None
+        self.launching = False
+        self.play_error = None
         self.evaluation = None
         self.holdout = None
         path = runs.directory / "holdout.json"
@@ -99,10 +104,54 @@ class Benchmarks:
             if run and run["status"] == "running":
                 run = run | {"elapsed": time.monotonic() - self.started}
             active = next((i for i in ids if self.records[i]["status"] == "running"), None)
+            act = self.act.view(act_generation)
+            top = [h["generation"] for h in champion_archive.top(self.act.history)]
+            act["live_play"] = dict(top_generations=top, best_generation=top[0] if top else None,
+                                    game_open=self._game_open(), launching=self.launching, error=self.play_error)
             return dict(config=config(), ids=ids, run=run, active=active, training=self.training.view(generation),
-                        act=self.act.view(act_generation), evaluation=self.evaluation, holdout=self.holdout,
+                        act=act, evaluation=self.evaluation, holdout=self.holdout,
                         cancelling=bool(active and self.cancelled.is_set()),
                         busy=bool(self.runs.worker and self.runs.worker.is_alive()))
+
+    def _game_open(self):
+        if self.pilot and self.pilot.is_alive() and not self.launching:
+            return True
+        try:
+            return play.game_open()
+        except (ImportError, OSError):
+            return False
+
+    def launch_champion(self, run_id, generation, network):
+        with self.runs.lock:
+            if (self.runs.closed or self.launching or self._game_open()
+                    or (self.runs.worker and self.runs.worker.is_alive())
+                    or self.runs.directory.resolve() != play.ROOT / "runs/simulator-dashboard"
+                    or run_id != self.act.run_id
+                    or not any((h["generation"], h["network"]) == (generation, network)
+                               for h in champion_archive.top(self.act.history))):
+                return False
+            self.launching = True
+            self.play_error = None
+            # Keep the frozen game companion independent of training cancellation.
+            self.pilot = Thread(target=self._play, args=(run_id, generation, network), daemon=True)
+            try:
+                self.pilot.start()
+            except RuntimeError:
+                self.launching = False
+                raise
+            return True
+
+    def _play(self, run_id, generation, network):
+        try:
+            session = play.launch_selected(run_id, generation, network)
+            with self.runs.lock:
+                self.launching = False
+            play.monitor(*session)
+        except Exception:
+            LOG.exception("Live Play failed for generation %s", generation)
+            with self.runs.lock:
+                self.launching = False
+                self.play_error = "Live Play failed. Check the game, installed mod and dashboard log."
 
     def test_champion(self, run_id, generation, fresh_draw):
         if (type(run_id) is not int or run_id <= 0 or type(generation) is not int
@@ -113,6 +162,8 @@ class Benchmarks:
                     or self.act.run_id != run_id or generation > self.act.generation):
                 return None
             champion = self.act.history[generation - 1]
+            if not champion.get("weights_saved", True):
+                return None
             draw = secrets.randbelow(2**32) if fresh_draw else champion["cases"][0]["draw"]
             previous = self.evaluation
             self.evaluation = dict(run_id=run_id, generation=generation, network=champion["network"],

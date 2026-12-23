@@ -23,6 +23,7 @@
         </a>
         <nav aria-label="Main">
           <a href="#simulator" data-page="simulator" hidden><i data-icon="cpu"></i>Simulator</a>
+          <a href="#live" data-page="live" hidden><i data-icon="play"></i>Live Play</a>
           <a href="#overview" data-page="overview"><i data-icon="layout-dashboard"></i>Overview</a>
           <a href="#runs" data-page="runs"><i data-icon="history"></i>Runs</a>
           <a href="#model" data-page="model"><i data-icon="network"></i>Model</a>
@@ -53,6 +54,41 @@
         </div>
       </div>
       <p id="problem" role="alert" hidden></p>
+      <section id="livePanel" hidden>
+        <p id="liveEmpty" class="frame" hidden>No saved champions in this campaign yet.</p>
+        <div id="liveModels" hidden>
+          <section class="frame live-selection" aria-labelledby="liveModel">
+            <div class="row">
+              <h2 id="liveModel"></h2>
+              <span id="liveRank"></span>
+            </div>
+            <label class="select">
+              <select id="liveGeneration" aria-label="Saved champion"></select>
+              <i data-icon="chevron-down"></i>
+            </label>
+            <dl id="liveStats"></dl>
+            <button class="primary" id="liveLaunch" disabled>
+              <i data-icon="play"></i>Launch game
+            </button>
+            <p id="liveStatus" role="status"></p>
+            <div class="live-guide">
+              <h2>Combat controls</h2>
+              <p>Each fight starts paused. You handle the map, rewards and any extra prompts.</p>
+              <div class="row"><span><kbd>F8</kbd> Start or pause</span><span><kbd>F7</kbd> Faster</span><span><kbd>F9</kbd> Slower</span></div>
+            </div>
+          </section>
+          <section class="frame live-board" aria-labelledby="liveBoardTitle">
+            <h2 id="liveBoardTitle">Top champions</h2>
+            <p id="liveBoardNote"></p>
+            <div class="scroll">
+              <table aria-labelledby="liveBoardTitle">
+                <thead><tr><th>Rank</th><th>Generation</th><th>Model</th><th>Clears/map</th><th>Fitness/map</th><th>Floor</th></tr></thead>
+                <tbody id="liveRanks"></tbody>
+              </table>
+            </div>
+          </section>
+        </div>
+      </section>
       <section id="benchmarkPanel" hidden>
         <section id="actTraining" aria-labelledby="actTitle" hidden>
           <div class="row sim-heading">

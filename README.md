@@ -9,7 +9,10 @@ energy, starter card titles, costs, slot numbers and some enemy intents on an Ir
 combat screen. This screenshot reader sends no game input.
 
 The separate [Spire Observer combat pilot](live/README.md) can play solo
-Ironclad combat with a frozen champion. Launch with `live\Play.cmd`.
+Ironclad combat with a frozen champion. On the game PC, open
+[Live Play](http://127.0.0.1:8766/#live), select a champion from the active
+run's top ten and click **Launch game**. Keep the server running during play.
+The standalone `live\Play.cmd` also defaults to the best species champion.
 F8 starts or pauses each fight. F7 and F9 adjust the move preview delay.
 
 The [campaign](#three-act-training) trains Ironclad on Standard, Ascension 0,
@@ -34,8 +37,8 @@ Open [Simulator](http://127.0.0.1:8766/#simulator) using the
 [Windows simulator setup](#simulator-benchmark). **Campaign** is the default.
 Choose **Start training** or **New run** for 25, 50 or 100 Ironclad A0 networks.
 **Continue** uses the saved offspring and original training settings. Enter
-up to 1,000 generations total per run. Allow several GB for champion weights
-and additional space for trial history, especially with adaptive maps.
+up to 1,000 generations total per run. Allow space for the full offspring
+population and trial history, especially with adaptive maps.
 **Stop** discards the incomplete generation. A restart never starts work.
 For a longer continuation choose **Continue > 400 generations**, check the
 target, then **Continue training**. This adds 400 to the saved generation
@@ -141,9 +144,21 @@ newly completed generations. A relic associated with more clears may simply
 be more common in runs that survived longer. Choosing an elite and collecting
 a relic give no extra points. The existing reward for winning an elite remains.
 
-The local `runs/simulator-dashboard/act-training.sqlite3` stores the winning
-weights and every trial summary per completed generation, plus the active
-offspring. Starting a new run switches the visible history and replaces the
+The local `runs/simulator-dashboard/act-training.sqlite3` stores every trial
+summary and the active offspring. Species campaigns retain weights for
+the ten best distinct generation champions by act clears per map, then
+fitness per map. A tie favors the more recent generation. On the next
+successful save of an older species run, the same rule applies to that run's
+history. SQLite can reuse released pages without shrinking the file.
+Only retained weights support historical replay.
+
+Once ten distinct champions qualify, a new entrant beating the cutoff gets
+a one-generation bonus when choosing a parent for small mutations within
+its species. A new record earns 4× weight, ranks 2–3 earn 2× and ranks
+4–10 earn 1.5×. Equal scores give incumbents priority for bonuses.
+Repeated weights receive no bonus. Assessment results never affect ranking.
+
+Starting a new run switches the visible history and replaces the
 resumable population on its first successful commit. Older champions remain
 in the database. Back up the database with the server stopped to keep an
 old population resumable. Two-fight checkpoints are independent.

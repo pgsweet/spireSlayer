@@ -1061,3 +1061,125 @@
     padding-inline: 8px 25px;
   }
 }
+
+/* Live Play */
+#liveModels {
+  display: grid;
+  grid-template-columns: minmax(350px, 1fr) minmax(0, 1.85fr);
+  gap: 20px;
+  align-items: start;
+}
+#liveEmpty, .live-selection {
+  padding: 24px;
+}
+#liveModel {
+  font-size: 24px;
+  letter-spacing: -.03em;
+}
+#liveRank {
+  color: var(--accent);
+  font-weight: 600;
+}
+.live-selection .select {
+  margin-top: 16px;
+}
+#liveStats {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 10px;
+  margin: 22px 0;
+}
+#liveStats dd {
+  text-align: right;
+  font-weight: 600;
+  margin: 0;
+}
+#liveStats dt, #livePanel p {
+  color: var(--sub);
+  font-size: 13px;
+}
+#liveLaunch {
+  width: 100%;
+}
+#liveStatus, .live-guide p {
+  margin-top: 10px;
+}
+.live-guide {
+  border-top: 1px solid var(--line);
+  padding-top: 20px;
+  margin-top: 20px;
+}
+.live-guide .row {
+  flex-wrap: wrap;
+  margin-top: 16px;
+  font-size: 12px;
+}
+.live-guide kbd {
+  padding: 2px 5px;
+  margin-right: 3px;
+  border: 1px solid var(--grid);
+  border-bottom-width: 2px;
+  border-radius: 4px;
+  background: var(--hover);
+}
+.live-board {
+  min-width: 0;
+  overflow: hidden;
+}
+.live-board h2 {
+  margin: 22px 22px 6px;
+}
+#liveBoardNote {
+  margin: 0 22px 18px;
+}
+.live-board :is(td, th) {
+  padding: 12px 10px;
+  text-align: right;
+}
+.live-board :is(td, th):first-child {
+  padding-left: 22px;
+  text-align: left;
+}
+.live-board :is(td, th):last-child {
+  padding-right: 22px;
+}
+#liveRanks tr {
+  cursor: pointer;
+}
+#liveRanks tr:hover {
+  background: var(--hover);
+}
+#liveRanks tr:has([aria-pressed=true]) {
+  background: color-mix(in srgb, var(--accent) 9%, transparent);
+  box-shadow: inset 3px 0 var(--accent);
+}
+#liveRanks tr:has([aria-pressed=true]) td, #liveRanks button {
+  color: var(--accent);
+}
+#liveRanks button {
+  font-weight: 600;
+}
+@media (min-width: 901px) and (max-width: 1000px) {
+  nav:has([data-page=live]:not([hidden])) .icon {
+    display: none;
+  }
+}
+@media (max-width: 940px) {
+  #liveModels {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 570px) {
+  .live-selection {
+    padding: 16px;
+  }
+  .live-board :is(td, th) {
+    padding-inline: 7px;
+    font-size: 12px;
+  }
+}
+@media (max-width: 345px) {
+  nav:has([data-page=live]:not([hidden])) a {
+    font-size: 11px;
+  }
+}

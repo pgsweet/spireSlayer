@@ -315,6 +315,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._error(400)
             data = self.server.benchmarks.view(int(bench[1]) if bench[1] else None,
                                                generation=selection, act_generation=int(act) if act else None)
+            if data and "live_play" in data["act"]:
+                data["act"]["live_play"]["local"] = "X-Forwarded-Host" not in self.headers
             return self._send(200, data) if data else self._error(404)
         match = re.fullmatch(r"/api/runs/([1-9][0-9]{0,9})", path)
         if match:
@@ -339,7 +341,10 @@ class Handler(BaseHTTPRequestHandler):
         training = self.path in ("/api/training", "/api/training/cancel")
         act = self.path in ("/api/act-training", "/api/act-training/cancel")
         evaluation = self.path == "/api/campaign"
-        if self.path != "/api/runs" and not ((bench or training or act or evaluation) and self.server.benchmarks):
+        play = self.path == "/api/live/play"
+        if play and "X-Forwarded-Host" in self.headers:
+            return self._error(403)
+        if self.path != "/api/runs" and not ((bench or training or act or evaluation or play) and self.server.benchmarks):
             return self._error(404)
         if (len(self.headers.get_all("Content-Type", [])) != 1
                 or self.headers.get_content_type() != "application/json"):
@@ -355,6 +360,14 @@ class Handler(BaseHTTPRequestHandler):
             if len(body) != int(length):
                 return self._error(400)
             args = json.loads(body.decode("utf-8"), object_pairs_hook=unique_fields)
+            if play:
+                if (not isinstance(args, dict) or set(args) != {"run_id", "generation", "network"}
+                        or any(type(v) is not int for v in args.values())
+                        or min(args["run_id"], args["generation"]) < 1 or args["network"] < 0):
+                    return self._error(400)
+                if not self.server.benchmarks.launch_champion(**args):
+                    return self._error(409)
+                return self._send(202, {"started": True})
             if evaluation:
                 if not isinstance(args, dict) or set(args) != {"run_id", "generation", "fresh_draw"}:
                     return self._error(400)

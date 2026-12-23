@@ -1,0 +1,78 @@
+"""Exercise desktop launch selection without starting a game or reading user files."""
+from hashlib import sha256
+import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest import TestCase
+from unittest.mock import Mock, patch
+
+from live import play
+from live.advisor import Champion
+
+
+class LaunchTests(TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(TemporaryDirectory()))
+        self.game = self.root / "game"
+        dll = self.game / "data_sts2_windows_x86_64" / "sts2.dll"
+        dll.parent.mkdir(parents=True)
+        dll.write_bytes(b"test assembly")
+        self.manifest = self.game / "mods" / "SpireObserver" / "SpireObserver.json"
+        self.manifest.parent.mkdir(parents=True)
+        self.manifest.write_text('{"version":"0.2.0"}')
+        self.manifest.with_suffix(".dll").touch()
+        self.enterContext(patch.multiple(play, GAME=self.game, ROOT=self.root,
+                                         ASSEMBLY=sha256(dll.read_bytes()).hexdigest()))
+        self.enterContext(patch.dict(os.environ, LOCALAPPDATA=str(self.root)))
+        self.open = self.enterContext(patch.object(play, "game_open", return_value=False))
+        self.load = self.enterContext(patch.object(play, "load_champion",
+                                                    return_value=Champion(11, 417, 35, Mock())))
+        self.start = self.enterContext(patch.object(play.subprocess, "Popen"))
+
+    def test_selected_model_and_session_reach_monitor(self):
+        folder, champion, game = play.launch_selected(11, 417, 35)
+        self.load.assert_called_once_with(self.root / "runs/simulator-dashboard/act-training.sqlite3", 417)
+        self.assertIs(champion, self.load.return_value)
+        self.assertIs(game, self.start.return_value)
+        args, kwargs = self.start.call_args
+        self.assertEqual(args, ([str(self.game / "SlayTheSpire2.exe")],))
+        self.assertEqual(kwargs["cwd"], self.game)
+        self.assertEqual(kwargs["env"]["SPIRE_PILOT"], folder.name)
+        self.assertEqual(kwargs["env"]["SPIRE_OBSERVER"], "1")
+        self.assertEqual(folder.parent, self.root / "SpireSlayer/observer")
+        (folder / "request.json").touch()
+        game.poll.return_value = 0
+        with patch.object(play, "service") as service:
+            play.monitor(folder, champion, game)
+            service.assert_called_once_with(folder, champion, game)
+        self.assertFalse(folder.exists())
+
+    def test_changed_or_invalid_selection_never_launches(self):
+        for selection in ((12, 417, 35), (11, 418, 35), (11, 417, 36),
+                          (11, None, 35), (11, 417, 35.0), (False, 417, 35)):
+            with self.subTest(selection=selection), self.assertRaises(ValueError):
+                play.launch_selected(*selection)
+        self.start.assert_not_called()
+        self.assertFalse((self.root / "SpireSlayer").exists())
+
+    def test_existing_window_or_wrong_mod_never_starts_another_game(self):
+        self.open.return_value = True
+        with self.assertRaisesRegex(ValueError, "Close"):
+            play.launch_selected(11, 417, 35)
+        self.open.return_value = False
+        for manifest in ('{"version":"0.1.0"}', '[]'):
+            self.manifest.write_text(manifest)
+            with self.assertRaisesRegex(ValueError, "Install"):
+                play.launch_selected(11, 417, 35)
+        self.start.assert_not_called()
+
+    def test_failed_start_leaves_no_session_and_cli_can_retry_default(self):
+        self.start.side_effect = OSError("cannot launch")
+        with self.assertRaisesRegex(OSError, "cannot launch"):
+            play.launch_selected(11, 417, 35)
+        self.assertEqual(list((self.root / "SpireSlayer/observer").iterdir()), [])
+        self.start.side_effect = None
+        with patch.object(play, "monitor") as monitor:
+            play.launch()
+        self.assertIsNone(self.load.call_args.args[1])
+        monitor.assert_called_once()

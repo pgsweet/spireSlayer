@@ -45,29 +45,54 @@ def service(folder, champion, game):
             tmp.write_text(json.dumps(reply, allow_nan=False), encoding="utf-8")
             tmp.replace(folder / "reply.json")
             previous = stamp
-            print(reply.get("label") or reply["error"], flush=True)
+            if __name__ == "__main__" and sys.stdout is not None:
+                print(reply.get("label") or reply["error"], flush=True)
         except FileNotFoundError:
             continue
 
 
-def launch(generation=None):
+def game_open():
+    """Check the desktop without changing focus."""
+    import win32gui
+    return bool(win32gui.FindWindow(None, "Slay the Spire 2"))
+
+
+def launch_selected(run_id, generation, network):
+    """Start the exact saved parent picked in the dashboard, or fail closed."""
+    selection = run_id, generation, network
+    if (any(type(i) is not int for i in selection)
+            or run_id < 1 or generation < 1 or network < 0):
+        raise ValueError("Invalid champion selection")
+    return _start(generation, selection)
+
+
+def _start(generation, selection=None):
     dll = GAME / "data_sts2_windows_x86_64" / "sts2.dll"
     if sha256(dll.read_bytes()).hexdigest() != ASSEMBLY:
         raise ValueError("Game build changed. Recheck mod compatibility first.")
     manifest = GAME / "mods" / "SpireObserver" / "SpireObserver.json"
-    if json.loads(manifest.read_bytes())["version"] != "0.2.0" or not manifest.with_suffix(".dll").is_file():
+    mod = json.loads(manifest.read_bytes()) if manifest.is_file() else None
+    if not isinstance(mod, dict) or mod.get("version") != "0.2.0" or not manifest.with_suffix(".dll").is_file():
         raise ValueError("Install Spire Observer 0.2.0 first")
-    import win32gui
-    if win32gui.FindWindow(None, "Slay the Spire 2"):
+    if game_open():
         raise ValueError("Close the existing game before starting a pilot session")
     champion = load_champion(ROOT / "runs/simulator-dashboard/act-training.sqlite3", generation)
-    print(f"Frozen generation {champion.generation}, network {champion.network}. "
-          "F8 starts or pauses this fight. F7 faster, F9 slower.", flush=True)
+    if selection is not None and selection != (champion.run_id, champion.generation, champion.network):
+        raise ValueError("The selected champion has changed. Refresh Live Play.")
     session = uuid4().hex
     folder = Path(os.environ["LOCALAPPDATA"]) / "SpireSlayer" / "observer" / session
     folder.mkdir(parents=True)
     env = dict(os.environ, SPIRE_PILOT=session, SPIRE_OBSERVER="1", SteamAppId="2868840")
-    game = subprocess.Popen([str(GAME / "SlayTheSpire2.exe")], cwd=GAME, env=env)
+    try:
+        game = subprocess.Popen([str(GAME / "SlayTheSpire2.exe")], cwd=GAME, env=env)
+    except OSError:
+        folder.rmdir()
+        raise
+    return folder, champion, game
+
+
+def monitor(folder, champion, game):
+    """Serve the frozen parent for the life of this game process."""
     try:
         service(folder, champion, game)
     finally:
@@ -75,6 +100,13 @@ def launch(generation=None):
             for name in ("request.json", "reply.tmp", "reply.json", "request.json.tmp"):
                 (folder / name).unlink(missing_ok=True)
             folder.rmdir()
+
+
+def launch(generation=None):
+    folder, champion, game = _start(generation)
+    print(f"Frozen generation {champion.generation}, network {champion.network}. "
+          "F8 starts or pauses this fight. F7 faster, F9 slower.", flush=True)
+    monitor(folder, champion, game)
 
 
 if __name__ == "__main__":

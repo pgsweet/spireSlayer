@@ -10,7 +10,16 @@ stopped unless requested.
   [Dashboard](http://127.0.0.1:8766/#simulator) on the PC, or the existing
   private [Tailscale route](../README.md#phone-access) on the phone. No
   live game window required. Never send live input or change the game save.
-- Latest run `2132110296526118` completed **500 generations** on fixed
+- Run `271521073690616` saved generation **497**. Generation 498 hit the
+  1,600-step per-act validator with 1,650 steps on SPIRETRAIN06, network
+  0, draw 20498. This remains unresolved after the dashboard restart.
+  The [Live Play tab](http://127.0.0.1:8766/#live) ranks generation 417,
+  model 35 first. The next successful species save applies top-ten
+  retention. The verified local backup under `runs/pre-top10-271521073690616-g497`
+  contains this run's 497 champions and all 50 offspring. Measurement
+  files remain in the original dashboard directory. A disposable migration
+  reloaded all 19 assessments, 497 generations and 50 offspring.
+- Earlier run `2132110296526118` completed **500 generations** on fixed
   pairs with 25 models and learned embeddings. Its 20 historical reports
   are unchanged. Continue retains the pre-species breeding schedule.
   Use **New run** for [dynamic species](../README.md#three-act-training).

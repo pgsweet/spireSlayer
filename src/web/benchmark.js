@@ -126,6 +126,7 @@ const simulator = {
   },
   beginRequest() {
     this.sending = true;
+    $("#liveLaunch").disabled = true;
     $("#testChampion").disabled = true;
     $("#startAct").disabled = true;
     $("#newAct").disabled = true;
@@ -831,11 +832,116 @@ const speciesChart = {
   },
 };
 
+function liveChampions(t) {
+  const history = new Map(t.history.map((h) => [h.generation, h]));
+  return t.live_play.top_generations.map((id) => history.get(id))
+    .filter((h) => h?.cases?.length && h.weights_saved !== false && Number.isFinite(h.fitness));
+}
+
+const livePlay = {
+  run: null,
+  generation: null,
+  listKey: "",
+  notice: "",
+  select(generation) {
+    this.generation = generation;
+    this.notice = "";
+    this.render(simulator.data.act);
+  },
+  render(t) {
+    $("#context").textContent = "Slay the Spire 2 · Solo Ironclad · Ascension 0";
+    const state = t?.live_play;
+    const rows = state ? liveChampions(t) : [];
+    show("#liveEmpty", !rows.length);
+    show("#liveModels", rows.length);
+    $("#liveLaunch").disabled = true;
+    if (this.run !== t?.run_id) {
+      this.run = t?.run_id;
+      this.generation = null;
+      this.notice = "";
+    }
+    if (!rows.length) return;
+    if (this.generation == null) this.generation = state.best_generation ?? rows[0].generation;
+    const index = rows.findIndex((h) => h.generation === this.generation);
+    const chosen = rows[index];
+    $("#liveBoardNote").textContent = "Up to 10 distinct models across " + fmt(t.history.length) +
+      (t.history.length === 1 ? " generation" : " generations") +
+      " in this run. Ranked by act clears per map, then fitness per map.";
+    // Keep the focused row and select intact when only the game status changes.
+    const key = [this.run, ...rows.map((h) => h.generation)].join("-");
+    if (key !== this.listKey) {
+      this.listKey = key;
+      $("#liveGeneration").replaceChildren(...rows.map((h) => {
+        const option = actNode("option", "Generation " + h.generation + " · Model " + slotLabel(h.network));
+        option.value = h.generation;
+        return option;
+      }));
+      $("#liveRanks").replaceChildren(...rows.map((h, i) => {
+        const row = actNode("tr");
+        row.dataset.generation = h.generation;
+        const button = actNode("button", "Gen " + h.generation);
+        const cell = actNode("td");
+        cell.append(button);
+        const score = historyScores(h, true);
+        row.append(actNode("td", i + 1), cell, actNode("td", slotLabel(h.network)),
+          actNode("td", score.clears.toFixed(2)), actNode("td", fitnessLabel(score.fitness)), actNode("td", h.furthest));
+        return row;
+      }));
+    }
+    $("#liveGeneration").value = chosen?.generation ?? "";
+    for (const row of $("#liveRanks").children) {
+      row.querySelector("button").ariaPressed = String(Number(row.dataset.generation) === this.generation);
+    }
+    $("#liveModel").textContent = chosen ? "Model " + slotLabel(chosen.network) : "Choose a champion";
+    $("#liveRank").textContent = chosen ? (index === 0 ? "Best in run" : "Rank " + (index + 1)) : "";
+    const stats = chosen ? [
+      ["Training maps", chosen.cases.length], ["Total fitness", fitnessLabel(chosen.fitness)],
+      ["Act clears", chosen.clears], ["Furthest floor", chosen.furthest],
+    ] : [];
+    if (chosen?.species_id) stats.push(["Species", "S" + chosen.species_id]);
+    const assessment = chosen && t.measurements?.find((m) => m.generation === chosen.generation && m.network === chosen.network);
+    if (assessment) stats.push(["Act 1 assessment wins", assessment.wins + " / " + assessment.valid]);
+    $("#liveStats").replaceChildren(...stats.flatMap(([label, value]) => [actNode("dt", label), actNode("dd", value)]));
+    const block = !state.local ? "Launch from the local dashboard on the game PC."
+      : state.game_open ? "Close the open game before launching a new session."
+      : state.launching ? "Launching the game…"
+      : simulator.data.busy ? "Wait for the simulator to finish before launching."
+      : !chosen ? "Your selection left the top ten. Choose another champion." : "";
+    $("#liveLaunch").disabled = !!block || simulator.locked;
+    $("#liveStatus").textContent = state.error || block || this.notice || "Keep Steam open. The model stays fixed for this session.";
+  },
+  async launch() {
+    const t = simulator.data?.act;
+    if (!t?.live_play || simulator.locked || $("#liveLaunch").disabled) return;
+    const selected = liveChampions(t).find((h) => h.generation === this.generation);
+    if (!selected || this.run !== t.run_id) return;
+    simulator.beginRequest();
+    this.notice = "";
+    $("#liveStatus").textContent = "Requesting launch…";
+    try {
+      const response = await fetch("/api/live/play", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ run_id: t.run_id, generation: selected.generation, network: selected.network }),
+      });
+      if (!response.ok) this.notice = response.status === 409
+        ? "Selection unavailable or another job started. Check the refreshed list."
+        : "Launch failed. Check Steam and the combat mod on the game PC.";
+    } catch {
+      this.notice = "Connection lost. Check the game before retrying.";
+    } finally {
+      simulator.finishRequest();
+    }
+  },
+};
+
 function campaignPanel(t, champion) {
   show("#campaign", !!champion);
   if (!champion) return;
   $("#campaignModel").textContent = `Generation ${champion.generation} · ${slotLabel(champion.network)} · ${champion.cases.length} recorded maps`;
-  $("#testChampion").disabled = simulator.locked || simulator.data.busy;
+  const retained = champion.weights_saved !== false;
+  show("#campaign .actions", retained);
+  if (!retained) $("#campaignModel").textContent += " · Weights no longer saved";
+  $("#testChampion").disabled = !retained || simulator.locked || simulator.data.busy;
   const job = simulator.data.evaluation;
   const results = $("#campaignResults");
   if (!job || job.run_id !== t.run_id) {
@@ -1217,6 +1323,12 @@ const actView = {
 };
 
 document.addEventListener("DOMContentLoaded", () => {
+  $("#liveGeneration").onchange = (e) => livePlay.select(Number(e.target.value));
+  $("#liveRanks").onclick = (e) => {
+    const row = e.target.closest("tr[data-generation]");
+    if (row) livePlay.select(Number(row.dataset.generation));
+  };
+  $("#liveLaunch").onclick = () => livePlay.launch();
   const ramp = progressStops.map(([stop, color]) => color + " " + stop + "%").join(", ");
   document.querySelectorAll("#twoFights .bench-key").forEach((key) => {
     key.innerHTML = `<div class="progress-scale"><span>Lost fight 1</span><span>Act 1 boss defeated</span></div>

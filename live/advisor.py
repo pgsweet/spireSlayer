@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 import sqlite3
 
-from src import frozen_champion
+from src import act_training, frozen_champion
 from src.training import act_policy
 from src.training.policy import NeuralPolicy
 
@@ -19,22 +19,26 @@ class Champion:
 
 
 def load_champion(path, generation=None):
-    """Pin one saved parent for the advisor session, defaulting to the latest."""
+    """Pin a saved parent. Species runs default to their best retained champion."""
     path = Path(path)
     if path.name != "act-training.sqlite3" or path.is_symlink():
         raise ValueError("Expected the campaign checkpoint file")
     if not path.is_file():
         raise FileNotFoundError(path)
-    # The shared frozen loader normally selects the best historical generation.
-    # Read the pointer first, then pin that generation without holding a lock
-    # during the loader's independent verification of the saved results.
+    # Read the pointer without holding a lock during the frozen loader's
+    # independent verification of the saved results.
     with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
         db.execute("PRAGMA trusted_schema=OFF")
-        active = db.execute("SELECT run,gen FROM active WHERE id=1").fetchone()
+        active = db.execute("SELECT run,gen,spec FROM active WHERE id=1").fetchone()
     if not active:
         raise ValueError("No active campaign")
-    run_id, last = active
-    model, info = frozen_champion.load_champion(path.parent, last if generation is None else generation)
+    run_id, last, spec = active
+    if generation is None:
+        # Species retention can evict the latest generation. Let the shared
+        # loader rank the full run, preserving the latest default elsewhere.
+        if not act_training.is_campaign_spec(spec) or act_training.campaign_config(spec).species_size is None:
+            generation = last
+    model, info = frozen_champion.load_champion(path.parent, generation)
     if info["run_id"] != run_id:
         raise ValueError("Campaign changed while reading champion")
     for weights in model._parameters():

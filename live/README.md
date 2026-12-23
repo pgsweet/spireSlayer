@@ -1,6 +1,9 @@
 # Spire Observer combat pilot
 
-With Steam open and the game closed, run [Play.cmd](Play.cmd). Keep the
+With Steam open and the game closed, use [Live Play](http://127.0.0.1:8766/#live)
+on the game PC. Pick a champion from the current run and click **Launch game**.
+Keep the dashboard server running for the whole session. The phone view is
+for browsing only. Alternatively run [Play.cmd](Play.cmd) and keep the
 companion running. Use a separate test profile and choose solo Ironclad
 on Standard, Ascension 0. Enter a fight yourself. Each fight starts paused.
 
@@ -21,9 +24,10 @@ before taking over. Handle menus, card selection prompts, rewards and routes
 yourself. A blocked combat can resume after a prompt closes if AUTO is on.
 For unsupported decisions or a missing model, continue manually.
 
-The launcher uses the latest saved generation's winning parent. To select
-a generation from the active training run, use the project interpreter
-with `-m live.play --generation 497` from the repository root. The companion
+Species campaigns default to the best generation champion by act clears
+per map, then fitness per map. The standalone launcher keeps the latest
+default for earlier formats. To select a retained champion, use the project
+interpreter with `-m live.play --generation 417` from the repository root. The companion
 samples the policy's legal move probabilities. Training and checkpoint
 writes are disabled in this process.
 

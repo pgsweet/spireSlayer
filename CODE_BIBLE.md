@@ -535,6 +535,24 @@ Rank by the same complete results and seeded tiebreak as the champion.
 Use the top half of each group rounded up. Each surviving family copies
 its best member first. The global champion always takes slot zero.
 
+Schema 9 adds `top-ten-v1` to species runs. [Champion selection](src/training/champion_archive.py)
+deduplicates policy hashes and ranks generation winners with comparable_score.
+The first successful schema 9 commit prunes only the active run. Evicted
+rows store NULL model, the policy hash and a checksum binding it to the raw
+trial record. Verify old assessment headers against this identity. The
+latest parent is also recoverable from the checked slot-zero clone for
+immediate assessment. A first-time breakthrough can increase the winning
+parent's small-mutation draw weight for one breeding cycle.
+
+The simulator dashboard publishes ordered `act.live_play.top_generations`
+and `history[].weights_saved`. Local same-origin POST `/api/live/play`
+accepts only integer run_id, generation and network matching a listed
+champion. The server checks for an open game and a busy simulator, then
+starts a companion thread. The fixed launcher rechecks the exact parent
+and game build before starting the game. No launch from forwarded traffic.
+Check tests.test_champion_archive, tests.test_dashboard, live.test_launch
+and tests/live_play.test.cjs.
+
 Fitness sharing averages tied population percentiles over members, then
 over up to ten generations. Cube that average for proportional allocation
 by highest averages. Reserve two slots for new species through age ten

@@ -70,6 +70,47 @@ class DashboardTests(unittest.TestCase):
         for host in ("example.com", "127.0.0.1:1", "127.0.0.1.example.org"):
             self.assertEqual(self.request(Host=host)[0], 403)
 
+    def test_live_play_local_only_exact_top_ten_and_single_launch(self):
+        from live import play
+        path = "/api/live/play"
+        args = dict(run_id=47, generation=11, network=35)
+        valid = json.dumps(args)
+        self.assertEqual(self.post(valid, path)[0], 404)
+        self.directory = self.directory.parent / "runs/simulator-dashboard"
+        self.restart(Path("fake"))
+        b = self.server.benchmarks
+        b.act.run_id = 47
+        b.act.history = [dict(generation=i, network=35, clears=0, fitness=i, _model_hash=str(i))
+                         for i in range(1, 12)]
+        self.enterContext(patch.object(play, "ROOT", self.directory.parent.parent))
+        opened = self.enterContext(patch.object(play, "game_open", return_value=False))
+        launch = self.enterContext(patch.object(play, "launch_selected", return_value=("folder", "model", "game")))
+        release = Event()
+        monitor = self.enterContext(patch.object(play, "monitor", side_effect=lambda *a: release.wait(5)))
+        self.addCleanup(release.set)
+        host = f"pc.example.ts.net:{self.server.server_port}"
+        self.server.phone = ("pc.example.ts.net", "owner")
+        remote = {"Host": host, "X-Forwarded-Host": host, "Tailscale-User-Login": "owner"}
+        self.assertEqual(self.post(valid, path, Origin="http://" + host, **remote)[0], 403)
+        state = self.request("/api/benchmarks", **remote)[1]["act"]["live_play"]
+        self.assertFalse(state["local"])
+        self.assertEqual(state["top_generations"], list(range(11, 1, -1)))
+        self.assertEqual(state["best_generation"], 11)
+        for change in (dict(network=True), dict(path="bad"), dict(generation=-1), dict(run_id="47")):
+            self.assertEqual(self.post(json.dumps(args | change), path)[0], 400)
+        for change in (dict(run_id=1), dict(network=34), dict(generation=1)):
+            self.assertEqual(self.post(json.dumps(args | change), path)[0], 409)
+        opened.return_value = True
+        self.assertEqual(self.post(valid, path)[0], 409)
+        launch.assert_not_called()
+        opened.return_value = False
+        self.assertEqual(self.post(valid, path), (202, {"started": True}))
+        self.assertEqual(self.post(valid, path)[0], 409)
+        release.set()
+        b.pilot.join(5)
+        launch.assert_called_once_with(47, 11, 35)
+        monitor.assert_called_once_with("folder", "model", "game")
+
     def test_phone_config_uses_local_owner_and_requires_magicdns(self):
         status = {"BackendState": "Running", "CurrentTailnet": {"MagicDNSEnabled": True},
                   "Self": {"DNSName": "PC.example.ts.net.", "UserID": 2},
