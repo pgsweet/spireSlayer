@@ -338,6 +338,35 @@ These are repeated measurements on 50 maps and one draw.
 - [ ] Compare species and original breeding at equal trial budgets across
   multiple initial populations. These checks establish functionality only.
 
+### Proposed experiment — reward top-ten breakthroughs within a run
+
+Give a model that beats the run's previous best a better chance of
+producing several close descendants in the very next generation. Smaller
+breakthroughs that enter the top ten earn a smaller bonus.
+
+- Keep a run-local leaderboard of ten distinct sets of weights. Record the
+  generation, species, map count, raw score and comparable score. Persist it
+  with the checkpoint so resume cannot award the same bonus twice.
+- Rank by clear rate, then mean fitness per map. Raw totals favor generations
+  with more maps. Even averages can favor easy maps, so treat entries as
+  provisional until challengers and incumbents play the same fresh training
+  maps. Keep assessment maps strictly out of selection.
+- Start after ten distinct models have qualified. Only a new entry that
+  strictly beats the cutoff earns a bonus. Keep incumbents on ties and
+  ignore unchanged champion copies. A record must beat the previous number
+  one. Keep the normal top-half parent eligibility rule within each species.
+- For one breeding cycle, try giving a new record holder 4× the usual parent
+  draw weight, ranks 2–3 2×, and ranks 4–10 1.5×. Apply this to small
+  mutations within the species' existing offspring allocation. For example,
+  among five otherwise equally likely parents, a record holder's chance
+  per draw rises from 20% to 50%. Preserve champion copies, species protection
+  and the population size. A species with only one eligible parent gains
+  nothing from reweighting. Track how often that limits the experiment.
+- Compare with ordinary breeding at equal simulator trial budgets, including
+  confirmation games. Track actual offspring counts, species diversity,
+  held-out clears and time per generation. Check whether record holders'
+  descendants keep their advantage on new maps.
+
 ### Earlier experiments
 
 Both completed runs are backed up locally. Each used 25,000 scored trials.
