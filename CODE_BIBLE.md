@@ -432,8 +432,9 @@ GET `/api/benchmarks` returns `act.history` for the active run and one
 `/api/act-training` with the current integer `run_id` and `generation`,
 boolean `fresh` and integer `generations`. Only fresh requests accept optional
 booleans `adaptive` and `embeddings`. Omission preserves the original API
-defaults. The dashboard explicitly enables both on a new run. Resume always
-uses the stored settings. Send only the current IDs to
+defaults. On a new campaign the dashboard preselects 500 generations,
+`adaptive=false` and `embeddings=true`. Resume always uses the stored
+settings and omits both flags. Send only the current IDs to
 `/api/act-training/cancel`. All jobs share one worker slot.
 Act 1 uses `src.act_training.LIMIT` (1,000 total generations) for requests,
 history lookup and checkpoint reload. Two-room training has its own limit.

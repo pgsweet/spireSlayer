@@ -35,16 +35,17 @@ and additional space for trial history, especially with adaptive maps.
 **Stop** discards the incomplete generation. A restart never starts work.
 For a longer continuation choose **Continue > 400 generations**, check the
 target, then **Continue training**. This adds 400 to the saved generation
-without replacing the population. For a clean experiment choose **New run**
-and the **400 generations** preset.
+without replacing the population.
 
-New runs enable two independent settings. The dialog previews the total
-training trials and assessments before you start.
+**New run** defaults to 500 generations with two rotating maps per network
+and learned card and relic embeddings. This gives 25,000 scored trials
+and 20 Act 1 assessments. The dialog previews both totals before you start.
+You can change the generation count and either setting independently.
 
-- **Adaptive map count** gives each of the 25 networks the same maps
-  and action draw. Each block covers all 20 training maps before reshuffling.
-  Turn it off to keep two maps per generation.
-- **Learn card and relic embeddings** lets the same network evolve how
+- **Adaptive map count** is off by default. Enable it for the schedule
+  below. Both modes give all 25 networks the same maps and action draw.
+  Each block covers all 20 training maps before reshuffling.
+- **Learn card and relic embeddings** is on by default. It lets the network evolve how
   it represents each card and relic across the deck, hand, inventory,
   shops and choices. It learns from outcomes alone. Turn it off to use
   the original fixed identity features.

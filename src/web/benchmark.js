@@ -167,10 +167,8 @@ const simulator = {
     const settings = act && fresh && !!t.schedule;
     show("#campaignSettings", settings);
     if (settings) {
-      $("#actAdaptive").checked = $("#actEmbeddings").checked = true;
-      $("#seedSchedule").textContent = t.schedule.map(([end, count], i) =>
-        `${count} maps in generations ${i ? t.schedule[i - 1][0] + 1 : 1}–${end}`).join(", ") +
-        ". Turn off to keep 2 maps per generation.";
+      $("#actAdaptive").checked = false;
+      $("#actEmbeddings").checked = true;
     }
     if (act && !fresh && t.schedule) summary.textContent += " " + campaignConfig(t) + ".";
     if (act && !fresh && t.upcoming?.length)
@@ -179,17 +177,24 @@ const simulator = {
     $("#trainingRange").textContent = "(1 to " + max + ")";
     const input = $("#trainingGenerations");
     input.max = max;
-    input.value = Math.min(5, max);
+    input.value = Math.min(settings ? 500 : 5, max);
     show("#continuationOptions", act);
+    show("#add400", !settings);
     $("#add400").disabled = max < 400;
     input.oninput = () => {
+      const adaptive = fresh ? $("#actAdaptive").checked : t.adaptive;
+      if (settings) {
+        $("#seedSchedule").textContent = adaptive
+          ? t.schedule.map(([end, count], i) =>
+            `${count} maps in generations ${i ? t.schedule[i - 1][0] + 1 : 1}–${end}`).join(", ") + "."
+          : "2 maps per generation. Every network plays the same two maps, which rotate each generation.";
+      }
       const start = fresh ? 0 : t.generation;
       const target = start + input.valueAsNumber;
       $("#trainingTarget").textContent = input.validity.valid ? "Target: " + target : "";
       const preview = act && t.schedule && input.validity.valid;
       show("#trainingPreview", preview);
       if (!preview) return;
-      const adaptive = fresh ? $("#actAdaptive").checked : t.adaptive;
       const trials = campaignTrials(t, adaptive, start, target);
       const due = start > 0 && start % t.interval === 0 && !t.measurements?.some((s) => s.generation === start);
       const checks = Math.floor(target / t.interval) - Math.floor(start / t.interval) + Number(due);

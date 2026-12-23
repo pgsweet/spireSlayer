@@ -80,8 +80,17 @@ test("New campaign options are independent, estimate scheduled trials and never 
   Object.defineProperty(input, "valueAsNumber", { get: () => Number(input.value) });
   simulator.openLaunch(true, "act");
   assert.equal($("#campaignSettings").hidden, false);
-  assert.equal($("#actAdaptive").checked, true);
+  assert.equal($("#actAdaptive").checked, false);
   assert.equal($("#actEmbeddings").checked, true);
+  assert.deepEqual({ ...simulator.trainingOptions() },
+    { kind: "act", fresh: true, generations: 500, adaptive: false, embeddings: true });
+  assert.match($("#seedSchedule").textContent, /2 maps per generation/);
+  assert.match($("#trainingPreview").textContent, /25,000 training trials · 20 Act 1 assessments/);
+  assert.equal($("#add400").hidden, true);
+  $("#actAdaptive").checked = true;
+  $("#actAdaptive").onchange();
+  assert.match($("#seedSchedule").textContent, /5 maps in generations 101–300/);
+  assert.match($("#trainingPreview").textContent, /80,000 training trials/);
   input.value = 1000;
   input.oninput();
   assert.match($("#trainingPreview").textContent, /305,000 training trials/);
@@ -91,7 +100,13 @@ test("New campaign options are independent, estimate scheduled trials and never 
   assert.match($("#trainingPreview").textContent, /50,000 training trials/);
   assert.deepEqual({ ...simulator.trainingOptions() },
     { kind: "act", fresh: true, generations: 1000, adaptive: false, embeddings: true });
+  $("#actEmbeddings").checked = false;
+  $("#actAdaptive").checked = true;
+  simulator.openLaunch(true, "act");
+  assert.deepEqual({ ...simulator.trainingOptions() },
+    { kind: "act", fresh: true, generations: 500, adaptive: false, embeddings: true });
   simulator.openLaunch(false, "act");
+  assert.equal($("#add400").hidden, false);
   assert.equal($("#campaignSettings").hidden, true);
   assert.match($("#trainingPreview").textContent, /550 training trials/);
   assert.deepEqual({ ...simulator.trainingOptions() }, { kind: "act", fresh: false, generations: 5 });

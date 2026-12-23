@@ -10,16 +10,22 @@ stopped unless requested.
   [Dashboard](http://127.0.0.1:8766/#simulator) on the PC, or the existing
   private [Tailscale route](../README.md#phone-access) on the phone. No
   live game window required. Never send live input or change the game save.
-- The dashboard showed **500 completed generations** for the fixed-pair
+- The latest dashboard checkpoint has **260 completed generations** with
+  adaptive maps and learned embeddings. Its verified backup is under
+  `runs/baseline-1400816693619869-g260` with all ten assessments. The
+  [experiment summary](plan.md#experiments-after-the-500-generation-baseline)
+  records the two completed runs and the next comparison.
+- The earlier dashboard showed **500 completed generations** for the fixed-pair
   baseline. Its local backup under `runs/baseline-548070533329588-g500`
   reloaded with 283 Act 2 entries, no Act 3 entries and eight retries.
   Both generation 500 champion cases matched. Two isolated replays of
   generation 501 matched and were never saved. The 20 frozen assessment
   reports are separate from the database.
 - Check current state first. If busy, leave it running. **Continue** adds
-  generations with the original settings. **New run** enables adaptive
-  map counts and learned card and relic embeddings by default. It replaces the resumable
-  population on first successful save. Do not start either without user
+  generations with the original settings. **New run** defaults to 500
+  generations with two rotating maps and learned card and relic embeddings.
+  It replaces the resumable population on first successful save.
+  Do not start either without user
   direction. A cancelled job can resume from the last completed generation.
 
 ```powershell

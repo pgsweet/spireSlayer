@@ -308,9 +308,22 @@ enable native training or exceed the simulator budget in [AGENTS.md](../AGENTS.m
 
 ## Experiments after the 500-generation baseline
 
-The completed two-seed run is backed up locally. New runs can enable the
-schedule and the learned representations independently. Measure each
-change separately before drawing conclusions about learning.
+Both completed runs are backed up locally. Each used 25,000 scored trials.
+
+| Completed run | Act 1 boss encounters | Act 1 clears | Act 2 clears |
+| --- | ---: | ---: | ---: |
+| 500 generations, fixed pairs, original features | 3,984 | 283 | 0 |
+| 260 generations, adaptive maps, embeddings | 2,838 | 49 | 0 |
+
+On 244 matched valid Act 1 evaluations across 50 unseen maps and five
+action draws, the final champions cleared six and one respectively.
+The adaptive run retried four batches due to Crystal Sphere on SPIRETRAIN13.
+Each retry discarded a batch that had reached Act 2. The results are
+from one population per configuration and two settings changed together.
+
+The next comparison defaults to 500 generations with fixed pairs and
+embeddings. Keep scoring and mutation unchanged. This setup has yet to
+be measured over the full budget.
 
 1. **Independent learning measurements.** [Frozen Act 1 assessments](../README.md#unseen-maps)
    now run every 25 generations. The completed two-world baseline supplied
@@ -351,8 +364,9 @@ The isolated simulator checked a disposable v3 generation and reloaded all
 25 offspring and both champion traces. Frozen offspring completed 125,
 250 and 500 trials with no retries. Repeating all 500 matched every result,
 including traces and metrics. One fresh champion also completed 50 Act 1
-assessment maps. These checks establish compatibility. The effect on
-learning remains unmeasured.
+assessment maps. The fixed-pair embedding setup also passed a disposable
+50-trial check, including all 25 reloaded offspring and both frozen
+champion replays. These checks establish compatibility.
 
 The full schedule costs 305,000 scored trials before retries, versus
 50,000 at two seeds. Compare frozen champions across independent runs at
