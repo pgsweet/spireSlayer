@@ -88,8 +88,7 @@ def load_champion(directory: Path, generation: int | None = None) -> tuple[Neura
         winner, raw = _select(db, run_id, last, generation, modern, options)
         model, digest = db.execute("SELECT model,digest FROM champions WHERE run=? AND gen=?",
                                    (run_id, winner["generation"])).fetchone()
-        if model is None and options.species_size and spec == training._json(training.campaign_spec(
-                options.adaptive, options.embeddings, options.species_size)):
+        if model is None and training.compact_archive(spec, options):
             fingerprint = champion_archive.verify(raw, model, digest)
             if winner["generation"] != last:
                 raise WeightsEvicted(run_id, winner["generation"], winner["network"], fingerprint)

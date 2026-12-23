@@ -230,6 +230,12 @@ def campaign_config(spec):
     raise ValueError("Unknown campaign checkpoint")
 
 
+def compact_archive(spec, config):
+    """Only retention-enabled species checkpoints permit receipt-only rows."""
+    return config.species_size is not None and spec == _json(campaign_spec(
+        config.adaptive, config.embeddings, config.species_size, selective=config.selective))
+
+
 def campaign_options(spec):
     config = campaign_config(spec)
     return config.adaptive, config.embeddings
@@ -400,8 +406,7 @@ class Checkpoints:
             self.adaptive, self.embeddings = config.adaptive, config.embeddings
             self.species_size = config.species_size
             self.selective = config.selective
-            compact = self.species_size is not None and spec == _json(
-                campaign_spec(self.adaptive, self.embeddings, self.species_size, selective=self.selective))
+            compact = compact_archive(spec, config)
             batches, history = [], []
             lineage = None
             modern = False

@@ -28,6 +28,33 @@ def simulate(runtime, parents, draw, progress, cancelled, *, seeds):
 
 
 class SpeciesCampaignTests(TestCase):
+    def test_selective_evaluation_uses_verified_clone_for_unretained_winner(self):
+        from src import measurements
+        from src.frozen_champion import WeightsEvicted
+
+        folder = Path(self.enterContext(TemporaryDirectory()))
+        job = training.ActTraining(Runs(folder), (None,))
+        job.run_id, job.target, job.species_size, job.selective = 17, 3, 25, True
+        self.enterContext(patch.object(act_worker, "run_population", simulate))
+        self.enterContext(patch.object(measurements, "INTERVAL", 1))
+        panel = [campaign_case(seed, training.qualification.DRAW, 24, track=True)
+                 for seed in act_worker.TRAINING_POOL]
+        self.enterContext(patch.object(training.qualification, "evaluate", return_value=panel))
+        job._generation(None)
+        # An unchanged winner stays archived under its first appearance.
+        job.population[-1] = job.population[0]
+        job._generation(None)
+        self.assertFalse(job.history[-1]["weights_saved"])
+        header, _ = measurements._frozen(folder, job.run_id, 2)
+        self.assertEqual(header["policy"], job.history[-1]["_model_hash"])
+        with closing(sqlite3.connect(job.store.path)) as db, db:
+            db.execute("UPDATE population SET digest=zeroblob(32) WHERE slot=0")
+        with self.assertRaisesRegex(ValueError, "clone mismatch"):
+            measurements._frozen(folder, job.run_id, 2)
+        job._generation(None)
+        with self.assertRaises(WeightsEvicted):
+            measurements._frozen(folder, job.run_id, 2)
+
     def test_profiles_use_evidence_by_slot_and_keep_forced_elites_out_of_choices(self):
         cases = [campaign_case(training.SEEDS[0], 20001, slot, track=True) for slot in (2, 1, 0)]
         cases[0]["metrics"].update(elite_forced=1, relic_offered=2, relic_taken=1, relic_skipped=1)
