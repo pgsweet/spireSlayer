@@ -44,6 +44,9 @@ death or Act 3 victory, not just the first battle or the Act 1 boss.
   change the task. This is neither a controlled comparison nor game evidence.
 - [x] Train and evaluate a policy on verified isolated simulator transitions.
 - [ ] Recognize and verify a live decision loop. No gameplay input authorized.
+- [x] Compile the [standalone observer](../live/README.md) against v0.111.1
+  and verify C# observation replacement and Python reading on synthetic turns.
+- [ ] Verify mod loading and turn snapshots in a separate authorized profile.
 
 **Live capture conditions only.** Use Windows, a visible unobstructed game, English UI,
 one character (Ironclad, single-player Standard), and one recorded window

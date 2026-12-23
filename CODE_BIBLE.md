@@ -7,6 +7,10 @@ first-fight diagnostic still stops before rewards; it cannot run an act.
 
 **Campaign training uses the isolated simulator. Live capture is read-only.**
 
+The independent [Spire Observer prototype](live/README.md) exports one
+historical player-turn observation per game process to a local JSON file.
+Its reader has no connection to training or policy execution.
+
 ```text
 Visible window or saved PNG -> Frame -> vision -> text / JSON / annotated PNG
 

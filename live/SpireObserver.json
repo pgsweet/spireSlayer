@@ -1,0 +1,11 @@
+{
+  "id": "SpireObserver",
+  "name": "Spire Observer",
+  "author": "Spire Slayer",
+  "description": "Opt-in single-player combat turn observations for local diagnostics.",
+  "version": "0.1.0",
+  "has_pck": false,
+  "has_dll": true,
+  "affects_gameplay": false,
+  "dependencies": []
+}
