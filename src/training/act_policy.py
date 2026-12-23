@@ -32,6 +32,8 @@ _CONTEXT = 4 + BITS * (4 + MAX_POTIONS)
 _COMBAT = MAX_CARDS * (BITS + 1) + (1 + MAX_ENEMIES) * BITS * 3
 _OPTION = len(KINDS) + BITS + 3
 INPUTS = linked.INPUTS + _CONTEXT + _COMBAT + act_map.INPUTS + MAX_MENU * _OPTION
+# Covers typical menus. _forward checks the remaining values, even for disabled options.
+_SHORT_MENU = INPUTS - (MAX_MENU - 16) * _OPTION
 _HIDDEN = 48
 # A little-endian NaN cannot be the first legacy weight. This also rejects
 # a truncated embedding payload that happens to match the old byte count.
@@ -100,7 +102,7 @@ def _inventory(cards, items):
     return deck / 10, upgrades / 10, relics / 5
 
 
-def _context(state, embeddings=None):
+def _context(state, embeddings=None, *, out=None):
     hp, maximum = _number(state["current_hp"]), _number(state["max_hp"])
     _require(0 < hp <= maximum and state["deck"] and len(state["potions"]) <= MAX_POTIONS,
              "Invalid visible inventory")
@@ -108,13 +110,17 @@ def _context(state, embeddings=None):
     cards = tuple((c["model_id"], _number(c["upgrades"])) for c in state["deck"])
     encode_inventory = _inventory if embeddings is None else embeddings.inventory
     inventory = encode_inventory(cards, tuple(state["relics"]))
-    bottles = np.zeros((MAX_POTIONS, BITS), dtype=np.float32)
+    if out is None:
+        out = np.zeros(_CONTEXT, dtype=np.float64)
+    out[:4] = hp / 100, maximum / 100, _number(state["gold"]) / 100, _number(state["floor"]) / 20
+    rows = out[4:].reshape(4 + MAX_POTIONS, BITS)
+    rows[0] = _identity(state["boss"])
+    rows[1], rows[2], rows[3] = inventory
+    # Caller passes a slice of the fresh, zero-filled observation.
     for i, item in enumerate(state["potions"]):
         if item is not None:
-            bottles[i] = _identity(item)
-    return np.concatenate(([hp / 100, maximum / 100, _number(state["gold"]) / 100,
-                            _number(state["floor"]) / 20], _identity(state["boss"]),
-                           *inventory, bottles.ravel()))
+            rows[4 + i] = _identity(item)
+    return out
 
 
 def _potions(obs, slots, creatures):
@@ -219,7 +225,7 @@ class Decision:
             rng.random()
             return next(slot for slot in self.slots if slot is not None)
         mask = self.mask
-        prefix = None
+        prefix = None if self.extended_combat else _SHORT_MENU
         if not self.extended_combat and not mask[MENU:].any():
             prefix = linked.INPUTS + _CONTEXT + _COMBAT
             if mask[MAP:MENU].any():
@@ -269,7 +275,7 @@ def _encode_decision(frame, legal, act_index, *, campaign=False, model=None):
         slots = [None] * ACTIONS
         offset = linked.INPUTS
         embeddings = model if isinstance(model, EmbeddingPolicy) else None
-        vector[offset:offset + _CONTEXT] = _context(obs["visible"], embeddings)
+        _context(obs["visible"], embeddings, out=vector[offset:offset + _CONTEXT])
         offset += _CONTEXT
         kind = obs["decision"]["kind"]
         extended = False

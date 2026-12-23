@@ -35,6 +35,29 @@ def _inventory_indices(cards, relics):
     return deck, upgrades, items
 
 
+def _inventory(table, cards, relics):
+    indices, levels, items = _inventory_indices(cards, relics)
+    deck = table[CARD, indices].reshape(-1, WIDTH)
+    owned = table[RELIC, items].reshape(-1, WIDTH)
+    return deck.sum(axis=0) / 10, (deck * levels[:, None]).sum(axis=0) / 10, owned.sum(axis=0) / 5
+
+
+@lru_cache(maxsize=1)
+def _frozen_lookups(payload):
+    """Keep one worker table, keyed by immutable bytes. Never pin a whole network."""
+    table = np.ndarray(_SHAPE, dtype=np.float64, buffer=payload)
+
+    @lru_cache(maxsize=128)
+    def embedding(kind, name):
+        return np.frombuffer(table[kind, _indices(name)].tobytes(), dtype=np.float64)
+
+    @lru_cache(maxsize=16)
+    def inventory(cards, relics):
+        return tuple(np.frombuffer(v.tobytes(), dtype=np.float64) for v in _inventory(table, cards, relics))
+
+    return embedding, inventory
+
+
 class EmbeddingPolicy(NeuralPolicy):
     """Same decision network with two additional tables of heritable weights."""
 
@@ -60,11 +83,16 @@ class EmbeddingPolicy(NeuralPolicy):
         model._embeddings = tables.astype(np.float64, copy=True).reshape(_SHAPE)
         return model
 
+    def freeze_embeddings(self):
+        """Opt worker copies into lookup reuse. Cloning restores writable, uncached arrays."""
+        self._embeddings = np.ndarray(_SHAPE, dtype=np.float64, buffer=self._embeddings.tobytes())
+
     def embedding(self, kind, name):
+        if type(self._embeddings.base) is bytes:
+            return _frozen_lookups(self._embeddings.base)[0](kind, name)
         return self._embeddings[kind, _indices(name)].reshape(WIDTH)
 
     def inventory(self, cards, relics):
-        indices, levels, items = _inventory_indices(cards, relics)
-        deck = self._embeddings[CARD, indices].reshape(-1, WIDTH)
-        owned = self._embeddings[RELIC, items].reshape(-1, WIDTH)
-        return deck.sum(axis=0) / 10, (deck * levels[:, None]).sum(axis=0) / 10, owned.sum(axis=0) / 5
+        if type(self._embeddings.base) is bytes:
+            return _frozen_lookups(self._embeddings.base)[1](cards, relics)
+        return _inventory(self._embeddings, cards, relics)

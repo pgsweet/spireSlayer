@@ -27,6 +27,7 @@ TRAINING_POOL = SEEDS + tuple(f"SPIRETRAIN{i:02d}" for i in (
 NETWORKS = 25
 _WORKERS = 4
 POOL_SIZE = max(1, min(12, (os.cpu_count() or 2) - 2))
+CAMPAIGN_WORKERS = min(16, os.cpu_count() or 2)
 LANE_LIMIT = 64
 POLICY_BYTES = act.POLICY_BYTES
 ENCODED_SIZE = 4 * ((POLICY_BYTES + 2) // 3)
@@ -82,7 +83,7 @@ class _Lanes:
 @contextmanager
 def prepared(root, *, campaign=False):
     with (_read_lease(root), bridge.prepared(root, act=True, campaign=campaign) as runtime,
-          _Lanes(runtime, POOL_SIZE, campaign=campaign) as lanes):
+          _Lanes(runtime, CAMPAIGN_WORKERS if campaign else POOL_SIZE, campaign=campaign) as lanes):
         yield lanes
 
 
@@ -141,6 +142,8 @@ def _trial(play, call, request, *, holdout=False):
     _require(len(data) == size, "Wrong Act policy version or length")
     _require(sha256(data).hexdigest() == digest, "Act weight digest mismatch")
     model = unpack_policy(data)
+    if isinstance(model, act.EmbeddingPolicy):
+        model.freeze_embeddings()
     case = play(call, model, seed, draw, network=network)
     return [case, sha256(pack_policy(model)).hexdigest()]
 

@@ -57,7 +57,7 @@ class InferenceTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             act._context(state)
 
-    def test_act_sampling_requests_shorter_products_only_for_combat_and_map(self):
+    def test_act_sampling_requests_compact_products_for_combat_map_and_menu(self):
         model = act.policy(9)
         rng = np.random.default_rng(1)
         combat = act.linked.INPUTS + act._CONTEXT + act._COMBAT
@@ -65,7 +65,7 @@ class InferenceTests(unittest.TestCase):
             for decision in decisions():
                 decision.sample(model, rng)
         self.assertEqual([call.kwargs["prefix"] for call in predict.call_args_list],
-                         [combat, combat + act.act_map.INPUTS, None])
+                         [combat, combat + act.act_map.INPUTS, act.INPUTS - (act.MAX_MENU - 16) * act._OPTION])
 
     def test_mixed_trace_and_rng(self):
         sequence = decisions()
@@ -83,7 +83,8 @@ class InferenceTests(unittest.TestCase):
         rng = np.random.default_rng(10)
         model = act.policy(12)
         combat = act.linked.INPUTS + act._CONTEXT + act._COMBAT
-        for decision, prefix in zip(decisions()[:2], (combat, combat + act.act_map.INPUTS)):
+        short_menu = act.INPUTS - (act.MAX_MENU - 16) * act._OPTION
+        for decision, prefix in zip(decisions()[:3], (combat, combat + act.act_map.INPUTS, short_menu)):
             vector, mask = decision.vector, decision.mask
             for end in (0, prefix, (prefix + 63) // 64 * 64, act.INPUTS):
                 vector[:end] = rng.standard_normal(end)
