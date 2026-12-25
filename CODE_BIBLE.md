@@ -28,6 +28,13 @@ winning slot from archived cases, and validates rows with measurements.
 Group by Act host and intersect valid maps within the last common generation.
 Keep these reports outside selection. Test with tests.test_assessment_baseline.
 
+The [paired curriculum pilot](tests/check_curriculum.py) uses
+[paired_block](src/training/curriculum.py) on ten verified training
+matrices. Both arms start from the same offspring in memory. Campaign
+hosts select one parent per arm on all training maps. Only after selection
+does a separate Act 1 host evaluate the frozen pair. No dashboard writes.
+See tests.test_curriculum and tests.test_curriculum_experiment.
+
 ```text
 Visible window or saved PNG -> Frame -> vision -> text / JSON / annotated PNG
 

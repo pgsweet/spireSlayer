@@ -226,6 +226,16 @@ the same generation on maps valid for every run. `latest` shows each run's
 last assessment separately. These are interval champions and may differ
 from the model selected for Live Play.
 
+The separate [curriculum pilot](notes/plan.md#curriculum-pilot) compares
+shuffled and easy-first training at equal exposure. The following opt-in
+command runs 2,500 restricted campaign trials and 100 frozen Act 1 trials
+while the dashboard is idle. It writes no checkpoints. The last output
+line is JSON. A failed campaign batch aborts the comparison.
+
+```powershell
+.\.venv\Scripts\python.exe -B -W error -m tests.check_curriculum --isolated-simulator "D:\Steam\steamapps\common\Slay the Spire 2" --run-id 7
+```
+
 After saving every 25th generation, campaign training evaluates its
 frozen champion on the 50 Act 1 evaluation maps with action draw 71001.
 The reports live in separate `measurement-<run>-<generation>.json` files.

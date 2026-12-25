@@ -369,6 +369,28 @@ One fixed draw on reused holdouts cannot isolate a training change. The
 current run's qualification leader (generation 472, slot 19) is a different
 model. The archived results cover Act 1 only.
 
+### Curriculum pilot
+
+Run 7 used the original 25-network breeder and fixed identity features.
+After ten shared generations, one branch shuffled pairs and the other
+ordered the same 20 training maps from highest to lowest mean calibration
+fitness. Both used the same offspring, number of trials and draw at each
+generation. Each branch trained ten more generations. At generation 21
+each population played all 20 training maps with draw 20021. Freeze the
+winner under the original clears-first rule before comparing on draw 71001.
+
+| Order | Slot | Training fitness per map | Holdout mean floor | Holdout mean kills |
+| --- | ---: | ---: | ---: | ---: |
+| Shuffled | 10 | 90.69 | 6.22 | 5.92 |
+| Easy first | 20 | 85.695 | 6.92 | 6.50 |
+
+All 50 holdout maps were valid in both arms. Neither champion reached a
+holdout boss or cleared a training act on the final panel. Total time was
+88.07 s for 2,500 campaign trials and 100 Act 1 holdouts including setup.
+The calibration population changed between pairs. Ordering also changes
+which maps share a draw. One short experiment does not establish a benefit
+for the current species and embedding configuration. Leave defaults unchanged.
+
 ### Dynamic species and simulator regressions
 
 - [x] Reproduce generation 498 on SPIRETRAIN06, network 0, draw 20498.
