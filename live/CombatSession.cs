@@ -12,7 +12,7 @@ namespace SpireObserver;
 
 internal sealed class CombatSession(SceneTree tree, string directory)
 {
-    private readonly Pilot pilot = new(directory);
+    private readonly Pilot pilot = new(directory, Environment.GetEnvironmentVariable("SPIRE_PILOT_AUDIT") == "1");
     private CombatHud? hud;
     private CombatState? fight;
     private RunState? active;
@@ -64,6 +64,7 @@ internal sealed class CombatSession(SceneTree tree, string directory)
             {
                 if (executor != null) executor.AfterActionExecuted -= Completed;
                 fight = state;
+                HandPilot.Reset();
                 executor = null;
                 pilot.Wait("Changing rooms");
                 if (state != null)
@@ -91,6 +92,11 @@ internal sealed class CombatSession(SceneTree tree, string directory)
                     pilot.Wait("Waiting for game");
                 else if (state == null)
                     rooms.Tick(pilot, now, run);
+                else if (HandPilot.Confirm(run, state) is { } confirm)
+                    pilot.Tick(now, new { confirm.Token }, new() { ["confirm"] = confirm.Execute },
+                        menu: true, mechanical: "Confirm hand selection", handPrompt: true);
+                else if (HandPilot.Capture(run, state, out var picks) is { } choice)
+                    pilot.Tick(now, choice, picks, menu: true, handPrompt: true);
                 else if (CombatGate.BlockReason(state) is { } reason)
                     pilot.Wait(reason);
                 else
@@ -100,7 +106,7 @@ internal sealed class CombatSession(SceneTree tree, string directory)
                     pilot.Tick(now, frame, commands);
                 }
             }
-            if (!pilot.Running) rooms.Cancel();
+            if (!pilot.Running) CancelSelections();
             hud.Render(true, pilot.Running, pilot.Status, pilot.Next, pilot.History, pilot.DelayMs / 1000d);
             string status = $"{(pilot.Running ? "Auto" : "Paused")} · {pilot.DelayMs} ms · {pilot.Status}";
             if (lastStatus != status)
@@ -111,10 +117,16 @@ internal sealed class CombatSession(SceneTree tree, string directory)
         }
         catch (Exception e)
         {
-            rooms.Cancel();
+            CancelSelections();
             pilot.Pause("Observation failed · manual play required");
             GD.PrintErr($"Spire Observer paused: {e}");
         }
+    }
+
+    private void CancelSelections()
+    {
+        rooms.Cancel();
+        HandPilot.Reset();
     }
 
     private void Completed(GameAction action)

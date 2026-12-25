@@ -1,5 +1,6 @@
 """Exercise desktop launch selection without starting a game or reading user files."""
 from hashlib import sha256
+import json
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -39,6 +40,7 @@ class LaunchTests(TestCase):
         self.assertEqual(kwargs["cwd"], self.game)
         self.assertEqual(kwargs["env"]["SPIRE_PILOT"], folder.name)
         self.assertEqual(kwargs["env"]["SPIRE_OBSERVER"], "1")
+        self.assertEqual(kwargs["env"]["SPIRE_PILOT_AUDIT"], "0")
         self.assertEqual(folder.parent, self.root / "SpireSlayer/observer")
         (folder / "request.json").touch()
         game.poll.return_value = 0
@@ -46,6 +48,18 @@ class LaunchTests(TestCase):
             play.monitor(folder, champion, game)
             service.assert_called_once_with(folder, champion, game)
         self.assertFalse(folder.exists())
+
+    def test_audit_requires_support_and_explicit_opt_in(self):
+        with self.assertRaisesRegex(ValueError, "decision audits"):
+            play._start(417, audit=True)
+        self.start.assert_not_called()
+        self.manifest.write_text('{"version":"0.4.0"}')
+        folder, _, game = play._start(417, audit=True)
+        self.assertEqual(self.start.call_args.kwargs["env"]["SPIRE_PILOT_AUDIT"], "1")
+        game.poll.return_value = 0
+        play.monitor(folder, self.load.return_value, game)
+        self.assertEqual(json.loads(folder.with_suffix(".jsonl").read_bytes()),
+                         dict(event="session", run_id=11, generation=417, network=35, version="0.4.0"))
 
     def test_changed_or_invalid_selection_never_launches(self):
         for selection in ((12, 417, 35), (11, 418, 35), (11, 417, 36),
@@ -68,6 +82,9 @@ class LaunchTests(TestCase):
 
     def test_failed_start_leaves_no_session_and_cli_can_retry_default(self):
         self.start.side_effect = OSError("cannot launch")
+        self.manifest.write_text('{"version":"0.4.0"}')
+        with self.assertRaisesRegex(OSError, "cannot launch"):
+            play._start(417, audit=True)
         with self.assertRaisesRegex(OSError, "cannot launch"):
             play.launch_selected(11, 417, 35)
         self.assertEqual(list((self.root / "SpireSlayer/observer").iterdir()), [])

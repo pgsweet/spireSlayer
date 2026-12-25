@@ -28,10 +28,14 @@ confirming an already chosen card uses the same preview delay. A skipped
 room reward can remain visible until the model proceeds.
 
 Pause with F8 before taking over. The pilot waits on unrecognized screens
-and can resume as soon as a supported screen returns. Special event boards,
-modified map paths, incomplete card grids and in-combat selection prompts
-can require manual input. A pending action that cannot be confirmed pauses
-the pilot. No live end-to-end campaign has been verified yet.
+and can resume as soon as a supported screen returns. Version 0.4.0 handles
+simple hand selections such as exhaust, plus upgrade prompts. It verifies
+the native prompt, eligible cards and exact selected copies before confirming.
+Treasure choices require the visible holders to match the game's active
+relic vote. Special event boards, modified map paths, incomplete grids and
+partially completed manual selections may need manual input. Unconfirmed
+actions time out and pause the pilot. The new controls have offline coverage
+only. No live end-to-end campaign has been verified yet.
 
 Selective campaigns default to the best 20-map qualifier by mean fitness,
 then act clears. Earlier species runs use their saved rankings. The standalone launcher keeps the latest
@@ -60,7 +64,7 @@ the installed game directory. The build only reads the local assemblies.
 
 ```powershell
 dotnet build live/SpireObserver.csproj -c Release
-.\.venv\Scripts\python.exe -B -W error -m unittest live.test_observer live.test_advisor live.test_campaign_frames live.test_launch -v
+.\.venv\Scripts\python.exe -B -W error -m unittest live.test_observer live.test_advisor live.test_campaign_frames live.test_launch live.test_audit live.test_reward_probe -v
 ```
 
 With the game closed, install SpireObserver.dll and SpireObserver.json
@@ -85,3 +89,31 @@ replaces reply.json with the selected action ID or an error. A changed
 snapshot or a pause invalidates the request. The game can only execute a
 delegate rebuilt from the current legal action set. Session files normally
 disappear on game exit. Interrupted sessions may leave local observations.
+
+### Optional decision log
+
+For a supervised test with 0.4.0, use the standalone launcher from the
+repository root. This command **starts the game**. Use the separate test
+profile and the controls above. Dashboard launches leave logging off.
+
+```powershell
+.\.venv\Scripts\python.exe -B -m live.play --audit
+```
+
+The launcher prints a local JSONL path under
+`%LOCALAPPDATA%\SpireSlayer\observer`. It contains model identifiers,
+full supported decision frames, offers, accepted previews, dispatches,
+navigation and pauses. The file stays on this PC after exit. Keep it
+private and delete it when finished. To review a saved session offline,
+substitute the printed path below.
+
+```powershell
+.\.venv\Scripts\python.exe -B -m live.audit "C:\path\to\session.jsonl"
+```
+
+Compare `offers`, `preview`, `dispatched` and `next_change`. A preview
+can be cancelled. A dispatch means the local handler returned, which
+can include recording a skip or opening a card picker. Confirmations
+appear under `navigation`. Inventory changes are measured at the next
+model request, can include other effects and never span a logged pause.
+Inspect the game separately to verify what actually happened.

@@ -114,33 +114,46 @@ internal sealed class RoomPilot
 
     private static object? Treasure(RunState run, NTreasureRoom room, Dictionary<string, Action> commands)
     {
-        var options = new List<object>();
+        object[] options = [];
         bool opened = Read<bool>(room, "_hasChestBeenOpened");
+        bool choosing = Read<bool>(room, "_isRelicCollectionOpen");
         bool resolved = false;
         string kind;
         if (!opened)
         {
             var button = Read<NTreasureButton>(room, "_chestButton");
-            if (!Ready(button)) return null;
+            if (choosing || !Ready(button)) return null;
             commands.Add("open_treasure", button.ForceClick);
             kind = "treasure_open";
         }
         else
         {
             if (!Ready(room.ProceedButton)) return null;
-            if (Read<bool>(room, "_isRelicCollectionOpen"))
+            var collection = Read<NTreasureRoomRelicCollection>(room, "_relicCollection");
+            var relics = RunManager.Instance.TreasureRoomRelicSynchronizer.CurrentRelics;
+            if (choosing)
             {
-                var collection = Read<NTreasureRoomRelicCollection>(room, "_relicCollection");
-                var holder = collection.SingleplayerRelicHolder;
-                if (!Ready(holder) || holder.Relic?.Model == null || !room.ProceedButton.IsSkip) return null;
-                options.Add(new { option_index = 0, model_id = holder.Relic.Model.Id.Entry });
-                commands.Add("take", holder.ForceClick);
-                commands.Add("skip", room.ProceedButton.ForceClick);
+                // RelicPickingBegan completes when award animation starts, after the vote.
+                if (!room.ProceedButton.IsSkip || !collection.IsVisibleInTree() ||
+                    collection.IsQueuedForDeletion() || collection.RelicPickingBegan().IsCompleted ||
+                    Time.GetTicksMsec() <= Read<ulong>(collection, "_openedTicks") + 200) return null;
+                var holders = Read<List<NTreasureRoomRelicHolder>>(collection, "_holdersInUse");
+                var slots = holders.Select(holder =>
+                {
+                    var icon = holder.Relic;
+                    bool ready = Ready(holder) && icon != null && icon.IsVisibleInTree() && !icon.IsQueuedForDeletion();
+                    return new TreasureMenu.Holder(holder.Index, icon?.Model, holder.IsVisibleInTree(),
+                        ready ? holder.ForceClick : null);
+                }).ToArray();
+                if (TreasureMenu.Bind(relics, slots, r => r.Id.Entry, room.ProceedButton.ForceClick, commands)
+                    is not { } bound) return null;
+                options = bound;
                 kind = "treasure_relic_choice";
             }
             else
             {
-                if (room.ProceedButton.IsSkip) return null;
+                if (!TreasureMenu.CanLeave(room.ProceedButton.IsSkip,
+                    collection.RelicPickingFinished().IsCompletedSuccessfully, relics != null)) return null;
                 resolved = true;
                 commands.Add("leave_treasure", room.ProceedButton.ForceClick);
                 kind = "treasure_complete";

@@ -64,14 +64,17 @@ def launch_selected(run_id, generation, network):
     return _start(generation, selection)
 
 
-def _start(generation, selection=None):
+def _start(generation, selection=None, *, audit=False):
     dll = GAME / "data_sts2_windows_x86_64" / "sts2.dll"
     if sha256(dll.read_bytes()).hexdigest() != ASSEMBLY:
         raise ValueError("Game build changed. Recheck mod compatibility first.")
     manifest = GAME / "mods" / "SpireObserver" / "SpireObserver.json"
     mod = json.loads(manifest.read_bytes()) if manifest.is_file() else None
-    if not isinstance(mod, dict) or mod.get("version") != "0.3.0" or not manifest.with_suffix(".dll").is_file():
-        raise ValueError("Install Spire Observer 0.3.0 first")
+    if (not isinstance(mod, dict) or mod.get("version") not in ("0.3.0", "0.4.0")
+            or not manifest.with_suffix(".dll").is_file()):
+        raise ValueError("Install Spire Observer 0.4.0 first")
+    if audit and mod["version"] != "0.4.0":
+        raise ValueError("Install Spire Observer 0.4.0 for decision audits")
     if game_open():
         raise ValueError("Close the existing game before starting a pilot session")
     champion = load_champion(ROOT / "runs/simulator-dashboard/act-training.sqlite3", generation)
@@ -81,9 +84,19 @@ def _start(generation, selection=None):
     folder = Path(os.environ["LOCALAPPDATA"]) / "SpireSlayer" / "observer" / session
     folder.mkdir(parents=True)
     env = dict(os.environ, SPIRE_PILOT=session, SPIRE_OBSERVER="1", SteamAppId="2868840")
+    env["SPIRE_PILOT_AUDIT"] = "1" if audit else "0"
+    created = False
     try:
+        if audit:
+            with folder.with_suffix(".jsonl").open("x", encoding="utf-8") as stream:
+                created = True
+                header = dict(event="session", run_id=champion.run_id, generation=champion.generation,
+                              network=champion.network, version=mod["version"])
+                stream.write(json.dumps(header) + "\n")
         game = subprocess.Popen([str(GAME / "SlayTheSpire2.exe")], cwd=GAME, env=env)
     except OSError:
+        if created:
+            folder.with_suffix(".jsonl").unlink(missing_ok=True)
         folder.rmdir()
         raise
     return folder, champion, game
@@ -100,8 +113,10 @@ def monitor(folder, champion, game):
             folder.rmdir()
 
 
-def launch(generation=None):
-    folder, champion, game = _start(generation)
+def launch(generation=None, *, audit=False):
+    folder, champion, game = _start(generation, audit=audit)
+    if audit:
+        print(f"Decision audit at {folder.with_suffix('.jsonl')}", flush=True)
     print(f"Frozen generation {champion.generation}, network {champion.network}. "
           "F8 starts or pauses the run. F7 faster, F9 slower.", flush=True)
     monitor(folder, champion, game)
@@ -111,7 +126,9 @@ if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--generation", type=int)
+    parser.add_argument("--audit", action="store_true", help="Keep a local record of offers and dispatched actions")
     try:
-        launch(parser.parse_args().generation)
+        args = parser.parse_args()
+        launch(args.generation, audit=args.audit)
     except (ValueError, OSError, sqlite3.Error) as exc:
         parser.error(str(exc))

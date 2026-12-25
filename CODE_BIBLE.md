@@ -19,8 +19,19 @@ EventMenu supply explicit legal actions. CampaignProjection.Menu binds
 ordered native controls to the training builders via build_menu and
 command_ids. Never send callbacks or accept an arbitrary command from Python.
 Feedback for menu actions comes from a changed decision, while combat uses
-the executor. Test with live.test_observer, live.test_campaign_frames,
-live.test_launch and live.test_advisor.
+the executor. HandPilot can serve a pending action's own simple selection
+or upgrade task while the executor waits. It verifies native card references
+and uses CardMenu for ordered picks. TreasureMenu binds the active vote to
+the visible holders and gates Proceed on completed voting and animation.
+Test with live.test_observer, live.test_campaign_frames, live.test_launch
+and live.test_advisor.
+
+Standalone `live.play --audit` creates a local session header. Pilot
+appends request frames, previews, returned dispatches, navigation and
+pauses. [live.audit](live/audit.py) reuses live.advisor.decode for the
+legal mask and command labels. It compares snapshots up to the next
+request or pause. The log never supplies input. Test with live.test_audit
+and the compiled duplicate-card fixture in live.test_campaign_frames.
 
 [live.reward_probe](live/reward_probe.py) calls the frozen advisor on
 synthetic reward, choice and combat frames. It checks the command set

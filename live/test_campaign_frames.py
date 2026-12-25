@@ -9,7 +9,8 @@ from uuid import uuid4
 
 import numpy as np
 
-from live.advisor import Champion, advise
+from live.advisor import Champion, advise, decode
+from live.audit import decisions
 from live.play import answer
 from src.training import act_policy
 from tests.test_act_map import frame_for, point
@@ -36,13 +37,31 @@ def training_frames():
 
 
 class CampaignFrameTests(TestCase):
-    def test_dotnet_opening_and_map_match_training_and_allow_each_legal_option(self):
-        folder = Path(self.enterContext(TemporaryDirectory()))
+    @classmethod
+    def setUpClass(cls):
+        cls.folder = Path(cls.enterClassContext(TemporaryDirectory()))
         project = Path(__file__).parent / "checks" / "Fixture.csproj"
         subprocess.run(["dotnet", "run", "--project", str(project),
-                        "-p:UseSharedCompilation=false", "--", str(folder)], check=True)
+                        "-p:UseSharedCompilation=false", "--", str(cls.folder)], check=True)
+
+    def test_compiled_log_binds_second_identical_card_to_advisor_reply(self):
+        entries = [json.loads(line) for line in (self.folder / "hand.jsonl").read_bytes().splitlines()]
+        hand, = decisions(entries)
+        self.assertEqual(hand["dispatched_id"], "cards:1")
+        self.assertEqual(hand["dispatched"], hand["offers"][1])
+        self.assertNotEqual(hand["offers"][0], hand["offers"][1])
+        self.assertEqual(hand["pause"], "Fixture done")
+        model = act_policy.policy(2, embeddings=True)
+        model._b2.fill(0)
+        decision, _, _ = decode(entries[0]["frame"], model=model)
+        model._b2[np.flatnonzero(decision.mask)[1]] = 1000
+        reply = answer(entries[0], Champion(1, 2, 3, model), np.random.default_rng(1))
+        self.assertEqual(reply["action_id"], hand["dispatched_id"])
+        self.assertEqual(reply["label"], hand["dispatched"])
+
+    def test_dotnet_opening_and_map_match_training_and_allow_each_legal_option(self):
         for name, expected in training_frames():
-            captured = json.loads((folder / f"{name}.json").read_bytes())
+            captured = json.loads((self.folder / f"{name}.json").read_bytes())
             for embeddings in (False, True):
                 with self.subTest(name=name, embeddings=embeddings):
                     model = act_policy.policy(2, embeddings=embeddings)

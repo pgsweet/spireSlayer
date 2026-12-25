@@ -51,13 +51,25 @@ internal static class CampaignProjection
 
     // The launcher's assembly pin is required. Some selection state has no
     // public accessor. Read only known UI fields, failing closed on a mismatch.
-    public static T Read<T>(object owner, string name)
+    private static FieldInfo Field(object owner, string name)
     {
         for (var type = owner.GetType(); type != null; type = type.BaseType)
         {
             var field = type.GetField(name, BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.DeclaredOnly);
-            if (field != null && field.GetValue(owner) is T value) return value;
+            if (field != null) return field;
         }
         throw new InvalidOperationException($"Missing {owner.GetType().Name}.{name}");
+    }
+
+    public static T Read<T>(object owner, string name) =>
+        Field(owner, name).GetValue(owner) is T value ? value :
+            throw new InvalidOperationException($"Invalid {owner.GetType().Name}.{name}");
+
+    public static T? ReadNullable<T>(object owner, string name) where T : class
+    {
+        var field = Field(owner, name);
+        if (field.FieldType != typeof(T))
+            throw new InvalidOperationException($"Invalid {owner.GetType().Name}.{name}");
+        return (T?)field.GetValue(owner);
     }
 }

@@ -160,12 +160,13 @@ def _project(frame):
     return projected, {a["action_id"]: command for a, command in zip(actions, commands, strict=True)}
 
 
-def _decision(champion, frame):
+def decode(frame, *, model=None):
+    """Rebuild the same bindings for live sampling and offline audit labels."""
     try:
         frame, commands = _project(frame)
         obs = frame["observation"]
         decision = act_policy.encode_act(frame, act_index=obs["run"]["act_index"],
-                                         campaign=True, model=champion.model)
+                                         campaign=True, model=model)
         actions = frame["legal_actions"]
         if obs["decision"]["kind"] != "combat_action":
             labels = {a["action_id"]: _menu_label(a, obs) for a in actions}
@@ -187,7 +188,7 @@ def _decision(champion, frame):
 
 def advise(champion, frame):
     """Display probabilities without changing the training slot order used for sampling."""
-    decision, labels, commands = _decision(champion, frame)
+    decision, labels, commands = decode(frame, model=champion.model)
     probabilities = champion.model.probabilities(decision.vector, decision.mask)
     rows = [dict(action_id=commands[key] if commands else key, label=labels[key],
                  probability=float(probabilities[i]))
@@ -196,6 +197,6 @@ def advise(champion, frame):
 
 
 def choose(champion, frame, rng):
-    decision, labels, commands = _decision(champion, frame)
+    decision, labels, commands = decode(frame, model=champion.model)
     key = decision.sample(champion.model, rng)
     return dict(action_id=commands[key] if commands else key, label=labels[key])

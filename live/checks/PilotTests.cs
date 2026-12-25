@@ -11,7 +11,7 @@ static class PilotTests
     public static void Run(string path)
     {
         Directory.CreateDirectory(path);
-        var pilot = new Pilot(path);
+        var pilot = new Pilot(path, audit: true);
         int calls = 0;
         var commands = new Dictionary<string, Action> { ["strike"] = () => calls++ };
         void Tick(long now, int hand = 5) => pilot.Tick(now, new { hand }, commands);
@@ -39,6 +39,15 @@ static class PilotTests
         Tick(1900);
         Tick(2000);
         Check(calls == 1 && !pilot.History.Any(), "exactly one dispatch");
+        string[] Records() => File.ReadAllLines(path + ".jsonl");
+        var first = Records().Select(line => JsonSerializer.Deserialize<JsonElement>(line)).ToArray();
+        Check(first.Length == 3 && first[0].GetProperty("event").GetString() == "offer"
+              && first[0].GetProperty("frame").GetProperty("hand").GetInt32() == 5
+              && first[1].GetProperty("event").GetString() == "preview"
+              && first[2].GetProperty("event").GetString() == "dispatch"
+              && first[2].GetProperty("action_id").GetString() == "strike"
+              && first[2].GetProperty("request").GetGuid() == first[0].GetProperty("request").GetGuid(),
+              "bind actual dispatch to one stable offer");
         pilot.Completed("Strike");
         Tick(2100);
         Tick(2200);
@@ -59,6 +68,8 @@ static class PilotTests
         pilot.Toggle();
         Tick(3500, 3);
         Check(calls == 1 && !pilot.Running && pilot.Next == "", "pause cancels preview");
+        Check(Records().Count(line => line.Contains("\"dispatch\"")) == 1 &&
+              Records().Last().Contains("\"pause\""), "cancelled previews are not dispatches");
         pilot.Toggle();
         Tick(3600);
         Tick(3700);
@@ -107,5 +118,45 @@ static class PilotTests
         Check(calls == 3 && pilot.History.Count == 1, "room button dispatch waits for response");
         Tick(13300);
         Check(pilot.History.Last() == "Strike" && pilot.Running, "combat follows room without reset");
+        Tick(13400);
+        Answer();
+        Tick(13500);
+        Tick(13800);
+        Tick(13900, 4);
+        Check(calls == 4, "combat move pending");
+        void Hand(long now, int prompt) => pilot.Tick(now, new { prompt }, commands,
+            menu: true, handPrompt: true);
+        Hand(14000, 1);
+        Hand(14100, 1);
+        Answer();
+        Hand(14200, 1);
+        Hand(14500, 2);
+        Check(calls == 4 && pilot.Next == "", "new hand task cancels preview");
+        Hand(14600, 2);
+        Answer();
+        Hand(14700, 2);
+        Hand(15000, 2);
+        Hand(15100, 2);
+        Check(calls == 5 && pilot.History.Count == 2, "hand pick while combat move awaits completion");
+        pilot.Completed("Armaments");
+        Check(pilot.History.Last() == "Armaments", "executor confirms original move");
+
+        int dispatched = Records().Count(line => line.Contains("\"dispatch\""));
+        Tick(15500, 2);
+        Tick(15600, 2);
+        Answer();
+        Tick(15700, 2);
+        commands["strike"] = () => throw new InvalidOperationException("Native rejection");
+        try
+        {
+            Tick(16000, 2);
+            throw new Exception("Expected callback rejection");
+        }
+        catch (InvalidOperationException error) when (error.Message == "Native rejection")
+        {
+            pilot.Pause("Action rejected");
+        }
+        Check(Records().Count(line => line.Contains("\"dispatch\"")) == dispatched,
+              "failed callback was recorded as a dispatch");
     }
 }

@@ -54,6 +54,10 @@ death or Act 3 victory, not just the first battle or the Act 1 boss.
 - [x] Compile Spire Observer 0.3.0 and compare synthetic opening and map
   frames against the campaign policy in both network layouts. Preserve
   run-level pause, delay and history across rooms.
+- [x] Compile 0.4.0 with treasure voting and in-combat selection support.
+  Offline tests check incomplete holder sets, duplicate cards, pending
+  combat actions and stale previews. The [optional audit](../live/README.md#optional-decision-log)
+  distinguishes offers, model previews, local dispatch and navigation.
 - [ ] Verify live Neow options, routing, rewards, rest, shops, treasure,
   multi-enemy targeting, potion actions, prompts and fight
   boundaries in future authorized tests. Keep unsupported menus manual.
@@ -92,8 +96,8 @@ missed rewards remain open.
 - [ ] Some reward sequences end early. With Hefty Tablet, the pilot took
   the Injury but left the rare card behind. Trace both steps.
 - [ ] In chest rooms, the pilot leaves without taking the relic.
-- [ ] The mod cannot handle in-combat prompts to choose a card to upgrade
-  or exhaust. Check both prompts and the return to normal combat.
+- [ ] Verify both the upgrade and exhaust prompts in the game and the
+  return to normal combat on 0.4.0.
 - [ ] A model need not spend all its energy every turn. Check whether it
   can end a turn when playing more cards would hurt. Treat leftover
   energy as a diagnostic, not an automatic penalty.

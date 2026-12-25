@@ -52,8 +52,7 @@ internal static class CombatGate
             || room.Ui?.EndTurnButton is not { IsEnabled: true } endTurn || !endTurn.IsVisibleInTree())
             return "Waiting for combat controls";
 
-        var potions = NRun.Instance?.GlobalUi?.TopBar?.PotionContainer;
-        if (potions is null || HasPotionPopup(potions))
+        if (!PotionControlsReady())
             return "Waiting for potion controls";
 
         var cards = PileType.Hand.GetPile(player).Cards;
@@ -70,6 +69,9 @@ internal static class CombatGate
     }
 
     // Potion popups are children of their holder, outside the screen stack.
+    public static bool PotionControlsReady() =>
+        NRun.Instance?.GlobalUi?.TopBar?.PotionContainer is { } potions && !HasPotionPopup(potions);
+
     private static bool HasPotionPopup(Node node)
     {
         for (int i = 0; i < node.GetChildCount(); ++i)

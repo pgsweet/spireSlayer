@@ -39,4 +39,41 @@ static class CardMenuTests
         if (CardMenu.Choice("f", cards, 1, 2, Done, commands) != null || commands.Count != 0)
             throw new Exception("Incomplete card picker exposed a partial menu");
     }
+
+    public static void WriteHandAudit(string folder)
+    {
+        using var opening = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(folder, "event.json")));
+        var visible = opening.RootElement.GetProperty("observation").GetProperty("visible");
+        // Exercise the wire log, including distinct instances with the same name.
+        var commands = new Dictionary<string, Action>();
+        int picked = -1;
+        var choice = CardMenu.Choice("hand-1", [
+            new("STRIKE_IRONCLAD", false, () => picked = 0),
+            new("STRIKE_IRONCLAD", false, () => picked = 1)
+        ], 1, 1, null, commands);
+        var hand = new
+        {
+            terminated = false, victory = false, build_menu = true, command_ids = commands.Keys.ToArray(),
+            observation = new
+            {
+                schema_version = 2, terminal = false, victory = false, visible,
+                run = new { act_index = 0, ascension = 0, gold = 99 },
+                decision = new { kind = "card_choice" }, outstanding_choice = choice
+            }
+        };
+        string path = Directory.CreateDirectory(Path.Combine(folder, Guid.NewGuid().ToString("N"))).FullName;
+        var pilot = new Pilot(path, audit: true);
+        pilot.Toggle();
+        void Tick(long now) => pilot.Tick(now, hand, commands, menu: true, handPrompt: true);
+        Tick(0);
+        Tick(100);
+        var packet = JsonSerializer.Deserialize<JsonElement>(File.ReadAllBytes(Path.Combine(path, "request.json")));
+        var reply = new { request = packet.GetProperty("request"), action_id = "cards:1", label = "Second" };
+        File.WriteAllText(Path.Combine(path, "reply.json"), JsonSerializer.Serialize(reply));
+        Tick(200);
+        Tick(1700);
+        pilot.Pause("Fixture done");
+        if (picked != 1) throw new Exception("Wrong copy selected");
+        File.Copy(path + ".jsonl", Path.Combine(folder, "hand.jsonl"), true);
+    }
 }

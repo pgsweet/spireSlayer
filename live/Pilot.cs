@@ -4,7 +4,7 @@ namespace SpireObserver;
 
 // A pending plan is bound to one uninterrupted, stable decision. Only the
 // current capture's native delegates can be invoked, never data from Python.
-internal sealed class Pilot(string directory)
+internal sealed class Pilot(string directory, bool audit = false)
 {
     private static readonly JsonSerializerOptions Json = new() { PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower };
     private sealed record Reply(Guid Request, string? ActionId, string? Label, string? Error);
@@ -16,6 +16,21 @@ internal sealed class Pilot(string directory)
     private string? menuMove;
     private byte[]? sent;
     private readonly List<string> history = [];
+
+    // The opt-in log lives beside the temporary session. It never supplies
+    // commands, and only records a dispatch after its local handler returns.
+    private void Record(object entry)
+    {
+        try
+        {
+            File.AppendAllText(directory + ".jsonl", JsonSerializer.Serialize(entry, Json) + "\n");
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            audit = false;
+            Console.Error.WriteLine("Spire Observer could not continue the decision audit.");
+        }
+    }
 
     public IReadOnlyList<string> History => history;
     public bool Running { get; private set; }
@@ -35,6 +50,7 @@ internal sealed class Pilot(string directory)
 
     public void Pause(string reason)
     {
+        if (audit && Running) Record(new { @event = "pause", reason });
         Running = false;
         Wait(reason);
     }
@@ -78,9 +94,12 @@ internal sealed class Pilot(string directory)
     }
 
     public void Tick(long now, object frame, Dictionary<string, Action> commands,
-                     bool menu = false, ulong screen = 0, string? mechanical = null)
+                     bool menu = false, ulong screen = 0, string? mechanical = null,
+                     bool handPrompt = false)
     {
-        if (!Running || (pending && menuMove == null)) return;
+        // A combat action can suspend until its own hand selection is answered.
+        // Keep all ordinary actions blocked while the executor is still busy.
+        if (!Running || (pending && menuMove == null && !(menu && handPrompt))) return;
         byte[] current = JsonSerializer.SerializeToUtf8Bytes(new { screen, frame }, Json);
         if (sent is not null)
         {
@@ -109,6 +128,7 @@ internal sealed class Pilot(string directory)
             string path = Path.Combine(directory, "request.json");
             File.WriteAllBytes(path + ".tmp", JsonSerializer.SerializeToUtf8Bytes(new { request, frame }, Json));
             File.Move(path + ".tmp", path, true);
+            if (audit) Record(new { @event = "offer", request, frame });
             Status = "Waiting for model";
             return;
         }
@@ -133,6 +153,7 @@ internal sealed class Pilot(string directory)
             }
             preview = reply;
             previewAt = now;
+            if (audit) Record(new { @event = "preview", request, reply.ActionId, reply.Label });
         }
         long left = DelayMs - (now - previewAt);
         Status = "Next move";
@@ -147,7 +168,10 @@ internal sealed class Pilot(string directory)
         sentAt = now;
         pending = true;
         menuMove = menu ? preview.Label : null;
+        var plan = preview;
         Wait("Resolving move");
         execute();
+        if (audit) Record(new { @event = mechanical == null ? "dispatch" : "navigation",
+                                plan.Request, plan.ActionId, plan.Label });
     }
 }
