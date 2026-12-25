@@ -154,3 +154,7 @@ node --test tests/trial_progress.test.cjs
 4. For future speed work, profile long late-game campaigns, checkpoint
    writes and retries separately. More steps per trial can increase wall
    time even at the same steps per second.
+5. Investigate curriculum learning. Does starting with easier scenarios
+   and gradually increasing difficulty improve performance on unseen
+   campaigns compared with the current schedule at the same training budget?
+   Keep learning outcome-only and reserve holdout seeds for evaluation.
