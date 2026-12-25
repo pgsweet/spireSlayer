@@ -40,6 +40,19 @@ interpreter with `-m live.play --generation 417` from the repository root. The c
 samples the policy's legal move probabilities. Training and checkpoint
 writes are disabled in this process.
 
+## Inspect a frozen model offline
+
+From the repository root, run
+` .\.venv\Scripts\python.exe -B -m live.reward_probe --generation 472 `
+against a checkpoint retaining that generation. The report includes the
+run, model, weights digest, example inventory and probabilities for each
+legal action. It also rotates the same three cards through all six orders,
+with gold available and with gold marked resolved. Inventory stays fixed.
+Slot means include the probability mass assigned to non-card actions in
+the denominator. This reads the checkpoint without sampling moves,
+starting the game or running a simulator. See the
+[measured example](../notes/plan.md#campaign-playtest-follow-up).
+
 ## Install and check
 
 Build from the repository root with .NET 9 and STS2_GAME_ROOT pointing to

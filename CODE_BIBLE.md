@@ -22,6 +22,11 @@ Feedback for menu actions comes from a changed decision, while combat uses
 the executor. Test with live.test_observer, live.test_campaign_frames,
 live.test_launch and live.test_advisor.
 
+[live.reward_probe](live/reward_probe.py) calls the frozen advisor on
+synthetic reward, choice and combat frames. It checks the command set
+and probability mass, then groups all six orders of the same three-card
+offer by position and identity. See live.test_reward_probe.
+
 The offline [assessment comparison](src/assessment_baseline.py) verifies
 each policy hash against the champion or its eviction receipt, rechecks the
 winning slot from archived cases, and validates rows with measurements.

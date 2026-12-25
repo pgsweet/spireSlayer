@@ -68,6 +68,24 @@ Let a human launch the game and start runs. No multiplayer or background play.
 These are player observations. Check the offers the model received, its
 chosen actions and what the game actually applied before assigning a cause.
 
+**Offline evidence.** The [frozen probe](../live/README.md#inspect-a-frozen-model-offline)
+used run `1005279504291770`, generation 472, model #19 at a synthetic
+floor 6 with 58/80 HP and 115 gold. On a gold-only menu it assigned
+97.35% to leaving, 2.23% to taking gold and 0.43% to skipping gold.
+With gold available, the mean chances of taking each card position
+across all orders of Pommel Strike, Shrug It Off and Anger were
+67.2%, 3.0% and 7.2%. Marking gold resolved with inventory unchanged
+shifted those to 3.0%, 0.8% and 81.0%. Compare this position sensitivity
+when testing models that share weights across card options.
+
+The example Anchor chest gave Take 98.2%. A skippable three-rare
+Hefty Tablet example before Injury gave Skip 16.2%. The local build
+offers the rare choice before adding Injury, including when skipped.
+End turn was legal at both 1 and 3 energy. Immediate Fire Potion use
+had 21.7% and 22.2% probability respectively. These are individual
+synthetic menus. Actual play frequencies and the reasons for earlier
+missed rewards remain open.
+
 - [ ] Investigate skipped gold. The player sees no reason to leave free gold behind.
 - [ ] Card rewards sometimes appear to go unexamined. Check whether the
   model saw the card options before deciding to leave the room.
