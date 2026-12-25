@@ -353,6 +353,22 @@ enable native training or exceed the simulator budget in [AGENTS.md](../AGENTS.m
 
 ## Experiments after the 500-generation baseline
 
+### Matched frozen assessments
+
+The offline [comparison](../README.md#unseen-maps) checked 130 saved panels
+across seven runs and three Act 1 host versions. On the same host at generation
+500, 49 of 50 maps were valid for all three runs at draw 71001.
+
+| Run | Generation 500 slot | Boss entries | Clears |
+| --- | ---: | ---: | ---: |
+| 271521073690616 | 13 | 7 | 0 |
+| 1177517786996430 | 12 | 11 | 0 |
+| 1005279504291770 | 10 | 17 | 3 |
+
+One fixed draw on reused holdouts cannot isolate a training change. The
+current run's qualification leader (generation 472, slot 19) is a different
+model. The archived results cover Act 1 only.
+
 ### Dynamic species and simulator regressions
 
 - [x] Reproduce generation 498 on SPIRETRAIN06, network 0, draw 20498.

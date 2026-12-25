@@ -22,6 +22,12 @@ Feedback for menu actions comes from a changed decision, while combat uses
 the executor. Test with live.test_observer, live.test_campaign_frames,
 live.test_launch and live.test_advisor.
 
+The offline [assessment comparison](src/assessment_baseline.py) verifies
+each policy hash against the champion or its eviction receipt, rechecks the
+winning slot from archived cases, and validates rows with measurements.
+Group by Act host and intersect valid maps within the last common generation.
+Keep these reports outside selection. Test with tests.test_assessment_baseline.
+
 ```text
 Visible window or saved PNG -> Frame -> vision -> text / JSON / annotated PNG
 

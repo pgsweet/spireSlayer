@@ -219,6 +219,13 @@ play includes the selected card name when the simulator reports an error.
 
 ### Unseen maps
 
+Run `python -B -m src.assessment_baseline` to compare archived Act 1
+assessments offline. It reads the dashboard database and measurement files
+without changing them. Within each simulator build, `latest_common` compares
+the same generation on maps valid for every run. `latest` shows each run's
+last assessment separately. These are interval champions and may differ
+from the model selected for Live Play.
+
 After saving every 25th generation, campaign training evaluates its
 frozen champion on the 50 Act 1 evaluation maps with action draw 71001.
 The reports live in separate `measurement-<run>-<generation>.json` files.
