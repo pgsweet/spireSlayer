@@ -1,0 +1,16 @@
+diff --git a/src/Sts2.NativeSim.Core/PersistentNativeCombatEnvironment.cs b/src/Sts2.NativeSim.Core/PersistentNativeCombatEnvironment.cs
+--- a/src/Sts2.NativeSim.Core/PersistentNativeCombatEnvironment.cs
++++ b/src/Sts2.NativeSim.Core/PersistentNativeCombatEnvironment.cs
+@@ -202,5 +202,5 @@
+             !request.UseCharacterStartingLoadout || request.Seed is null ||
+             (request.Seed is not ("SPIRETEST1" or "SPIRETEST2") &&
+-             !System.Text.RegularExpressions.Regex.IsMatch(request.Seed, @"\ASPIRE(?:VAL[0-4][0-9]|TRAIN(?:0[0-35-8]|1[1-58-9]|2[135])|P[0-4][0-9]{2}|X0[0-4][0-9]|Y[01][0-9]{2})\z")) ||
++             !System.Text.RegularExpressions.Regex.IsMatch(request.Seed, @"\ASPIRE(?:VAL[0-4][0-9]|TRAIN(?:0[0-35-8]|1[1-58-9]|2[135])|P[0-4][0-9]{2}|X0[0-4][0-9]|Y[01][0-9]{2}|Z(?:0[0-9]|1[0-4])[0-9]{2}|W0[0-4][0-9]|V[0-2][0-9]{2})\z")) ||
+             request.Encounter != "first" || request.Enemies != null || request.RngCounters != null ||
+             request.Turn != 1 || request.RunContext != null || request.Energy != null || request.Stars != null)
+@@ -395,4 +395,4 @@
+             }
+-            var opening = action.Kind == "choose_map" && _runStage == "combat" && PlayerAlive() && !CombatContinues()
++            var opening = action.Kind == "choose_map" && _runStage == "combat" && PlayerAlive()
+                 ? _probe?.OpeningEnemies() : null;
+             var result = Capture(new { kind = action.Kind, action_id = actionId, elapsed_ms = timer.Elapsed.TotalMilliseconds,

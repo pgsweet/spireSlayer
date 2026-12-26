@@ -4,7 +4,7 @@ from collections import Counter, defaultdict
 import re
 
 from . import boss_stats
-from .act_map import _ROWS
+from .act_map import max_rows
 from .act_one import _require
 
 
@@ -145,8 +145,8 @@ def validate(metrics, acts=None):
     floors, held = metrics["floors"], metrics["held"]
     _require(isinstance(floors, list) and isinstance(held, list) and 1 <= len(floors) == len(held) <= 3
              and (acts is None or len(acts) == len(floors)), "Invalid campaign metric coverage")
-    for counts, names in zip(floors, held):
-        _require(isinstance(counts, list) and 1 <= len(counts) <= _ROWS
+    for index, (counts, names) in enumerate(zip(floors, held)):
+        _require(isinstance(counts, list) and 1 <= len(counts) <= max_rows(index)
                  and all(type(n) is int and n >= 0 for n in counts)
                  and isinstance(names, list) and len(names) <= sum(counts)
                  and bool(names) == bool(max(counts))

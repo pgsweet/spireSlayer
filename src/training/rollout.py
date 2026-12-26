@@ -8,6 +8,7 @@ import zlib
 from . import act_menus, act_policy
 from .act_one import _require
 from .act_reward import progress_fitness
+from .combat_targets import CombatTargets, turn_evidence
 from .future_targets import FutureTargets
 from .storage import unique_fields
 
@@ -56,18 +57,21 @@ def _digest(case, weights, raw):
 class Recorder:
     """Attach each increase in cumulative fitness to the last decision with alternatives."""
 
-    def __init__(self, *, outcomes=False, long_term=False):
+    def __init__(self, *, outcomes=False, long_term=False, combat=False):
         _require(type(outcomes) is bool and type(long_term) is bool and (not long_term or outcomes),
                  "Long-term targets require fight results")
+        _require(type(combat) is bool and (not combat or long_term), "Turn targets require long-term evidence")
         self.rows = []
         self.outcomes = outcomes
         self.long_term = long_term
+        self.combat = combat
+        self._steps = []
         self._ends = []
         self._fight = []
         self._prior_acts = 0
         self._credited = 0
 
-    def record(self, frame, action, act):
+    def record(self, frame, action, act, *, step=None):
         # Encoding now freezes nested state before the host advances, without
         # retaining a second tree of inventory, legal options and combat data.
         obs = _observation(frame["observation"], act, context=self.long_term)
@@ -75,15 +79,26 @@ class Recorder:
         if self.outcomes:
             row.append(None)
             if "combat" in obs:
+                if self.combat:
+                    _require(type(step) is int and step >= 0 and (not self._steps or step > self._steps[-1]),
+                             "Invalid combat step")
+                    self._steps.append(step)
                 self._fight.append(row)
+        if self.combat:
+            row.append(None)
         self.rows.append(row)
 
-    def fight_result(self, won, *, act=None, depth=None, hp=None, maximum=None):
+    def fight_result(self, won, *, act=None, depth=None, hp=None, maximum=None, frames=None):
         """Only called after the fight ledger and native terminal evidence agree."""
         _require(type(won) is bool, "Missing fight result")
         if self.long_term:
             _require(all(type(v) is int for v in (act, depth, hp, maximum)) and 0 <= act < 3
                      and depth > 0 and 0 <= hp <= maximum > 0 and (hp > 0) is won, "Invalid fight result")
+            if self.combat:
+                evidence = turn_evidence(frames, self._steps)
+                for row, turn in zip(self._fight, evidence, strict=True):
+                    row[4] = turn
+                self._steps.clear()
             # Include forced fights even when no combat decision is recorded.
             self._ends.append((len(self.rows), act, depth, hp, maximum))
         for row in self._fight:
@@ -116,6 +131,8 @@ class Recorder:
         for i, row in enumerate(self.rows):
             obs, action, reward = row[:3]
             outcome = "," + _JSON.encode(row[3]) if self.outcomes else ""
+            if self.combat:
+                outcome += "," + _JSON.encode(row[4])
             tail = f",{_JSON.encode(action)},{_JSON.encode(reward)}{outcome}]"
             parts.extend((b",[" if i else b"[", obs, tail.encode("ascii")))
         parts.append(b"]}" if self.long_term else b"]")
@@ -144,12 +161,15 @@ def unpack(case, weights, packet, model, *, samples=None, outcomes=None):
     rows = json.loads(raw, object_pairs_hook=unique_fields)
     actor = model if samples is None else model.actor
     context = isinstance(actor, act_policy.ContextPolicy)
+    combat = isinstance(actor, act_policy.CombatPolicy)
     if context:
         _require(isinstance(rows, dict) and rows.keys() == {"fights", "rows"}, "Missing long-term evidence")
         fights, rows = rows["fights"], rows["rows"]
     _require(isinstance(rows, list) and 0 < len(rows) <= case["steps"], "Invalid PPO decision count")
     if context:
         future = FutureTargets(case, fights, len(rows))
+        if combat:
+            turns = CombatTargets(case, fights)
     if samples is not None:
         from . import ppo_net
     larger = isinstance(actor, act_policy.AttentionPolicy)
@@ -157,7 +177,7 @@ def unpack(case, weights, packet, model, *, samples=None, outcomes=None):
     previous = 0
     lost = False
     for row in rows:
-        _require(isinstance(row, list) and len(row) == (4 if larger else 3), "Invalid PPO step")
+        _require(isinstance(row, list) and len(row) == (5 if combat else 4 if larger else 3), "Invalid PPO step")
         obs, action, reward = row[:3]
         _require(isinstance(obs, dict) and isinstance(obs.get("run"), dict)
                  and isinstance(obs.get("decision"), dict) and isinstance(action, str)
@@ -176,8 +196,10 @@ def unpack(case, weights, packet, model, *, samples=None, outcomes=None):
                          "Fight loss contradicts campaign")
                 lost = True
             extra = future.labels(len(result), index, obs, fight) if context else ()
+            if combat:
+                extra += turns.labels(future.cursor, obs, row[4])
             if outcomes is not None:
-                # -1 excludes noncombat choices from the fight head only.
+                # -1 excludes a choice from the corresponding prediction head.
                 outcomes.append((-1 if fight is None else int(fight), int(cleared),
                                  int(case["outcome"] == "victory"), *extra))
         frame = dict(observation=obs, terminated=False, victory=False,

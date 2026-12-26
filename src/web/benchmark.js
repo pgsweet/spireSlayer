@@ -10,19 +10,24 @@ const ppoAssessmentDue = (t) => t.update > 0 && t.update % t.interval === 0 &&
 const ppoCampaignDue = (t) => t.history.at(-1)?.extended && t.update % t.campaign_interval === 0 &&
   t.campaign_assessments.at(-1)?.update !== t.update;
 const finalPpoAssessment = (t) => t.update === t.limit && (ppoAssessmentDue(t) || ppoCampaignDue(t));
-const ppoModel = (t) => t.context === true ? "V6 attention" : t.attention === true ? "V5 attention" : "V4";
+const ppoModel = (t) => t.combat === true ? "V7 combat attention"
+  : t.context === true ? "V6 attention" : t.attention === true ? "V5 attention" : "V4";
 const canChooseAttention = (t, fresh) => fresh && typeof t.extended === "boolean" && typeof t.attention === "boolean";
 const canChooseContext = (t, fresh) => typeof t.context === "boolean" &&
   (canChooseAttention(t, fresh) || (!fresh && t.attention && !t.context && t.update < t.limit));
 
-function ppoBudget(t, start, target, extended) {
+const canChooseCombat = (t, fresh) => typeof t.combat === "boolean" &&
+  (canChooseAttention(t, fresh) || (!fresh && t.context && !t.combat && t.update < t.limit));
+
+function ppoBudget(t, start, target, extended, combat) {
   const count = (interval) => Math.floor(target / interval) - Math.floor(start / interval);
   const games = fmt((target - start) * t.games_per_update);
   const act1 = count(t.interval) + (start && ppoAssessmentDue(t) ? 1 : 0);
   if (extended === undefined)
     return `${games} training games · ${fmt(act1 * 50)} evaluation games. Every ${t.interval} updates, the frozen policy plays 50 unseen Act 1 maps.`;
-  const campaigns = (extended ? count(t.campaign_interval) : 0) + (start && ppoCampaignDue(t) ? 1 : 0);
-  return `${games} training games · ${fmt(act1 * 50)} Act 1 tests · ${fmt(campaigns * 50)} full campaign tests.`;
+  const pending = start && ppoCampaignDue(t) ? (t.history.at(-1).combat ? 100 : 50) : 0;
+  const campaigns = pending + (extended ? count(t.campaign_interval) * (combat ? 100 : 50) : 0);
+  return `${games} training games · ${fmt(act1 * 50)} Act 1 tests · ${fmt(campaigns)} full campaign tests.`;
 }
 
 function ppoSettings(t, extended, bonus) {
@@ -40,8 +45,11 @@ const progressStops = [
 function trialProgress(r) {
   if (!r) return null;
   if (r.outcome === "victory") return 100;
-  if (r.act_count) return 100 * (r.depth - 1) / 48;
-  if (r.acts) return 100 * (r.acts.reduce((n, a) => n + a.route.length, 0) - 1) / 48;
+  if (r.act_count || r.acts) {
+    // Preserve the existing scale but reserve 100% for a win on longer maps too.
+    const depth = r.act_count ? r.depth : r.acts.reduce((n, a) => n + a.route.length, 0);
+    return Math.min(99, 100 * (depth - 1) / 48);
+  }
   if (r.outcome === "boss_clear") return 100;
   if (r.outcome === "death") {
     const row = r.route?.at(-1)?.row;
@@ -219,8 +227,14 @@ const simulator = {
       ? "Learn from visible offers, upgrades and nearby rooms with four additional predictions."
       : "Keep V5 weights and optimizer history. After the first save, training continues only in V6.") +
       " With expanded training, up to 16 of 40 games revisit later acts, prioritizing repeated boss and elite losses.";
-    $("#ppoContext").onchange = () => { if ($("#ppoContext").checked) $("#ppoAttention").checked = false; };
-    $("#ppoAttention").onchange = () => { if ($("#ppoAttention").checked) $("#ppoContext").checked = false; };
+    const combat = ppo && canChooseCombat(t, fresh);
+    show("#ppoCombatSetting", combat);
+    show("#ppoCombatNote", combat);
+    $("#ppoCombat").checked = false;
+    $("#ppoCombatLabel").textContent = fresh ? "V7 combat attention" : "Upgrade to V7";
+    $("#ppoCombatNote").textContent = (fresh ? "Start with new weights." :
+      "Keep V6 weights and optimizer history. After the first save, training continues only in V7.") +
+      " Learn to predict enemy defeats, HP loss and fight length. Expanded training reserves up to 8 of 40 games for Act 3 revisits.";
     if (ppoOptions) {
       // Legacy checkpoints have no recorded preference. Offer the new schedule on continuation.
       $("#ppoExtended").checked = fresh || (t.history.at(-1)?.extended ?? true);
@@ -259,10 +273,10 @@ const simulator = {
       const preview = (ppo || (act && t.schedule)) && input.validity.valid;
       show("#trainingPreview", preview);
       if (ppo) {
-        const { extended } = this.trainingOptions();
+        const { extended, combat } = this.trainingOptions();
         $("#ppoRelicBonus").disabled = !extended;
         if (!extended) $("#ppoRelicBonus").checked = false;
-        if (preview) $("#trainingPreview").textContent = ppoBudget(t, start, target, extended);
+        if (preview) $("#trainingPreview").textContent = ppoBudget(t, start, target, extended, combat || (!fresh && t.combat));
         return;
       }
       const options = settings ? this.trainingOptions() : t;
@@ -293,6 +307,11 @@ const simulator = {
     $("#actCurriculum").onchange = input.oninput;
     $("#actHybrid").onchange = input.oninput;
     $("#ppoExtended").onchange = input.oninput;
+    const models = [$("#ppoAttention"), $("#ppoContext"), $("#ppoCombat")];
+    for (const model of models) model.onchange = () => {
+      if (model.checked) for (const other of models) if (other !== model) other.checked = false;
+      input.oninput();
+    };
     $("#actSize").onchange = input.oninput;
     $("#add400").onclick = () => {
       input.value = 400;
@@ -308,7 +327,8 @@ const simulator = {
     if (kind === "ppo") {
       const options = { fresh, kind, updates: $("#trainingGenerations").valueAsNumber,
         ...ppoSettings(training, $("#ppoExtended").checked, $("#ppoRelicBonus").checked) };
-      if (canChooseContext(training, fresh) && $("#ppoContext").checked) options.context = true;
+      if (canChooseCombat(training, fresh) && $("#ppoCombat").checked) options.combat = true;
+      else if (canChooseContext(training, fresh) && $("#ppoContext").checked) options.context = true;
       else if (canChooseAttention(training, fresh) && $("#ppoAttention").checked) options.attention = true;
       return options;
     }
@@ -332,7 +352,7 @@ const simulator = {
     if (!$("#problem").hidden) notice = "Disconnected. Waiting for an update.";
     else if (
       !t ||
-      (kind === "ppo" && (t.blocked || t.attention !== training.attention || t.context !== training.context ||
+      (kind === "ppo" && (t.blocked || t.attention !== training.attention || t.context !== training.context || t.combat !== training.combat ||
         t.assessments.length !== training.assessments.length ||
         t.campaign_assessments?.length !== training.campaign_assessments?.length)) ||
       t.run_id !== training.run_id ||
@@ -1489,7 +1509,8 @@ const ppoView = {
       $("#ppoCount").textContent = simulator.data.busy ? "Another job is running"
         : t.update ? fmt(t.update * t.games_per_update) + " training games" : "";
     }
-    const schedule = t.extended ? "Expanded training with 500 new maps" +
+    const schedule = t.extended && t.combat ? "2,000 maps with up to 8 Act 3 revisits" :
+      t.extended ? "Expanded training with 500 new maps" +
       (t.context ? " and up to 16 later-act revisits" : "") : "Original training on 20 maps";
     const reward = t.relic_bonus ? "Experimental relic bonus on" : "Outcome rewards only";
     $("#ppoConfig").textContent = t.update || running
@@ -1518,6 +1539,19 @@ const ppoView = {
     }
     $("#ppoLearning").textContent = fmt(latest.decisions) + " decisions in update " + latest.update +
       (Number.isFinite(latest.outcome_loss) ? " · Outcome log loss " + latest.outcome_loss.toFixed(4) : "");
+    const tracked = t.history.slice(-25).filter((row) => row.behavior);
+    show("#ppoBehavior", tracked.length > 0);
+    if (tracked.length) {
+      const sum = (key) => fmt(tracked.reduce((n, row) => n + row.behavior[key], 0));
+      $("#ppoBehavior").textContent = [
+        `Updates ${tracked[0].update}–${latest.update}`,
+        `Defend on possible Strike finishes ${sum("lethal_defend")} / ${sum("strike_lethal")}`,
+        `Defend without an attack ${sum("no_attack_defend")} / ${sum("no_attack")}`,
+        `Full HP heals with Smith available ${sum("full_hp_rest")} / ${sum("full_hp_rest_site")}`,
+        `Gold taken / skipped ${sum("gold_take")} / ${sum("gold_skip")}`,
+        `Cheese Search / Gorge ${sum("cheese_search")} / ${sum("cheese_gorge")}`,
+      ].join(" · ") + ". Finish estimates use one or two basic Strikes against one enemy without active powers. Relics and on-play effects can change the result.";
+    }
     renderRows("#ppoHistory", t.history.slice(-25).reverse().map((h) => [
       h.update, h.fitness.toFixed(1), h.floor.toFixed(2), h.curriculum, h.pickups,
       h.relic_offered ? h.relic_skipped + " / " + h.relic_offered : null, h.relic_bonus ? "+2" : "Off",

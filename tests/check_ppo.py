@@ -40,7 +40,8 @@ def replay(root, run, directory, draws, *, extended=None):
     retries = act_worker.PPO_RESERVES if extended else store.RETRIES
     seeds = {draw: seed for retry in range(retries + 1)
              for seed, draw in store.schedule(run, n, retry, history=history if extended else None,
-                                               context=isinstance(state.actor, act_policy.ContextPolicy))}
+                                               context=isinstance(state.actor, act_policy.ContextPolicy),
+                                               combat=isinstance(state.actor, act_policy.CombatPolicy))}
     _require(all(d in seeds for d in draws), "Draw outside next PPO update")
     pairs = [(seeds[d], d) for d in draws]
     with act_worker.prepared(root, campaign=True) as lanes:
@@ -90,12 +91,14 @@ def compare_bonus(root, run, directory, updates):
                 totals = {k: sum(r[k] for r in job.history[start:])
                           for k in ("pickups", "relic_offered", "relic_skipped", "replacements")}
                 report[name] = dict(seconds=times, **totals,
-                                    panel=store.campaign_summary(job.update, rows))
+                                    panel=store.campaign_summary(job.update, rows, combat=job.combat))
         return dict(start=start, updates=updates, games_per_arm=updates * store.GAMES, arms=report)
 
 
-def compare_context(root, run, directory, updates):
-    """Time expanded V5 and V6 from the same learner. Each uses its own practice schedule."""
+def compare_context(root, run, directory, updates, *, combat=False):
+    """Time adjacent models on disposable copies, each with its own expanded schedule."""
+    baseline, target = ("v6", "v7") if combat else ("v5", "v6")
+    source_type = act_policy.ContextPolicy if combat else act_policy.AttentionPolicy
     _require(type(updates) is int and 2 <= updates <= store.INTERVAL, "Expected 2 to 25 updates")
     path = store.Checkpoints(directory).path
     _require(path.is_file() and not path.is_symlink(), "Missing PPO checkpoint")
@@ -103,23 +106,25 @@ def compare_context(root, run, directory, updates):
         jobs = {}
         with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as source:
             source.execute("BEGIN")
-            for name in ("v5", "v6"):
+            for name in (baseline, target):
                 folder = Path(temp) / name
                 folder.mkdir()
                 with closing(sqlite3.connect(store.Checkpoints(folder).path)) as target:
                     source.backup(target)
                 job = PPOTraining(Runs(folder), (root,))
-                _require(job.run_id == run and job.state and type(job.state.actor) is act_policy.AttentionPolicy
-                         and not job._due() and job.update + updates <= store.LIMIT, "Expected a complete V5 learner")
-                job.extended, job.context = True, name == "v6"
+                _require(job.run_id == run and job.state and type(job.state.actor) is source_type
+                         and not job._due() and job.update + updates <= store.LIMIT,
+                         f"Expected a complete {baseline} learner")
+                job.extended, job.context, job.combat = True, name != "v5", name == "v7"
                 jobs[name] = job
-        start = jobs["v5"].update
+        start = jobs[baseline].update
         arms = {}
         for name, job in jobs.items():
             began = perf_counter()
             with act_worker.prepared(root, campaign=True) as lanes:
                 build = perf_counter() - began
-                actor = ppo.upgrade(job.state).actor if job.context else job.state.actor
+                upgrade = ppo.upgrade_combat if combat else ppo.upgrade
+                actor = upgrade(job.state).actor if name == target else job.state.actor
                 times = []
                 for _ in range(updates):
                     before = perf_counter()
@@ -134,7 +139,7 @@ def compare_context(root, run, directory, updates):
                          and ppo.pack(state) == ppo.pack(job.state), "Changed PPO learner on reload")
                 if start % store.INTERVAL == 0:
                     previous = job.store.load_actor(run, start)[2]
-                    _require(type(previous) is act_policy.AttentionPolicy, "Lost prior V5 actor")
+                    _require(type(previous) is source_type, "Lost prior actor")
                 with closing(sqlite3.connect(job.store.path)) as db:
                     raw, = db.execute("SELECT record FROM batches WHERE run=? AND n=?", (run, start+1)).fetchone()
                 cases = json.loads(raw)["cases"][:4]
@@ -151,6 +156,9 @@ def compare_context(root, run, directory, updates):
                           for k in ("steps", "decisions", "curriculum", "replacements", "act3", "victories")}
                 arms[name] = dict(build=build, seconds=times, warm_median=median(times[1:]),
                                   training=sum(times), **totals)
+                if job.combat:
+                    from src.training import decision_stats
+                    arms[name]["behavior"] = decision_stats.combine([r["behavior"] for r in history[start:]])
         return dict(run_id=run, start=start, games_per_arm=updates * store.GAMES, arms=arms)
 
 
@@ -271,18 +279,20 @@ if __name__ == "__main__":
                       help="Run fresh V4 and V5 models on paired maps and draws, including reload and reuse checks.")
     mode.add_argument("--compare-context", type=Path, metavar="DIRECTORY",
                       help="Compare continued V5 and upgraded V6 on disposable copies of a V5 learner.")
+    mode.add_argument("--compare-combat", type=Path, metavar="DIRECTORY",
+                      help="Compare continued V6 and upgraded V7 on disposable copies of a V6 learner.")
     parser.add_argument("--updates", type=int, help="Additional updates per arm, default 3.")
     parser.add_argument("--expanded", action="store_true", help="Replay the expanded schedule on a legacy save.")
     parser.add_argument("--draw", type=int, nargs="+", help="Draw numbers for --replay-next.")
     args = parser.parse_args()
     if bool(args.replay_next) != bool(args.draw):
         parser.error("--replay-next and --draw must be used together")
-    comparison = args.compare_bonus or args.compare_attention or args.compare_context
+    comparison = args.compare_bonus or args.compare_attention or args.compare_context or args.compare_combat
     if args.expanded and not args.replay_next or args.updates is not None and not comparison:
         parser.error("--expanded requires --replay-next and --updates requires a PPO comparison.")
-    if args.compare_context:
-        result = compare_context(args.isolated_simulator, args.run_id, args.compare_context,
-                                 3 if args.updates is None else args.updates)
+    if args.compare_context or args.compare_combat:
+        result = compare_context(args.isolated_simulator, args.run_id, args.compare_context or args.compare_combat,
+                                 3 if args.updates is None else args.updates, combat=bool(args.compare_combat))
     elif args.compare_attention:
         result = compare_attention(args.isolated_simulator, args.run_id, 3 if args.updates is None else args.updates)
     elif args.compare_bonus:

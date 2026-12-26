@@ -133,6 +133,43 @@ test("Continue offers an explicit upgrade only for V5, and V6 resumes without sw
   }
 });
 
+test("Only V6 can upgrade to V7, and pending campaign panels keep their old size", async () => {
+  for (const [context, combat, offered] of [[false, false, false], [true, false, true],
+    [true, true, false], [true, undefined, false]]) {
+    const { $, requests, submit } = fixture(extendedRun({ attention: true, context, combat, update: 1000 }));
+    $("#startPpo").onclick();
+    assert.equal($("#ppoCombatSetting").hidden, !offered);
+    assert.equal($("#ppoCombat").checked, false);
+    if (offered) {
+      assert.match($("#trainingPreview").textContent, /100 full campaign/);
+      $("#ppoCombat").checked = true;
+      $("#ppoCombat").onchange();
+      assert.match($("#trainingPreview").textContent, /150 full campaign/);
+    }
+    if (combat) assert.match($("#ppoConfig").textContent, /V7 combat attention.*2,000.*8 Act 3/);
+    await submit();
+    assert.deepEqual(requests[0][2], { update: 1000, run_id: 9, fresh: false, updates: 100,
+      extended: true, relic_bonus: false, ...(offered ? { combat: true } : {}) });
+  }
+});
+
+test("New V7 model selection is exclusive and the dashboard distinguishes counts from estimates", async () => {
+  const state = extendedRun({ attention: true, context: true, combat: true });
+  state.history[0].behavior = { lethal_defend: 2, strike_lethal: 3, gold_take: 9, gold_skip: 1,
+    cheese_search: 1, cheese_gorge: 2, no_attack_defend: 0, no_attack: 4, full_hp_rest: 0, full_hp_rest_site: 0 };
+  const { $, requests, submit } = fixture(state);
+  assert.match($("#ppoBehavior").textContent, /possible Strike finishes 2 \/ 3.*Gold taken \/ skipped 9 \/ 1/);
+  $("#newPpo").onclick();
+  $("#ppoContext").checked = true;
+  $("#ppoCombat").checked = true;
+  $("#ppoCombat").onchange();
+  assert.equal($("#ppoContext").checked, false);
+  assert.match($("#trainingPreview").textContent, /4,000 training games.*100 full campaign/);
+  await submit();
+  assert.deepEqual(requests[0][2], { update: 500, run_id: 9, fresh: true, updates: 100,
+    extended: true, relic_bonus: false, combat: true });
+});
+
 test("New V6 run resets stale model selections and keeps the 40-game budget", async () => {
   const { $, requests, submit } = fixture(extendedRun({ attention: true, context: true }));
   $("#newPpo").onclick();

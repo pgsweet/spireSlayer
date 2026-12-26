@@ -407,7 +407,7 @@
             </details>
             <details id="ppoCampaignPanel" open hidden>
               <summary>Full campaign evaluation <span id="ppoCampaignEvaluation"></span></summary>
-              <p>Every <span id="ppoCampaignInterval"></span> updates with expanded training, the frozen policy plays 50 separate unseen maps
+              <p>Every <span id="ppoCampaignInterval"></span> updates with expanded training, the frozen policy plays 100 separate unseen maps in V7 or 50 in earlier models
                 through the Act 3 boss or defeat. Invalid games are excluded from the win rate.</p>
               <div id="ppoCampaignScores" class="generation-scroll" tabindex="0" hidden>
                 <table aria-label="Frozen campaign evaluations">
@@ -420,11 +420,12 @@
             </details>
             <details>
               <summary>Recent updates <span id="ppoLearning"></span></summary>
+              <p id="ppoBehavior" hidden></p>
               <p>Map revisits count games scheduled for later-act practice. Free relics count confirmed pickups.
                 Skips include treasure and reward groups left behind, excluding shops.
                 Fitness excludes the experimental bonus. Entropy measures how varied the policy's choices are.
                 KL estimates how much the policy changed in one update.
-                V5 and V6 report outcome log loss. Compare it within a model because V6 predicts four more outcomes.</p>
+                Compare outcome log loss within a model. V5 predicts three outcomes, V6 predicts seven and V7 predicts ten.</p>
               <div class="generation-scroll" tabindex="0">
                 <table aria-label="Latest 25 training updates">
                   <thead><tr>
@@ -676,11 +677,13 @@
           <legend>PPO settings</legend>
           <label id="ppoAttentionSetting" hidden><input type="checkbox" id="ppoAttention" aria-describedby="ppoAttentionNote" />V5 attention model</label>
           <p id="ppoAttentionNote" hidden>Train a larger network from scratch. It uses attention and learns to predict
-            outcomes alongside its decisions. Leave both model options unchecked for V4.</p>
+            outcomes alongside its decisions. Leave all model options unchecked for V4.</p>
           <label id="ppoContextSetting" hidden><input type="checkbox" id="ppoContext" aria-describedby="ppoContextNote" /><span id="ppoContextLabel">V6 attention model</span></label>
           <p id="ppoContextNote" hidden></p>
+          <label id="ppoCombatSetting" hidden><input type="checkbox" id="ppoCombat" aria-describedby="ppoCombatNote" /><span id="ppoCombatLabel">V7 combat attention</span></label>
+          <p id="ppoCombatNote" hidden></p>
           <label><input type="checkbox" id="ppoExtended" aria-describedby="ppoExtendedNote" />Expanded training</label>
-          <p id="ppoExtendedNote">Draw from 500 new maps and revisit maps where the policy reached later acts.
+          <p id="ppoExtendedNote">Draw from 2,000 maps in V7 or 500 in earlier models and revisit maps where the policy reached later acts.
             Earlier choices get credit for outcomes further ahead. Turn off to use the original 20 maps.</p>
           <label><input type="checkbox" id="ppoRelicBonus" aria-describedby="ppoRelicNote" />Experimental relic bonus</label>
           <p id="ppoRelicNote">Add 2 training points for each confirmed free relic pickup.

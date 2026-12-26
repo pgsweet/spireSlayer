@@ -95,6 +95,61 @@ class IndependentTests(TestCase):
                 with self.assertRaises(ValueError):
                     worker.validate_case(case, **options)
 
+    def test_v7_adds_disjoint_training_and_evaluation_maps_with_two_fixed_draws(self):
+        panels = (worker.COMBAT_POOL, worker.COMBAT_HOLDOUTS, worker.COMBAT_TEST_MAPS,
+                  worker.TRAINING_POOL, worker.HOLDOUTS)
+        self.assertEqual(list(map(len, panels)), [2000, 100, 500, 20, 50])
+        self.assertEqual(len(set().union(*panels)), sum(map(len, panels)))
+        self.assertEqual(worker.COMBAT_TEST_MAPS[:200], worker.PPO_TEST_MAPS)
+        model = act.CombatPolicy(45)
+        payload = act.pack(model)
+        self.assertEqual(worker.payload_version(payload), 7)
+        for panel, mode in zip(panels, (rollout.VERSION, worker.PPO_EVAL, worker.PPO_TEST)):
+            header = [panel[-1], worker.PPO_TEST_DRAWS[0], 0, 7, sha256(payload).hexdigest(), mode]
+            self.assertEqual(worker.read_request(BytesIO(json.dumps(header).encode() + b"\n" + payload),
+                                                 allow_practice=True), [*header, payload])
+            self.assertFalse(worker._valid_extension([*header[:3], 6, *header[4:]]))
+            for other in (rollout.VERSION, worker.PPO_EVAL, worker.PPO_TEST, worker.PRACTICE):
+                if other != mode:
+                    self.assertFalse(worker._valid_extension([*header[:-1], other]))
+
+        def send(index, request):
+            seed, draw = request[:2]
+            return [campaign_case(seed, draw, 0), request[4]]
+
+        self.send.side_effect = send
+        with (patch.object(store.Checkpoints, "load_actor", return_value=(17, 25, model)),
+              patch.object(worker, "prepared", return_value=nullcontext(self.lanes))):
+            result = evaluation.evaluate("root", evaluation.RUNS)
+        self.assertEqual(self.send.call_count, 1000)
+        self.assertEqual(result["valid_on_both_draws"], 500)
+        self.assertEqual(result["total"]["valid"], 1000)
+        self.assertEqual(result["common_200"]["valid"], 400)
+
+    def test_v7_reuses_at_most_eight_act_three_maps_and_keeps_reserves_disjoint(self):
+        late = worker.COMBAT_POOL[501:521]
+        history = [{"_late": {2: list(late), 3: list(late[:12])}, "_practice": {3: [late[0]]}}] * 2
+
+        def batches():
+            return [store.schedule(15, 3, i, history=history, context=True, combat=True)
+                    for i in range(worker.PPO_RESERVES + 1)]
+
+        rounds = batches()
+        self.assertEqual(rounds, batches())
+        first = [seed for seed, _ in rounds[0]]
+        self.assertEqual(first[0], late[0])
+        self.assertLessEqual(set(first[:8]), set(late[:12]))
+        self.assertEqual(len({seed for batch in rounds for seed, _ in batch}), 320)
+        self.assertEqual(len({draw for batch in rounds for _, draw in batch}), 320)
+        cases = [campaign_case(seed, draw, 0) for seed, draw in rounds[0]]
+        counts = store.validate_batch(15, 3, 0, cases, history=history, context=True, combat=True)
+        self.assertEqual(counts, dict(curriculum=8, replacements=0))
+        with self.assertRaises(ValueError):
+            store.validate_batch(15, 3, 0, cases, history=history, context=True)
+        history[-1] = {"_late": {2: [], 3: [worker.COMBAT_TEST_MAPS[-1]]}}
+        with self.assertRaises(ValueError):
+            batches()
+
     def test_missing_or_duplicate_maps_are_never_reported_as_complete(self):
         seeds, draw = worker.PPO_TEST_MAPS, worker.PPO_TEST_DRAWS[0]
         cases = [campaign_case(s, draw, 0) for s in seeds]

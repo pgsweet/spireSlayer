@@ -90,6 +90,18 @@ class LongCreditTests(TestCase):
                                          (-1, 1, 1, .25, 1, -1, 1 / 48),
                                          (1, 1, 1, .25, -1, -1, 0.)])
 
+    def test_long_routes_saturate_progress_without_rescaling_shorter_targets(self):
+        r = rollout.Recorder(outcomes=True, long_term=True)
+        acts = []
+        for index, height in enumerate((16, 17, 17)):
+            record(r, 0, index=index)
+            record(r, height, index=index, combat=True)
+            r.fight_result(True, act=index, depth=height, hp=20, maximum=80)
+            acts.append(stage(*(["Unknown"] * (height - 1)), "Boss", hp=20))
+        case = dict(steps=120, fitness=14000, outcome="victory", max_hp=80, acts=acts)
+        outcomes, _ = self.decode(r, case)
+        self.assertEqual([row[-1] for row in outcomes], [1., 34 / 48, 34 / 48, 17 / 48, 17 / 48, 0.])
+
     def test_map_counts_completed_rooms_and_reaching_a_lethal_boss(self):
         points = [point(0, 1, "Monster", 0, 1), point(2, 1, "Monster", 1),
                   point(0, 2, "Elite", 0), point(1, 2, "Shop", 0),

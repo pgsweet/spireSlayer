@@ -69,6 +69,19 @@ def campaign(loss=None, *, event_fight=False, lantern_act=None):
     return frames
 
 
+def opening_fight():
+    """One initial enemy died before the map action returned the first prompt."""
+    frames = campaign(loss=0)
+    battle, end = frames[-2:]
+    combat = battle["observation"]["combat"]
+    combat["turn"] = 1
+    hidden = dict(combat_id=1, model_id="LIVING_SHIELD")
+    battle["transition"]["opening_enemies"] = [hidden] + [
+        dict(combat_id=c["combat_id"], model_id=c["model_id"]) for c in combat["creatures"][1:]]
+    end["enemy_outcomes"].append(dict(hidden, outcome="defeated"))
+    return frames
+
+
 class CampaignTests(unittest.TestCase):
     def test_full_potion_belt_disables_only_room_pickup_and_preserves_slot_identity(self):
         frame = visible(rewards())
@@ -108,7 +121,7 @@ class CampaignTests(unittest.TestCase):
         result = self.attempt(frames)
         self.assertEqual((result["acts"][0]["kills"], result["acts"][0]["fights"]), (4, 2))
         self.assertEqual(self.calls[4:6], ["generate_room_rewards", "leave_room_rewards"])
-        for issue in ("missing", "duplicate", "altered", "escape", "turn", "extra"):
+        for issue in ("missing", "duplicate", "altered", "escape", "turn", "extra", "active"):
             bad = deepcopy(frames)
             evidence = bad[3]["transition"]["opening_enemies"]
             if issue == "missing":
@@ -121,10 +134,96 @@ class CampaignTests(unittest.TestCase):
                 bad[3]["enemy_outcomes"][0]["outcome"] = "escaped"
             elif issue == "turn":
                 bad[3]["observation"]["combat"]["turn"] = 2
+            elif issue == "active":
+                bad[3]["observation"]["combat"]["phase"] = "Play"
             else:
                 bad[4]["transition"]["opening_enemies"] = evidence
             with self.subTest(issue=issue), self.assertRaises(ValueError):
                 self.attempt(bad)
+
+    def test_passive_kill_before_first_decision_preserves_verified_room_clear(self):
+        frames = campaign(event_fight=True)
+        event = frames.pop(3)
+        battle = frames[3]
+        combat = battle["observation"]["combat"]
+        combat["turn"] = 1
+        opening = [dict(combat_id=c["combat_id"], model_id=c["model_id"]) for c in combat["creatures"][1:]]
+        battle["transition"] = dict(event["transition"], opening_enemies=opening)
+        combat["creatures"].pop()
+        for step, frame in enumerate(frames[4:], 4):
+            frame["transition"]["history_length"] = step
+        result = self.attempt(frames)
+        self.assertEqual((result["acts"][0]["kills"], result["acts"][0]["fights"]), (4, 2))
+        self.assertEqual(self.calls[4:6], ["end", "generate_room_rewards"])
+
+    def test_partial_opening_defeat_and_summon_need_independent_confirmation(self):
+        frames = opening_fight()
+        battle, end = frames[-2:]
+        egg = dict(combat_id=7, model_id="TOUGH_EGG")
+        battle["transition"]["enemy_summons"] = [egg]
+        end["enemy_outcomes"].append(dict(egg, outcome="defeated"))
+        result = self.attempt(frames)
+        self.assertEqual((result["outcome"], result["acts"][0]["kills"]), ("death", 2))
+        self.assertEqual(self.calls[-1], "end")
+        for issue in ("missing", "partial", "identity", "duplicate", "summon", "outcome",
+                      "turn", "phase", "terminal", "injected", "late"):
+            bad = deepcopy(frames)
+            entry, last = bad[-2:]
+            initial = entry["transition"]["opening_enemies"]
+            combat = entry["observation"]["combat"]
+            if issue == "missing":
+                del entry["transition"]["opening_enemies"]
+            elif issue == "partial":
+                initial.pop()
+            elif issue == "identity":
+                initial[0]["model_id"] = "OTHER"
+            elif issue == "duplicate":
+                initial.append(initial[0])
+            elif issue == "summon":
+                initial.append(egg)
+            elif issue == "outcome":
+                last["enemy_outcomes"].pop()
+            elif issue == "turn":
+                combat["turn"] = 2
+            elif issue == "phase":
+                combat["phase"] = "None"
+            elif issue == "terminal":
+                entry["terminated"] = entry["observation"]["terminal"] = True
+            elif issue == "injected":
+                creatures = last["observation"]["combat"]["creatures"]
+                creatures.append(dict(creatures[-1], combat_id=9))
+                last["enemy_outcomes"].append(dict(combat_id=9, model_id="NIBBIT", outcome="alive"))
+            else:
+                last["transition"]["opening_enemies"] = initial
+            with self.subTest(issue=issue), self.assertRaises(ValueError):
+                self.attempt(bad)
+
+    def test_opening_card_prompt_needs_a_live_enemy_and_preserves_initial_roster(self):
+        frames = opening_fight()
+        battle, end = frames[-2:]
+        prompt = deepcopy(battle)
+        frames.insert(-2, prompt)
+        action_id = "choose_cards:q:0"
+        prompt["legal_actions"][:] = [action(action_id, "choose_cards", choice_id="q", option_ids=["0"])]
+        obs = prompt["observation"]
+        obs["decision"]["kind"] = "card_choice"
+        obs["outstanding_choice"] = dict(choice_id="q", kind="choose_cards", min_select=1, max_select=1,
+                                         options=[dict(option_id="0", model_id="STRIKE")])
+        battle["transition"] = dict(kind="choose_cards", action_id=action_id, history_length=4)
+        end["transition"]["history_length"] = 5
+        result = self.attempt(frames)
+        self.assertEqual(result["acts"][0]["kills"], 1)
+        self.assertEqual(self.calls[-2:], [action_id, "end"])
+        obs["combat"]["phase"] = "Start"
+        self.assertEqual(self.attempt(frames)["acts"][0]["kills"], 1)
+        invalid = opening_fight()
+        invalid[-2]["observation"]["combat"]["phase"] = "Start"
+        with self.assertRaisesRegex(ValueError, "opening"):
+            self.attempt(invalid)
+        for enemy in obs["combat"]["creatures"][1:]:
+            enemy.update(alive=False, hp=0)
+        with self.assertRaisesRegex(ValueError, "opening"):
+            self.attempt(frames)
 
     def test_battleworn_dummy_resumes_event_after_defeat_or_timeout(self):
         def fight(setting, *, expired=False, act=2):
@@ -404,6 +503,30 @@ class CampaignTests(unittest.TestCase):
         self.assertEqual(self.calls.count("advance_act"), 2)
         self.assertEqual(self.calls.count("generate_room_rewards"), 2)
         self.assertEqual(self.calls[-1], "end")
+
+    def test_extended_route_metrics_and_terminal_boss_validation(self):
+        from src.training.campaign_metrics import Metrics
+
+        result = self.attempt(campaign())
+        result.update(seed=training.seed_pair(7, 1)[0], draw=20001, steps=300)
+        heights = (16, 17, 17)
+        for stage, height in zip(result["acts"], heights, strict=True):
+            stage.update(steps=100 * stage["act"], route=[
+                dict(row=i, col=3, point_type="Boss" if i == height else "Unknown")
+                for i in range(1, height + 1)])
+        result["metrics"] = dict(Metrics().summary(), floors=[[0] * n for n in heights], held=[[], [], []])
+        evaluator.validate_training(evaluator.training_case(result))
+        # Failure on the 16th ordinary room of an extended route is distinct from boss death.
+        result.update(outcome="death", hp=0)
+        last = result["acts"][-1]
+        last.update(cleared=False, hp=0)
+        evaluator.validate_training(evaluator.training_case(result))
+        last["route"][-1]["point_type"] = "Monster"
+        with self.assertRaisesRegex(ValueError, "Invalid route step"):
+            evaluator.validate_training(evaluator.training_case(result))
+        last["route"].pop()
+        result["metrics"]["floors"][-1].pop()
+        evaluator.validate_training(evaluator.training_case(result))
 
     def test_recorded_draw_requires_saved_trace_but_fresh_draw_can_diverge(self):
         result = self.attempt(campaign())

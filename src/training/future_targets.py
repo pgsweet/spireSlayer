@@ -77,4 +77,5 @@ class FutureTargets:
         # five-floor window elapses censors the label instead of recording loss.
         remaining = max(0, self.completed - position)
         survived = -1 if self.victory and remaining < 5 else int(remaining >= 5)
-        return hp, boss, survived, remaining / (3 * act_map._ROWS)
+        # Keep V6's 48-room scale and bound the label on longer campaigns.
+        return hp, boss, survived, min(1.0, remaining / (3 * act_map._ROWS))

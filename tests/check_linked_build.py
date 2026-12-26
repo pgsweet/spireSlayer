@@ -11,7 +11,8 @@ from tests.check_divine_catalog import RUNS, VENDOR
 
 
 ROOT = RUNS.parent
-CAMPAIGN_PIN = "61FBB6DE7A569A2F53814A090ACB1E4C0608F4894780839CA65AF88EA5B06A8E"
+CAMPAIGN_PIN = "2F8AAF650ED3795255C78306973A241939650B9C69ED2271669B03545ADECAEF"
+PRE_COMBAT_CAMPAIGN = "61FBB6DE7A569A2F53814A090ACB1E4C0608F4894780839CA65AF88EA5B06A8E"
 ACT_PIN = "F0F42B8B028131E0B588A0DEC6E3F6525289CE1E658C3EE384185DD317FA43DF"
 PRE_FAST_ACT = "3A1817F2C0A050D43B7C59F05C03FB274819DB3E936B58B7412D30E4506DA91C"
 # Historical metadata only. Never use these to accept a worker build.
@@ -92,6 +93,10 @@ def build(directory, *, act=False, campaign=False):
         if hashlib.sha256(core.read_bytes().replace(b"\r\n", b"\n")).hexdigest().upper() != prior:
             raise ValueError("Changed intermediate menu source")
         subprocess.run(["git", "apply", ROOT / "patches/divine-visible-context.patch"], cwd=directory, check=True)
+        if campaign:
+            if hashlib.sha256(core.read_bytes().replace(b"\r\n", b"\n")).hexdigest().upper() != PRE_COMBAT_CAMPAIGN:
+                raise ValueError("Changed intermediate campaign source")
+            subprocess.run(["git", "apply", ROOT / "patches/divine-combat-maps.patch"], cwd=directory, check=True)
         verify_sources(directory, act=True, campaign=campaign)
     project = "src/Sts2.NativeSim.GodotHost/Sts2.NativeSim.GodotHost.csproj"
     subprocess.run(["dotnet", "build", project, "-c", "Debug", "-m:1",

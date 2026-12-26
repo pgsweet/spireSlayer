@@ -33,7 +33,8 @@ class DashboardTests(TestCase):
         self.restart((Path("fake"),))
         params = dict(update=0, run_id=0, fresh=True, updates=1)
         with patch.object(PPOTraining, "request", return_value=17) as request:
-            for settings in (dict(attention=True), dict(context=True), dict(fresh=False, context=True)):
+            for settings in (dict(attention=True), dict(context=True), dict(fresh=False, context=True),
+                             dict(combat=True), dict(fresh=False, combat=True)):
                 args = params | settings
                 self.assertEqual(self.post(json.dumps(args), "/api/ppo-training")[0], 201)
                 request.assert_called_once_with(**args, stop=False)
@@ -50,7 +51,8 @@ class DashboardTests(TestCase):
                        dict(extended=False, relic_bonus=True), dict(relic_bonus=None, extended=None),
                        dict(attention=1), dict(attention=None), dict(fresh=False, attention=True),
                        dict(context=1), dict(context=False), dict(context=True, attention=False),
-                       dict(context=True, fresh=False)):
+                       dict(combat=True, context=True), dict(combat=False), dict(combat=1),
+                       dict(combat=True, fresh=False), dict(context=True, fresh=False)):
             self.assertEqual(self.post(json.dumps(params | change), path)[0], 400)
         self.assertEqual(initial["ppo"]["status"], "ready")
         self.assertEqual(initial["ppo"]["games_per_update"], 40)
@@ -108,12 +110,14 @@ def attention_rollouts(lanes, actor, schedule, report, cancelled, *, reserves, c
     rows = rollouts(lanes, actor, schedule, report, cancelled)
     results = []
     for case, path in rows:
-        record = rollout.Recorder(outcomes=True, long_term=isinstance(actor, act_policy.ContextPolicy))
+        combat = isinstance(actor, act_policy.CombatPolicy)
+        record = rollout.Recorder(outcomes=True, long_term=isinstance(actor, act_policy.ContextPolicy), combat=combat)
         for frame, key, _ in path:
             frame["observation"]["visible"]["floor"] = 2
             frame["observation"]["run"]["act_floor"] = 2
-            record.record(frame, key, 0)
-        record.fight_result(False, act=0, depth=1, hp=0, maximum=case["max_hp"])
+            record.record(frame, key, 0, step=0)
+        terminal = dict(enemy_outcomes=[], observation=dict(visible=dict(current_hp=0)), transition={})
+        record.fight_result(False, act=0, depth=1, hp=0, maximum=case["max_hp"], frames=[frame, terminal])
         results.append((case, ppo.prepare(case, digest, record.pack(case, digest), actor, critic)))
     return results
 
@@ -197,6 +201,62 @@ class TrainingTests(TestCase):
         with self.assertRaisesRegex(ValueError, "change PPO model"):
             resumed._batch(None)
         self.assertEqual(resumed.store.path.read_bytes(), original)
+
+    def test_v7_upgrade_retries_and_retains_earlier_models_and_panels(self):
+        self.enterContext(patch.object(store, "INTERVAL", 1))
+        self.enterContext(patch.object(store, "CAMPAIGN_INTERVAL", 1))
+        self.enterContext(patch.object(act_worker, "prepared", return_value=nullcontext(1)))
+        self.collect.side_effect = attention_rollouts
+        job = self.job
+        job.attention = job.extended = True
+
+        def assess(lanes, models, draw, **options):
+            return [dict(generation=job.update, seed=s, outcome="invalid") for s in act_worker.HOLDOUTS]
+
+        def campaigns(lanes, actor, *args):
+            panel = act_worker.COMBAT_HOLDOUTS if isinstance(actor, act_policy.CombatPolicy) else act_worker.PPO_HOLDOUTS
+            return [dict(seed=s, outcome="invalid") for s in panel]
+
+        self.enterContext(patch.object(holdout, "compare", side_effect=assess))
+        self.enterContext(patch.object(act_worker, "run_ppo_holdout", side_effect=campaigns))
+        job._batch(None)
+        job._assess(None, None)
+        with self.assertRaisesRegex(ValueError, "V6"):
+            job.request(1, 17, updates=1, combat=True)
+        self.assertEqual(job.request(1, 17, updates=1, context=True), 17)
+        job.runs.worker.join(10)
+        self.assertEqual(job.status, "completed")
+        before = job.store.path.read_bytes()
+        with patch.object(job.store, "save", side_effect=OSError("save")), self.assertLogs("src.ppo_training"):
+            job.request(2, 17, updates=1, combat=True)
+            job.runs.worker.join(10)
+        self.assertEqual(job.status, "failed")
+        self.assertFalse(job.combat)
+        self.assertEqual(job.store.path.read_bytes(), before)
+        for n, options in ((2, {"combat": True}), (3, {})):
+            self.assertEqual(job.request(n, 17, updates=1, **options), 17)
+            job.runs.worker.join(10)
+            self.assertEqual(job.status, "completed")
+        restored = self.load()
+        self.assertTrue(restored.view()["combat"])
+        self.assertEqual([x["invalid"] for x in restored.view()["campaign_assessments"]], [50, 50, 100, 100])
+        self.assertEqual(ppo.pack(restored.state), ppo.pack(job.state))
+        self.assertEqual(restored.history, job.history)
+        self.assertIn("behavior", restored.history[-1])
+        self.assertNotIn("behavior", restored.history[1])
+        self.assertEqual([act_policy.version(restored.store.load_actor(17, i)[2]) for i in range(1, 5)], [5, 6, 7, 7])
+        with self.assertRaisesRegex(ValueError, "V6"):
+            restored.request(4, 17, updates=1, combat=True)
+
+    def test_fresh_v7_with_original_schedule(self):
+        self.collect.side_effect = attention_rollouts
+        with patch.object(act_worker, "prepared", return_value=nullcontext(1)):
+            self.job.request(0, 17, updates=1, fresh=True, combat=True)
+            self.job.runs.worker.join(10)
+        self.assertEqual(self.job.status, "completed")
+        resumed = self.load()
+        self.assertTrue(resumed.combat and resumed.context and resumed.attention)
+        self.assertFalse(resumed.extended)
 
     def test_fresh_v6_and_reject_upgrading_v4(self):
         self.job._batch(None)
@@ -476,6 +536,23 @@ class TrainingTests(TestCase):
         self.assertEqual(restored.assessments, resumed.assessments)
         self.assertEqual(ppo.pack(restored.state), ppo.pack(resumed.state))
         self.assertEqual(act_policy.pack(restored.store.load_actor(17, 3)[2]), old_actor)
+
+    def test_pending_v6_panel_records_changed_campaign_host_even_when_act_pin_is_unchanged(self):
+        self.enterContext(patch.object(store, "INTERVAL", 1))
+        self.enterContext(patch.object(store, "CAMPAIGN_INTERVAL", 1))
+        self.collect.side_effect = attention_rollouts
+        self.job.extended = self.job.attention = self.job.context = True
+        self._historical_batch(store.PRE_COMBAT_CAMPAIGN)
+        job = self.load()
+        rows = [dict(generation=1, seed=s, outcome="invalid") for s in act_worker.HOLDOUTS]
+        full = [dict(seed=s, outcome="invalid") for s in act_worker.PPO_HOLDOUTS]
+        with (patch.object(holdout, "compare", return_value=rows),
+              patch.object(act_worker, "run_ppo_holdout", return_value=full)):
+            job._assess(None, None)
+        with closing(sqlite3.connect(job.store.path)) as db:
+            report = json.loads(db.execute("SELECT assessment FROM batches").fetchone()[0])
+        self.assertEqual(report.get("campaign_host"), store.CAMPAIGN_PIN)
+        self.assertEqual(self.load().assessments, job.assessments)
 
     def test_expanded_history_must_use_the_exact_recorded_host_spec(self):
         self.job.extended = True

@@ -619,6 +619,13 @@ test("Campaign progress reserves 100 for Act 3 victory", () => {
   const loss = progress({ outcome: "death", acts, route });
   assert.ok(loss > 95 && loss < 100);
   assert.ok(progress({ outcome: "death", acts: acts.slice(0, 2), route }) < loss);
+  const longer = { route: [...route, { row: 17 }] };
+  for (const stages of [[acts[0], longer, acts[2]], [acts[0], longer, longer]]) {
+    const depth = stages.reduce((n, a) => n + a.route.length, 0);
+    const extended = progress({ outcome: "death", acts: stages });
+    assert.ok(extended > loss && extended < 100);
+    assert.equal(progress({ outcome: "death", depth, act_count: 3 }), extended);
+  }
 });
 
 test("two-room outcomes use progress, never enemy points or remaining HP", () => {

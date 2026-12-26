@@ -19,7 +19,7 @@ from .training import hybrid as learning
 from .training.evolution import _rank
 from .training.storage import unique_fields
 from tests.check_divine_catalog import BUILD
-from tests.check_linked_build import (ACT_PIN, CAMPAIGN_PIN, PRE_COMPACT_ACT, PRE_COMPACT_CAMPAIGN,
+from tests.check_linked_build import (ACT_PIN, CAMPAIGN_PIN, PRE_COMBAT_CAMPAIGN, PRE_COMPACT_ACT, PRE_COMPACT_CAMPAIGN,
                                       PRE_CONTEXT_ACT, PRE_CONTEXT_CAMPAIGN,
                                       PRE_CRUSHER_CAMPAIGN, PRE_ENCOUNTERS_CAMPAIGN, PRE_EVENTS_ACT, PRE_EVENTS_CAMPAIGN,
                                       PRE_FAST_ACT, PRE_FAST_CAMPAIGN, PRE_LANTERN_CAMPAIGN, PRE_PPO_MAPS_CAMPAIGN,
@@ -49,7 +49,7 @@ ACT_HOSTS = (ACT_PIN, PRE_CONTEXT_ACT, PRE_FAST_ACT, PRE_EVENTS_ACT, PRE_COMPACT
 # Compatible campaign checkpoint layouts, oldest to newest. PPO batches can only advance.
 CAMPAIGN_HOSTS = (PRE_LANTERN_CAMPAIGN, PRE_CRUSHER_CAMPAIGN, PRE_TEST_SUBJECT_CAMPAIGN,
                   PRE_PPO_MAPS_CAMPAIGN, PRE_FAST_CAMPAIGN, PRE_ENCOUNTERS_CAMPAIGN,
-                  PRE_CONTEXT_CAMPAIGN, CAMPAIGN_PIN)
+                  PRE_CONTEXT_CAMPAIGN, PRE_COMBAT_CAMPAIGN, CAMPAIGN_PIN)
 POOL_SPECS = tuple(dict(POOL_SPEC, host=pin) for pin in ACT_HOSTS)
 CAMPAIGN_SPEC = dict(POOL_SPEC, schema=6, host=CAMPAIGN_PIN, reward="campaign-progress-v1")
 PRE_AMALGAMATOR_SPEC = dict(CAMPAIGN_SPEC, host="1A926EE592FE04D37BD04B982FBFA74DFCA13E01DAB93C5DEFAFEB58F8A85540")

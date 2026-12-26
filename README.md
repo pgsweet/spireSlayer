@@ -20,7 +20,7 @@ or resumes the run. F7 and F9 adjust the move preview delay.
 For a supervised test, [PlayWithAudit.cmd](live/PlayWithAudit.cmd)
 starts the game, [plans each act](live/README.md#plan-a-route-before-combat)
 and keeps a private [decision log](live/README.md#optional-decision-log).
-With Spire Observer 0.6.0 or 0.7.0, the map highlights the next room in gold and
+With Spire Observer 0.6.0 through 0.8.0, the map highlights the next room in gold and
 the rest of the planned route in turquoise. F8 pauses for inspection.
 The mod also reports the purpose of supported card pickers to v4 champions.
 
@@ -267,8 +267,8 @@ skippable relic pickup. It defaults off and leaves reported fitness unchanged.
 batch, before learning from it. **Act 1 evaluation** tests the newly
 saved policy every 25 updates on the same 50 held-out maps. Compare wins,
 bosses reached and average floor across these evaluations. Invalid games
-are reported separately. Every 100th expanded update also tests 50
-separate full campaigns through death or the Act 3 boss. Evaluation
+are reported separately. Every 100th expanded update also tests 100
+separate full campaigns in V7 (50 in earlier models) through death or the Act 3 boss. Evaluation
 never updates or selects the policy or supplies curriculum maps.
 
 **Stop** keeps the last complete update. **Continue** restores the policy,
@@ -277,6 +277,45 @@ An interrupted assessment runs before the next batch. At the 2,500-update
 limit, **Run evaluation** can finish a missing final assessment.
 **New run** changes the resumable PPO run only after its first save.
 Earlier PPO runs stay on disk. Restarting the dashboard never starts training.
+
+#### V7 combat attention
+
+Choose **Simulator → PPO → Continue → Upgrade to V7** on a V6 learner.
+Keep **Expanded training** checked and **Experimental relic bonus** off
+for the outcome-only experiment. Leaving the upgrade unchecked keeps V6.
+The first successful V7 save upgrades the resumable learner in place.
+Earlier evaluated actors remain available in Live Play. **New run → V7
+combat attention** starts from scratch.
+
+The upgrade preserves the V6 action probabilities, value predictions,
+optimizer step and moments. The new layers learn how individual cards,
+enemies and player resources interact. Three extra training predictions
+cover enemy defeats during the rest of this turn cycle, net HP loss to
+the next turn or fight end, and remaining fight length. No action receives
+a special reward for matching a strategy.
+
+Each expanded update plays 40 distinct maps from 2,000 training seeds.
+Up to eight revisit maps that reached Act 3 in the previous 25 updates.
+The other slots sample the remaining pool uniformly. Every 100 expanded
+updates cost 4,000 training games, 200 Act 1 tests and 100 campaign tests
+before any retries.
+
+The dashboard summarizes up to 25 recent V7 updates. A possible Strike
+finish means one or two legal basic Strikes appear affordable and their
+printed damage covers a lone enemy's HP and block. The check requires
+Defend to be legal and excludes active powers. Relics, card triggers and
+later legality can change the actual result. These counters only describe
+decisions. Check [Observer 0.8.0](live/README.md) for combat choices such
+as Skill Potion, Headbutt and confirmations.
+
+To compare training speed from a completed V6 update on disposable copies,
+supply the saved run ID and learner directory. Each arm uses its own
+expanded schedule. The command verifies checkpoint reload, earlier actor
+access and cold versus reused trajectories.
+
+```powershell
+.\.venv\Scripts\python.exe -B -W error -m tests.check_ppo --isolated-simulator "D:\Steam\steamapps\common\Slay the Spire 2" --run-id 3322684396578780 --compare-combat runs/ppo-baseline-3322684396578780-u1000 --updates 4
+```
 
 #### V6 attention
 
@@ -334,8 +373,9 @@ Measure play quality separately on frozen maps.
 
 Use these read-only commands with the dashboard idle. The first shows
 probabilities on paired synthetic inputs for enemy intents, full-health
-rests and gold offers. The second runs **400 restricted campaigns** on 200
-additional maps with two fixed action draws. It reports failures separately,
+rests, gold offers and one- or two-Strike finishes. The second uses two
+fixed action draws on 500 independent V7 maps (200 in V4–V6). The
+`common_200` summary covers just the original maps. It reports failures separately,
 never replaces a map and writes no scores to the training store. Both
 commands default to the current learner and accept `--run-id` and `--update`
 for an explicit saved selection.

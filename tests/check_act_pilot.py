@@ -12,7 +12,7 @@ from tempfile import TemporaryDirectory
 import numpy as np
 
 from src.training.act_menus import check_sphere_transition
-from src.training.act_one import _combat, _pilot_view, _require, _same_json, boss_result
+from src.training.act_one import _check_status, _combat, _pilot_view, _require, _same_json, boss_result
 from src.training.act_policy import MenuPolicy, _encode_decision, encode_act, policy
 from src.training.act_prompts import check_card_transition
 from src.training.campaign_metrics import Metrics
@@ -170,10 +170,14 @@ def play(call, model, seed, draw, *, verbose=False, limit=ACT_STEPS, network=Non
         initial = frame["transition"].get("opening_enemies")
         if initial is not None:
             _require(campaign and roster is None and action and action["kind"] == "choose_map"
-                     and action["parameters"]["point_type"] in ("Monster", "Unknown", "Elite")
-                     and "combat" in obs and obs["combat"]["phase"] == "None"
+                     and action["parameters"]["point_type"] in ("Monster", "Unknown", "Elite", "Boss")
+                     and kind in ("combat_action", "card_choice") and not obs["terminal"]
+                     and "combat" in obs and (obs["combat"]["phase"] in ("None", "Play")
+                          or (kind == "card_choice" and obs["combat"]["phase"] == "Start"))
                      and _number(obs["combat"]["turn"]) == 1 and isinstance(initial, list) and initial,
-                     "Unexpected opening roster")
+                     f"Unexpected opening roster in Act {act_index + 1}, step {i}, {kind}, "
+                     f"phase {obs.get('combat', {}).get('phase')}, turn {obs.get('combat', {}).get('turn')}, "
+                     f"after {choice}")
         event_fight = False
         if i:
             previous = frames[i - 1]["observation"]
@@ -244,15 +248,15 @@ def play(call, model, seed, draw, *, verbose=False, limit=ACT_STEPS, network=Non
             if roster is None:
                 _require(event_fight or (action and action["kind"] == "choose_map"), "Unexpected combat entry")
                 roster = {}
+                probed = initial is not None
                 fights += 1
                 if metrics is not None:
                     metrics.enter_fight()
                 fight_start = i
             visible = _enemy_roster(obs)
             _require(visible or initial or i != fight_start, "Missing initial enemies")
-            # The native probe observes live spawns even if they disappear within
-            # this action. A passive win before the first decision also requires
-            # the independently captured starting roster.
+            # The probe sees the initial roster before turn-start effects.
+            # Once supplied, only verified spawns can extend that roster.
             evidence = initial + (summons or []) if initial else summons
             for summon in evidence or ():
                 key = _number(summon["combat_id"])
@@ -260,11 +264,18 @@ def play(call, model, seed, draw, *, verbose=False, limit=ACT_STEPS, network=Non
                          for c in obs["combat"]["creatures"]), "Reused summon ID")
                 roster[key] = _name(summon["model_id"])
             for key, name in visible.items():
-                _require((not initial or key in roster) and roster.setdefault(key, name) == name,
+                _require((not probed or key in roster) and roster.setdefault(key, name) == name,
                          "Reused combat ID")
             view, player = _pilot_view(obs)
             won = None if obs.get("outstanding_choice") else _combat(view, legal, act_index=act_index)
-            if initial:
+            if initial and obs["combat"]["phase"] in ("Start", "Play"):
+                _check_status(obs["combat"]["creatures"])
+                _require(won is None and player["alive"] and legal
+                         and not obs.get("outstanding_rewards")
+                         and kind == ("card_choice" if obs.get("outstanding_choice") else "combat_action")
+                         and any(c["side"] == "Enemy" and c["alive"] for c in obs["combat"]["creatures"]),
+                         "Invalid active opening")
+            elif initial:
                 _require(won and all(row["outcome"] == "defeated" for row in frame["enemy_outcomes"]),
                          "Unconfirmed opening victory")
             if won is not None:
@@ -292,7 +303,7 @@ def play(call, model, seed, draw, *, verbose=False, limit=ACT_STEPS, network=Non
                             _require(_number(state[key]) == _number(obs["visible"][key]) == _number(player[stat]),
                                      "Conflicting post-fight HP")
                     recorder.fight_result(won, act=act_index, depth=len(route), hp=state["current_hp"],
-                                          maximum=state.get("max_hp"))
+                                          maximum=state.get("max_hp"), frames=frames)
                 if not won:
                     return finish(False, damage_bonus(frames, fight_start))
                 if route[-1]["point_type"] == "Elite" and confirmed_kill:
@@ -327,7 +338,7 @@ def play(call, model, seed, draw, *, verbose=False, limit=ACT_STEPS, network=Non
                 if recorder.long_term:
                     _require(max(0, _number(obs["visible"]["floor"]) - 1) == len(route),
                              "Decision floor disagrees with route")
-                recorder.record(frame, choice, act_index)
+                recorder.record(frame, choice, act_index, step=i)
         except ValueError as exc:
             exc.add_note(f"Act {act_index + 1}, step {i}, {kind}, after {choice}, legal={len(legal)}")
             if "event" in obs:

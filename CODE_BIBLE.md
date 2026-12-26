@@ -644,10 +644,10 @@ records and scored results. See `tests.test_hybrid` and the disposable
 
 The opt-in [PPO recorder](src/training/rollout.py) is a separate
 `ppo-rollout-v1` extension to restricted campaign trials. A single
-frozen V4, V5 or V6 actor plays slot zero with a distinct draw per game.
+frozen V4–V7 actor plays slot zero with a distinct draw per game.
 Only decisions with alternatives in the final action mask are recorded.
 The recorder freezes each projected observation as JSON bytes immediately
-and joins them with actions and rewards. V5 and V6 append a fourth field
+and joins them with actions and rewards. V5–V7 append a fourth field
 per decision, a boolean from the validated fight ledger or null outside
 combat. The actor header determines the expected row format. An unresolved
 fight prevents packing. No outcome field enters the observation.
@@ -656,7 +656,7 @@ to the most recent such decision. Each compressed packet binds the case, actor
 digest and observations. The parent checks size bounds, action masks,
 act order and exact reward totals before returning trials in schedule
 order. Ordinary, hybrid and frozen evaluations omit this packet.
-V6 wraps the rows with a list of verified fight boundaries. Each holds
+V6 and V7 wrap the rows with a list of verified fight boundaries. Each holds
 the decision count, act index, map depth, HP and max HP. Forced fights
 can share a decision count. [FutureTargets](src/training/future_targets.py)
 checks the route, terminal evidence and decision order. It predicts HP
@@ -734,13 +734,43 @@ predictions use mean cross entropy over observed labels, including fractional
 HP and progress targets, at the existing total weight of 0.1. Each update
 reuses a cleared dense minibatch buffer. See [V6 tests](tests/test_context_policy.py).
 
+V7 adds 12,976 actor parameters to V6 using the same input layout.
+[Combat attention](src/training/attention.py) projects each hand card and
+each enemy separately through shared nonlinear encoders before pooling.
+The action key combines the current card and target with pooled cards,
+enemies and player resources. Both new output projections start at zero
+on upgrade so the seeded internal encoders can learn without an initial
+change to the actor. The five new arrays follow the V6 parameters.
+[Tests](tests/test_combat_attention.py) cover multi-hit intent pairings,
+unplayable cards, target identity and gradients through the embedding table.
+
+[Turn evidence](src/training/combat_targets.py) supplies V7's fifth rollout
+field. Scan a finished fight backwards over all actions, including forced
+ones. For each nonforced combat choice, record a final ledger-confirmed
+enemy defeat later in this turn cycle, HP at the next turn or fight end,
+and the number of remaining observed turn boundaries. Train on the defeat
+indicator, nonnegative net HP loss divided by current max HP and n/(n+4)
+for duration. Mask all three outside combat. The total auxiliary weight
+remains 0.1 across ten predictions. Observations contain no outcome fields.
+
+[Decision diagnostics](src/training/decision_stats.py) use the verified
+decoded path in the local replay process. Only V7 stores the combined
+counters in `record.decisions` and displays them in `history[].behavior`.
+Gold counts resolved reward groups including leaving the room. Cheese
+counts Search and Gorge at the initial choice. Full-health healing requires
+Smith to be available. Defend counts require a legal Defend. Estimated
+finishes use printed Strike damage, energy, HP and block for one enemy
+with no active powers. Counts never change the optimizer, mask, sampling,
+fitness or map selection.
+
 [PPOTraining](src/ppo_training.py) shares the dashboard job lock.
 `GET /api/benchmarks` exposes `ppo`. The simulator-only
 `POST /api/ppo-training` takes `run_id, update, fresh, updates`
 and optionally both booleans `extended, relic_bonus`. Only fresh runs
 accept the optional boolean `attention`. The optional `context: true`
 starts V6 on a fresh run or explicitly upgrades V5 on continuation.
-Omitting both flags preserves the saved model. Only expanded
+The separate `combat: true` option starts V7 or explicitly upgrades V6.
+Omitting the model flags preserves the saved model. Only expanded
 training offers the bonus. The original API preserves the current mode
 on resume. The `/cancel` suffix accepts just the current run ID and update.
 The only zero-update request completes a missing final assessment.
@@ -753,6 +783,16 @@ transfer between acts. Two or more boss or elite losses in that act take
 priority within each group. Ties and the uniform remainder use separate
 deterministic shuffles. Reconstruct practice history for all prior batches
 from completed training cases and omit it from the dashboard payload.
+V7 uses up to eight Act 3 revisits and at least 32 uniform draws from
+2,000 distinct seeds including `SPIREZ0000` through `SPIREZ1499`.
+[The campaign patch](patches/divine-combat-maps.patch) extends the native
+allowlist for training, recurring tests and independent tests. It also
+reports the event probe's initial roster at map combat entry. The pilot
+reconciles initial IDs, summons and terminal outcomes even when turn-start
+effects remove an enemy before the first choice. The map graph allows a
+single boss on row 17 in Acts 2 and 3. Row 16 encodes its outgoing edges
+and the legal destination column, preserving the 16-row input. The V6
+progress target saturates at 48 completed rooms.
 After a native exchange fails, a recycled worker can retry the failed
 slot on up to seven distinct preassigned maps. Preserve the original three
 reserves and their draws. The four additional rounds use draws in
@@ -786,13 +826,16 @@ The upgrade copies the V5 actor, critic columns and both Adam moments
 and zeroes the added projections, columns and moments. It preserves
 the optimizer step. The first V6 save commits the transition atomically.
 Readers verify the historical V5 prefix and reject model reversals.
-Earlier assessed V5 actors remain readable. Expanded plans
+V7 uses schemas 7 and 8, `policy=7` and `ppo-v4`. The transition copies
+the optimizer step, all existing weights and Adam moments. It zeroes the
+new moments and three new critic columns. Earlier assessed V5 and V6
+actors remain readable. Expanded plans
 start at `PRE_FAST_CAMPAIGN`, extra reserves at `PRE_ENCOUNTERS_CAMPAIGN`.
 Match each batch and assessment to its recorded host, schedule and bonus
 setting. Pending panels finished after an Act 1 host upgrade record the
 evaluation hosts in the assessment while retaining the old batch digest.
 Every 100th expanded update stores the Act 1 panel and a separate frozen
-50-map campaign panel together in one transaction. Invalid trials have
+campaign panel of 100 maps in V7 (50 previously) together in one transaction. Invalid trials have
 no outcome score. Neither panel may influence the training schedule.
 See [map tests](tests/test_ppo_maps.py), [credit tests](tests/test_ppo_credit.py),
 [job and API tests](tests/test_ppo_training.py), [dashboard tests](tests/ppo_view.test.cjs)
@@ -800,7 +843,9 @@ and the [isolated pilot](tests/check_ppo.py).
 
 The separate [independent evaluation](src/ppo_evaluation.py) reads one
 frozen actor through `load_actor`. Only the `ppo-test-v1` campaign request
-accepts `SPIREY000` through `SPIREY199` on draws 73001 and 73002. A failed
+accepts `SPIREY000` through `SPIREY199` on draws 73001 and 73002.
+V7 adds `SPIREV000` through `SPIREV299` while preserving the shared
+200-map summary. Its recurring panel adds `SPIREW000` through `SPIREW049`. A failed
 trial retires its worker and keeps the original map with a bounded reason.
 Require each map exactly once per draw. Report valid campaigns, invalid
 attempts, boss encounters and deaths separately. No replacement, scoring
@@ -936,8 +981,12 @@ The server checks for an open game and a busy simulator, then starts a
 companion thread. The launcher rechecks the selection and game build.
 `src.ppo_checkpoint.Checkpoints.load_actor` verifies the active run in
 one read-only transaction and freezes the requested weights. PPO requires
-Observer 0.6.0 or 0.7.0. Only 0.7.0 projects the new V6 offer details and
-next room types. Its audit session uses `update` in place of the Campaign
+Observer 0.6.0 through 0.8.0. Versions 0.7.0 and later project V6 offer details and
+next room types. In 0.8.0, `CardPilot.TickCombat` binds the current top overlay,
+selection task, exact card instances and legal controls. Generated cards and
+discard or exhaust choices share the existing policy. `Pilot` keeps the parent
+card or potion locked until executor completion. A stalled selector emits
+`waiting_prompt` in optional audit logs. Its audit session uses `update` in place of the Campaign
 generation and network. No launch from forwarded traffic.
 Check tests.test_ppo_training, tests.test_champion_archive, tests.test_dashboard, live.test_launch
 and tests/live_play.test.cjs.

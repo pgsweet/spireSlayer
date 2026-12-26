@@ -79,6 +79,30 @@ class CombatAttentionTests(TestCase):
         identical = self.scores(frame)
         self.assertAlmostEqual(identical["left"], identical["right"], places=14)
 
+    def test_upgrade_preserves_trained_state_and_zeroes_only_new_moments_and_critic_columns(self):
+        old = ppo.initialize(act.ContextPolicy(77))
+        old.step = 91
+        rng = np.random.default_rng(3)
+        for array in (*old.first, *old.second, old.critic):
+            array[:] = rng.random(array.shape)
+        original = ppo.pack(old)
+        new = ppo.upgrade_combat(old)
+        self.assertEqual(new.step, old.step)
+        self.assertEqual(ppo.pack(ppo.unpack(ppo.pack(new))), ppo.pack(new))
+        for before, after in ((old.first, new.first), (old.second, new.second), (old.parameters(), new.parameters())):
+            for a, b in zip(before[:-1], after[:len(before)-1], strict=True):
+                np.testing.assert_array_equal(a, b)
+                self.assertFalse(np.shares_memory(a, b))
+            np.testing.assert_array_equal(before[-1], after[-1][:, :8])
+            self.assertFalse(after[-1][:, 8:].any())
+            self.assertFalse(np.shares_memory(before[-1], after[-1]))
+        for moments in (new.first, new.second):
+            self.assertFalse(any(m.any() for m in moments[len(old.first)-1:-1]))
+        self.assertEqual(ppo.pack(old), original)
+        for wrong in (new, ppo.initialize(act.AttentionPolicy(77))):
+            with self.assertRaisesRegex(ValueError, "Only V6"):
+                ppo.upgrade_combat(wrong)
+
     def test_upgraded_actor_learns_from_combat_and_preserves_noncombat_batch(self):
         legacy = ppo.initialize(act.ContextPolicy(17))
         state = ppo.upgrade_combat(legacy)

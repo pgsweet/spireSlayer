@@ -1,4 +1,4 @@
-"""Evaluate a frozen PPO checkpoint on 200 extra campaign maps and two fixed draws."""
+"""Evaluate a frozen PPO checkpoint on independent campaign maps and two fixed draws."""
 
 import argparse
 from collections import Counter
@@ -40,6 +40,7 @@ def _summary(rows):
 def evaluate(root, directory, *, run_id=None, update=None):
     """Read one immutable actor. No checkpoint writes, curriculum changes or replacement maps."""
     run, update, actor = ppo_checkpoint.Checkpoints(directory).load_actor(run_id, update)
+    panel = worker.COMBAT_TEST_MAPS if isinstance(actor, act_policy.CombatPolicy) else worker.PPO_TEST_MAPS
     weights = act_policy.pack(actor)
     rows, draws = [], []
     start = perf_counter()
@@ -50,7 +51,7 @@ def evaluate(root, directory, *, run_id=None, update=None):
             cases = worker.run_ppo_holdout(lanes, actor, draw, lambda *_: None, Event(), independent=True)
             seconds = perf_counter() - started
             _require(act_policy.pack(actor) == weights, "Independent evaluation changed the actor")
-            _require(tuple(c["seed"] for c in cases) == worker.PPO_TEST_MAPS
+            _require(tuple(c["seed"] for c in cases) == panel
                      and all(c["draw"] == draw for c in cases), "Incomplete independent panel")
             digest = sha256(json.dumps(cases, sort_keys=True, allow_nan=False).encode()).hexdigest()
             draws.append(dict(draw=draw, seconds=seconds, results_sha256=digest, **_summary(cases)))
@@ -58,8 +59,9 @@ def evaluate(root, directory, *, run_id=None, update=None):
     failures = [case for case in rows if case["outcome"] == "invalid"]
     failed_maps = {case["seed"] for case in failures}
     return dict(run_id=run, update=update, policy=act_policy.version(actor), actor_sha256=sha256(weights).hexdigest(),
-                campaign_host=CAMPAIGN_PIN, build_seconds=build, maps=len(worker.PPO_TEST_MAPS),
-                valid_on_both_draws=len(worker.PPO_TEST_MAPS) - len(failed_maps), total=_summary(rows),
+                campaign_host=CAMPAIGN_PIN, build_seconds=build, maps=len(panel),
+                valid_on_both_draws=len(panel) - len(failed_maps), total=_summary(rows),
+                common_200=_summary([c for c in rows if c["seed"] in worker.PPO_TEST_MAPS]),
                 draws=draws, failures=failures)
 
 
