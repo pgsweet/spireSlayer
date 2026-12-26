@@ -13,7 +13,7 @@ import re
 import numpy as np
 
 from src import benchmark_worker as bridge
-from src.training import act_map, act_policy as act, species
+from src.training import act_map, act_policy as act, rollout, species
 from src.training.act_genetics import CAMPAIGN_WIDTHS
 from src.training.act_one import _require
 from src.training.reinforce import Gradient, SHAPE as GRADIENT_SHAPE
@@ -131,7 +131,9 @@ def read_request(stream, *, allow_practice=False):
     _require(line.endswith(b"\n"), "Invalid Act header length")
     header = json.loads(line, object_pairs_hook=unique_fields)
     _require(isinstance(header, list) and (len(header) == 5 or
-             (allow_practice and len(header) == 6 and header[5] == PRACTICE
+             (allow_practice and len(header) == 6
+              and (header[5] == PRACTICE or (header[5] == rollout.VERSION
+                                              and type(header[2]) is int and header[2] == 0))
               and header[3] == act.MENU_VERSION and header[0] in TRAINING_POOL)), "Invalid Act header")
     size = _payload_size(header[3])
     data = stream.read(size)
@@ -272,7 +274,22 @@ def run_practice(runtime, population, seed, draw, progress, cancelled):
     return _run_trials(runtime, dict(enumerate(population)), draw, progress, cancelled, (seed,), practice=True)
 
 
-def _run_trials(runtime, models, draw, progress, cancelled, seeds, *, practice=False):
+def run_rollouts(runtime, model, schedule, progress, cancelled):
+    """Play independent draws using one frozen policy. Preserve schedule order for training."""
+    _require(isinstance(runtime, _Lanes) and runtime.campaign and runtime.lanes
+             and type(model) is act.MenuPolicy and isinstance(schedule, (list, tuple))
+             and 1 <= len(schedule) <= 100
+             and all(isinstance(item, (list, tuple)) and len(item) == 2
+                     and item[0] in TRAINING_POOL and type(item[1]) is int and 0 <= item[1] < 2**32
+                     for item in schedule)
+             and len({draw for _, draw in schedule}) == len(schedule), "Invalid PPO rollout schedule")
+    pairs = tuple((seed, draw) for seed, draw in schedule)
+    rows = _run_trials(runtime, {0: model}, None, progress, cancelled, (), rollouts=pairs)
+    order = {draw: i for i, (_, draw) in enumerate(pairs)}
+    return sorted(rows, key=lambda row: order[row[0]["draw"]])
+
+
+def _run_trials(runtime, models, draw, progress, cancelled, seeds, *, practice=False, rollouts=None):
     """Schedule validated slots and maps, preserving the original slot for single-model panels."""
     lanes = runtime if isinstance(runtime, _Lanes) else None
     if cancelled.is_set():
@@ -292,13 +309,15 @@ def _run_trials(runtime, models, draw, progress, cancelled, seeds, *, practice=F
     else:
         weights = {slot: snapshot(model) for slot, model in models.items()}
 
-    def execute(index, seed, network):
+    extension = rollout.VERSION if rollouts else PRACTICE if practice else None
+
+    def execute(index, seed, network, trial_draw=draw):
         if cancelled.is_set():
             raise InterruptedError
         version, expected, payload = weights[network]
-        request = [seed, draw, network, version, expected]
-        if practice:
-            request.append(PRACTICE)
+        request = [seed, trial_draw, network, version, expected]
+        if extension:
+            request.append(extension)
         request.append(payload)
         try:
             if lanes:
@@ -311,20 +330,25 @@ def _run_trials(runtime, models, draw, progress, cancelled, seeds, *, practice=F
         except (RuntimeError, OSError) as exc:
             if lanes and lanes.campaign:
                 lanes.recycle(index, exc)
-            raise TrialFailure(seed, draw, network) from exc
-        _require(isinstance(reply, list) and len(reply) == (3 if practice else 2) and reply[1] == expected,
+            raise TrialFailure(seed, trial_draw, network) from exc
+        _require(isinstance(reply, list) and len(reply) == (3 if extension else 2) and reply[1] == expected,
                  "Wrong Act weight digest returned by restricted worker")
         case = reply[0]
         _require(isinstance(case, dict) and ("acts" in case) == bool(lanes and lanes.campaign),
                  "Unexpected training horizon")
         validate_case(case)
-        _require((case["seed"], case["draw"], case["network"]) == (seed, draw, network),
+        _require((case["seed"], case["draw"], case["network"]) == (seed, trial_draw, network),
                  "Wrong Act case returned by restricted worker")
+        if rollouts:
+            return case, rollout.unpack(case, expected, reply[2], models[network])
         return (case, _unpack_gradient(case, expected, reply[2])) if practice else case
 
     # Interleave seeds to spread costly maps and reduce the tail of each batch.
     schedule = ((seed, slot) for slot, seed in product(models, seeds)) if lanes else product(seeds, models)
     total = len(seeds) * len(models)
+    if rollouts:
+        schedule = ((seed, 0, trial_draw) for seed, trial_draw in rollouts)
+        total = len(rollouts)
     cases = []
     workers = lanes.workers if lanes else _WORKERS
     with ThreadPoolExecutor(max_workers=workers) as pool:
@@ -351,7 +375,7 @@ def _run_trials(runtime, models, draw, progress, cancelled, seeds, *, practice=F
                 if cancelled.is_set():
                     raise InterruptedError
                 cases.append(result)
-                progress(len(cases), total, result[0] if practice else result)
+                progress(len(cases), total, result[0] if extension else result)
             if not pending and not available and len(cases) < total:
                 # Unusually uneven trials can exhaust every lane mid-batch.
                 available = list(range(workers))

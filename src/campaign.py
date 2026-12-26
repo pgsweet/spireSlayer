@@ -36,8 +36,15 @@ def frozen_request(call, request):
 
 def training_request(call, request):
     if len(request) == 7:
+        from src.training import rollout
         from src.training.reinforce import Gradient
 
+        if request[5] == rollout.VERSION:
+            _require(request[2] == 0 and request[3] == act_policy.MENU_VERSION, "Invalid PPO request")
+            recorder = rollout.Recorder()
+            result, digest = _play_campaign(call, [*request[:5], request[-1]], recorder=recorder)
+            case = training_case(result)
+            return case, digest, recorder.pack(case, digest)
         _require(request[5] == act_worker.PRACTICE and request[3] == act_policy.MENU_VERSION,
                  "Invalid campaign practice request")
         gradient = Gradient()

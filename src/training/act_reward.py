@@ -27,14 +27,18 @@ def damage_bonus(frames: list[dict], start: int) -> int:
     return (100 * removed + total // 2) // total if total else 0
 
 
+def progress_fitness(completed: int, kills: int, elites: int, boss: bool, cleared: bool, damage: int = 0) -> int:
+    """Cumulative verified outcome in tenths, shared by campaign results and PPO."""
+    return 100 * completed + 30 * kills + 150 * elites + 300 * boss + 2000 * cleared + damage
+
+
 def fitness(case: dict) -> int:
     """Recalculate tenths from a terminal summary, independent of stored fitness."""
     route = case["route"]
     clear = case["outcome"] == "boss_clear"
     boss = route[-1]["point_type"] == "Boss"
     completed = len(route) if clear else len(route) - 1
-    return (100 * completed + 30 * case["points"] + 150 * case["elites"]
-            + 300 * boss + 2000 * clear + case["damage_bonus"])
+    return progress_fitness(completed, case["points"], case["elites"], boss, clear, case["damage_bonus"])
 
 
 def validate_reward(case: dict) -> None:

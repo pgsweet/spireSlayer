@@ -593,6 +593,17 @@ Replay recomputes practice on copies and compares learned weights, practice
 records and scored results. See `tests.test_hybrid` and the disposable
 [matched trial comparison](tests/check_hybrid.py).
 
+The opt-in [PPO recorder](src/training/rollout.py) is a separate
+`ppo-rollout-v1` extension to restricted campaign trials. A single
+frozen v4 actor plays slot zero with a distinct draw per game.
+Only decisions with alternatives are recorded. Increases in cumulative
+campaign fitness are credited to the most recent such decision, including
+the terminal remainder. Each compressed packet binds the case, actor
+digest and observations. The parent checks size bounds, action masks,
+act order and exact reward totals before returning trials in schedule
+order. Ordinary, hybrid and frozen evaluations omit this packet.
+See [rollout regressions](tests/test_ppo_rollout.py).
+
 Graph `avg_fitness` and `max_fitness` in chronological order, in displayed
 points (divide by ten and by the map count). Both are derived from all completed network totals
 on load or commit. Champion `fitness` is not necessarily the maximum because

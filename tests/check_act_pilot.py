@@ -52,7 +52,10 @@ def _terminal_inventory(frame, boss, won):
 
 
 def play(call, model, seed, draw, *, verbose=False, limit=ACT_STEPS, network=None, campaign=False, track=False,
-         gradient=None):
+         gradient=None, recorder=None):
+    if recorder is not None:
+        _require(campaign and track and isinstance(model, MenuPolicy) and gradient is None,
+                 "Invalid PPO rollout")
     if gradient is not None:
         _require(campaign and track and isinstance(model, MenuPolicy), "Invalid practice rollout")
     hello = call("hello")
@@ -178,6 +181,8 @@ def play(call, model, seed, draw, *, verbose=False, limit=ACT_STEPS, network=Non
                 _require(kind == "combat_action" or (kind == "card_choice" and "combat" in obs
                          and obs.get("outstanding_choice")), "Boss did not start")
                 boss_start = i - 1
+                if recorder is not None:
+                    recorder.progress(route, ledger.enemy_points, elites)
         if route:
             _require((state["map_col"], state["map_row"]) == _coord(route[-1])
                      and state["act_floor"] == route[-1]["row"] + 1, "Wrong room")
@@ -195,6 +200,8 @@ def play(call, model, seed, draw, *, verbose=False, limit=ACT_STEPS, network=Non
             _require([_coord(p) for p in path["visited"]] == list(map(_coord, route))
                      and path["points"] == first["points"] and path["boss"] == first["boss"],
                      "Map or path changed")
+            if recorder is not None:
+                recorder.progress(route, ledger.enemy_points, elites)
         if kind == "run_terminal":
             _require(route and roster is None and boss_start is None and obs["terminal"] and not legal
                      and type(state["current_hp"]) is int and state["current_hp"] == 0,
@@ -230,6 +237,10 @@ def play(call, model, seed, draw, *, verbose=False, limit=ACT_STEPS, network=Non
                         metrics.record_boss(frames[boss_start:])
                 if not won:
                     return finish(False, damage_bonus(frames, fight_start))
+                if route[-1]["point_type"] == "Elite" and confirmed_kill:
+                    elites += 1
+                if recorder is not None:
+                    recorder.progress(route, ledger.enemy_points, elites, cleared=boss_start is not None)
                 if boss_start is not None:
                     if not campaign:
                         return finish(True)
@@ -239,8 +250,6 @@ def play(call, model, seed, draw, *, verbose=False, limit=ACT_STEPS, network=Non
                     cleared, boss_start = True, None
                 for j in range(fight_start, i):
                     frames[j] = None
-                if route[-1]["point_type"] == "Elite" and confirmed_kill:
-                    elites += 1
                 choice = "generate_room_rewards"
                 if i == limit:
                     break
@@ -256,6 +265,8 @@ def play(call, model, seed, draw, *, verbose=False, limit=ACT_STEPS, network=Non
                 metrics.offer(obs, decision.slots, legal)
             choice = (decision.sample(model, rng) if gradient is None else
                       decision.sample(model, rng, gradient=gradient))
+            if recorder is not None and decision.mask.sum() > 1:
+                recorder.record(frame, choice, act_index)
         except ValueError as exc:
             exc.add_note(f"Act {act_index + 1}, step {i}, {kind}, after {choice}, legal={len(legal)}")
             if "event" in obs:
