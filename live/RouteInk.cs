@@ -13,6 +13,11 @@ internal sealed class RouteInk
     private Vector2[] centers = [];
     private float[] radii = [];
 
+    // NNormalMapPoint.ShowCircleVfx anchors its circle at the room's pivot.
+    // Transform once into the shared parent. The layer inherits map zoom and scroll.
+    public static Vector2 Center(Control button, bool normal) =>
+        button.GetTransform() * (normal ? button.PivotOffset : button.Size * 0.5f);
+
     public void Show(Control parent, Vector2[] points, float[] sizes)
     {
         if (points.Length < 2 || sizes.Length != points.Length)

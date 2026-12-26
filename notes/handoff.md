@@ -20,8 +20,10 @@ stopped unless requested.
   The [audited launcher](../live/README.md#plan-a-route-before-combat)
   enables provisional act routes with an independent map overlay.
   All seven saved map requests passed Python-to-C# replay. A standalone
-  Godot scene verified scrolling, scaling and input isolation. Actual
-  map alignment and contrast still need supervised in-game verification.
+  Godot scene verified scrolling, scaling and input isolation. The 0.5.0
+  alignment fix is installed. The original offset build is backed up under
+  `runs/SpireObserver-0.5.0-before-centering-9dc9ecb`. Verify corrected
+  alignment and contrast on the next supervised playtest.
   Do not launch or control the game for checks.
 - [Offline reward probes](plan.md#campaign-playtest-follow-up) found
   strong position sensitivity across all ten retained champions.

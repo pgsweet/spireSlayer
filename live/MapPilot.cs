@@ -97,9 +97,8 @@ internal static class MapPilot
                 button.GetParent() is not Control container || container.IsQueuedForDeletion() ||
                 (parent != null && parent != container)) return false;
             parent = container;
-            // Mirror NMapScreen.GetLineEndpoint. Normal points are centered at their origin.
             bool normal = button is NNormalMapPoint;
-            centers[i] = normal ? button.Position : button.Position + button.Size * 0.5f;
+            centers[i] = RouteInk.Center(button, normal);
             radii[i] = normal ? 42 : Math.Max(42, button.Size.X * 0.5f + 5);
         }
         ink.Show(parent!, centers, radii);

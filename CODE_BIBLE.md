@@ -49,8 +49,10 @@ and one-based rows. Observer 0.5.0 binds it to a checked preview in
 current command. Successive edges must lead to the mapped boss. While
 the map is open, MapPilot rechecks act, layout and visited prefix and
 resolves node centers in the native points container. [RouteInk](live/RouteInk.cs)
-draws on a non-interactive Node2D behind the icons, independent of the
-game's drawing tools. F8 cancels dispatch while retaining the display.
+draws on a non-interactive Node2D behind the icons. It transforms the
+normal button's local pivot (the native circle anchor) or the Ancient
+and boss button's center into that shared parent. The optional Godot
+check is `tests.check_route_ink`. F8 cancels dispatch while retaining the display.
 The audit reader checks the preview against the recorded graph. See
 live.test_campaign_frames, live.test_routes and live/checks/MapTests.cs.
 

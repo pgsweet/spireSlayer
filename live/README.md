@@ -102,6 +102,12 @@ dotnet build live/SpireObserver.csproj -c Release
 .\.venv\Scripts\python.exe -B -W error -m unittest live.test_observer live.test_advisor live.test_campaign_frames live.test_launch live.test_audit live.test_reward_probe live.test_routes -v
 ```
 
+With the Godot 4.5.1 .NET Windows distribution unpacked under
+`runs/Godot_v4.5.1-stable_mono_win64`, run
+`.\.venv\Scripts\python.exe -B -W error -m tests.check_route_ink`
+to verify ring placement at four scales in a standalone scene. It uses
+synthetic controls and loads no game code.
+
 With the game closed, install SpireObserver.dll and SpireObserver.json
 from live/bin/Release/net9.0 into mods/SpireObserver under the game root.
 The launcher checks the v0.111.1 assembly and uses the local Steam path in

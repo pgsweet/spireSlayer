@@ -96,7 +96,11 @@ floor 7. No subsequent observation confirmed the outcome.
   Python-to-C# replay. Pausing cancelled all seven moves. A standalone
   headless Godot scene checked drawing callbacks, scrolling, scale,
   visibility, replacement of the map parent and unchanged button order.
-- [ ] Verify in-game alignment, contrast, the paused map and revisions after rooms during
+- [x] The first overlay screenshot showed six normal rings about 37 px
+  above and left of their icons. A synthetic 56-unit button at 4/3 scale
+  reproduced a 37.33 px error on both axes. The pivot-based correction
+  passed the standalone Godot check at 75%, 100%, 133⅓% and 200% scale.
+- [ ] Verify corrected in-game alignment, contrast, the paused map and revisions after rooms during
   a supervised playtest. Test route quality separately before any
   change to training.
 
