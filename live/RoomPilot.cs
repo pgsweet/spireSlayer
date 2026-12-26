@@ -36,12 +36,13 @@ internal sealed class RoomPilot
         }
         var commands = new Dictionary<string, Action>();
         object? frame = null;
+        RouteMap? map = null;
         (string Token, Action Execute)? navigation = null;
         string? label = null;
         if (NMapScreen.Instance?.IsOpen == true)
         {
             navigation = MapPilot.Opening(run);
-            if (navigation == null) frame = MapPilot.Capture(run, commands);
+            if (navigation == null) frame = MapPilot.Capture(run, commands, out map);
         }
         else switch (screen)
         {
@@ -87,7 +88,7 @@ internal sealed class RoomPilot
             pilot.Tick(now, new { step.Token }, commands, true, screen.GetInstanceId(), label ?? step.Token);
         }
         else if (frame != null && commands.Count > 0)
-            pilot.Tick(now, frame, commands, true, screen.GetInstanceId());
+            pilot.Tick(now, frame, commands, true, screen.GetInstanceId(), map: map);
         else
             pilot.Wait("Waiting for controls · manual if needed");
     }

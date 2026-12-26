@@ -14,6 +14,7 @@ internal sealed class CombatSession(SceneTree tree, string directory)
 {
     private readonly Pilot pilot = new(directory, Environment.GetEnvironmentVariable("SPIRE_PILOT_AUDIT") == "1");
     private CombatHud? hud;
+    private readonly RouteInk routeInk = new();
     private CombatState? fight;
     private RunState? active;
     private RoomPilot rooms = new();
@@ -75,6 +76,7 @@ internal sealed class CombatSession(SceneTree tree, string directory)
             }
             if (run == null)
             {
+                routeInk.Hide();
                 hud?.Render(false, false, "", "", pilot.History, pilot.DelayMs / 1000d);
                 return;
             }
@@ -107,6 +109,8 @@ internal sealed class CombatSession(SceneTree tree, string directory)
                 }
             }
             if (!pilot.Running) CancelSelections();
+            if (pilot.Guide is not { } guide || !MapPilot.ShowRoute(run, guide, routeInk))
+                routeInk.Hide();
             hud.Render(true, pilot.Running, pilot.Status, pilot.Next, pilot.History, pilot.DelayMs / 1000d);
             string status = $"{(pilot.Running ? "Auto" : "Paused")} · {pilot.DelayMs} ms · {pilot.Status}";
             if (lastStatus != status)
@@ -117,6 +121,7 @@ internal sealed class CombatSession(SceneTree tree, string directory)
         }
         catch (Exception e)
         {
+            routeInk.Hide();
             CancelSelections();
             pilot.Pause("Observation failed · manual play required");
             GD.PrintErr($"Spire Observer paused: {e}");

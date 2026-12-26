@@ -59,6 +59,14 @@ class CampaignFrameTests(TestCase):
         self.assertEqual(reply["action_id"], hand["dispatched_id"])
         self.assertEqual(reply["label"], hand["dispatched"])
 
+    def test_compiled_map_preview_is_visible_before_dispatch_and_pause_cancels_move(self):
+        entries = [json.loads(line) for line in (self.folder / "map.jsonl").read_bytes().splitlines()]
+        row, = decisions(entries)
+        self.assertEqual(row["preview_id"], "choose_map:3:1")
+        self.assertEqual(row["route"], [dict(col=3, row=1), dict(col=2, row=2)])
+        self.assertEqual(row["pause"], "Paused by player")
+        self.assertIsNone(row["dispatched_id"])
+
     def test_dotnet_opening_and_map_match_training_and_allow_each_legal_option(self):
         for name, expected in training_frames():
             captured = json.loads((self.folder / f"{name}.json").read_bytes())

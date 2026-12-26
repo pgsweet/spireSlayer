@@ -13,5 +13,6 @@
     <Compile Include="../CardMenu.cs" Link="CardMenu.cs" />
     <Compile Include="../TreasureMenu.cs" Link="TreasureMenu.cs" />
     <Compile Include="../MapProjection.cs" Link="MapProjection.cs" />
+    <Compile Include="../RouteGuide.cs" Link="RouteGuide.cs" />
   </ItemGroup>
 </Project>

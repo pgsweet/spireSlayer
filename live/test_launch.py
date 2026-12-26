@@ -66,7 +66,7 @@ class LaunchTests(TestCase):
                          dict(event="session", run_id=11, generation=417, network=35, version="0.4.0"))
 
     def test_planned_audit_launcher_only_replies_with_one_current_command(self):
-        self.manifest.write_text('{"version":"0.4.0"}')
+        self.manifest.write_text('{"version":"0.5.0"}')
         self.load.return_value = Champion(11, 417, 35, act_policy.policy(2, embeddings=True))
         packet = dict(request=str(uuid4()), frame=visible(frame_for()))
         replies = []
@@ -85,11 +85,13 @@ class LaunchTests(TestCase):
         with patch.object(play.time, "sleep"):
             play.launch(417, audit=True, plan_route=True)
         reply, = replies
-        self.assertEqual(set(reply), {"request", "action_id", "label"})
+        self.assertEqual(set(reply), {"request", "action_id", "label", "route"})
         self.assertEqual(reply["request"], packet["request"])
         col = int(reply["label"].split("\nPath  ")[1].split()[0]) - 1
         self.assertIn(col, (0, 2))
         self.assertEqual(reply["action_id"], f"choose_map:{col}:1")
+        self.assertEqual(reply["route"][0], dict(col=col, row=1))
+        self.assertEqual(reply["route"][-1], dict(col=6, row=4))
 
     def test_changed_or_invalid_selection_never_launches(self):
         for selection in ((12, 417, 35), (11, 418, 35), (11, 417, 36),

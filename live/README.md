@@ -50,12 +50,21 @@ writes are disabled in this process.
 logging. To plan without logging, launch with
 ` .\.venv\Scripts\python.exe -B -m live.play --plan-route `.
 The standard Play.cmd and dashboard keep their original per-room sampling.
-This is a Python companion feature and works with Observer 0.4.0.
+
+With **Observer 0.5.0** the plan appears directly on the map. Gold marks
+the next room and its connecting line. Turquoise follows the remaining
+route to the boss. Press **F8 during the preview** to pause and scroll
+through the route without taking the move. Press F8 again to resume.
+The overlay follows the room icons and hides when using the game's
+drawing tools. It leaves your own marks alone. A different path, map
+or act invalidates the old guide. Opening the map in combat can show
+the last plan until the next map decision updates it.
 
 The first map after each Ancient triggers a route through the boss before
 the first room is entered. The map preview shows the next move and a
 second line of planned columns, numbered 1–7 from left to right. The first
-number is the next room. The companion console also lists room names.
+number is the next room. This text preview also works with 0.4.0.
+The companion console lists room names.
 Starting midway through an act plans from the current location.
 
 The frozen network makes every choice. It projects the visible paths with
@@ -118,7 +127,7 @@ disappear on game exit. Interrupted sessions may leave local observations.
 
 ### Optional decision log
 
-For a supervised test with 0.4.0, double-click
+For a supervised test with 0.5.0, double-click
 [PlayWithAudit.cmd](PlayWithAudit.cmd) or use the command below from the
 repository root. Both **start the game**. Use the separate test profile
 and the controls above. Omit `--plan-route` to audit per-room sampling.
@@ -140,7 +149,9 @@ substitute the printed path below.
 ```
 
 Compare `offers`, `preview`, `dispatched` and `next_change`. For maps,
-`map_preview` preserves the displayed label including any planned columns. A preview
+`map_preview` preserves the displayed label including any planned columns.
+Version 0.5.0 also records the remaining `route` as map coordinates.
+In the file, columns start at zero and rows start at one. A preview
 can be cancelled. A dispatch means the local handler returned, which
 can include recording a skip or opening a card picker. Confirmations
 appear under `navigation`. Inventory changes are measured at the next

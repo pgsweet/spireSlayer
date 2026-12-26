@@ -100,4 +100,5 @@ class RoutePlanner:
         self._map, self._visited, self._inventory = identity, visited, deepcopy(inventory)
         self._seed, self.steps = seed, steps
         columns = " ".join(str(s.col + 1) for s in steps)
-        return dict(action_id=key, label=f"{labels[key]}\nPath  {columns}")
+        return dict(action_id=key, label=f"{labels[key]}\nPath  {columns}",
+                    route=[dict(col=s.col, row=s.row) for s in steps])

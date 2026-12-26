@@ -30,6 +30,8 @@ internal static class MapTests
         if (first.GetProperty("observation").GetProperty("run").GetProperty("act_floor").GetInt32() != 0 ||
             first.GetProperty("legal_actions")[0].GetProperty("action_id").GetString() != "choose_map:1:1" ||
             commands.Count != 2 || chosen != 0) throw new Exception("Invalid opening");
+        CheckRoute(folder, first, points, commands, right, left, boss);
+        if (chosen != 0) throw new Exception("Overlay dispatched a cancelled action");
         commands["choose_map:3:1"]();
         if (chosen != 3 || Frame(1, 1).GetProperty("observation").GetProperty("visible")
                 .GetProperty("floor").GetInt32() != 1) throw new Exception("Wrong map selection or floor");
@@ -43,5 +45,54 @@ internal static class MapTests
         controls[left] = () => chosen = 1;
         if (Frame(0, 2, right).ValueKind != JsonValueKind.Null || commands.Count != 0)
             throw new Exception("Unexpected map control was accepted");
+    }
+
+    private static void CheckRoute(string folder, JsonElement frame, RoutePoint[] points,
+        Dictionary<string, Action> commands, RouteCoord right, RouteCoord left, RouteCoord boss)
+    {
+        var map = new RouteMap(0, "BOSS", points, []);
+        const string action = "choose_map:3:1";
+        var route = new[] { new { col = 3, row = 1 }, new { col = 2, row = 2 } };
+        var raw = JsonSerializer.SerializeToElement(route);
+        var guide = RouteGuide.Bind(map, action, raw) ?? throw new Exception("Missing map guide");
+        if (!guide.Remaining(map).SequenceEqual([right, boss]) ||
+            !guide.Remaining(map with { Visited = [right] }).SequenceEqual([boss]) ||
+            guide.Remaining(map with { Visited = [left] }).Length != 0 ||
+            guide.Remaining(map with { Visited = [right, boss] }).Length != 0 ||
+            guide.Remaining(map with { Act = 1 }).Length != 0 ||
+            guide.Remaining(map with { Boss = "OTHER" }).Length != 0)
+            throw new Exception("Route carried over to the wrong map or prefix");
+        var disconnected = map with { Points = [points[0], points[1] with { Children = [] }, points[2]] };
+        if (RouteGuide.Bind(disconnected, action, raw) != null || guide.Remaining(disconnected).Length != 0 ||
+            RouteGuide.Bind(map, "choose_map:1:1", raw) != null || RouteGuide.Bind(map, action, null) != null)
+            throw new Exception("Disconnected or inconsistent map preview");
+        foreach (object bad in new object[] { true, new[] { route[0] }, new[] { route[1], route[0] },
+                     new[] { route[0], route[0] }, new[] { new { col = 3, row = 1 }, new { col = 7, row = 2 } },
+                     new object[] { route[0], new { row = 2 } }, new object[] { route[0], new { col = 2, row = true } } })
+            if (RouteGuide.Bind(map, action, JsonSerializer.SerializeToElement(bad)) != null)
+                throw new Exception("Malformed route accepted");
+
+        string path = Directory.CreateDirectory(Path.Combine(folder, Guid.NewGuid().ToString("N"))).FullName;
+        var pilot = new Pilot(path, audit: true);
+        void Tick(long now) => pilot.Tick(now, frame, commands, menu: true, screen: 5, map: map);
+        pilot.Toggle();
+        Tick(0);
+        Tick(80);
+        var packet = JsonSerializer.Deserialize<JsonElement>(File.ReadAllBytes(Path.Combine(path, "request.json")));
+        void Reply(Guid request) => File.WriteAllText(Path.Combine(path, "reply.json"),
+            JsonSerializer.Serialize(new { request, action_id = action, label = "Monster", route }));
+        Reply(Guid.NewGuid());
+        Tick(160);
+        if (pilot.Guide != null) throw new Exception("Stale reply painted a route");
+        Reply(packet.GetProperty("request").GetGuid());
+        Tick(240);
+        if (pilot.Guide == null || !pilot.Guide.Remaining(map).SequenceEqual([right, boss]))
+            throw new Exception("Stable preview missing its route");
+        pilot.Toggle();
+        Tick(5000);
+        if (pilot.Guide == null || pilot.Next != "") throw new Exception("Pause lost guide or kept move");
+        pilot.NewRun();
+        if (pilot.Guide != null) throw new Exception("New run kept previous guide");
+        File.Copy(path + ".jsonl", Path.Combine(folder, "map.jsonl"), true);
     }
 }

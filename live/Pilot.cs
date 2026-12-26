@@ -7,7 +7,8 @@ namespace SpireObserver;
 internal sealed class Pilot(string directory, bool audit = false)
 {
     private static readonly JsonSerializerOptions Json = new() { PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower };
-    private sealed record Reply(Guid Request, string? ActionId, string? Label, string? Error);
+    private sealed record Reply(Guid Request, string? ActionId, string? Label, string? Error,
+                                JsonElement? Route = null);
     private byte[]? last;
     private Guid request;
     private Reply? preview;
@@ -33,6 +34,7 @@ internal sealed class Pilot(string directory, bool audit = false)
     }
 
     public IReadOnlyList<string> History => history;
+    public RouteGuide? Guide { get; private set; }
     public bool Running { get; private set; }
     public string Status { get; private set; } = "Ready";
     public string Next { get; private set; } = "";
@@ -68,6 +70,7 @@ internal sealed class Pilot(string directory, bool audit = false)
     public void NewRun()
     {
         Pause("Ready");
+        Guide = null;
         pending = false;
         menuMove = null;
         sent = null;
@@ -95,7 +98,7 @@ internal sealed class Pilot(string directory, bool audit = false)
 
     public void Tick(long now, object frame, Dictionary<string, Action> commands,
                      bool menu = false, ulong screen = 0, string? mechanical = null,
-                     bool handPrompt = false)
+                     bool handPrompt = false, RouteMap? map = null)
     {
         // A combat action can suspend until its own hand selection is answered.
         // Keep all ordinary actions blocked while the executor is still busy.
@@ -123,6 +126,7 @@ internal sealed class Pilot(string directory, bool audit = false)
         }
         if (request == Guid.Empty && preview == null)
         {
+            if (map != null) Guide = null;
             request = Guid.NewGuid();
             requestedAt = now;
             string path = Path.Combine(directory, "request.json");
@@ -153,7 +157,9 @@ internal sealed class Pilot(string directory, bool audit = false)
             }
             preview = reply;
             previewAt = now;
-            if (audit) Record(new { @event = "preview", request, reply.ActionId, reply.Label });
+            if (map != null) Guide = RouteGuide.Bind(map, reply.ActionId, reply.Route);
+            if (audit) Record(new { @event = "preview", request, reply.ActionId, reply.Label,
+                                    route = map != null && Guide != null ? reply.Route : null });
         }
         long left = DelayMs - (now - previewAt);
         Status = "Next move";

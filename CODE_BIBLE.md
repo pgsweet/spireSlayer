@@ -43,6 +43,17 @@ against each newly validated menu. All later coordinates are display
 data only. No changes to simulator sampling or stored weights.
 Test with live.test_routes, live.test_launch and tests.test_act_map.
 
+Planned replies have an optional `route` array of zero-based columns
+and one-based rows. Observer 0.5.0 binds it to a checked preview in
+[RouteGuide](live/RouteGuide.cs). The first destination must match the
+current command. Successive edges must lead to the mapped boss. While
+the map is open, MapPilot rechecks act, layout and visited prefix and
+resolves node centers in the native points container. [RouteInk](live/RouteInk.cs)
+draws on a non-interactive Node2D behind the icons, independent of the
+game's drawing tools. F8 cancels dispatch while retaining the display.
+The audit reader checks the preview against the recorded graph. See
+live.test_campaign_frames, live.test_routes and live/checks/MapTests.cs.
+
 [live.reward_probe](live/reward_probe.py) calls the frozen advisor on
 synthetic reward, choice and combat frames. It checks the command set
 and probability mass, then groups all six orders of the same three-card

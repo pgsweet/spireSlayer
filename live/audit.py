@@ -6,6 +6,8 @@ import json
 from pathlib import Path
 
 from live.advisor import decode
+from src.training import act_map
+from src.training.room_choices import _coord
 from src.training.storage import unique_fields
 
 
@@ -13,6 +15,21 @@ def _labels(frame):
     # Reconstruct the legal mask, including disabled full-belt potion pickups.
     decision, labels, commands = decode(frame)
     return {commands[key] if commands else key: labels[key] for key in decision.slots if key is not None}
+
+
+def _preview_route(obs, key, route):
+    """Validate the forecast against this offer without sampling a new plan."""
+    if (obs["decision"]["kind"] != "map_choice" or not isinstance(route, list)
+            or not 1 <= len(route) <= act_map._ROWS
+            or not all(isinstance(p, dict) and p.keys() == {"col", "row"} for p in route)):
+        raise ValueError("Invalid map preview")
+    rooms, edges, _, _ = act_map._graph(act_map._layout(obs["map"]["points"]))
+    coords = list(map(_coord, route))
+    col, row = coords[0]
+    if (key != f"choose_map:{col}:{row}" or rooms.get(coords[-1]) != "Boss"
+            or any(b not in edges[a] for a, b in zip(coords, coords[1:]))):
+        raise ValueError("Disconnected map preview")
+    return route
 
 
 def _change(before, after):
@@ -71,6 +88,8 @@ def decisions(entries):
         if event == "preview" and current["preview_id"] is None:
             current["preview_id"] = key
             current["preview"] = labels[key]
+            if entry.get("route") is not None:
+                current["route"] = _preview_route(obs, key, entry["route"])
             if current["prompt"] == "map_choice" and "label" in entry:
                 # Keep the exact HUD text separate from the validated single move.
                 current["map_preview"] = entry["label"]

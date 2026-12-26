@@ -91,7 +91,12 @@ floor 7. No subsequent observation confirmed the outcome.
   diverging on row 5. This projection held inventory fixed and simulated
   no fights. The recorded game used per-room sampling. All 69 non-map
   replies matched the original sampler on identical offline draws.
-- [ ] Verify the planned path preview and revisions after rooms during
+- [x] Observer 0.5.0 draws the checked route on a separate map layer.
+  All seven recorded requests produced full routes in an offline
+  Python-to-C# replay. Pausing cancelled all seven moves. A standalone
+  headless Godot scene checked drawing callbacks, scrolling, scale,
+  visibility, replacement of the map parent and unchanged button order.
+- [ ] Verify in-game alignment, contrast, the paused map and revisions after rooms during
   a supervised playtest. Test route quality separately before any
   change to training.
 

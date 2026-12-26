@@ -83,11 +83,11 @@ def _start(generation, selection=None, *, audit=False):
         raise ValueError("Game build changed. Recheck mod compatibility first.")
     manifest = GAME / "mods" / "SpireObserver" / "SpireObserver.json"
     mod = json.loads(manifest.read_bytes()) if manifest.is_file() else None
-    if (not isinstance(mod, dict) or mod.get("version") not in ("0.3.0", "0.4.0")
+    if (not isinstance(mod, dict) or mod.get("version") not in ("0.3.0", "0.4.0", "0.5.0")
             or not manifest.with_suffix(".dll").is_file()):
-        raise ValueError("Install Spire Observer 0.4.0 first")
-    if audit and mod["version"] != "0.4.0":
-        raise ValueError("Install Spire Observer 0.4.0 for decision audits")
+        raise ValueError("Install Spire Observer 0.5.0 first")
+    if audit and mod["version"] == "0.3.0":
+        raise ValueError("Install Spire Observer 0.5.0 for decision audits")
     if game_open():
         raise ValueError("Close the existing game before starting a pilot session")
     champion = load_champion(ROOT / "runs/simulator-dashboard/act-training.sqlite3", generation)

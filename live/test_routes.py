@@ -53,13 +53,14 @@ class RouteTests(TestCase):
                         frame = route_frame(*history, act=act)
                         original = deepcopy(frame)
                         response = answer(packet(frame), champion, self.rng, planner=planner)
-                        self.assertEqual(set(response), {"request", "action_id", "label"})
+                        self.assertEqual(set(response), {"request", "action_id", "label", "route"})
                         self.assertEqual(frame, original)
                         if i == 0:
                             planned = planner.steps
                             self.assertEqual(len(planned), 4)
                             self.assertEqual(planned[-1].room, "Boss")
                         self.assertEqual(planner.steps, planned[i:])
+                        self.assertEqual(response["route"], [dict(col=s.col, row=s.row) for s in planned[i:]])
                         self.assertTrue(response["label"].endswith(
                             "\nPath  " + " ".join(str(s.col + 1) for s in planned[i:])))
                         key = response["action_id"]
@@ -132,8 +133,27 @@ class RouteTests(TestCase):
         row, = decisions([dict(p, event="offer"), dict(reply, event="preview"),
                           dict(event="pause", reason="Paused by player")])
         self.assertEqual(row["map_preview"], reply["label"])
+        self.assertEqual(row["route"], reply["route"])
         self.assertEqual(row["preview"], reply["label"].splitlines()[0])
         self.assertIsNone(row["dispatched"])
+
+    def test_audit_accepts_legacy_preview_and_rejects_invalid_forecasts(self):
+        p = packet(route_frame(0))
+        reply = answer(p, self.champion, self.rng, planner=self.planner)
+        route = reply.pop("route")
+        offer, preview = dict(p, event="offer"), dict(reply, event="preview")
+        old, = decisions([offer, preview])
+        self.assertNotIn("route", old)
+        self.assertEqual(old["map_preview"], reply["label"])
+        for bad in ([], route[:-1], route[1:], [dict(route[0], col=True), *route[1:]],
+                    [dict(route[0], col=1-route[0]["col"]), *route[1:]],
+                    [route[0], dict(col=6, row=3), route[-1]], route + route[-1:]):
+            with self.subTest(route=bad), self.assertRaises(ValueError):
+                list(decisions([offer, dict(preview, route=bad)]))
+        with self.assertRaisesRegex(ValueError, "Unknown request"):
+            list(decisions([offer, dict(preview, request=str(uuid4()), route=route)]))
+        ordinary = answer(p, self.champion, self.rng)
+        self.assertNotIn("route", ordinary)
 
     def test_shorter_act_modified_map_and_distant_boss(self):
         for height in (16, 15):
