@@ -20,7 +20,7 @@ from .training.evolution import _rank
 from .training.storage import unique_fields
 from tests.check_divine_catalog import BUILD
 from tests.check_linked_build import (ACT_PIN, CAMPAIGN_PIN, PRE_COMPACT_ACT, PRE_COMPACT_CAMPAIGN,
-                                      PRE_EVENTS_ACT, PRE_EVENTS_CAMPAIGN)
+                                      PRE_EVENTS_ACT, PRE_EVENTS_CAMPAIGN, PRE_LANTERN_CAMPAIGN)
 from tests.linked_diagnostic import SEEDS
 
 LOG = logging.getLogger(__name__)
@@ -247,6 +247,11 @@ def campaign_spec(adaptive, embeddings, species_size=None, *, selective=False, a
                 schedule=dict(name="adaptive-v1", stages=SCHEDULE) if adaptive else CAMPAIGN_SPEC["schedule"])
 
 
+def _matches_campaign(spec, expected):
+    """The pre-Lantern host used the same layouts, including hybrid and compact archives."""
+    return spec == _json(expected) or spec == _json(dict(expected, host=PRE_LANTERN_CAMPAIGN))
+
+
 def campaign_config(spec):
     _require(isinstance(spec, str))
     parsed = json.loads(spec, object_pairs_hook=unique_fields)
@@ -258,7 +263,7 @@ def campaign_config(spec):
         for adaptive in (False, True):
             expected = campaign_spec(adaptive, True, size, selective=True, archive=True,
                                      exposure=exposure, hybrid=hybrid)
-            if spec == _json(expected):
+            if _matches_campaign(spec, expected):
                 return CampaignConfig(adaptive, True, size, selective=True, archive=True,
                                       exposure=exposure, hybrid=hybrid)
         raise ValueError("Invalid reward curriculum checkpoint")
@@ -267,23 +272,23 @@ def campaign_config(spec):
     for adaptive in (False, True):
         for embeddings in (False, True):
             current = campaign_spec(adaptive, embeddings)
-            if any(spec == _json(dict(current, host=pin))
-                   for pin in (CAMPAIGN_PIN, PRE_EVENTS_CAMPAIGN, PRE_COMPACT_CAMPAIGN)):
+            if _matches_campaign(spec, current) or any(spec == _json(dict(current, host=pin))
+                                                       for pin in (PRE_EVENTS_CAMPAIGN, PRE_COMPACT_CAMPAIGN)):
                 return CampaignConfig(adaptive, embeddings)
             for size in species.SIZES:
-                if spec == _json(campaign_spec(adaptive, embeddings, size, selective=True, archive=True)):
+                if _matches_campaign(spec, campaign_spec(adaptive, embeddings, size, selective=True, archive=True)):
                     return CampaignConfig(adaptive, embeddings, size, selective=True, archive=True)
-                if spec == _json(campaign_spec(adaptive, embeddings, size, selective=True)):
+                if _matches_campaign(spec, campaign_spec(adaptive, embeddings, size, selective=True)):
                     return CampaignConfig(adaptive, embeddings, size, selective=True)
                 previous = dict(current, schema=8, networks=size, genetics="species-v1")
-                if spec in (_json(previous), _json(campaign_spec(adaptive, embeddings, size))):
+                if _matches_campaign(spec, previous) or _matches_campaign(spec, campaign_spec(adaptive, embeddings, size)):
                     return CampaignConfig(adaptive, embeddings, size)
     raise ValueError("Unknown campaign checkpoint")
 
 
 def compact_archive(spec, config):
     """Only retention-enabled species checkpoints permit receipt-only rows."""
-    return config.species_size is not None and spec == _json(campaign_spec(
+    return config.species_size is not None and _matches_campaign(spec, campaign_spec(
         config.adaptive, config.embeddings, config.species_size, selective=config.selective,
         archive=config.archive, exposure=config.exposure, hybrid=config.hybrid))
 

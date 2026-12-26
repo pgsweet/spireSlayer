@@ -419,10 +419,14 @@ trace digest for a legacy single-act champion.
 
 The campaign host applies [a separate patch](patches/divine-campaign.patch)
 after the Act 1 patch, with its own build pins and handshake. In campaign
-mode, Dense Vegetation's Fight option starts normal combat on the existing
-Unknown node. The host checks the two-room stack, tracks defeats and closes
-the matching parent event after combat rewards. The pilot verifies the
-event and option before accepting entry. Other nested fights still fail.
+mode, Dense Vegetation and Act 2's The Lantern Key can start combat on
+the existing Unknown node. The Lantern Key requires the exact Fight
+option on the Keep the Key page. The host checks the two-room stack,
+tracks defeats and closes the matching parent event after native rewards.
+The pilot verifies the event and option before accepting entry. Other
+nested fights still fail. Scoped headless presentation guards cover
+Sandpit Power's scene positioning and Fabricator bot entry animations.
+Keep native power application, removal and death behavior enabled.
 Checkpoints with the previous campaign pin load unchanged and acquire the
 new pin on the next successful generation save. In campaign
 mode only, [play](tests/check_act_pilot.py) continues a verified first or
@@ -642,6 +646,11 @@ on draw 71001. Interrupted assessments can resume from that actor.
 Restore the newest committed run only after checking its specification,
 state, contiguous batch history, scheduled cases and assessments.
 Invalid checkpoints disable PPO while leaving Campaign available.
+The pre-Lantern checkpoint format binds batches to the original campaign
+host through the run specification. New batches record the collector
+fingerprint individually. A successful continuation updates the learner
+specification without changing the digests of historical batches. The
+worker build always requires the current source fingerprint.
 See [job and API tests](tests/test_ppo_training.py), [dashboard tests](tests/ppo_view.test.cjs)
 and the [isolated pilot](tests/check_ppo.py).
 

@@ -1,6 +1,7 @@
 """Offline PPO job, restart and simulator API contracts."""
 
 from contextlib import closing, nullcontext
+from hashlib import sha256
 import json
 from pathlib import Path
 import sqlite3
@@ -15,6 +16,7 @@ from src.dashboard import Runs
 from src.ppo_training import PPOTraining
 from src.training import act_policy, ppo
 from tests import check_ppo, test_dashboard
+from tests.check_linked_build import PRE_LANTERN_CAMPAIGN
 from tests.test_act_speed import campaign_case
 
 
@@ -90,6 +92,54 @@ class TrainingTests(TestCase):
 
     def load(self):
         return PPOTraining(Runs(self.directory), (None,))
+
+    def _historical_batch(self, host):
+        """Recreate the old checkpoint format, including its host-bound digests."""
+        self.job._batch(None)
+        spec = store._json(dict(json.loads(store._spec()), campaign=host))
+
+        def digest(data, payload):
+            return sha256(store._json([17, 1, spec]).encode() + data.encode() + payload).digest()
+
+        with closing(sqlite3.connect(self.job.store.path)) as db, db:
+            state, = db.execute("SELECT state FROM learners").fetchone()
+            raw, actor = db.execute("SELECT record,fingerprint FROM batches").fetchone()
+            record = json.loads(raw)
+            raw = store._json({k: record[k] for k in ("retries", "cases", "metrics")})
+            db.execute("UPDATE learners SET spec=?, digest=?", (spec, digest("", state)))
+            db.execute("UPDATE batches SET record=?, digest=?", (raw, digest(raw, actor)))
+        return spec
+
+    def test_pre_lantern_checkpoint_resumes_without_rewriting_prior_updates(self):
+        self.enterContext(patch.object(store, "INTERVAL", 1))
+        original = self._historical_batch(PRE_LANTERN_CAMPAIGN)
+        path = self.job.store.path
+        before = sha256(path.read_bytes()).digest()
+        loaded = self.load()
+        self.assertFalse(loaded.blocked)
+        self.assertEqual(ppo.pack(loaded.state), ppo.pack(self.job.state))
+        self.assertEqual(sha256(path.read_bytes()).digest(), before)
+        rows = [dict(generation=1, seed=s, outcome="invalid") for s in act_worker.HOLDOUTS]
+        with patch.object(holdout, "compare", return_value=rows):
+            loaded._assess(None)
+        with closing(sqlite3.connect(path)) as db:
+            self.assertEqual(db.execute("SELECT spec FROM learners").fetchone(), (original,))
+            previous = db.execute("SELECT * FROM batches WHERE n=1").fetchone()
+        resumed = self.load()
+        self.assertEqual(resumed.assessments, loaded.assessments)
+        resumed._batch(None)
+        with closing(sqlite3.connect(path)) as db:
+            self.assertEqual(db.execute("SELECT spec FROM learners").fetchone(), (store._spec(),))
+            self.assertEqual(db.execute("SELECT * FROM batches WHERE n=1").fetchone(), previous)
+        restored = self.load()
+        self.assertEqual(restored.history, resumed.history)
+        self.assertEqual(restored.assessments, resumed.assessments)
+        self.assertEqual(ppo.pack(restored.state), ppo.pack(resumed.state))
+
+    def test_unknown_host_cannot_resume_even_if_all_checksums_match(self):
+        self._historical_batch("a" * 64)
+        with self.assertLogs("src.ppo_training", "ERROR"):
+            self.assertTrue(self.load().blocked)
 
     def test_all_draws_separate_across_updates_and_retries(self):
         draws = set()

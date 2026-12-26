@@ -219,7 +219,7 @@ picks and can finish once the minimum is met. This supports up to 127 cards
 without enumerating combinations. Continue an existing run normally: the
 saved weights still fit and earlier generations keep their original scores.
 
-Campaigns support Dense Vegetation fights, Crystal Sphere tool and tile
+Campaigns support Dense Vegetation and Act 2 Lantern Key fights, Crystal Sphere tool and tile
 choices, Doll Room choices, Amalgamator card combinations and up to six
 living enemies. Act 1 assessments also handle Dense Vegetation. Use **Continue** with
 existing campaign weights.

@@ -207,6 +207,32 @@ existing generation 330 campaign.
   as well as equal game counts and track boss clears on held-out maps.
   Keep a hand-scoring architecture change separate from the optimizer test.
 
+### PPO update 135
+
+Run `1855907281086845` stopped at update 134. Three attempts at the
+next batch hit The Lantern Key on SPIRETRAIN14 (draws 4231277706,
+4231277766 and 4231277846). The remaining attempt hit Sandpit Power
+on SPIRETRAIN06 (4231277780). No incomplete batch was scored.
+
+- [x] Verify the exact Act 2 Fight option, nested Monster room, Unknown
+  node and return through native rewards. Keep unknown event fights
+  unsupported. Use native scene-free paths for Sandpit Power and the
+  Fabricator bots. The separate earlier Zapbot failure at update 98
+  lacks the exact pre-update weights for a direct replay.
+- [x] Check all four draws from a copy of update 134. All returned
+  verified Act 2 deaths with identical cold and reused results and
+  decision trajectories. The four games took 4.765 s cold and 1.270 s
+  warm. The ten isolated updates 135–144 then completed 400 games with
+  zero retries in 71.885 s. Update 135 took 9.883 s, median update
+  7.046 s. Learner, optimizer, history and five assessment reports
+  reloaded exactly at updates 135 and 144.
+- [x] The separate 600-game Act 1 benchmark passed trace and checkpoint
+  checks. Build and verification took 6.503 s, fresh evaluation 45.001 s,
+  cold pooled evaluation 4.776 s and median warm evaluation 0.884 s
+  (50.93×). Median warm training with breeding and saves took 1.139 s.
+- [ ] Investigate the separate invalid inventory on SPIREVAL40 during
+  the update 25 assessment. This did not stop training.
+
 ### Hybrid training experiment
 
 - [x] Add optional [hybrid learning](../README.md#three-act-training)

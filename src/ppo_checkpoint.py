@@ -11,7 +11,7 @@ from .training import act_policy, ppo
 from .training.act_one import _require
 from .training.storage import unique_fields
 from tests.check_divine_catalog import BUILD
-from tests.check_linked_build import ACT_PIN, CAMPAIGN_PIN
+from tests.check_linked_build import ACT_PIN, CAMPAIGN_PIN, PRE_LANTERN_CAMPAIGN
 
 LIMIT = 2500
 REPEATS = 2
@@ -25,9 +25,9 @@ def _json(value):
     return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
 
 
-def _spec():
+def _spec(campaign=CAMPAIGN_PIN):
     return _json(dict(schema=1, learning=ppo.VERSION, policy=act_policy.MENU_VERSION, build=BUILD,
-                      campaign=CAMPAIGN_PIN, evaluation=ACT_PIN, reward="campaign-progress-v1",
+                      campaign=campaign, evaluation=ACT_PIN, reward="campaign-progress-v1",
                       maps=act_worker.TRAINING_POOL, repeats=REPEATS, retries=RETRIES,
                       interval=INTERVAL, holdouts=act_worker.HOLDOUTS, assessment_draw=measurements.DRAW))
 
@@ -71,8 +71,8 @@ def _assessment(n, rows):
     return dict(result, update=n)
 
 
-def _digest(run, n, data, payload):
-    return sha256(_json([run, n, _spec()]).encode() + data.encode() + payload).digest()
+def _digest(run, n, spec, data, payload):
+    return sha256(_json([run, n, spec]).encode() + data.encode() + payload).digest()
 
 
 class Checkpoints:
@@ -90,7 +90,8 @@ class Checkpoints:
     def save(self, run, n, state, retry, cases, metrics):
         validate_batch(run, n, retry, cases)
         stats = summary(n, retry, cases, metrics)
-        raw = _json(dict(retries=retry, cases=cases, metrics=metrics))
+        spec = _spec()
+        raw = _json(dict(campaign=CAMPAIGN_PIN, retries=retry, cases=cases, metrics=metrics))
         payload = ppo.pack(state)
         actor = act_policy.pack(state.actor)
         fingerprint = sha256(actor).digest()
@@ -102,16 +103,16 @@ class Checkpoints:
             db.execute("CREATE TABLE IF NOT EXISTS batches "
                        "(run INTEGER, n INTEGER, record TEXT, actor BLOB, fingerprint BLOB, digest BLOB, "
                        "assessment TEXT, assessment_digest BLOB, PRIMARY KEY(run,n))")
-            data = (n, _spec(), payload, _digest(run, n, "", payload), run)
+            data = (n, spec, payload, _digest(run, n, spec, "", payload), run)
             if n == 1:
                 db.execute("INSERT INTO learners(n,spec,state,digest,run) VALUES (?,?,?,?,?)", data)
             else:
                 changed = db.execute("UPDATE learners SET n=?, spec=?, state=?, digest=? "
-                                     "WHERE run=? AND n=? AND id=(SELECT max(id) FROM learners)",
-                                     (*data, n - 1))
+                                     "WHERE run=? AND n=? AND spec IN (?,?) AND id=(SELECT max(id) FROM learners)",
+                                     (*data, n - 1, spec, _spec(PRE_LANTERN_CAMPAIGN)))
                 _require(changed.rowcount == 1, "Stale PPO checkpoint")
             db.execute("INSERT INTO batches(run,n,record,actor,fingerprint,digest) VALUES (?,?,?,?,?,?)",
-                       (run, n, raw, frozen, fingerprint, _digest(run, n, raw, fingerprint)))
+                       (run, n, raw, frozen, fingerprint, _digest(run, n, spec, raw, fingerprint)))
         return stats
 
     def assess(self, run, n, fingerprint, rows):
@@ -119,9 +120,13 @@ class Checkpoints:
         stats = _assessment(n, rows)
         raw = _json(rows)
         with closing(self._connect()) as db, db:
+            # A stopped evaluation can finish under the unchanged Act 1 host after an upgrade.
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT spec FROM learners WHERE run=? AND n=?", (run, n)).fetchone()
+            _require(row and row[0] in (_spec(), _spec(PRE_LANTERN_CAMPAIGN)), "Stale PPO assessment")
             changed = db.execute("UPDATE batches SET assessment=?, assessment_digest=? "
                                  "WHERE run=? AND n=? AND fingerprint=? AND assessment IS NULL",
-                                 (raw, _digest(run, n, raw, fingerprint), run, n, fingerprint))
+                                 (raw, _digest(run, n, row[0], raw, fingerprint), run, n, fingerprint))
             _require(changed.rowcount == 1, "Stale PPO assessment")
         return stats
 
@@ -134,24 +139,34 @@ class Checkpoints:
             _require(row is not None, "Missing PPO state")
             run, last, spec, payload, digest = row
             schedule(run, last, 0)
-            _require(spec == _spec() and digest == _digest(run, last, "", payload), "Invalid PPO state")
+            current, prior = _spec(), _spec(PRE_LANTERN_CAMPAIGN)
+            _require(spec in (current, prior) and digest == _digest(run, last, spec, "", payload), "Invalid PPO state")
             state = ppo.unpack(payload)
             history, assessments = [], []
             records = db.execute("SELECT n,record,actor,fingerprint,digest,assessment,assessment_digest "
                                  "FROM batches WHERE run=? ORDER BY n", (run,))
+            # Only the original format omitted the campaign host. Bind each batch to its
+            # actual collector without rewriting historical records on the first new save.
+            batch_spec = prior
             for n, raw, frozen, fingerprint, checksum, report, check in records:
-                _require(n == len(history) + 1 and checksum == _digest(run, n, raw, fingerprint)
+                record = json.loads(raw, object_pairs_hook=unique_fields)
+                if "campaign" in record:
+                    _require(record["campaign"] == CAMPAIGN_PIN, "Unknown PPO campaign host")
+                    batch_spec = current
+                else:
+                    _require(batch_spec == prior, "Missing PPO campaign host")
+                _require(n == len(history) + 1 and checksum == _digest(run, n, batch_spec, raw, fingerprint)
                          and (frozen is not None) == (n % INTERVAL == 0)
                          and (frozen is None or sha256(frozen).digest() == fingerprint),
                          "Invalid PPO history")
-                record = json.loads(raw, object_pairs_hook=unique_fields)
                 cases, retry = record["cases"], record["retries"]
                 validate_batch(run, n, retry, cases)
                 history.append(summary(n, retry, cases, record["metrics"]))
                 if n == last:
-                    _require(sha256(act_policy.pack(state.actor)).digest() == fingerprint, "Changed PPO actor")
+                    _require(batch_spec == spec and sha256(act_policy.pack(state.actor)).digest() == fingerprint,
+                             "Changed PPO actor or host")
                 if report is not None:
-                    _require(frozen is not None and check == _digest(run, n, report, fingerprint),
+                    _require(frozen is not None and check == _digest(run, n, batch_spec, report, fingerprint),
                              "Invalid PPO assessment")
                     assessments.append(_assessment(n, json.loads(report, object_pairs_hook=unique_fields)))
                 else:

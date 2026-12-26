@@ -28,6 +28,18 @@ from tests.check_linked_build import build, verify_sources
 from tests.linked_diagnostic import SEEDS
 
 
+def _event_fight(previous, action, route, *, campaign, act_index):
+    """Verify the acknowledged fight option on the current Unknown node."""
+    if (action["kind"] != "choose_event" or previous["decision"]["kind"] != "event_choice"
+            or not route or route[-1]["point_type"] != "Unknown"):
+        return False
+    event, key = previous["event"]["model_id"], action["parameters"]["text_key"]
+    if event == "DENSE_VEGETATION":
+        return key == "DENSE_VEGETATION.pages.REST.options.FIGHT"
+    return (campaign and act_index == 1 and event == "THE_LANTERN_KEY"
+            and key == "THE_LANTERN_KEY.pages.KEEP_THE_KEY.options.FIGHT")
+
+
 def _terminal_inventory(frame, boss, won):
     """Read the permanent deck in native order, never the combat piles."""
     state, obs = frame["scoring_features"], frame["observation"]
@@ -147,11 +159,7 @@ def play(call, model, seed, draw, *, verbose=False, limit=ACT_STEPS, network=Non
                 metrics.observe(previous, action, obs)
             # An event fight stays on the existing map node. Check the acknowledged
             # option before discarding the event frame, without changing the mask.
-            event_fight = (action["kind"] == "choose_event"
-                           and previous["decision"]["kind"] == "event_choice"
-                           and previous["event"]["model_id"] == "DENSE_VEGETATION"
-                           and action["parameters"]["text_key"] == "DENSE_VEGETATION.pages.REST.options.FIGHT"
-                           and route and route[-1]["point_type"] == "Unknown")
+            event_fight = _event_fight(previous, action, route, campaign=campaign, act_index=act_index)
         # Retain the initial identity and the current fight (including boss entry).
         # Older observations are large and no longer needed for transition checks.
         if i > 1 and roster is None and not (action and action["kind"] == "choose_map"

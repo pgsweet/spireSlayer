@@ -15,20 +15,23 @@ from tests.test_linked_policy import combat_frame
 from tests.test_room_choices import action, menu
 
 
-def campaign(loss=None, *, event_fight=False):
+def campaign(loss=None, *, event_fight=False, lantern_act=None):
     frames = []
     for index in range(3):
         segment = with_neow(boss_trace(loss=index == loss))
-        if event_fight and not index:
+        nested = (event_fight and not index) or index == lantern_act
+        if nested:
             points = [point(3, 1, "Unknown", 3), point(3, 2, "Boss")]
-            option = dict(option_index=0, text_key="DENSE_VEGETATION.pages.REST.options.FIGHT",
+            model, page = (("THE_LANTERN_KEY", "KEEP_THE_KEY") if index == lantern_act
+                           else ("DENSE_VEGETATION", "REST"))
+            option = dict(option_index=0, text_key=f"{model}.pages.{page}.options.FIGHT",
                           is_proceed=False)
             event = visible(menu("event_choice", [
                 action("choose_event:0:" + option["text_key"], "choose_event", **option)],
-                event=dict(model_id="DENSE_VEGETATION", finished=False,
+                event=dict(model_id=model, finished=False,
                            options=[dict(option, locked=False, chosen=False)])))
             segment[2:3] = [visible(frame_for(points=points)), event]
-            if loss != 0:
+            if loss != index:
                 rewards = visible(menu("room_reward_choice", [action("leave_room_rewards", "leave_room_rewards")],
                                        room_rewards=dict(rewards=[], current_hp=70)))
                 segment.extend([rewards, visible(frame_for(3, points=points)), *boss_trace()[1:]])
@@ -42,7 +45,7 @@ def campaign(loss=None, *, event_fight=False):
             segment.append(visible(menu("room_reward_choice", [action("leave_room_rewards", "leave_room_rewards")],
                                         room_rewards=dict(rewards=[], current_hp=70))))
             segment.append(menu("act_transition", [action("advance_act", "advance_act")]))
-        for frame in segment:
+        for step, frame in enumerate(segment):
             obs = frame["observation"]
             obs["game_build"] = BUILD
             obs["run"] = dict(obs["run"], seed="test", act_index=index, rng_counters={"x": len(frames)})
@@ -52,7 +55,7 @@ def campaign(loss=None, *, event_fight=False):
             frame["scoring_features"] = dict(character="IRONCLAD", act_index=index, act_floor=2,
                 map_col=3, map_row=1, schema_version=3, ascension=0, current_hp=hp, max_hp=80,
                 deck=[dict(model_id="BASH", upgrades=1)], relics=["BURNING_BLOOD"])
-            if event_fight and not index and len(frames) >= 8:
+            if nested and step >= 8:
                 frame["scoring_features"].update(map_row=2, act_floor=3)
             frame["state_hash"] = str(len(frames))
             if frames:
@@ -96,6 +99,44 @@ class CampaignTests(unittest.TestCase):
         self.assertEqual(death["outcome"], "death")
         self.assertEqual(death["acts"][0]["kills"], 0)
         self.assertNotIn("generate_room_rewards", self.calls)
+
+    def test_lantern_key_fight_keeps_the_act_two_node_and_credits_only_verified_kills(self):
+        result = self.attempt(campaign(lantern_act=1))
+        second = result["acts"][1]
+        self.assertEqual((second["fights"], second["kills"], second["elites"]), (2, 4, 0))
+        self.assertEqual([p["point_type"] for p in second["route"]], ["Unknown", "Boss"])
+        self.assertEqual(self.calls[11:16], ["choose_event:0:THE_LANTERN_KEY.pages.KEEP_THE_KEY.options.FIGHT",
+                                            "end", "generate_room_rewards", "leave_room_rewards", "choose_map:3:2"])
+        self.assertEqual(result["outcome"], "victory")
+        death = self.attempt(campaign(loss=1, lantern_act=1))
+        self.assertEqual(death["outcome"], "death")
+        self.assertEqual([a["kills"] for a in death["acts"]], [2, 0])
+        self.assertEqual(self.calls.count("generate_room_rewards"), 1)
+        frames = campaign(loss=1, lantern_act=1)
+        frames[-1]["enemy_outcomes"].pop()
+        with self.assertRaisesRegex(ValueError, "Incomplete enemy feed"):
+            self.attempt(frames)
+
+    def test_lantern_key_fight_requires_act_two_exact_event_option_and_unknown_node(self):
+        for act in (0, 2):
+            with self.subTest(act=act), self.assertRaisesRegex(ValueError, "Unexpected combat entry"):
+                self.attempt(campaign(loss=act, lantern_act=act))
+        for mismatch in ("event", "option", "node"):
+            frames = campaign(loss=1, lantern_act=1)
+            node, event, fight = frames[9:12]
+            if mismatch == "event":
+                event["observation"]["event"]["model_id"] = "OTHER"
+            elif mismatch == "option":
+                key = "THE_LANTERN_KEY.pages.INITIAL.options.FIGHT"
+                event["observation"]["event"]["options"][0]["text_key"] = key
+                selected = event["legal_actions"][0]
+                selected["parameters"]["text_key"] = key
+                selected["action_id"] = fight["transition"]["action_id"] = "choose_event:0:" + key
+            else:
+                node["observation"]["map"]["points"][0]["point_type"] = "Monster"
+                node["legal_actions"][0]["parameters"]["point_type"] = "Monster"
+            with self.subTest(mismatch=mismatch), self.assertRaisesRegex(ValueError, "Unexpected combat entry"):
+                self.attempt(frames)
 
     def test_empty_doll_room_menu_reports_event_without_inventing_a_choice(self):
         frames = campaign(loss=0, event_fight=True)

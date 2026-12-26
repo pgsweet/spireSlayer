@@ -10,6 +10,12 @@ stopped unless requested.
   [Dashboard](http://127.0.0.1:8766/#simulator) on the PC, or the existing
   private [Tailscale route](../README.md#phone-access) on the phone. No
   live game window required. Never send live input or change the game save.
+- PPO run `1855907281086845` stopped before update **135** of 500.
+  [The Lantern Key and Sandpit fix](plan.md#ppo-update-135) passed
+  updates 135–144 in isolation. The saved learner stays at update 134
+  with five assessments. To target 500, use **PPO > Continue** and
+  add 366 updates after confirming the current count. A verified local
+  backup is under `runs/lantern-1855907281086845-u134/`.
 - Campaign run `2635103826830033` stopped after **330 generations**.
   Preserve the 50-network adaptive hybrid population, 13 assessments
   and generation 306 qualification leader. Two-room generation 20 is
@@ -191,7 +197,7 @@ node --test tests/trial_progress.test.cjs
 1. Verify an Act 2 clear and Act 3 entry, Ancient, map and boss on native
    traces. Synthetic victory tests are not proof that the policy can win.
 2. Investigate remaining simulator errors from the first worker traceback:
-   event fights beyond Dense Vegetation, ambiguous roster/hand, death or
+   event fights beyond Dense Vegetation and The Lantern Key, ambiguous roster/hand, death or
    revival evidence, concurrent prompts and exhausted action budgets.
    Preserve rejected cases as errors. Never silently substitute maps.
 3. Measure learning on [Act 1 holdouts](../README.md#unseen-maps), separate

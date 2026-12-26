@@ -15,6 +15,7 @@ from src.dashboard import Runs
 from src.frozen_champion import load_champion
 from src.training.act_reward import fitness
 from tests import test_dashboard
+from tests.check_linked_build import PRE_LANTERN_CAMPAIGN
 from tests.test_act_worker import result
 
 
@@ -46,6 +47,22 @@ def run(runtime, models, draw, progress, cancelled, *, seeds):
 
 
 class RankingTests(TestCase):
+    def test_pre_lantern_campaign_host_preserves_archive_and_hybrid_metadata(self):
+        for options in (dict(), dict(species_size=25), dict(species_size=50, selective=True),
+                        dict(species_size=50, selective=True, archive=True),
+                        dict(species_size=50, selective=True, archive=True, exposure=()),
+                        dict(species_size=50, selective=True, archive=True, exposure=tuple(range(20)), hybrid=True)):
+            with self.subTest(options=options):
+                current = training.campaign_spec(True, True, **options)
+                prior = dict(current, host=PRE_LANTERN_CAMPAIGN)
+                raw = training._json(prior)
+                config = training.campaign_config(raw)
+                self.assertEqual(config, training.campaign_config(training._json(current)))
+                self.assertEqual(training.compact_archive(raw, config), "species_size" in options)
+                for invalid in (dict(prior, host="0" * 64), dict(prior, policy=-1)):
+                    self.assertFalse(training.is_campaign_spec(training._json(invalid)))
+                    self.assertFalse(training.compact_archive(training._json(invalid), config))
+
     def test_shuffled_pairs_cover_the_pool_and_retry_exactly(self):
         pool = training.act_worker.TRAINING_POOL
         self.assertEqual(len(set(pool)), 20)
