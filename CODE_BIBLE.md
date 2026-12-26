@@ -628,7 +628,10 @@ records and scored results. See `tests.test_hybrid` and the disposable
 The opt-in [PPO recorder](src/training/rollout.py) is a separate
 `ppo-rollout-v1` extension to restricted campaign trials. A single
 frozen v4 actor plays slot zero with a distinct draw per game.
-Only decisions with alternatives are recorded. Increases in cumulative
+Only decisions with alternatives in the final action mask are recorded.
+The recorder freezes each projected observation as JSON bytes immediately
+and joins them with actions and rewards in the original v1 packet format.
+Increases in cumulative
 campaign fitness are credited to the most recent such decision, including
 the terminal remainder. Each compressed packet binds the case, actor
 digest and observations. The parent checks size bounds, action masks,
@@ -640,7 +643,10 @@ For training, each campaign pool owns up to four local encoder processes.
 They share a single snapshot of the batch weights and verify its hash before
 use. Restricted simulator workers still return only bounded JSON evidence.
 The encoder validates each complete trajectory and builds the sparse PPO
-samples in one pass while the next campaigns run. The learner checks actor
+samples in one pass while the next campaigns run. Samples carry narrow
+column indices, the complete mask and the frozen probabilities in legal
+slot order, including zeros. Minibatches reconstruct the dense rows.
+The learner checks actor
 and critic identity, joins in schedule order and rejects incomplete evidence.
 Frozen replay tools can still request decoded frames. A failed native trial
 parks its lane so another ready worker can handle that slot's reserved map.

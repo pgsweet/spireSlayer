@@ -13,11 +13,27 @@ _START = act.INPUTS - act.MAX_MENU * act._OPTION
 _CANDIDATE = slice(_START, _START + act._OPTION)
 _POOL = slice(_START + act._OPTION, _START + 2 * act._OPTION)
 _WIDTH = np.arange(emb.WIDTH)
+_COLUMN_DTYPE = np.min_scalar_type(act.MENU_INPUTS)
 
 
 @lru_cache(maxsize=2048)
 def _table_rows(kind, name):
     return kind * emb._SHAPE[1] + emb._indices(name)
+
+
+@lru_cache(maxsize=64)
+def _inventory_refs(cards, relics):
+    # Share immutable references across successive hands in the encoder process.
+    # Three adjacent vectors as normalized in act_embeddings._inventory.
+    start = act.linked.INPUTS + 4 + emb.WIDTH
+    refs = []
+    for name, level in cards:
+        refs.append((start, emb.CARD, name, 0.1))
+        if level:
+            refs.append((start + emb.WIDTH, emb.CARD, name, level / 10))
+    for name in relics:
+        refs.append((start + 2 * emb.WIDTH, emb.RELIC, name, 0.2))
+    return tuple(refs)
 
 
 class _Lookups:
@@ -36,14 +52,7 @@ class _Lookups:
         return self.actor.embedding(kind, name)
 
     def inventory(self, cards, relics):
-        # Three adjacent vectors in act_policy._context, normalized as in act_embeddings._inventory.
-        start = act.linked.INPUTS + 4 + emb.WIDTH
-        for name, level in cards:
-            self.refs.append((start, emb.CARD, name, 0.1))
-            if level:
-                self.refs.append((start + emb.WIDTH, emb.CARD, name, level / 10))
-        for name in relics:
-            self.refs.append((start + 2 * emb.WIDTH, emb.RELIC, name, 0.2))
+        self.refs.extend(_inventory_refs(cards, relics))
         return self.actor.inventory(cards, relics)
 
 
@@ -55,7 +64,7 @@ class Sample:
     refs: list
     mask: np.ndarray
     action: int
-    old: np.ndarray
+    old: np.ndarray  # Probabilities at legal slots, including any rounded to zero.
     value: float
 
     @cached_property
@@ -87,10 +96,12 @@ def encode(state, frame, action):
     if hidden.ndim == 2:
         hidden = hidden.mean(axis=0)
     value = float(hidden @ state.critic[:-1] + state.critic[-1])
-    for col, _, _, _ in trace.refs:
+    # An entire deck can contribute to one span. Clear it only once but
+    # retain every contribution in order for the embedding gradient.
+    for col in {r[0] for r in trace.refs}:
         x[col:col + emb.WIDTH] = 0
-    cols = np.flatnonzero(x)
-    return Sample(cols, x[cols], trace.refs, mask, slot, old, value)
+    cols = np.flatnonzero(x != 0)
+    return Sample(cols.astype(_COLUMN_DTYPE), x[cols], trace.refs, mask, slot, old[mask], value)
 
 
 class _Table:
@@ -133,15 +144,17 @@ class Batch:
         model = state.actor
         self.mask = np.stack([s.mask for s in samples])
         self.actions = np.arange(len(samples)), np.array([s.action for s in samples])
-        self.old = np.stack([s.old for s in samples])
+        self.old = np.zeros(self.mask.shape)
+        self.old[self.mask] = np.concatenate([s.old for s in samples])
         # Reuse the same column-major scratch space for the input derivative.
         # Both passes gather or scatter complete columns for dense products.
         x = self.scratch = np.zeros((len(samples), act.MENU_INPUTS), order="F")
         used = np.zeros(act.MENU_INPUTS, dtype=bool)
         last = _START
         for i, s in enumerate(samples):
-            x[i, s.cols] = s.values
-            cols = s.cols
+            # Compact in transit, native-width for repeated indexing.
+            cols = s.cols.astype(np.intp, copy=False)
+            x[i, cols] = s.values
             if x[i, act.INPUTS]:
                 # Shared menus replace their raw option columns with the pool.
                 # Each visible option has a nonzero kind flag, even if masked.

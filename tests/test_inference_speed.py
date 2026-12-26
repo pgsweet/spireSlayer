@@ -29,6 +29,15 @@ def dense(decision, model, rng):
 
 
 class InferenceTests(unittest.TestCase):
+    def test_sparse_masks_are_independent_and_forced_matches_the_actual_slots(self):
+        for decision in decisions():
+            expected = np.array([key is not None for key in decision.slots])
+            mask = decision.mask
+            np.testing.assert_array_equal(mask, expected)
+            self.assertEqual(decision.forced, expected.sum() == 1)
+            mask[:] = False
+            np.testing.assert_array_equal(decision.mask, expected)
+
     def test_sparse_mutation_matches_boolean_mask_and_rng(self):
         model = act.policy(5)
         for rate in (0.05, 0.15, 1.0):

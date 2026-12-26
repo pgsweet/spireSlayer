@@ -298,7 +298,7 @@ def play(call, model, seed, draw, *, verbose=False, limit=ACT_STEPS, network=Non
                 metrics.offer(obs, decision.slots, legal)
             choice = (decision.sample(model, rng) if gradient is None else
                       decision.sample(model, rng, gradient=gradient))
-            if recorder is not None and decision.mask.sum() > 1:
+            if recorder is not None and not decision.forced:
                 recorder.record(frame, choice, act_index)
         except ValueError as exc:
             exc.add_note(f"Act {act_index + 1}, step {i}, {kind}, after {choice}, legal={len(legal)}")

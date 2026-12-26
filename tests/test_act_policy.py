@@ -241,6 +241,7 @@ class PolicyTests(unittest.TestCase):
         full = deepcopy(frame)
         decision = act.encode_act(frame, campaign=True)
         self.assertEqual(decision.mask.sum(), 1)
+        self.assertTrue(decision.forced)
         self.assertEqual(decision.slots[act.MENU + 1], "skip_custom_rewards")
         self.assertEqual(frame, full)
         mixed = deepcopy(frame)
@@ -253,6 +254,7 @@ class PolicyTests(unittest.TestCase):
         self.assertEqual(act.encode_act(mixed).slots[act.MENU:act.MENU + 3],
                          (None, relic, "skip_custom_rewards"))
         inventory["potions"][1] = None
+        self.assertFalse(act.encode_act(frame, campaign=True).forced)
         self.assertEqual(act.encode_act(frame, campaign=True).mask.sum(), 2)
         offer["can_skip"] = False
         with self.assertRaises(ValueError):

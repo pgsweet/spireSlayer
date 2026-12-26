@@ -270,7 +270,16 @@ class Decision:
 
     @property
     def mask(self):
-        return np.array([s is not None for s in self.slots])
+        mask = np.zeros(len(self.slots), dtype=bool)
+        for i, key in enumerate(self.slots):
+            if key is not None:
+                mask[i] = True
+        return mask
+
+    @property
+    def forced(self):
+        # Use the final slots, including any unavailable potion pickups.
+        return self.slots.count(None) == ACTIONS - 1
 
     def prefix(self, mask):
         if self.extended_combat:
@@ -284,7 +293,7 @@ class Decision:
                  "Decision was encoded with different embeddings")
         if gradient is not None:
             _require(isinstance(model, MenuPolicy), "Practice requires a v4 policy")
-        if self.slots.count(None) == ACTIONS - 1:
+        if self.forced:
             # Categorical sampling still consumes a draw for a forced action.
             rng.random()
             return next(slot for slot in self.slots if slot is not None)

@@ -1,5 +1,6 @@
 """Numerical checks across ordinary actions, shared menus and reused embedding rows."""
 
+from pickle import dumps, loads
 from unittest import TestCase
 
 import numpy as np
@@ -45,6 +46,23 @@ class MathTests(TestCase):
             decision = act.encode_act(f, campaign=True, model=actor)
             p = actor.probabilities(decision.vector, decision.mask)
             np.testing.assert_allclose(updated.probs[i], p, atol=1e-14, rtol=0)
+
+    def test_sparse_samples_retain_zero_probability_legal_actions_after_transfer(self):
+        frame = self.frames[0]
+        actor = self.state.actor
+        decision = act.encode_act(frame, campaign=True, model=actor)
+        chosen, other = np.flatnonzero(decision.mask)[:2]
+        actor._b2[other] = -1000
+        original = actor.probabilities(decision.vector, decision.mask)
+        self.assertEqual(original[other], 0)
+        sample = ppo_net.encode(self.state, frame, decision.slots[chosen])
+        self.assertEqual(sample.old.size, decision.mask.sum())
+        self.assertLess(sample.cols.itemsize, np.dtype(np.intp).itemsize)
+        transferred = loads(dumps([self.samples[-1], sample]))
+        batch = ppo_net.Batch(self.state, transferred)
+        np.testing.assert_array_equal(batch.mask[1], decision.mask)
+        np.testing.assert_array_equal(batch.old[1], original)
+        np.testing.assert_array_equal(batch.old[0], self.batch.old[-1])
 
     def test_embedding_bins_match_ordered_scatter_after_shuffle_and_weight_change(self):
         # Include a repeated inventory and the same sample twice in one minibatch.

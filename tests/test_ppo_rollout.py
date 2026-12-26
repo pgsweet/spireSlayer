@@ -8,6 +8,7 @@ import json
 from threading import Event
 from unittest import TestCase
 from unittest.mock import Mock, patch
+import zlib
 
 import numpy as np
 
@@ -20,6 +21,13 @@ from tests.test_act_speed import campaign_case
 from tests.test_campaign import campaign as frames
 from tests.test_linked_policy import combat_frame
 from tests.test_room_choices import action, rewards
+
+
+def v1_packet(case, digest, rows):
+    """Original whole-list encoding, including the digest for malformed test rows."""
+    raw = json.dumps(rows, separators=(",", ":"), allow_nan=False).encode()
+    metadata = json.dumps(["ppo-rollout-v1", case, digest], sort_keys=True, allow_nan=False).encode()
+    return [len(raw), base64.b64encode(zlib.compress(raw, level=1)).decode(), sha256(metadata + raw).hexdigest()]
 
 
 class RolloutTests(TestCase):
@@ -187,6 +195,38 @@ class RolloutTests(TestCase):
         record.record(frame, frame["legal_actions"][0]["action_id"], 0)
         return record.pack(case, self.header[4])
 
+    def test_recording_matches_whole_list_encoding_after_delayed_credit(self):
+        record = rollout.Recorder()
+        digest = self.header[4]
+        case = dict(steps=5, fitness=155, acts=[{}])
+        combat, prompt = visible(combat_frame()), card_prompt()
+        key = 'quoted "id"\n\\\u2603'
+        combat["legal_actions"][0]["action_id"] = key
+        record.record(combat, key, 0)
+        record.progress([dict(point_type="Monster")], 1, 0)
+        choice = prompt["legal_actions"][0]["action_id"]
+        record.record(prompt, choice, 0)
+        expected = v1_packet(case, digest, [
+            [rollout._observation(combat["observation"], 0), key, 130],
+            [rollout._observation(prompt["observation"], 0), choice, 25],
+        ])
+        packet = record.pack(case, digest)
+        self.assertEqual(packet, expected)
+        self.assertEqual(record.pack(case, digest), packet)
+        path = rollout.unpack(case, digest, packet, self.model)
+        self.assertEqual([(a, r) for _, a, r in path], [(key, 130), (choice, 25)])
+
+    def test_nonfinite_snapshot_does_not_redirect_credit(self):
+        record = rollout.Recorder()
+        frame = card_prompt()
+        key = frame["legal_actions"][0]["action_id"]
+        record.record(frame, key, 0)
+        frame["observation"]["visible"]["gold"] = float("nan")
+        with self.assertRaises(ValueError):
+            record.record(frame, key, 0)
+        case = dict(steps=2, fitness=100, acts=[{}])
+        self.assertEqual(record.pack(case, self.header[4]), self.packet(case))
+
     def test_bound_and_verify_packets_before_training(self):
         case = campaign_case(*self.header[:3], track=True)
         digest = self.header[4]
@@ -205,20 +245,20 @@ class RolloutTests(TestCase):
             rollout.unpack(case, "0" * 64, packet, self.model)
         with self.assertRaises(ValueError):
             rollout.Recorder().pack(case, digest)
-        record = rollout.Recorder()
-        record.record(card_prompt(), "choose_cards:q:done", 0)
-        record.rows[0][0]["run"]["seed"] = "SECRET"
+        obs = rollout._observation(card_prompt()["observation"], 0)
+        obs["run"]["seed"] = "SECRET"
+        bad = v1_packet(case, digest, [[obs, "choose_cards:q:done", case["fitness"]]])
         with self.assertRaisesRegex(ValueError, "Unexpected data"):
-            rollout.unpack(case, digest, record.pack(case, digest), self.model)
+            rollout.unpack(case, digest, bad, self.model)
         for frame, act_index, choice, initial in ((card_prompt(), 0, "illegal", 0),
                                                   (card_prompt(), 3, None, 0),
                                                   (card_prompt(), 0, None, 1),
                                                   (visible(frame_for(0, 0)), 0, None, 0)):
-            record = rollout.Recorder()
-            record.record(frame, choice or frame["legal_actions"][0]["action_id"], act_index)
-            record.rows[0][2] = initial
+            obs = rollout._observation(frame["observation"], act_index)
+            key = choice or frame["legal_actions"][0]["action_id"]
+            bad = v1_packet(case, digest, [[obs, key, case["fitness"] + initial]])
             with self.assertRaises(ValueError):
-                rollout.unpack(case, digest, record.pack(case, digest), self.model)
+                rollout.unpack(case, digest, bad, self.model)
 
     def test_parallel_completion_keeps_schedule_order_and_never_publishes_invalid_cases(self):
         lanes = self.enterContext(worker._Lanes(("root", "build", "pin"), 2, campaign=True))
