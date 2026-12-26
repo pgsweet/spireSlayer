@@ -51,7 +51,8 @@ def decisions(entries):
         if event == "session":
             if index:
                 raise ValueError("Unexpected session header")
-            session = {k: entry[k] for k in ("run_id", "generation", "network", "version")}
+            identity = ("update",) if "update" in entry else ("generation", "network")
+            session = {k: entry[k] for k in ("run_id", *identity, "version")}
             continue
         if event == "navigation":
             if current is not None and current["dispatched"] is not None:

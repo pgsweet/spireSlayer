@@ -93,6 +93,36 @@ class TrainingTests(TestCase):
     def load(self):
         return PPOTraining(Runs(self.directory), (None,))
 
+    def test_live_actor_pins_latest_or_assessed_weights_without_writing(self):
+        self.enterContext(patch.object(store, "INTERVAL", 2))
+        db = self.job.store
+        with self.assertRaises(ValueError):
+            db.load_actor()
+        self.assertFalse(db.path.exists())
+        self.job._batch(None)
+        self.job._batch(None)
+        prior = act_policy.pack(self.job.state.actor)
+        rows = [dict(generation=2, seed=s, outcome="invalid") for s in act_worker.HOLDOUTS]
+        with patch.object(holdout, "compare", return_value=rows):
+            self.job._assess(None)
+        self.job._batch(None)
+        latest = act_policy.pack(self.job.state.actor)
+        self.assertNotEqual(prior, latest)
+        before = db.path.read_bytes()
+        for requested, expected in ((None, latest), (3, latest), (2, prior)):
+            run, update, actor = db.load_actor(17, requested)
+            self.assertEqual((run, update), (17, requested or 3))
+            self.assertEqual(act_policy.pack(actor), expected)
+            self.assertTrue(all(not weights.flags.writeable for weights in actor._parameters()))
+        for run, update in ((18, 2), (17, 1), (17, 4), (17, 2.0), (17, True), (17, 0)):
+            with self.subTest(run=run, update=update), self.assertRaises(ValueError):
+                db.load_actor(run, update)
+        self.assertEqual(db.path.read_bytes(), before)
+        with closing(sqlite3.connect(db.path)) as conn, conn:
+            conn.execute("UPDATE batches SET actor=? WHERE n=2", (latest,))
+        with self.assertRaisesRegex(ValueError, "Invalid PPO history"):
+            db.load_actor(17, 2)
+
     def _historical_batch(self, host):
         """Recreate the old checkpoint format, including its host-bound digests."""
         self.job._batch(None)

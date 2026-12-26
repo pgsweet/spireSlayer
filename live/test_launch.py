@@ -8,8 +8,12 @@ from unittest import TestCase
 from unittest.mock import Mock, patch
 from uuid import uuid4
 
+import numpy as np
+
 from live import play
 from live.advisor import Champion
+from live.audit import decisions
+from live.test_audit import offer
 from src.training import act_policy
 from tests.test_act_map import frame_for
 from tests.test_act_policy import visible
@@ -52,6 +56,55 @@ class LaunchTests(TestCase):
             play.monitor(folder, champion, game)
             service.assert_called_once_with(folder, champion, game, planner=None)
         self.assertFalse(folder.exists())
+
+    def test_ppo_selection_uses_the_actor_for_a_live_decision(self):
+        self.manifest.write_text('{"version":"0.6.0"}')
+        model = act_policy.policy(31, embeddings=True, shared_menu=True)
+        with patch("src.ppo_checkpoint.Checkpoints.load_actor", return_value=(73, 500, model)) as load:
+            folder, selected, game = play.launch_ppo(73, 500)
+        load.assert_called_once_with(73, 500)
+        self.load.assert_not_called()
+        self.assertEqual((selected.run_id, selected.update), (73, 500))
+        self.assertIs(selected.model, model)
+        packet = dict(request=str(uuid4()), frame=visible(frame_for()))
+        reply = play.answer(packet, selected, np.random.default_rng(7))
+        self.assertIn(reply["action_id"], ("choose_map:0:1", "choose_map:2:1"))
+        game.poll.return_value = 0
+        play.monitor(folder, selected, game)
+
+    def test_ppo_audit_records_the_resolved_update(self):
+        self.manifest.write_text('{"version":"0.6.0"}')
+        model = act_policy.policy(31, embeddings=True, shared_menu=True)
+        with patch.object(play.Checkpoints, "load_actor", return_value=(73, 500, model)) as load:
+            folder, selected, game = play._start(None, audit=True, ppo_selection=(None, None))
+        load.assert_called_once_with(None, None)
+        game.poll.return_value = 0
+        play.monitor(folder, selected, game)
+        header = json.loads(folder.with_suffix(".jsonl").read_bytes())
+        session = dict(run_id=73, update=500, version="0.6.0")
+        self.assertEqual(header, dict(event="session", **session))
+        row, = decisions([header, offer("a")])
+        self.assertEqual(row["session"], session)
+
+    def test_ppo_requires_current_observer_and_game_still_closed(self):
+        with self.assertRaisesRegex(ValueError, "0.6.0"):
+            play.launch_ppo(73, 500)
+        self.manifest.write_text('{"version":"0.6.0"}')
+        self.open.side_effect = [False, True]
+        with patch.object(play.Checkpoints, "load_actor", return_value=(73, 500, Mock())):
+            with self.assertRaisesRegex(ValueError, "Close"):
+                play.launch_ppo(73, 500)
+        self.start.assert_not_called()
+        self.assertFalse((self.root / "SpireSlayer").exists())
+
+    def test_missing_or_invalid_ppo_selection_never_falls_back_to_campaign(self):
+        self.manifest.write_text('{"version":"0.6.0"}')
+        for args in ((False, 500), (73, None), (73, -1), (73, 500)):
+            with self.subTest(args=args), self.assertRaises(ValueError):
+                play.launch_ppo(*args)
+        self.load.assert_not_called()
+        self.start.assert_not_called()
+        self.assertFalse((self.root / "SpireSlayer").exists())
 
     def test_audit_requires_support_and_explicit_opt_in(self):
         with self.assertRaisesRegex(ValueError, "decision audits"):

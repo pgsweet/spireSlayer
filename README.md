@@ -9,10 +9,12 @@ energy, starter card titles, costs, slot numbers and some enemy intents on an Ir
 combat screen. This screenshot reader sends no game input.
 
 The separate [Spire Observer campaign pilot](live/README.md) uses a
-frozen champion for solo Ironclad decisions. On the game PC, open
-[Live Play](http://127.0.0.1:8766/#live), select a champion from the active
-run's top ten and click **Launch game**. Keep the server running during play.
-The standalone `live\Play.cmd` also defaults to the best species champion.
+frozen model for solo Ironclad decisions. On the game PC, open
+[Live Play](http://127.0.0.1:8766/#live) and click **Launch game**.
+It defaults to the latest saved PPO update when available. You can also
+pick an earlier PPO checkpoint or switch to **Campaign** for the top ten
+champions. Keep the server running during play. The standalone
+`live\Play.cmd` keeps its Campaign default.
 Start a Standard Ascension 0 run and press F8 at the opening. F8 pauses
 or resumes the run. F7 and F9 adjust the move preview delay.
 For a supervised test, [PlayWithAudit.cmd](live/PlayWithAudit.cmd)
@@ -237,7 +239,9 @@ Open [Simulator](http://127.0.0.1:8766/#simulator), select **PPO** and
 choose **Start training**. The default 100 updates run 4,000 training games
 and 200 Act 1 evaluation games before any retries. This starts one new
 Ironclad A0 policy. It leaves the **Campaign** population available to
-continue and keeps **Live Play** on that campaign's champions.
+continue. Once training stops, **Live Play** can use the latest saved
+update or any earlier evaluated update from the current PPO run. It lists
+updates newest first and keeps the selected weights fixed during play.
 
 Each update plays two campaigns on each of the 20 training maps with
 independent action draws. The policy stays fixed until all 40 finish.

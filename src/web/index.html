@@ -45,6 +45,10 @@
           <button id="ppoMode" aria-pressed="false" aria-controls="ppoTraining" hidden>PPO</button>
           <button id="twoFightMode" aria-pressed="false" aria-controls="twoFights">Two fights</button>
         </div>
+        <div id="liveSource" role="group" aria-label="Live Play model source" hidden>
+          <button id="livePpo" aria-pressed="false" aria-controls="livePanel">PPO</button>
+          <button id="liveCampaign" aria-pressed="false" aria-controls="livePanel">Campaign</button>
+        </div>
         <div class="actions">
           <label class="select" id="runMenu" hidden>
             <i data-icon="layers"></i
@@ -64,7 +68,7 @@
               <span id="liveRank"></span>
             </div>
             <label class="select">
-              <select id="liveGeneration" aria-label="Saved champion"></select>
+              <select id="liveGeneration" aria-label="Saved model"></select>
               <i data-icon="chevron-down"></i>
             </label>
             <dl id="liveStats"></dl>
@@ -84,7 +88,7 @@
             <p id="liveBoardNote"></p>
             <div class="scroll">
               <table aria-labelledby="liveBoardTitle">
-                <thead><tr><th>Rank</th><th>Generation</th><th>Model</th><th>Clears/map</th><th>Fitness/map</th><th>Floor</th></tr></thead>
+                <thead><tr id="liveColumns"></tr></thead>
                 <tbody id="liveRanks"></tbody>
               </table>
             </div>

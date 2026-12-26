@@ -14,7 +14,7 @@ function fixture(status = 202) {
     replaceChildren(...children) { this.children = children; },
     querySelector(name) {
       assert.equal(name, "button");
-      return this.children[1].children[0];
+      return this.children.find((cell) => cell.children.length).children[0];
     },
   });
   const $ = (selector) => {
@@ -44,6 +44,101 @@ function fixture(status = 202) {
   simulator.data = { act, busy: false };
   return { $, livePlay, act, simulator, campaignPanel, requests };
 }
+
+function savedPpo() {
+  return {
+    run_id: 91, update: 50, interval: 25, games_per_update: 40, blocked: false,
+    history: Array.from({ length: 50 }, (_, i) => ({ update: i + 1, games: 40 })),
+    assessments: [
+      { update: 25, valid: 50, wins: 38, bosses: 45, floor: 15.4, kills: 17, invalid: 0 },
+      { update: 50, valid: 49, wins: 23, bosses: 43, floor: 15, kills: 16, invalid: 1 },
+    ],
+  };
+}
+
+test("Live Play defaults to the latest PPO actor even when an older actor won more", async () => {
+  const { $, livePlay, act, simulator, requests } = fixture();
+  simulator.data.ppo = savedPpo();
+  livePlay.render(act);
+  assert.equal($("#livePpo").ariaPressed, "true");
+  assert.equal($("#liveModel").textContent, "PPO update 50");
+  assert.equal($("#liveGeneration").value, 50);
+  assert.deepEqual($("#liveGeneration").children.map((option) => option.value), [50, 25]);
+  assert.equal($("#liveRank").textContent, "Latest");
+  assert.match($("#liveBoardNote").textContent, /Act 1/);
+  assert.ok($("#liveStats").children.some((node) => node.textContent === "23 / 49"));
+  assert.equal($("#liveRanks").children[0].querySelector("button").ariaPressed, "true");
+  await Promise.all([livePlay.launch(), livePlay.launch()]);
+  assert.deepEqual(requests, [["/api/live/play", "POST", { run_id: 91, update: 50 }]]);
+});
+
+test("PPO snapshots stay selected across polls, including with no campaign champions", async () => {
+  const { $, livePlay, act, simulator, requests } = fixture();
+  act.live_play.top_generations = [];
+  simulator.data.ppo = savedPpo();
+  livePlay.render(act);
+  livePlay.select(25);
+  simulator.data.ppo.update = 51;
+  simulator.data.ppo.history.push({ update: 51, games: 40 });
+  livePlay.render(act);
+  assert.equal($("#liveGeneration").value, 25);
+  assert.deepEqual($("#liveGeneration").children.map((option) => option.value), [51, 50, 25]);
+  assert.equal($("#liveModels").hidden, false);
+  await livePlay.launch();
+  assert.deepEqual(requests, [["/api/live/play", "POST", { run_id: 91, update: 25 }]]);
+});
+
+test("The source switch keeps PPO updates separate from campaign generations", async () => {
+  const { $, livePlay, act, simulator, requests } = fixture();
+  simulator.data.ppo = savedPpo();
+  livePlay.render(act);
+  livePlay.switchSource("campaign");
+  assert.equal($("#liveModel").textContent, "Model #35");
+  assert.equal($("#liveBoardTitle").textContent, "Top champions");
+  assert.equal($("#liveCampaign").ariaPressed, "true");
+  await livePlay.launch();
+  assert.deepEqual(requests, [["/api/live/play", "POST", { run_id: 45, generation: 417, network: 35 }]]);
+  simulator.data = { ...simulator.data };
+  livePlay.switchSource("ppo");
+  assert.equal($("#liveGeneration").value, 50);
+});
+
+test("An unassessed latest PPO actor can launch but an expired selection cannot", async () => {
+  const { $, livePlay, act, simulator, requests } = fixture();
+  const ppo = simulator.data.ppo = savedPpo();
+  ppo.update = 51;
+  ppo.history.push({ update: 51, games: 40 });
+  livePlay.render(act);
+  assert.equal($("#liveGeneration").value, 51);
+  assert.equal($("#liveLaunch").disabled, false);
+  assert.ok(!$("#liveStats").children.some((node) => node.textContent === "23 / 49"));
+  ppo.update = 52;
+  ppo.history.push({ update: 52, games: 40 });
+  await livePlay.launch();
+  livePlay.render(act);
+  assert.equal($("#liveLaunch").disabled, true);
+  assert.equal($("#liveGeneration").value, "");
+  livePlay.select(52);
+  await livePlay.launch();
+  assert.deepEqual(requests, [["/api/live/play", "POST", { run_id: 91, update: 52 }]]);
+});
+
+test("PPO respects stale run, blocked, remote, offline, busy and open-game guards", async () => {
+  for (const state of ["stale", "blocked", "remote", "offline", "busy", "game_open", "launching"]) {
+    const { $, livePlay, act, simulator, requests } = fixture();
+    const ppo = simulator.data.ppo = savedPpo();
+    livePlay.render(act);
+    if (state === "stale") ppo.run_id++;
+    else if (state === "blocked") ppo.blocked = true;
+    else if (state === "remote") act.live_play.local = false;
+    else if (state === "offline") $("#problem").hidden = false;
+    else if (state === "busy") simulator.data.busy = true;
+    else act.live_play[state] = true;
+    if (state !== "stale") livePlay.render(act);
+    await livePlay.launch();
+    assert.deepEqual(requests, [], state);
+  }
+});
 
 test("Live Play selects the run leader, preserves pins and refuses a dropped champion", async () => {
   const { $, livePlay, act, requests } = fixture();

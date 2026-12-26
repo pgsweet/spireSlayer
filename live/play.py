@@ -12,8 +12,9 @@ from uuid import UUID, uuid4
 
 import numpy as np
 
-from live.advisor import choose, load_champion
+from live.advisor import PPOActor, choose, load_champion
 from live.routes import RoutePlanner
+from src.ppo_checkpoint import Checkpoints
 
 ROOT = Path(__file__).resolve().parents[1]
 GAME = Path(r"D:\Steam\steamapps\common\Slay the Spire 2")
@@ -77,7 +78,14 @@ def launch_selected(run_id, generation, network):
     return _start(generation, selection)
 
 
-def _start(generation, selection=None, *, audit=False):
+def launch_ppo(run_id, update):
+    """The dashboard must name a specific saved update, never a moving default."""
+    if type(run_id) is not int or type(update) is not int or run_id < 1 or update < 1:
+        raise ValueError("Invalid PPO selection")
+    return _start(None, ppo_selection=(run_id, update))
+
+
+def _start(generation, selection=None, *, audit=False, ppo_selection=None):
     dll = GAME / "data_sts2_windows_x86_64" / "sts2.dll"
     if sha256(dll.read_bytes()).hexdigest() != ASSEMBLY:
         raise ValueError("Game build changed. Recheck mod compatibility first.")
@@ -90,9 +98,20 @@ def _start(generation, selection=None, *, audit=False):
         raise ValueError("Install Spire Observer 0.6.0 for decision audits")
     if game_open():
         raise ValueError("Close the existing game before starting a pilot session")
-    champion = load_champion(ROOT / "runs/simulator-dashboard/act-training.sqlite3", generation)
-    if selection is not None and selection != (champion.run_id, champion.generation, champion.network):
-        raise ValueError("The selected champion has changed. Refresh Live Play.")
+    directory = ROOT / "runs/simulator-dashboard"
+    if ppo_selection is not None:
+        if generation is not None or selection is not None:
+            raise ValueError("Choose one Live Play model")
+        if mod["version"] != "0.6.0":
+            raise ValueError("Install Spire Observer 0.6.0 for PPO")
+        champion = PPOActor(*Checkpoints(directory).load_actor(*ppo_selection))
+        # Verifying a long run can take seconds. The game may have started meanwhile.
+        if game_open():
+            raise ValueError("Close the existing game before starting a pilot session")
+    else:
+        champion = load_champion(directory / "act-training.sqlite3", generation)
+        if selection is not None and selection != (champion.run_id, champion.generation, champion.network):
+            raise ValueError("The selected champion has changed. Refresh Live Play.")
     session = uuid4().hex
     folder = Path(os.environ["LOCALAPPDATA"]) / "SpireSlayer" / "observer" / session
     folder.mkdir(parents=True)
@@ -103,8 +122,11 @@ def _start(generation, selection=None, *, audit=False):
         if audit:
             with folder.with_suffix(".jsonl").open("x", encoding="utf-8") as stream:
                 created = True
-                header = dict(event="session", run_id=champion.run_id, generation=champion.generation,
-                              network=champion.network, version=mod["version"])
+                header = dict(event="session", run_id=champion.run_id, version=mod["version"])
+                if isinstance(champion, PPOActor):
+                    header.update(update=champion.update)
+                else:
+                    header.update(generation=champion.generation, network=champion.network)
                 stream.write(json.dumps(header) + "\n")
         game = subprocess.Popen([str(GAME / "SlayTheSpire2.exe")], cwd=GAME, env=env)
     except OSError:
@@ -126,11 +148,13 @@ def monitor(folder, champion, game, *, plan_route=False):
             folder.rmdir()
 
 
-def launch(generation=None, *, audit=False, plan_route=False):
-    folder, champion, game = _start(generation, audit=audit)
+def launch(generation=None, *, audit=False, plan_route=False, ppo_selection=None):
+    folder, champion, game = _start(generation, audit=audit, ppo_selection=ppo_selection)
     if audit:
         print(f"Decision audit at {folder.with_suffix('.jsonl')}", flush=True)
-    print(f"Frozen generation {champion.generation}, network {champion.network}. "
+    label = (f"PPO update {champion.update}" if isinstance(champion, PPOActor)
+             else f"generation {champion.generation}, network {champion.network}")
+    print(f"Frozen {label}. "
           "F8 starts or pauses the run. F7 faster, F9 slower.", flush=True)
     monitor(folder, champion, game, plan_route=plan_route)
 
@@ -138,11 +162,15 @@ def launch(generation=None, *, audit=False, plan_route=False):
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8")
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--generation", type=int)
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument("--generation", type=int)
+    source.add_argument("--ppo", type=int, nargs="?", default=argparse.SUPPRESS, metavar="UPDATE",
+                        help="Use the latest PPO actor or specify a retained update")
     parser.add_argument("--audit", action="store_true", help="Keep a local record of offers and dispatched actions")
     parser.add_argument("--plan-route", action="store_true", help="Plan a route to the boss before entering rooms")
     try:
         args = parser.parse_args()
-        launch(args.generation, audit=args.audit, plan_route=args.plan_route)
+        launch(args.generation, audit=args.audit, plan_route=args.plan_route,
+               ppo_selection=(None, args.ppo) if hasattr(args, "ppo") else None)
     except (ValueError, OSError, sqlite3.Error) as exc:
         parser.error(str(exc))

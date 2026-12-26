@@ -18,6 +18,13 @@ class Champion:
     model: NeuralPolicy
 
 
+@dataclass(frozen=True)
+class PPOActor:
+    run_id: int
+    update: int
+    model: act_policy.MenuPolicy
+
+
 def load_champion(path, generation=None):
     """Pin a saved parent. Species runs default to their best retained champion."""
     path = Path(path)

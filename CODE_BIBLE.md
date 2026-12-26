@@ -806,11 +806,15 @@ parent's small-mutation draw weight for one breeding cycle.
 
 The simulator dashboard publishes ordered `act.live_play.top_generations`
 and `history[].weights_saved`. Local same-origin POST `/api/live/play`
-accepts only integer run_id, generation and network matching a listed
-champion. The server checks for an open game and a busy simulator, then
-starts a companion thread. The fixed launcher rechecks the exact parent
-and game build before starting the game. No launch from forwarded traffic.
-Check tests.test_champion_archive, tests.test_dashboard, live.test_launch
+accepts exactly integer `run_id, generation, network` for a listed champion
+or `run_id, update` for the latest or an earlier assessed PPO actor.
+The server checks for an open game and a busy simulator, then starts a
+companion thread. The launcher rechecks the selection and game build.
+`src.ppo_checkpoint.Checkpoints.load_actor` verifies the active run in
+one read-only transaction and freezes the requested weights. PPO requires
+Observer 0.6.0. Its audit session uses `update` in place of the Campaign
+generation and network. No launch from forwarded traffic.
+Check tests.test_ppo_training, tests.test_champion_archive, tests.test_dashboard, live.test_launch
 and tests/live_play.test.cjs.
 
 Fitness sharing averages tied population percentiles over members, then

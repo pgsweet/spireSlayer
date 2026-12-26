@@ -13,20 +13,18 @@ test and a short completion message. Leave unrelated work for later.
   [Dashboard](http://127.0.0.1:8766/#simulator) on the PC, or the existing
   private [Tailscale route](../README.md#phone-access) on the phone. No
   live game window required. Never send live input or change the game save.
-- PPO run `1855907281086845` stopped before update **271** of 500.
-  See [the replay results](plan.md#ppo-update-271) and the
-  [read-only replay command](../README.md#ppo-training). The saved
-  learner stays at update 270 with ten assessments. To target 500,
-  use **PPO > Continue** and add 230 updates after confirming the
-  current count. A verified local backup is under
-  `runs/route-1855907281086845-u270/`.
+- PPO run `1855907281086845` finished **500 updates** with 20 assessments.
+  [Live Play](http://127.0.0.1:8766/#live) defaults to the latest saved
+  PPO update and also offers earlier evaluated updates. Keep the game
+  closed until the user launches it. The update 270 backup under
+  `runs/route-1855907281086845-u270/` is for [replay](plan.md#ppo-update-271).
 - Campaign run `2635103826830033` stopped after **330 generations**.
   Preserve the 50-network adaptive hybrid population, 13 assessments
   and generation 306 qualification leader. Two-room generation 20 is
   independent. Check the running dashboard before using those numbers.
   [PPO](../README.md#ppo-training) is a separate simulator tab with a
   separate checkpoint. Never use **Campaign > New run** to start PPO.
-  PPO does not change the champion used for Live Play.
+  Choose **Campaign** in Live Play for the existing champion list.
 - Previous run `1005279504291770` completed **500 generations**. Generation 472,
   model #19 led qualification. The supported game assembly is back.
   Spire Observer 0.6.0 is installed. The verified 0.5.0 backup is under

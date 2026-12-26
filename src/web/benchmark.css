@@ -521,7 +521,7 @@
 .status.stopping {
   color: var(--gold);
 }
-#simMode {
+:is(#simMode, #liveSource) {
   display: flex;
   width: fit-content;
   padding: 3px;
@@ -529,17 +529,17 @@
   border-radius: 7px;
   background: var(--panel);
 }
-#simMode button {
+:is(#simMode, #liveSource) button {
   padding: 7px 18px;
   border-radius: 4px;
   font-size: 13px;
   font-weight: 600;
   color: var(--sub);
 }
-#simMode button:hover {
+:is(#simMode, #liveSource) button:hover {
   color: var(--text);
 }
-#simMode [aria-pressed="true"] {
+:is(#simMode, #liveSource) [aria-pressed="true"] {
   color: var(--accent);
   background: var(--grid);
 }
@@ -1012,10 +1012,10 @@
   }
 }
 @media (max-width: 740px) {
-  #simMode {
+  :is(#simMode, #liveSource) {
     margin-top: 14px;
   }
-  #simMode button {
+  :is(#simMode, #liveSource) button {
     padding: 9px 12px;
   }
   :is(#actStats, #decisionStats, #ppoStats) {

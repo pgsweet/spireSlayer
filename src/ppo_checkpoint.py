@@ -1,6 +1,6 @@
 """Independent, transactional PPO checkpoints. No writes to the genetic campaign."""
 
-from contextlib import closing
+from contextlib import closing, contextmanager
 from hashlib import sha256
 import json
 import math
@@ -145,7 +145,35 @@ class Checkpoints:
     def load(self):
         if not self.path.exists() and not self.path.is_symlink():
             return 0, None, [], []
-        with closing(self._connect()) as db:
+        with self._snapshot() as (_, learner):
+            return learner
+
+    def load_actor(self, run_id=None, update=None):
+        """Freeze one exact actor from the active run without opening the store for writing."""
+        _require((run_id is None or type(run_id) is int and 0 < run_id < 2**52)
+                 and (update is None or type(update) is int and 1 <= update <= LIMIT),
+                 "Invalid PPO selection")
+        with self._snapshot() as (db, learner):
+            run, state, history, assessments = learner
+            _require(run_id is None or run_id == run, "PPO run changed. Refresh Live Play.")
+            n = len(history) if update is None else update
+            if n == len(history):
+                actor = state.actor
+            else:
+                _require(any(row["update"] == n for row in assessments), "PPO update is not retained")
+                # The same read transaction verified this blob against its original batch.
+                raw, = db.execute("SELECT actor FROM batches WHERE run=? AND n=?", (run, n)).fetchone()
+                actor = act_policy.unpack(raw)
+            _require(type(actor) is act_policy.MenuPolicy, "Unexpected PPO actor")
+            for weights in actor._parameters():
+                weights.flags.writeable = False
+            return run, n, actor
+
+    @contextmanager
+    def _snapshot(self):
+        _require(self.path.is_file() and not self.path.is_symlink(), "Missing or linked PPO checkpoint")
+        with closing(sqlite3.connect(self.path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+            db.execute("PRAGMA trusted_schema=OFF")
             db.execute("BEGIN")
             row = db.execute("SELECT run,n,spec,state,digest FROM learners ORDER BY id DESC LIMIT 1").fetchone()
             _require(row is not None, "Missing PPO state")
@@ -184,4 +212,4 @@ class Checkpoints:
                 else:
                     _require(check is None and (n == last or frozen is None), "Missing PPO assessment")
             _require(len(history) == last, "Incomplete PPO history")
-            return run, state, history, assessments
+            yield db, (run, state, history, assessments)

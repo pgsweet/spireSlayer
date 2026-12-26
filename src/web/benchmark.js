@@ -1012,52 +1012,116 @@ function liveChampions(t) {
       (!t.selective || h.qualification?.maps > 0));
 }
 
+function livePpoSnapshots(t) {
+  if (!t?.run_id || !t.update || t.blocked) return [];
+  // The latest learner is saved every update. Older actors survive at assessment intervals.
+  const tests = new Map(t.assessments.map((s) => [s.update, s]));
+  return t.history.filter((h) => h.update === t.update ||
+    (h.update < t.update && h.update % t.interval === 0 && tests.has(h.update)))
+    .reverse().map((h) => ({ update: h.update, assessment: tests.get(h.update) }));
+}
+
+function livePpoStats(ppo, chosen) {
+  const stats = [["Training games", fmt(chosen.update * ppo.games_per_update)]];
+  const s = chosen.assessment;
+  if (!s) return [...stats, ["Act 1 evaluation", ppoAssessmentDue(ppo) ? "Pending" : "Not scheduled"]];
+  return [...stats, ["Act 1 wins", s.wins + " / " + s.valid], ["Bosses reached", s.bosses],
+    ["Mean floor", s.floor ?? "–"], ["Mean kills", s.kills ?? "–"], ["Invalid games", s.invalid]];
+}
+
+function liveCampaignStats(t, chosen) {
+  const stats = [
+    [t.selective ? "Training fitness/map" : "Mean fitness per map", fitnessLabel(historyScores(chosen).fitness)],
+    ["Training maps", chosen.cases.length], ["Training total fitness", fitnessLabel(chosen.fitness)],
+    ["Training act clears", chosen.clears], ["Furthest floor", chosen.furthest],
+  ];
+  if (t.selective) {
+    const q = chosen.qualification;
+    stats.unshift(["Qualification fitness/map", fitnessLabel(q.fitness / q.maps)]);
+  }
+  if (chosen.species_id) stats.push(["Species", "S" + chosen.species_id]);
+  const assessment = t.measurements?.find((m) => m.generation === chosen.generation && m.network === chosen.network);
+  if (assessment) stats.push(["Act 1 assessment wins", assessment.wins + " / " + assessment.valid]);
+  return stats;
+}
+
 const livePlay = {
+  source: null,
   run: null,
-  generation: null,
+  selected: null,
   listKey: "",
   notice: "",
-  select(generation) {
-    this.generation = generation;
+  switchSource(source) {
+    if (this.source === source) return;
+    this.source = source;
+    this.run = null;
+    this.render(simulator.data.act);
+  },
+  select(id) {
+    this.selected = id;
     this.notice = "";
     this.render(simulator.data.act);
   },
   render(t) {
     $("#context").textContent = "Slay the Spire 2 · Solo Ironclad · Ascension 0";
     const state = t?.live_play;
-    const rows = state ? liveChampions(t) : [];
+    const learner = simulator.data?.ppo;
+    const checkpoints = livePpoSnapshots(learner);
+    this.source ??= checkpoints.length ? "ppo" : "campaign";
+    const ppo = this.source === "ppo";
+    $("#livePpo").ariaPressed = String(ppo);
+    $("#liveCampaign").ariaPressed = String(!ppo);
+    const run = ppo ? learner?.run_id : t?.run_id;
+    const rows = state ? (ppo ? checkpoints : liveChampions(t)) : [];
+    $("#liveEmpty").textContent = !ppo ? "No saved champions in this campaign yet."
+      : learner?.blocked ? "PPO checkpoint verification failed. Choose Campaign to use a champion."
+      : "No saved PPO updates yet. Train a policy in Simulator or choose Campaign.";
     show("#liveEmpty", !rows.length);
     show("#liveModels", rows.length);
     $("#liveLaunch").disabled = true;
-    if (this.run !== t?.run_id) {
-      this.run = t?.run_id;
-      this.generation = null;
+    if (this.run !== run) {
+      this.run = run;
+      this.selected = null;
       this.notice = "";
     }
     if (!rows.length) return;
-    if (this.generation == null) this.generation = state.best_generation ?? rows[0].generation;
-    const index = rows.findIndex((h) => h.generation === this.generation);
+    const id = (h) => ppo ? h.update : h.generation;
+    this.selected ??= ppo ? learner.update : state.best_generation ?? rows[0].generation;
+    const index = rows.findIndex((h) => id(h) === this.selected);
     const chosen = rows[index];
-    $("#liveBoardNote").textContent = "Up to 10 distinct models across " + fmt(t.history.length) +
+    $("#liveBoardTitle").textContent = ppo ? "PPO checkpoints" : "Top champions";
+    $("#liveBoardNote").textContent = ppo
+      ? "Act 1 evaluations on unseen maps, newest first. Only valid games count toward wins."
+      : "Up to 10 distinct models across " + fmt(t.history.length) +
       (t.history.length === 1 ? " generation" : " generations") + " in this run. " +
       (t.selective
         ? `Ranked by mean fitness on ${rows[0].qualification.maps} qualification maps, then act clears. Floor is from training.`
         : "Ranked by act clears per map, then fitness per map.");
     // Keep the focused row and select intact when only the game status changes.
-    const key = [this.run, ...rows.map((h) => h.generation)].join("-");
+    const key = [this.source, run, ppo && learner.assessments.length, ...rows.map(id)].join("-");
     if (key !== this.listKey) {
       this.listKey = key;
+      const columns = ppo ? ["Update", "Wins", "Bosses", "Mean floor", "Mean kills", "Invalid"]
+        : ["Rank", "Generation", "Model", "Clears/map", "Fitness/map", "Floor"];
+      $("#liveColumns").replaceChildren(...columns.map((text) => actNode("th", text)));
       $("#liveGeneration").replaceChildren(...rows.map((h) => {
-        const option = actNode("option", "Generation " + h.generation + " · Model " + slotLabel(h.network));
-        option.value = h.generation;
+        const option = actNode("option", ppo ? "Update " + h.update + (h.update === learner.update ? " · Latest" : "")
+          : "Generation " + h.generation + " · Model " + slotLabel(h.network));
+        option.value = id(h);
         return option;
       }));
       $("#liveRanks").replaceChildren(...rows.map((h, i) => {
         const row = actNode("tr");
-        row.dataset.generation = h.generation;
-        const button = actNode("button", "Gen " + h.generation);
+        row.dataset.model = id(h);
+        const button = actNode("button", ppo ? "Update " + h.update : "Gen " + h.generation);
         const cell = actNode("td");
         cell.append(button);
+        if (ppo) {
+          const s = h.assessment;
+          const data = s ? [s.wins + " / " + s.valid, s.bosses, s.floor, s.kills, s.invalid] : Array(5).fill(null);
+          row.append(cell, ...data.map((value) => actNode("td", value ?? "–")));
+          return row;
+        }
         const score = t.selective ? h.qualification : h;
         const maps = t.selective ? score.maps : h.cases.length;
         row.append(actNode("td", i + 1), cell, actNode("td", slotLabel(h.network)),
@@ -1065,29 +1129,21 @@ const livePlay = {
         return row;
       }));
     }
-    $("#liveGeneration").value = chosen?.generation ?? "";
+    $("#liveGeneration").value = chosen ? id(chosen) : "";
     for (const row of $("#liveRanks").children) {
-      row.querySelector("button").ariaPressed = String(Number(row.dataset.generation) === this.generation);
+      row.querySelector("button").ariaPressed = String(Number(row.dataset.model) === this.selected);
     }
-    $("#liveModel").textContent = chosen ? "Model " + slotLabel(chosen.network) : "Choose a champion";
-    $("#liveRank").textContent = chosen ? (index === 0 ? "Best in run" : "Rank " + (index + 1)) : "";
-    const stats = chosen ? [
-      [t.selective ? "Training fitness/map" : "Mean fitness per map", fitnessLabel(historyScores(chosen).fitness)],
-      ["Training maps", chosen.cases.length], ["Training total fitness", fitnessLabel(chosen.fitness)],
-      ["Training act clears", chosen.clears], ["Furthest floor", chosen.furthest],
-    ] : [];
-    if (chosen && t.selective) {
-      const q = chosen.qualification;
-      stats.unshift(["Qualification fitness/map", fitnessLabel(q.fitness / q.maps)]);
-    }
-    if (chosen?.species_id) stats.push(["Species", "S" + chosen.species_id]);
-    const assessment = chosen && t.measurements?.find((m) => m.generation === chosen.generation && m.network === chosen.network);
-    if (assessment) stats.push(["Act 1 assessment wins", assessment.wins + " / " + assessment.valid]);
+    $("#liveModel").textContent = !chosen ? "Choose a model"
+      : ppo ? "PPO update " + chosen.update : "Model " + slotLabel(chosen.network);
+    $("#liveRank").textContent = !chosen ? "" : ppo ? (index === 0 ? "Latest" : "Saved")
+      : index === 0 ? "Best in run" : "Rank " + (index + 1);
+    const stats = !chosen ? [] : ppo ? livePpoStats(learner, chosen) : liveCampaignStats(t, chosen);
     $("#liveStats").replaceChildren(...stats.flatMap(([label, value]) => [actNode("dt", label), actNode("dd", value)]));
     const block = !state.local ? "Launch from the local dashboard on the game PC."
       : state.game_open ? "Close the open game before launching a new session."
       : state.launching ? "Launching the game…"
       : simulator.data.busy ? "Wait for the simulator to finish before launching."
+      : !chosen && ppo ? "That update is no longer saved. Choose another checkpoint."
       : !chosen ? "Your selection left the top ten. Choose another champion." : "";
     $("#liveLaunch").disabled = !!block || simulator.locked;
     $("#liveStatus").textContent = state.error || block || this.notice || "Keep Steam open. The model stays fixed for this session.";
@@ -1095,15 +1151,23 @@ const livePlay = {
   async launch() {
     const t = simulator.data?.act;
     if (!t?.live_play || simulator.locked || $("#liveLaunch").disabled) return;
-    const selected = liveChampions(t).find((h) => h.generation === this.generation);
-    if (!selected || this.run !== t.run_id) return;
+    let selection;
+    if (this.source === "ppo") {
+      const ppo = simulator.data.ppo;
+      if (this.run !== ppo?.run_id || !livePpoSnapshots(ppo).some((h) => h.update === this.selected)) return;
+      selection = { run_id: this.run, update: this.selected };
+    } else {
+      const selected = liveChampions(t).find((h) => h.generation === this.selected);
+      if (!selected || this.run !== t.run_id) return;
+      selection = { run_id: this.run, generation: selected.generation, network: selected.network };
+    }
     simulator.beginRequest();
     this.notice = "";
     $("#liveStatus").textContent = "Requesting launch…";
     try {
       const response = await fetch("/api/live/play", {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ run_id: t.run_id, generation: selected.generation, network: selected.network }),
+        body: JSON.stringify(selection),
       });
       if (!response.ok) this.notice = response.status === 409
         ? "Selection unavailable or another job started. Check the refreshed list."
@@ -1356,7 +1420,7 @@ const ppoView = {
         : t.update ? fmt(t.update * t.games_per_update) + " training games" : "";
     }
     $("#ppoConfig").textContent = `One policy learns from ${t.games_per_update} campaigns per update, two per map. ` +
-      "PPO saves separately. Live Play uses Campaign champions.";
+      "Choose PPO in Live Play to launch a saved update.";
     // Saved rows are immutable. Keep the selected chart point during progress polls.
     const key = [t.run_id, t.update, t.assessments.length].join(":");
     if (this.historyKey === key) return;
@@ -1599,10 +1663,12 @@ const actView = {
 };
 
 document.addEventListener("DOMContentLoaded", () => {
+  $("#livePpo").onclick = () => livePlay.switchSource("ppo");
+  $("#liveCampaign").onclick = () => livePlay.switchSource("campaign");
   $("#liveGeneration").onchange = (e) => livePlay.select(Number(e.target.value));
   $("#liveRanks").onclick = (e) => {
-    const row = e.target.closest("tr[data-generation]");
-    if (row) livePlay.select(Number(row.dataset.generation));
+    const row = e.target.closest("tr[data-model]");
+    if (row) livePlay.select(Number(row.dataset.model));
   };
   $("#liveLaunch").onclick = () => livePlay.launch();
   const ramp = progressStops.map(([stop, color]) => color + " " + stop + "%").join(", ");

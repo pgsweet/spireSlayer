@@ -158,6 +158,11 @@ of reward choices against the earlier policy remains open.
   simulator job. Keep the v4 observation and action layout and the
   existing campaign fitness. Train one actor, its embeddings and a value
   estimator from complete games. Save the optimizer after each update.
+- [x] Launch a frozen PPO update from [Live Play](../live/README.md).
+  Verified the saved fingerprints for updates 500 and 425 of run
+  `1855907281086845`. Both returned legal moves on synthetic opening,
+  map, combat and reward prompts with the game launch mocked. The PPO
+  database stayed unchanged. A live PPO playthrough remains unverified.
 - [x] Verify four identical cold and reused trajectories and the matching
   frozen campaign cases. The isolated run with ID 7 completed 25 updates
   (1,000 games) and restored the exact learner at updates 1, 10 and 25.

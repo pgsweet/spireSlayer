@@ -105,6 +105,7 @@ function render() {
   show("#new", !native);
   show(".heading .actions", !native);
   show("#simMode", !live && native && simulator.data?.act);
+  show("#liveSource", live && simulator.data?.ppo);
   show("#benchmarkPanel", native && !live);
   show("#startBench", native && !live);
   show("#livePanel", live);

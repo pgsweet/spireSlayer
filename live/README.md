@@ -1,10 +1,11 @@
 # Spire Observer campaign pilot
 
 With Steam open and the game closed, use [Live Play](http://127.0.0.1:8766/#live)
-on the game PC. Pick a champion from the current run and click **Launch game**.
+on the game PC. Choose **PPO** for the latest saved update (the default
+when available) or an earlier evaluated update. Choose **Campaign** for
+the current run's top champions. Click **Launch game**.
 Keep the dashboard server running for the whole session. The phone view is
-for browsing only. Alternatively run [Play.cmd](Play.cmd) and keep the
-companion running. Use a separate test profile and choose solo Ironclad
+for browsing only. Use a separate test profile and choose solo Ironclad
 on Standard, Ascension 0. Start the run yourself. Press F8 at the opening
 map or Neow dialogue. The pilot starts paused for each run and stays on
 between rooms until paused.
@@ -37,6 +38,12 @@ partially completed manual selections may need manual input. Unconfirmed
 actions time out and pause the pilot. The new controls have offline coverage
 only. No live end-to-end campaign has been verified yet.
 
+For standalone PPO play with Observer 0.6.0, run
+` .\.venv\Scripts\python.exe -B -m live.play --ppo ` from the repository root.
+Use `--ppo 500` to pin a specific retained update. Add `--plan-route` or
+`--audit` for the optional features below. Keep the companion running.
+
+[Play.cmd](Play.cmd) still launches a Campaign champion.
 Selective campaigns default to the best 20-map qualifier by mean fitness,
 then act clears. Earlier species runs use their saved rankings. The standalone launcher keeps the latest
 default for earlier formats. To select a retained champion, use the project

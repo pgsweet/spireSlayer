@@ -363,9 +363,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self._error(400)
             args = json.loads(body.decode("utf-8"), object_pairs_hook=unique_fields)
             if play:
-                if (not isinstance(args, dict) or set(args) != {"run_id", "generation", "network"}
-                        or any(type(v) is not int for v in args.values())
-                        or min(args["run_id"], args["generation"]) < 1 or args["network"] < 0):
+                if (not isinstance(args, dict)
+                        or set(args) not in ({"run_id", "generation", "network"}, {"run_id", "update"})
+                        or any(type(v) is not int or v < (0 if k == "network" else 1)
+                               for k, v in args.items())):
                     return self._error(400)
                 if not self.server.benchmarks.launch_champion(**args):
                     return self._error(409)

@@ -123,19 +123,29 @@ class Benchmarks:
         except (ImportError, OSError):
             return False
 
-    def launch_champion(self, run_id, generation, network):
+    def launch_champion(self, run_id, generation=None, network=None, *, update=None):
         with self.runs.lock:
             if (self.runs.closed or self.launching or self._game_open()
                     or (self.runs.worker and self.runs.worker.is_alive())
-                    or self.runs.directory.resolve() != play.ROOT / "runs/simulator-dashboard"
-                    or run_id != self.act.run_id
-                    or not any((h["generation"], h["network"]) == (generation, network)
-                               for h in champion_archive.top(self.act.history))):
+                    or self.runs.directory.resolve() != play.ROOT / "runs/simulator-dashboard"):
                 return False
+            if update is not None:
+                if (generation is not None or network is not None or self.ppo.blocked
+                        or self.ppo.state is None or run_id != self.ppo.run_id):
+                    return False
+                if update != self.ppo.update and not any(a["update"] == update for a in self.ppo.assessments):
+                    return False
+                launch, selection = play.launch_ppo, (run_id, update)
+            else:
+                if (run_id != self.act.run_id
+                        or not any((h["generation"], h["network"]) == (generation, network)
+                                   for h in champion_archive.top(self.act.history))):
+                    return False
+                launch, selection = play.launch_selected, (run_id, generation, network)
             self.launching = True
             self.play_error = None
             # Keep the frozen game companion independent of training cancellation.
-            self.pilot = Thread(target=self._play, args=(run_id, generation, network), daemon=True)
+            self.pilot = Thread(target=self._play, args=(launch, selection), daemon=True)
             try:
                 self.pilot.start()
             except RuntimeError:
@@ -143,14 +153,14 @@ class Benchmarks:
                 raise
             return True
 
-    def _play(self, run_id, generation, network):
+    def _play(self, launch, selection):
         try:
-            session = play.launch_selected(run_id, generation, network)
+            session = launch(*selection)
             with self.runs.lock:
                 self.launching = False
             play.monitor(*session)
         except Exception:
-            LOG.exception("Live Play failed for generation %s", generation)
+            LOG.exception("Live Play failed for selection %s", selection)
             with self.runs.lock:
                 self.launching = False
                 self.play_error = "Live Play failed. Check the game, installed mod and dashboard log."

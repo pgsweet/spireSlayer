@@ -111,6 +111,56 @@ class DashboardTests(unittest.TestCase):
         launch.assert_called_once_with(47, 11, 35)
         monitor.assert_called_once_with("folder", "model", "game")
 
+    def test_live_play_ppo_requires_current_or_assessed_update_and_local_idle_dashboard(self):
+        from live import play
+        path = "/api/live/play"
+        args = dict(run_id=57, update=27)
+        valid = json.dumps(args)
+        self.directory = self.directory.parent / "runs/simulator-dashboard"
+        self.restart(Path("fake"))
+        b = self.server.benchmarks
+        self.assertFalse(b.act.history)
+        self.enterContext(patch.object(play, "ROOT", self.directory.parent.parent))
+        opened = self.enterContext(patch.object(play, "game_open", return_value=False))
+        launch = self.enterContext(patch.object(play, "launch_ppo", return_value=("folder", "actor", "game")))
+        campaign = self.enterContext(patch.object(play, "launch_selected"))
+        release = Event()
+        monitor = self.enterContext(patch.object(play, "monitor", side_effect=lambda *a: release.wait(5)))
+        self.addCleanup(release.set)
+        self.assertEqual(self.post(valid, path)[0], 409)
+        b.ppo.run_id, b.ppo.state = 57, object()
+        b.ppo.history = [dict(update=i) for i in range(1, 28)]
+        b.ppo.assessments = [dict(update=25)]
+        host = f"pc.example.ts.net:{self.server.server_port}"
+        self.server.phone = ("pc.example.ts.net", "owner")
+        remote = {"Host": host, "X-Forwarded-Host": host, "Tailscale-User-Login": "owner"}
+        self.assertEqual(self.post(valid, path, Origin="http://" + host, **remote)[0], 403)
+        for change in (dict(update=0), dict(update=True), dict(update=25.0), dict(run_id="57"),
+                       dict(path="bad"), dict(network=0, generation=7)):
+            self.assertEqual(self.post(json.dumps(args | change), path)[0], 400)
+        for change in (dict(run_id=56), dict(update=26), dict(update=28)):
+            self.assertEqual(self.post(json.dumps(args | change), path)[0], 409)
+        opened.return_value = True
+        self.assertEqual(self.post(valid, path)[0], 409)
+        opened.return_value = False
+        with patch.object(b.runs, "worker") as worker:
+            worker.is_alive.return_value = True
+            self.assertEqual(self.post(valid, path)[0], 409)
+        with patch.object(b.ppo, "blocked", True):
+            self.assertEqual(self.post(valid, path)[0], 409)
+        launch.assert_not_called()
+        self.assertEqual(self.post(valid, path), (202, {"started": True}))
+        older = json.dumps(args | {"update": 25})
+        self.assertEqual(self.post(older, path)[0], 409)
+        release.set()
+        b.pilot.join(5)
+        launch.assert_called_once_with(57, 27)
+        monitor.assert_called_once_with("folder", "actor", "game")
+        self.assertEqual(self.post(older, path), (202, {"started": True}))
+        b.pilot.join(5)
+        launch.assert_called_with(57, 25)
+        campaign.assert_not_called()
+
     def test_phone_config_uses_local_owner_and_requires_magicdns(self):
         status = {"BackendState": "Running", "CurrentTailnet": {"MagicDNSEnabled": True},
                   "Self": {"DNSName": "PC.example.ts.net.", "UserID": 2},
