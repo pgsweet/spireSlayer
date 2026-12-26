@@ -81,12 +81,14 @@ def snapshot(directory, *, include_archive=False):
     if len(parents) != config.size:
         raise ValueError("Incomplete population")
     result = run, last + 1, parents, adaptive
-    return (*result, config.archive, config.exposure) if include_archive else result
+    return (*result, config.archive, config.exposure, config.hybrid) if include_archive else result
 
 
-def preflight(lanes, run, generation, parents, adaptive=False, archive=False, exposure=None):
+def preflight(lanes, run, generation, parents, adaptive=False, archive=False, exposure=None, hybrid=False):
     """Exercise the frozen population on every training map with each scheduled draw."""
     upcoming = training.generation_seeds(run, generation, adaptive, archive=archive, exposure=exposure)
+    if hybrid:
+        parents, _ = training.learning.learn(lanes, parents, run, generation, upcoming, Event(), lambda _: None)
     width = len(upcoming)
     if archive and (adaptive or exposure is not None):
         # Exercise the exact upcoming batch. A stage may end mid-shuffle,
@@ -125,17 +127,25 @@ def preflight(lanes, run, generation, parents, adaptive=False, archive=False, ex
 
 def replay_next(root, directory, repeats, expected):
     """Time identical full batches from a read-only snapshot, including host rollovers."""
-    run, n, parents, adaptive, archive, exposure = snapshot(directory, include_archive=True)
+    run, n, parents, adaptive, archive, exposure, hybrid = snapshot(directory, include_archive=True)
     seeds = training.generation_seeds(run, n, adaptive, archive=archive, exposure=exposure)
     elapsed = []
     with worker.prepared(root, campaign=True) as lanes:
         for i in range(repeats):
             start = perf_counter()
-            rows = worker.run_population(lanes, parents, training.SPEC["draw_start"] + n,
+            frozen = parents
+            if hybrid:
+                frozen, practice = training.learning.learn(lanes, parents, run, n, seeds, Event(), lambda _: None)
+            rows = worker.run_population(lanes, frozen, training.SPEC["draw_start"] + n,
                                          lambda *_: None, Event(), seeds=seeds)
             elapsed.append(perf_counter() - start)
             digest = campaign_digest(run, n, rows, adaptive=adaptive, size=len(parents),
                                      archive=archive, exposure=exposure)
+            if hybrid:
+                evidence = sha256((digest + training._json(practice)).encode())
+                for model in frozen:
+                    evidence.update(worker.pack_policy(model))
+                digest = evidence.hexdigest()
             if expected is None:
                 expected = digest
             if expected != digest:
@@ -146,7 +156,7 @@ def replay_next(root, directory, repeats, expected):
           f"{median(elapsed[1:]):.3f}s median after startup")
 
 
-def campaign_check(root, generations, population_size=None, *, reward_curriculum=False):
+def campaign_check(root, generations, population_size=None, *, reward_curriculum=False, hybrid=False):
     """Time the production campaign path without touching the dashboard checkpoint."""
     with TemporaryDirectory(dir=RUNS) as temp:
         job = training.ActTraining(Runs(Path(temp)), (root,))
@@ -155,6 +165,7 @@ def campaign_check(root, generations, population_size=None, *, reward_curriculum
         job.selective = job.archive = population_size is not None
         job.embeddings = population_size is not None
         job.exposure = () if reward_curriculum else None
+        job.hybrid = hybrid
         elapsed = []
         start = perf_counter()
         with worker.prepared(root, campaign=True) as lanes:
@@ -170,11 +181,15 @@ def campaign_check(root, generations, population_size=None, *, reward_curriculum
                     print(f"Generation {n}: {sum(elapsed):.2f}s cumulative, "
                           f"{sum(h['retries'] for h in job.history)} retries", flush=True)
         _, _, restored, history = job.store.load()
-        if (history != job.history or job.store.exposure != job.exposure or
+        if (history != job.history or job.store.exposure != job.exposure or job.store.hybrid != job.hybrid or
                 any(worker.pack_policy(a) != worker.pack_policy(b)
                     for a, b in zip(job.population, restored, strict=True))):
             raise ValueError("Campaign checkpoint did not round trip")
         trials = sum(map(len, job.batches))
+        if hybrid:
+            print(f"{sum(h['practice']['trials'] for h in history)} practice trials, "
+                  f"{sum(h['practice']['updated'] for h in history)} updates, "
+                  f"{sum(h['practice']['retry'] for h in history)} practice retries")
         reached = [sum(h["reached"][i] for h in job.history) for i in range(2)]
         victories = sum(h["victories"] for h in job.history)
         steps = sum(c["steps"] for batch in job.batches for c in batch)
@@ -242,7 +257,10 @@ if __name__ == "__main__":
                         help="Test a fresh species campaign with learned embeddings")
     parser.add_argument("--reward-curriculum", action="store_true",
                         help="Exercise v4 shared menus and the reward curriculum with a fresh species campaign")
+    parser.add_argument("--hybrid", action="store_true", help="Practice twice per parent before frozen scoring")
     args = parser.parse_args()
+    if args.hybrid and not args.reward_curriculum:
+        parser.error("--hybrid requires --reward-curriculum")
     if args.reward_curriculum and args.population_size is None:
         parser.error("--reward-curriculum requires --population-size")
     if args.population_size is not None and args.campaign_generations is None:
@@ -265,6 +283,6 @@ if __name__ == "__main__":
         check(args.isolated_simulator, args.repeats, args.target)
     elif 1 <= args.campaign_generations <= training.LIMIT:
         campaign_check(args.isolated_simulator, args.campaign_generations, args.population_size,
-                       reward_curriculum=args.reward_curriculum)
+                       reward_curriculum=args.reward_curriculum, hybrid=args.hybrid)
     else:
         parser.error(f"Expected 1 to {training.LIMIT} campaign generations")

@@ -75,6 +75,15 @@ the resumable population. **Continue** preserves the old model and schedule.
   counts keep the ordinary rotation. At generation 101 the normal schedule
   resumes. This changes map exposure only. No reward is paid for taking
   or skipping a card. Disable the setting to use the v3 embedding policy.
+- **Hybrid learning** is experimental and off by default. Leave both
+  learned embeddings and the reward curriculum on to enable it. Each
+  network plays two practice games on the same training map with different
+  random draws. The difference in fitness drives a small update to the
+  network's output layer. Ties leave it unchanged. The trainer freezes
+  those weights, scores all networks on other maps, then breeds the next
+  generation. Practice adds 50,000 games to a 50-network, 500-generation
+  run. The [first matched comparison](notes/plan.md#hybrid-training-experiment)
+  favored evolution alone on average floor reached.
 
 | Adaptive generations | Maps per network | 25 networks | 50 networks | 100 networks |
 | --- | ---: | ---: | ---: | ---: |
@@ -83,8 +92,8 @@ the resumable population. **Continue** preserves the old model and schedule.
 | 251–400 | 5 | 125 | 250 | 500 |
 | 401–1,000 | 10 | 250 | 500 | 1,000 |
 
-The last three columns count population trials per generation. Qualification,
-retries and [assessments](#unseen-maps) are separate. Continuing an old run
+The last three columns count scored population trials per generation. Practice,
+qualification, retries and [assessments](#unseen-maps) are separate. Continuing an old run
 keeps its original map schedule and breeding rules.
 
 The same network chooses at Neow, navigates the map, plays fights and makes
@@ -95,6 +104,14 @@ saves. It reports actual act reach, not a projection of Act 3 speed.
 
 ```powershell
 .\.venv\Scripts\python.exe -B -W error -m tests.check_act_speed --isolated-simulator "D:\Steam\steamapps\common\Slay the Spire 2" --campaign-generations 12 --population-size 25 --reward-curriculum
+```
+
+Add `--hybrid` to include practice. To compare both modes at equal cost in
+games, use the isolated pilot below. It plays 1,680 campaign games per
+mode and evaluates each frozen champion on the same 50 unseen Act 1 maps.
+
+```powershell
+.\.venv\Scripts\python.exe -B -W error -m tests.check_hybrid --isolated-simulator "D:\Steam\steamapps\common\Slay the Spire 2" --run-id 7
 ```
 
 Each trial continues until death or the Act 3 boss result. New species campaigns rank models by mean
@@ -214,8 +231,10 @@ with 8 HP remaining. This was reproduced in isolation, not in the live game.
 ### Before continuing training
 
 With training idle and a resumable campaign, run the optional preflight
-from the repository root. It reads the checkpoint once, freezes all saved
-networks and uses the restricted headless workers. It never breeds, saves
+from the repository root. It reads the checkpoint once and uses the
+restricted headless workers. Hybrid runs first repeat the two practice
+games per network on disposable copies, with up to three pair retries.
+The check freezes the resulting population. It never breeds, saves
 results, changes the dashboard history or controls the live game.
 
 ```powershell

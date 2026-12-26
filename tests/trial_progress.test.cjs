@@ -21,7 +21,7 @@ function actFixture() {
   };
   $("#actHistory").rows = [];
   $("#actSort").value = "rank";
-  const view = vm.runInNewContext(source + "\n({ actView, actScore, actTrends, simulator, assessments, decisionMetrics, speciesChart, speciesBands, speciesColor })", {
+  const view = vm.runInNewContext(source + "\n({ actView, actScore, actTrends, campaignProgress, simulator, assessments, decisionMetrics, speciesChart, speciesBands, speciesColor })", {
     document: { addEventListener() {}, createElement: element, querySelectorAll: () => [] },
     $, show(selector, visible) { $(selector).hidden = !visible; },
     pct: (n) => (100 * n).toFixed(1) + "%",
@@ -181,6 +181,82 @@ test("New campaign options are independent, estimate scheduled trials and never 
   assert.deepEqual({ ...simulator.trainingOptions() }, { kind: "act", fresh: true, generations: 5 });
 });
 
+test("Hybrid practice requires the curriculum, has its own trial budget and stays fixed on resume", () => {
+  const { view: { simulator }, $ } = actFixture();
+  const act = { generation: 50, run_id: 7, interval: 25, networks: 25, limit: 1000,
+    adaptive: false, embeddings: true, reward_curriculum: true, hybrid: false,
+    schedule: [[100, 2], [250, 3], [400, 5], [1000, 10]] };
+  simulator.data = { act };
+  $("#trainingLaunch").showModal = () => {};
+  const input = $("#trainingGenerations");
+  input.validity = { valid: true };
+  Object.defineProperty(input, "valueAsNumber", { get: () => Number(input.value) });
+  const preview = () => $("#trainingPreview").textContent;
+  simulator.openLaunch(true, "act");
+  assert.equal($("#hybridSetting").hidden, false);
+  assert.equal($("#actHybrid").checked, false);
+  assert.equal($("#actHybrid").disabled, false);
+  assert.equal(simulator.trainingOptions().hybrid, false);
+  assert.doesNotMatch(preview(), /practice trials/);
+  $("#actHybrid").checked = true;
+  $("#actHybrid").onchange();
+  assert.equal(simulator.trainingOptions().hybrid, true);
+  assert.match(preview(), /50,000 practice trials/);
+  assert.match(preview(), /120,000 scored trials/);
+  assert.match(preview(), /20 Act 1 assessments/);
+  assert.match(preview(), /10,000 qualification trials/);
+  $("#actSize").value = "100";
+  $("#actSize").onchange();
+  assert.match(preview(), /100,000 practice trials/);
+  input.value = 3;
+  input.oninput();
+  assert.match(preview(), /600 practice trials/);
+  for (const selector of ["#actHybrid", "#actCurriculum", "#actEmbeddings"]) {
+    $(selector).checked = false;
+    $(selector).onchange();
+    assert.equal($("#actHybrid").disabled, selector !== "#actHybrid");
+    assert.equal(simulator.trainingOptions().hybrid, false);
+    assert.doesNotMatch(preview(), /practice/);
+    $(selector).checked = true;
+    $(selector).onchange();
+    assert.equal(simulator.trainingOptions().hybrid, true);
+  }
+  simulator.openLaunch(false, "act");
+  assert.doesNotMatch(preview(), /practice/);
+  act.hybrid = true;
+  simulator.openLaunch(false, "act");
+  assert.match($("#trainingSummary").textContent, /Hybrid learning/);
+  assert.match(preview(), /250 practice trials/);
+  assert.match(preview(), /250 scored trials/);
+  assert.deepEqual({ ...simulator.trainingOptions() }, { kind: "act", fresh: false, generations: 5 });
+  delete act.hybrid;
+  simulator.openLaunch(true, "act");
+  assert.equal($("#hybridSetting").hidden, true);
+  assert.equal($("#hybridNote").hidden, true);
+  assert.equal("hybrid" in simulator.trainingOptions(), false);
+  assert.doesNotMatch(preview(), /practice/);
+});
+
+test("Practice and scoring use separate progress counts even when their sizes differ", () => {
+  const { view, $ } = actFixture();
+  const t = { run_id: 7, generation: 104, target: 120, status: "running", hybrid: true, networks: 25,
+    pool_size: 20, upcoming: ["A", "B", "C"], total: 75, done: 0, retry: 0,
+    practice: { generation: 105, done: 24, total: 50, retry: 1 } };
+  view.campaignProgress(t);
+  assert.match($("#actStage").textContent, /Practice.*105.*Retry 1/);
+  assert.match($("#actCount").textContent, /24 \/ 50 practice trials/);
+  assert.equal($("#actProgress").max, 50);
+  assert.equal($("#actProgress").value, 24);
+  view.campaignProgress({ ...t, practice: null, done: 5 });
+  assert.doesNotMatch($("#actStage").textContent, /Practice|Retry/);
+  assert.match($("#actCount").textContent, /5 \/ 75 scored trials/);
+  assert.equal($("#actProgress").max, 75);
+  assert.equal($("#actProgress").value, 5);
+  view.campaignProgress({ ...t, practice: null, assessing: 100 });
+  assert.match($("#actCount").textContent, /Frozen champion/);
+  assert.equal($("#actProgress").hidden, true);
+});
+
 test("Large populations preserve species membership by slot while ranking trials", () => {
   const { view } = actFixture();
   const members = Array.from({ length: 100 }, (_, i) => i < 60 ? 1 : 17);
@@ -324,10 +400,14 @@ test("Assessment failures and zero outcomes remain distinct and clear across run
   ] };
   view.assessments(t);
   const [latest, first] = $("#assessmentScores").children;
+  assert.equal($("#assessmentBudget").hidden, true);
+  view.assessments({ ...t, hybrid: true });
+  assert.equal($("#assessmentBudget").hidden, false);
   assert.equal(latest.children[0].textContent, "50");
   assert.equal(latest.children[4].textContent, "—");
   assert.equal(first.children[4].textContent, "0.0%");
   view.assessments({ ...t, run_id: 2, measurements: [], measurement_error: "Unavailable" });
+  assert.equal($("#assessmentBudget").hidden, true);
   assert.equal($("#assessmentScores").children.length, 0);
   assert.equal($("#assessmentError").textContent, "Unavailable");
 });
@@ -483,8 +563,13 @@ test("Population stats follow committed generations, including a new run at the 
   assert.equal($("#actStats").hidden, false);
   assert.deepEqual(stats(), ["mutation", "87.5 / 62.12", "8 / 4.25", "82.0%", "50.0%", "1.25×", 0]);
   view.actView.reset();
+  const practice = { seed: "SPIRETRAIN07", draws: [1, 2], updated: 0, trials: 2, retry: 1 };
+  view.actView.population({ ...t, history: [{ ...champion, practice }] });
+  assert.deepEqual(stats().slice(-4), ["SPIRETRAIN07", 2, 1, 0]);
+  view.actView.reset();
   view.actView.population({ ...t, history: [{ ...champion, origin: "crossover" }] });
   assert.equal(stats()[0], "crossover");
+  assert.equal(stats().length, 7);
   view.actView.generation = 1;
   view.actView.population(t);
   assert.equal($("#actStats").hidden, true);

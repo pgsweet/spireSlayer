@@ -176,6 +176,10 @@ const simulator = {
       show("#curriculumSetting", supportsCurriculum);
       show("#curriculumNote", supportsCurriculum);
       $("#actCurriculum").checked = supportsCurriculum;
+      const supportsHybrid = supportsCurriculum && typeof t.hybrid === "boolean";
+      show("#hybridSetting", supportsHybrid);
+      show("#hybridNote", supportsHybrid);
+      $("#actHybrid").checked = false;
     }
     if (act && !fresh && t.schedule) summary.textContent += " " + campaignConfig(t) + ".";
     if (act && !fresh && t.upcoming?.length)
@@ -189,10 +193,12 @@ const simulator = {
     show("#add400", !settings);
     $("#add400").disabled = max < 400;
     input.oninput = () => {
-      const adaptive = fresh ? $("#actAdaptive").checked : t.adaptive;
+      const options = settings ? this.trainingOptions() : t;
+      const adaptive = options.adaptive;
       const schedule = fresh ? t.fresh_schedule ?? t.schedule : t.schedule;
       if (settings) {
-        $("#actCurriculum").disabled = !$("#actEmbeddings").checked;
+        $("#actCurriculum").disabled = !options.embeddings;
+        $("#actHybrid").disabled = !options.reward_curriculum;
         $("#seedSchedule").textContent = adaptive
           ? schedule.map(([end, count], i) =>
             `${count} maps in generations ${i ? schedule[i - 1][0] + 1 : 1}–${end}`).join(", ") + "."
@@ -204,16 +210,21 @@ const simulator = {
       const preview = act && t.schedule && input.validity.valid;
       show("#trainingPreview", preview);
       if (!preview) return;
-      const size = settings ? Number($("#actSize").value) : campaignSize(t);
+      const size = campaignSize(options);
       const trials = campaignTrials(schedule, size, adaptive, start, target);
       const due = start > 0 && start % t.interval === 0 && !t.measurements?.some((s) => s.generation === start);
       const checks = Math.floor(target / t.interval) - Math.floor(start / t.interval) + Number(due);
-      $("#trainingPreview").textContent = `${fmt(trials)} training trials · ${checks} Act 1 assessment${checks === 1 ? "" : "s"}. ` +
+      const budget = options.hybrid
+        ? `${fmt((target - start) * size * 2)} practice trials · ${fmt(trials)} scored trials`
+        : `${fmt(trials)} training trials`;
+      $("#trainingPreview").textContent = `${budget} · ${checks} Act 1 assessment${checks === 1 ? "" : "s"}. ` +
         (fresh || t.selective ? `${fmt((target - start) * 20)} qualification trials. ` : "") +
         `Every ${t.interval} generations, the frozen champion plays 50 unseen maps.`;
     };
     $("#actAdaptive").onchange = input.oninput;
     $("#actEmbeddings").onchange = input.oninput;
+    $("#actCurriculum").onchange = input.oninput;
+    $("#actHybrid").onchange = input.oninput;
     $("#actSize").onchange = input.oninput;
     $("#add400").onclick = () => {
       input.value = 400;
@@ -233,6 +244,8 @@ const simulator = {
       options.embeddings = $("#actEmbeddings").checked;
       if (typeof training.reward_curriculum === "boolean")
         options.reward_curriculum = options.embeddings && $("#actCurriculum").checked;
+      if (typeof training.hybrid === "boolean" && typeof options.reward_curriculum === "boolean")
+        options.hybrid = options.reward_curriculum && $("#actHybrid").checked;
     }
     return options;
   },
@@ -569,7 +582,35 @@ function campaignConfig(t) {
     (t.archive_breeding ? "Archive breeding · " : "") +
     (t.adaptive ? "Adaptive map count" : "Fixed at 2 maps") +
     (t.embeddings ? " · Learned card and relic embeddings" : " · Fixed card and relic features") +
-    (t.reward_curriculum ? " · Shared menu scoring and reward curriculum" : "");
+    (t.reward_curriculum ? " · Shared menu scoring and reward curriculum" : "") +
+    (t.hybrid ? " · Hybrid learning" : "");
+}
+
+function campaignProgress(t) {
+  const running = t.status === "running";
+  const practice = running && !t.assessing && t.practice;
+  const phase = practice || t;
+  const mapCount = `${t.total / campaignSize(t)} of ${t.pool_size} seeds`;
+  const trials = t.hybrid ? "scored trials" : "trials";
+  if (t.assessing) {
+    $("#actStage").textContent = `Act 1 assessment · Generation ${t.assessing} / ${t.target}`;
+    $("#actCount").textContent = "Frozen champion · 50 unseen maps";
+  } else if (running) {
+    const generation = practice ? practice.generation : Math.min(t.generation + 1, t.target);
+    $("#actStage").textContent = (practice ? "Practice · " : "") +
+      `Generation ${generation} / ${t.target} · ${t.generation} committed` +
+      (phase.retry ? " · Retry " + phase.retry : "");
+    $("#actCount").textContent = practice
+      ? `${practice.done} / ${practice.total} practice trials`
+      : `${t.done} / ${t.total} ${trials} · ${t.upcoming.length > 2 ? mapCount : t.upcoming.join(" + ")}`;
+  } else {
+    $("#actStage").textContent = `Generation ${t.generation} / ${t.limit}`;
+    $("#actCount").textContent = simulator.data.busy ? "Another job is running"
+      : !t.run_id ? "Choose your population size at launch" : `${t.total} ${trials} · ${mapCount}`;
+  }
+  show("#actProgress", running && !t.assessing);
+  $("#actProgress").max = phase.total;
+  $("#actProgress").value = phase.done;
 }
 
 function campaignTrials(schedule, size, adaptive, start, target) {
@@ -1078,7 +1119,9 @@ function actStats(h) {
     [h.species_id ? "Gens since record" : "Stagnation", h.stagnation],
   ];
   if (h.reached) stats.push(["Reached Act 2", h.reached[0]], ["Reached Act 3", h.reached[1]],
-    ["Campaign wins", h.victories], ["Retries", h.retries]);
+    ["Campaign wins", h.victories], [h.practice ? "Scoring retries" : "Retries", h.retries]);
+  if (h.practice) stats.push(["Practice map", h.practice.seed], ["Practice trials", h.practice.trials],
+    ["Practice retries", h.practice.retry], ["Networks updated", h.practice.updated]);
   renderStats("#actStats", stats);
 }
 
@@ -1102,6 +1145,7 @@ function assessments(t) {
   const scores = t.measurements ?? [];
   const latest = scores.at(-1);
   show("#actAssessments", !!t.interval);
+  show("#assessmentBudget", !!t.hybrid);
   show("#assessmentError", !!t.measurement_error);
   $("#assessmentError").textContent = t.measurement_error ?? "";
   $("#assessmentInterval").textContent = t.interval;
@@ -1269,20 +1313,9 @@ const actView = {
     else start.innerHTML = icon("play") + (t.run_id ? "Continue" : "Start training");
     $("#actError").textContent = t.error || "";
     show("#actError", !!t.error);
-    $("#actStage").textContent = t.assessing ? `Act 1 assessment · Generation ${t.assessing} / ${t.target}` : running
-      ? `Generation ${Math.min(t.generation + 1, t.target)} / ${t.target} · ${t.generation} committed` +
-        (t.retry ? " · Retry " + t.retry : "")
-      : `Generation ${t.generation} / ${t.limit}`;
-    const mapCount = `${t.total / campaignSize(t)} of ${t.pool_size} seeds`;
-    $("#actCount").textContent = t.assessing ? "Frozen champion · 50 unseen maps"
-      : running ? `${t.done} / ${t.total} trials · ${t.upcoming.length > 2 ? mapCount : t.upcoming.join(" + ")}`
-      : simulator.data.busy ? "Another job is running" : !t.run_id ? "Choose your population size at launch"
-      : `${t.total} trials · ${mapCount}`;
+    campaignProgress(t);
     show("#actConfig", !!(t.run_id && t.schedule));
     $("#actConfig").textContent = campaignConfig(t);
-    show("#actProgress", running && !t.assessing);
-    $("#actProgress").max = t.total;
-    $("#actProgress").value = t.done;
     show("#actLegacy", t.legacy && !running && !limit);
     $("#actLegacy").textContent = legacyContinuation;
     this.history(t);

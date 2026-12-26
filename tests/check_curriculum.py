@@ -36,17 +36,17 @@ def _advance(lanes, run, parents, history, seeds):
     return children, cases
 
 
-def _paired(rows):
+def _paired(rows, arms=ARMS):
     by_key = {(r["generation"], r["seed"]): r for r in rows}
-    expected = {(arm, seed) for arm in ARMS for seed in worker.HOLDOUTS}
+    expected = {(arm, seed) for arm in arms for seed in worker.HOLDOUTS}
     _require(len(rows) == len(expected) and by_key.keys() == expected and
              all(r["outcome"] in ("death", "boss_clear", "invalid") for r in rows),
              "Incomplete or invalid Act 1 assessment")
-    valid = [s for s in worker.HOLDOUTS if all(by_key[a, s]["outcome"] != "invalid" for a in ARMS)]
+    valid = [s for s in worker.HOLDOUTS if all(by_key[a, s]["outcome"] != "invalid" for a in arms)]
     _require(valid, "No valid paired holdouts")
     return dict(draw=HOLDOUT_DRAW, paired=len(valid),
                 excluded=[s for s in worker.HOLDOUTS if s not in valid],
-                scores={a: holdout.summarize([by_key[a, s] for s in valid]) for a in ARMS})
+                scores={a: holdout.summarize([by_key[a, s] for s in valid]) for a in arms})
 
 
 def experiment(root, run):

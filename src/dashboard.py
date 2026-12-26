@@ -377,7 +377,7 @@ class Handler(BaseHTTPRequestHandler):
                 expected = {"generation", "run_id"} if stop else {"generation", "run_id", "fresh", "generations"}
                 if not isinstance(args, dict):
                     return self._error(400)
-                options = ({"adaptive", "embeddings", "population_size", "reward_curriculum"}
+                options = ({"adaptive", "embeddings", "population_size", "reward_curriculum", "hybrid"}
                            if not stop and args.get("fresh") is True else set())
                 if "population_size" in args and type(args["population_size"]) is not int:
                     return self._error(400)

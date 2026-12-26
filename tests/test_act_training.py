@@ -462,6 +462,26 @@ class DashboardTests(TestCase):
                 self.assertEqual((job.view()["networks"], job.view()["species_enabled"]), (25, False))
                 self.server.runs.worker = None
 
+    def test_hybrid_api_is_a_fresh_v4_campaign_setting_only(self):
+        self.restart((Path("fake"),))
+        job = self.server.benchmarks.act
+        path = "/api/act-training"
+        params = dict(generation=0, run_id=0, fresh=True, generations=2, population_size=25,
+                      embeddings=True, reward_curriculum=True, hybrid=True)
+        with patch.object(training, "Thread") as worker:
+            for invalid in (dict(hybrid=1), dict(hybrid="yes"), dict(reward_curriculum=False),
+                            dict(embeddings=False), dict(learning_rate=0.1)):
+                self.assertEqual(self.post(json.dumps(params | invalid), path)[0], 400)
+            for endpoint, body in ((path, dict(fresh=False, generations=1)), (path + "/cancel", {})):
+                self.assertEqual(self.post(json.dumps(dict(body, generation=0, run_id=0, hybrid=False)),
+                                           endpoint)[0], 400)
+            worker.assert_not_called()
+            self.assertEqual(self.post(json.dumps(params), path)[0], 201)
+            worker.return_value.start.assert_called_once()
+            self.assertTrue(job.view()["hybrid"])
+            job._finish("cancelled", None)
+            self.assertFalse(job.view()["hybrid"])
+
     def test_continue_for_400_keeps_the_resumable_population(self):
         self.restart((Path("fake"),))
         job = self.server.benchmarks.act

@@ -36,6 +36,13 @@ stopped unless requested.
   240 qualification trials, no retries, and a verified checkpoint.
   The separate 600-trial Act 1 check matched traces and missed the 50×
   speed gate at 43.42×. Both diagnostic budgets have been used.
+- [Hybrid learning](plan.md#hybrid-training-experiment) is optional on
+  **New run** with the v4 curriculum. Schema 13 keeps the setting on resume.
+  Each network practices twice before frozen scoring. The first isolated
+  comparison matched 1,680 games per mode. Hybrid averaged floor 5.54
+  against 6.64 for evolution alone on 50 valid holdout pairs. The latest
+  Act 1 trace comparison passed with a 49.70× speedup, below the 50× gate.
+  Neither diagnostic modified the active run.
 - [Offline reward probes](plan.md#campaign-playtest-follow-up) found
   strong position sensitivity across all ten retained champions.
   [Curriculum pilot](plan.md#curriculum-pilot) run 7 used all 2,600
@@ -73,7 +80,8 @@ stopped unless requested.
   reports are separate from the database.
 - Check current state first. If busy, leave it running. **Continue** adds
   generations with the original settings. **New run** defaults to 50 models,
-  500 generations with two rotating maps and learned card and relic embeddings.
+  500 generations with adaptive maps, learned embeddings and the reward
+  curriculum. Hybrid learning starts unchecked.
   It replaces the resumable population on first successful save.
   Do not start either without user
   direction. A cancelled job can resume from the last completed generation.

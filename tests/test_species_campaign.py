@@ -70,7 +70,7 @@ class SpeciesCampaignTests(TestCase):
         loaded = training.ActTraining(Runs(folder), (None,))
         self.assertEqual(loaded.view(), resumed.view())
         self.assertEqual(loaded.view()["upcoming"], list(training.curriculum.reward_pair(run, 12, totals)))
-        self.assertEqual(snapshot(folder, include_archive=True)[-1], totals)
+        self.assertEqual(snapshot(folder, include_archive=True)[-2:], (totals, False))
         self.assertIsInstance(load_champion(folder)[0], training.act_policy.MenuPolicy)
         self.assertTrue(all(isinstance(m, training.act_policy.MenuPolicy) for m in loaded.population))
         self.assertEqual(training.generation_seeds(run, 101, True, archive=True, exposure=totals),

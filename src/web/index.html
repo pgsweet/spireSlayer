@@ -236,7 +236,8 @@
           <details id="actAssessments" hidden>
             <summary>Act 1 assessments <span id="assessmentSummary"></span></summary>
             <p>Every <span id="assessmentInterval"></span> generations, the frozen champion plays the same 50 maps reserved for evaluation.
-              Results never affect breeding. Win rates and averages exclude invalid attempts.</p>
+              Results never affect breeding. Win rates and averages exclude invalid attempts.
+              <span id="assessmentBudget" hidden>Total training trials count practice and scoring games only.</span></p>
             <div id="assessmentTable" class="generation-scroll" role="region" aria-label="Assessment history" tabindex="0" hidden>
               <table aria-label="Frozen Act 1 assessments">
                 <thead><tr><th>Gen</th><th>Champion</th><th>Total training trials</th><th>Wins / valid</th><th>Win rate</th>
@@ -602,6 +603,10 @@
           <label id="curriculumSetting" hidden><input type="checkbox" id="actCurriculum" checked aria-describedby="curriculumNote" />Shared menu scoring and reward curriculum</label>
           <p id="curriculumNote" hidden>Learn from the same card in any slot. After 10 generations, revisit maps
             with more fights after optional rewards through generation 100. Requires learned embeddings.</p>
+          <label id="hybridSetting" hidden><input type="checkbox" id="actHybrid" aria-describedby="hybridNote" />Hybrid learning</label>
+          <p id="hybridNote" hidden>Each network plays two extra practice games per generation, learns from
+            the difference in outcomes, then freezes for scoring on other maps. Ties leave weights
+            unchanged. Requires the reward curriculum.</p>
         </fieldset>
         <label for="trainingGenerations">Generations <span id="trainingRange"></span></label>
         <input id="trainingGenerations" type="number" min="1" step="1" required autofocus />

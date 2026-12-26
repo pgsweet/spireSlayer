@@ -15,6 +15,7 @@ import numpy as np
 from . import act_worker
 from . import qualification
 from .training import archive_breeding, act_genetics, act_policy, campaign_metrics, champion_archive, curriculum, species
+from .training import hybrid as learning
 from .training.evolution import _rank
 from .training.storage import unique_fields
 from tests.check_divine_catalog import BUILD
@@ -207,20 +208,24 @@ class CampaignConfig:
     archive: bool = False
     # None preserves older runs. Empty until the tenth complete generation.
     exposure: tuple | None = None
+    hybrid: bool = False
 
     @property
     def size(self):
         return self.species_size or SIZE
 
 
-def campaign_spec(adaptive, embeddings, species_size=None, *, selective=False, archive=False, exposure=None):
+def campaign_spec(adaptive, embeddings, species_size=None, *, selective=False, archive=False, exposure=None,
+                  hybrid=False):
+    _require(type(hybrid) is bool and (not hybrid or exposure is not None))
     if exposure is not None:
         _require(archive and embeddings and isinstance(exposure, tuple)
                  and len(exposure) in (0, len(act_worker.TRAINING_POOL))
                  and all(type(n) is int and n >= 0 for n in exposure))
         base = campaign_spec(adaptive, embeddings, species_size, selective=selective, archive=archive)
-        return dict(base, schema=12, policy=act_policy.MENU_VERSION, inputs=act_policy.MENU_INPUTS,
-                    curriculum="reward-fights-v1", exposure=exposure)
+        current = dict(base, schema=12, policy=act_policy.MENU_VERSION, inputs=act_policy.MENU_INPUTS,
+                       curriculum="reward-fights-v1", exposure=exposure)
+        return dict(current, schema=13, learning=learning.VERSION) if hybrid else current
     if archive:
         _require(selective)
         base = campaign_spec(adaptive, embeddings, species_size, selective=True)
@@ -245,14 +250,17 @@ def campaign_spec(adaptive, embeddings, species_size=None, *, selective=False, a
 def campaign_config(spec):
     _require(isinstance(spec, str))
     parsed = json.loads(spec, object_pairs_hook=unique_fields)
-    if isinstance(parsed, dict) and parsed.get("schema") == 12:
+    if isinstance(parsed, dict) and parsed.get("schema") in (12, 13):
+        hybrid = parsed["schema"] == 13
         _require(isinstance(parsed.get("exposure"), list))
         exposure = tuple(parsed["exposure"])
         size = parsed.get("networks")
         for adaptive in (False, True):
-            expected = campaign_spec(adaptive, True, size, selective=True, archive=True, exposure=exposure)
+            expected = campaign_spec(adaptive, True, size, selective=True, archive=True,
+                                     exposure=exposure, hybrid=hybrid)
             if spec == _json(expected):
-                return CampaignConfig(adaptive, True, size, selective=True, archive=True, exposure=exposure)
+                return CampaignConfig(adaptive, True, size, selective=True, archive=True,
+                                      exposure=exposure, hybrid=hybrid)
         raise ValueError("Invalid reward curriculum checkpoint")
     if spec in (_json(PRE_AMALGAMATOR_SPEC), _json(PRE_SIX_SPEC), _json(PRE_EVENT_SPEC)):
         return CampaignConfig()
@@ -277,7 +285,7 @@ def compact_archive(spec, config):
     """Only retention-enabled species checkpoints permit receipt-only rows."""
     return config.species_size is not None and spec == _json(campaign_spec(
         config.adaptive, config.embeddings, config.species_size, selective=config.selective,
-        archive=config.archive, exposure=config.exposure))
+        archive=config.archive, exposure=config.exposure, hybrid=config.hybrid))
 
 
 def campaign_options(spec):
@@ -320,7 +328,7 @@ def decode_record(run_id, generation, raw, config, previous=None):
     adaptive, embeddings = config.adaptive, config.embeddings
     if isinstance(record, list):
         _require(config == CampaignConfig())
-        return record, None, None, None, None
+        return record, None, None, None, None, None
     _require(isinstance(record, dict))
     seeds = None
     lineage = None
@@ -339,6 +347,10 @@ def decode_record(run_id, generation, raw, config, previous=None):
     if "seeds" in record:
         seeds = generation_seeds(run_id, generation, adaptive, archive=config.archive, exposure=config.exposure)
         _require(record.pop("seeds") == list(seeds))
+    practice = None
+    if config.hybrid:
+        practice = record.pop("practice", None)
+        learning.validate(practice, run_id, generation, seeds, config.size)
     trials = record.pop("qualification", None) if config.selective else None
     _require(not config.selective or isinstance(trials, list))
     _require(set(record) == {"cases", "diversity"} and type(record["diversity"]) in (int, float)
@@ -349,7 +361,7 @@ def decode_record(run_id, generation, raw, config, previous=None):
     if config.exposure is not None:
         _require(all(isinstance(c, dict) and isinstance(c.get("metrics"), dict)
                      and "reward_fights" in c["metrics"] for c in cases))
-    return cases, record["diversity"], seeds, lineage, trials
+    return cases, record["diversity"], seeds, lineage, trials, practice
 
 
 def model_matches(model, embeddings, exposure=None):
@@ -359,17 +371,16 @@ def model_matches(model, embeddings, exposure=None):
 
 
 def verify_exposure(db, run_id, last, config):
-    """Bind fast snapshot reads to the same calibration as the archived generation."""
+    """Verify learning mode even before the curriculum has frozen its exposure totals."""
     if config.exposure is None:
         return
-    n = curriculum.CALIBRATION
-    _require(bool(config.exposure) == (last >= n))
-    if last >= n:
-        row = db.execute("SELECT cases, model, digest FROM champions WHERE run=? AND gen=?",
-                         (run_id, n)).fetchone()
-        _require(row is not None)
-        champion_archive.verify(*row)
-        decode_record(run_id, n, row[0], config)
+    _require(bool(config.exposure) == (last >= curriculum.CALIBRATION))
+    n = min(last, curriculum.CALIBRATION)
+    row = db.execute("SELECT cases, model, digest FROM champions WHERE run=? AND gen=?",
+                     (run_id, n)).fetchone()
+    _require(row is not None)
+    champion_archive.verify(*row)
+    decode_record(run_id, n, row[0], config)
 
 
 class Checkpoints:
@@ -382,6 +393,7 @@ class Checkpoints:
         self.selective = False
         self.archive = False
         self.exposure = None
+        self.hybrid = False
 
     def _connect(self):
         if self.path.is_symlink():
@@ -391,7 +403,7 @@ class Checkpoints:
         return db
 
     def save(self, run_id, generation, cases, parent, children, *, diversity, seeds=None, adaptive=False,
-             lineage=None, history=None, trials=None, archive=False, exposure=None):
+             lineage=None, history=None, trials=None, archive=False, exposure=None, hybrid=False):
         _require(not archive or trials is not None)
         size = len(children)
         if lineage is None:
@@ -423,6 +435,13 @@ class Checkpoints:
             _require(lineage is not None and history and
                      qualification.summary(trials, history[-1]["network"]) == history[-1]["qualification"])
             record["qualification"] = trials
+        if hybrid:
+            _require(exposure is not None and trials is not None)
+            practice = history[-1].get("practice")
+            learning.validate(practice, run_id, generation, seeds, size)
+            record["practice"] = practice
+        elif history:
+            _require("practice" not in history[-1])
         raw = _json(record)
         champion = act_worker.pack_policy(parent)
         stored = champion
@@ -457,7 +476,7 @@ class Checkpoints:
             if "acts" in cases[0]:
                 _require(seeds is not None)
                 spec = campaign_spec(adaptive, embeddings, size if lineage is not None else None,
-                                     selective=trials is not None, archive=archive, exposure=exposure)
+                                     selective=trials is not None, archive=archive, exposure=exposure, hybrid=hybrid)
             db.execute("INSERT OR REPLACE INTO active VALUES (1,?,?,?)", (run_id, generation, _json(spec)))
             # Compute digests while SQLite writes the previous slots. Only this
             # thread touches the database and map preserves the exact slot order.
@@ -486,6 +505,7 @@ class Checkpoints:
             self.selective = config.selective
             self.archive = config.archive
             self.exposure = config.exposure
+            self.hybrid = config.hybrid
             if self.exposure is not None:
                 _require(bool(self.exposure) == (gen >= curriculum.CALIBRATION))
             compact = compact_archive(spec, config)
@@ -500,7 +520,7 @@ class Checkpoints:
                 policy_hash = champion_archive.verify(raw, champion, digest)
                 if champion is not None:
                     _require(model_matches(act_worker.unpack_policy(champion), self.embeddings, self.exposure))
-                cases, diversity, seeds, lineage, trials = decode_record(run_id, n, raw, config, lineage)
+                cases, diversity, seeds, lineage, trials, practice = decode_record(run_id, n, raw, config, lineage)
                 legacy = diversity is None
                 _require(not (modern and legacy) and not (rotating and seeds is None))
                 rotating, modern = seeds is not None, not legacy
@@ -508,6 +528,8 @@ class Checkpoints:
                                           size=config.size, selective=config.selective)
                 if config.selective:
                     winner["qualification"] = qualification.summary(trials, winner["network"])
+                if practice is not None:
+                    winner["practice"] = practice
                 _require(not campaign or "acts" in cases[0])
                 campaign = "acts" in cases[0]
                 if campaign:
@@ -549,6 +571,8 @@ class ActTraining:
         self.selective = self.store.selective
         self.archive = self.store.archive
         self.exposure = self.store.exposure
+        self.hybrid = self.store.hybrid
+        self.practice = None
         self.target = self.generation
         self.status = "completed" if self.batches else "ready"
         self.error = None
@@ -571,7 +595,8 @@ class ActTraining:
                 LOG.warning("Ignoring an invalid measurement for generation %s", n, exc_info=True)
 
     def _publish_measurement(self, report):
-        trials = self.population_size * sum(len(row["cases"]) for row in self.history[:report["generation"]])
+        trials = sum(self.population_size * len(row["cases"]) + row.get("practice", {}).get("trials", 0)
+                     for row in self.history[:report["generation"]])
         self.measurements = [*self.measurements, dict(report, trials=trials)]
 
     def _assess(self, prepare=None):
@@ -628,6 +653,7 @@ class ActTraining:
         return dict(run_id=self.run_id, status=self.status, generation=self.generation,
                     adaptive=self.adaptive, embeddings=self.embeddings, metrics=metrics,
                     reward_curriculum=self.exposure is not None,
+                    hybrid=self.hybrid, practice=self.practice,
                     archive_breeding=self.archive, fresh_schedule=act_genetics.ARCHIVE_SCHEDULE,
                     schedule=act_genetics.ARCHIVE_SCHEDULE if self.archive else SCHEDULE,
                     legacy=bool(self.history and "fitness" not in self.history[-1]),
@@ -642,7 +668,7 @@ class ActTraining:
                     total=total, history=[_history_row(h) for h in self.history], detail=detail)
 
     def request(self, generation, run_id, *, generations=None, fresh=False, stop=False,
-                adaptive=False, embeddings=False, population_size=None, reward_curriculum=False):
+                adaptive=False, embeddings=False, population_size=None, reward_curriculum=False, hybrid=False):
         # Omission preserves the old fixed-size API for legacy clients. The
         # dashboard always supplies a size for a new species campaign.
         _require(population_size is None or (fresh is True and not stop and
@@ -651,6 +677,7 @@ class ActTraining:
                  and (fresh and not stop or not (adaptive or embeddings)))
         _require(type(reward_curriculum) is bool and
                  (not reward_curriculum or (population_size is not None and embeddings)))
+        _require(type(hybrid) is bool and (not hybrid or reward_curriculum))
         _require(type(generation) is int and 0 <= generation <= LIMIT and type(run_id) is int
                  and 0 <= run_id < 2**52 and type(fresh) is bool)
         if not stop:
@@ -670,12 +697,13 @@ class ActTraining:
                 _require(new_id != self.run_id)
                 self.previous = (self.run_id, self.population, self.batches, self.history,
                                  self.measurements, self.measurement_error, self.adaptive, self.embeddings,
-                                 self.species_size, self.selective, self.archive, self.exposure)
+                                 self.species_size, self.selective, self.archive, self.exposure, self.hybrid)
                 self.run_id, self.population, self.batches, self.history = new_id, None, [], []
                 self.adaptive, self.embeddings = adaptive, embeddings
                 self.species_size = population_size
                 self.selective = self.archive = population_size is not None
                 self.exposure = () if reward_curriculum else None
+                self.hybrid = hybrid
                 self.measurements, self.measurement_error = [], None
             elif not self.population:
                 return None
@@ -694,10 +722,11 @@ class ActTraining:
         if self.previous is not None:
             (self.run_id, self.population, self.batches, self.history,
              self.measurements, self.measurement_error, self.adaptive, self.embeddings,
-             self.species_size, self.selective, self.archive, self.exposure) = self.previous
+             self.species_size, self.selective, self.archive, self.exposure, self.hybrid) = self.previous
             self.previous = None
             self.target = self.generation
         self.live, self.status, self.error = None, status, error
+        self.practice = None
 
     def _check_stop(self):
         if self.cancelled.is_set() or self.runs.closed:
@@ -737,11 +766,24 @@ class ActTraining:
         if parents is None:
             parents = [act_policy.policy(self.run_id * size + i, embeddings=self.embeddings,
                                          shared_menu=self.exposure is not None) for i in range(size)]
+        practice = None
+        if self.hybrid:
+            def practicing(state):
+                with self.runs.lock:
+                    self._check_stop()
+                    self.practice = state
+                    self.retry = 0
+
+            # Practice on copies before evaluation. A scoring retry must reuse
+            # the same learned parents. A cancelled generation discards them.
+            parents, practice = learning.learn(runtime, parents, self.run_id, n, seeds,
+                                                self.cancelled, practicing)
         # All parents must face the same maps and action stream. A failed batch
         # contributes no points; never reroll just the failing individual.
         for attempt in range(MAX_RETRIES + 1):
             self._check_stop()
             with self.runs.lock:
+                self.practice = None
                 self.retry = attempt
                 self.live = []
             seen.clear()
@@ -756,6 +798,8 @@ class ActTraining:
         self._check_stop()
         cases = sorted(self.live, key=lambda c: (c["network"], c["seed"]))
         scores, best = evaluate(self.run_id, n, cases, seeds=seeds, size=size, selective=self.selective)
+        if practice is not None:
+            best["practice"] = practice
         exposure = self.exposure
         if exposure is not None and n == curriculum.CALIBRATION:
             exposure = curriculum.calibrate(self.run_id, [*self.batches, cases], size=size)
@@ -792,7 +836,8 @@ class ActTraining:
             try:
                 self.store.save(self.run_id, n, cases, parents[best["network"]], children,
                                 diversity=best["diversity"], seeds=seeds, adaptive=self.adaptive, lineage=lineage,
-                                history=history, trials=trials, archive=self.archive, exposure=exposure)
+                                history=history, trials=trials, archive=self.archive, exposure=exposure,
+                                hybrid=self.hybrid)
             except (sqlite3.Error, OSError, ValueError) as exc:
                 raise CheckpointFailure from exc
             self.population, self.previous = children, None
@@ -841,7 +886,8 @@ class ActTraining:
                 status = "failed"
                 n = self.generation + 1
                 if isinstance(exc, act_worker.TrialFailure):
-                    error = f"Generation {n} stopped during simulation ({exc})."
+                    phase = "hybrid practice" if self.practice is not None else "simulation"
+                    error = f"Generation {n} stopped during {phase} ({exc})."
                 elif isinstance(exc, CheckpointFailure):
                     error = f"Generation {n} finished but its checkpoint could not be saved."
                 elif self.generation == self.target:

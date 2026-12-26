@@ -177,7 +177,7 @@ class SpeedTests(TestCase):
             counts.append(trials)
 
         parents = [training.act_policy.policy(1, embeddings=True)] * training.SIZE
-        self.enterContext(patch.object(speed, "snapshot", return_value=(7, 601, parents, True, False, None)))
+        self.enterContext(patch.object(speed, "snapshot", return_value=(7, 601, parents, True, False, None, False)))
         lanes = worker._Lanes(("root", "build", "pin"), 2, campaign=True)
         self.enterContext(patch.object(worker, "prepared", return_value=lanes))
         self.enterContext(patch.object(worker.bridge, "_lane", launch))

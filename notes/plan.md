@@ -148,21 +148,41 @@ missed rewards remain open.
 
 ### Reward order experiment
 
-Test a shared scoring function for individual reward options, with the
-same inventory context and an order-independent summary of the offers.
-Keep the native command bindings and the legal mask. Permuting the three
-cards should permute their probabilities and leave non-card probabilities
-unchanged. Keep board cells and targeting out of this experiment. Compare
-against the current network at equal simulator budgets before considering
-a new checkpoint format. No reward-policy change is active.
+The [v4 policy](#reward-curriculum-and-shared-menu-scoring) shares scores
+across reward slots. Menu permutation tests pass. A matched comparison
+of reward choices against the earlier policy remains open.
 
 ### Hybrid training experiment
 
-Try giving each model a few games of individual learning per epoch,
-then freeze the updated weights, evaluate the population on shared maps
-and breed the next generation. Compare against evolution alone at the
-same game budget. Keep independent assessment maps out of learning and
-parent selection. This is a proposal, not a tested result.
+- [x] Add optional [hybrid learning](../README.md#three-act-training)
+  to new v4 runs. Each network gets two practice games and one bounded
+  output-layer update from the difference in outcomes. The population
+  then plays a common set of other maps with frozen weights. Evolution
+  uses these scores and passes learned weights to the next generation.
+- [x] Compare both modes in [isolated campaigns](../tests/check_hybrid.py)
+  with the same starting 25 networks, run ID 7 and 1,680 games apiece.
+  Both crossed curriculum calibration, reloaded at generation 10 and
+  at completion, and needed no retries. Hybrid updated 348 of 350 pairs.
+
+| Mode | Generations | Practice | Scored | Qualification | First generation | Median subsequent | Total training |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Hybrid | 14 | 700 | 700 | 280 | 8.084 s | 2.772 s | 50.452 s |
+| Evolution alone | 24 | 0 | 1,200 | 480 | 6.977 s | 1.947 s | 57.382 s |
+
+The frozen qualification leaders played the same 50 unseen Act 1 maps
+on draw 71001. All 50 pairs were valid. Hybrid averaged **floor 5.54**
+and 4.90 kills. Evolution alone averaged **floor 6.64** and 6.30 kills.
+Neither reached the boss. One short run per mode cannot establish a
+general advantage. Hybrid remains off by default.
+
+The separate 600-trial Act 1 check matched traces and reloaded the
+checkpoint. Build and verification took 5.974 s, fresh evaluation
+45.921 s, cold pooled evaluation 5.077 s and median warm evaluation
+0.924 s. The 49.70× speedup missed the 50× gate. Median warm training
+including breeding and saves took 1.197 s.
+
+- [ ] Repeat with independent populations and longer matched budgets.
+  Track valid holdout pairs, boss reach and clears alongside floor and kills.
 
 ## Act 1 boss
 

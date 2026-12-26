@@ -21,7 +21,7 @@ class WeightsEvicted(ValueError):
 
 
 def _winner(run_id, gen, raw, options=training.CampaignConfig()):
-    cases, diversity, seeds, _, trials = training.decode_record(run_id, gen, raw, options)
+    cases, diversity, seeds, _, trials, _ = training.decode_record(run_id, gen, raw, options)
     _, winner = training.evaluate(run_id, gen, cases, legacy=diversity is None,
                                   seeds=seeds or training.SEEDS, size=options.size, selective=options.selective)
     if options.selective:

@@ -545,10 +545,11 @@ boolean `fresh` and integer `generations`. Only fresh requests accept optional
 booleans `adaptive` and `embeddings` and integer `population_size` (25, 50 or
 100). The size opts into dynamic species even for 25. Omitting it preserves
 the original fixed 25-slot API. The dashboard sends 50 by default with
-500 generations, `adaptive=true`, `embeddings=true` and `reward_curriculum=true`.
-The last boolean is fresh-only and requires a population size and embeddings.
-Omitting it preserves the legacy API. Resume always uses the stored settings
-and omits all four fields. Send only the current IDs to
+500 generations, `adaptive=true`, `embeddings=true`, `reward_curriculum=true`
+and `hybrid=false`. The curriculum requires a population size and embeddings.
+Hybrid learning requires the curriculum. Both flags default to false on
+omission. Resume uses the stored settings and omits all five fields.
+Send only the current IDs to
 `/api/act-training/cancel`. All jobs share one worker slot.
 Act 1 uses `src.act_training.LIMIT` (1,000 total generations) for requests,
 history lookup and checkpoint reload. Two-room training has its own limit.
@@ -564,12 +565,33 @@ No action, fitness rank, qualification or evaluation influences calibration.
 Then it freezes the 20 totals in training-pool order. The active specification
 and generation records bind the counts. Full reload recomputes them from
 the first ten complete matrices. Fast snapshots and frozen reads verify
-the generation-10 record. Each 15-generation cycle through generation 100
+the generation-10 record or the latest one before calibration. Each
+15-generation cycle through generation 100
 visits the ten high-exposure training maps once and all 20 once, with a
 seeded shuffle for ties. Identical totals preserve the ordinary schedule.
 The map count and common draws stay unchanged. See `tests.test_curriculum`,
 `tests.test_campaign_metrics`, `tests.test_species_campaign` and
 `tests.test_act_speed`.
+
+Schema 13 adds `learning="paired-readout-v1"` to schema 12. Before scoring,
+[hybrid.learn](src/training/hybrid.py) runs two complete campaigns per
+parent on a common map drawn from the training pool outside this generation's
+scored maps. The two draws use a separate range (100000–107999). Match
+results by network slot. Retry a worker failure at most three times,
+discarding both attempts for every network and using two new draws.
+Adapt copies only after both matrices validate. Scoring retries reuse
+the same learned weights. Qualification, breeding, frozen assessments
+and live inference never apply gradient updates. Only the scored cases
+feed fitness ranking and curriculum calibration.
+
+`act.practice` reports current progress separately from scoring. Each
+committed generation stores a `practice` record with its map, draws,
+retry count, completed trial count and number of changed networks. The
+checkpoint stores the learned champion under the usual retention rules
+and the offspring bred from the learned population. Gradients are transient.
+Replay recomputes practice on copies and compares learned weights, practice
+records and scored results. See `tests.test_hybrid` and the disposable
+[matched trial comparison](tests/check_hybrid.py).
 
 Graph `avg_fitness` and `max_fitness` in chronological order, in displayed
 points (divide by ten and by the map count). Both are derived from all completed network totals

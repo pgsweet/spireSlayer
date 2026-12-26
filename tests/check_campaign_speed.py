@@ -102,6 +102,8 @@ def check(root, history, generations, expected=None, maximum=None):
         report = dict(run=run, first_generation=first + 1, generations=generations, sha256=digest,
                       trials=sum(map(len, batches[first:])), seconds=timing(job.elapsed),
                       job_seconds=wall, assessments=job.assessment_times, reload_verified=True)
+        if job.hybrid:
+            report["practice_trials"] = sum(h["practice"]["trials"] for h in winners[first:])
         print(json.dumps(report, allow_nan=False), flush=True)
         verify(report, expected, maximum)
         return report
