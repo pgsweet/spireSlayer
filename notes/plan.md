@@ -154,6 +154,40 @@ of reward choices against the earlier policy remains open.
 
 ### PPO training
 
+- [x] Compare expanded updates 501–512 against `49fb349`, from the same
+  archived update 500. Each arm completed 480 campaigns with the same
+  seven reserved replacements. All 12 packed learners matched byte for
+  byte. Four cold and reused trajectories matched. In a separate replay
+  of updates 501–503, all 120 complete worker replies matched, including
+  compressed observations, actions, trace hashes and rewards.
+  A separate 24-update check completed 960 campaigns, used 16 reserve
+  games, reached the 64-trial worker limit and reloaded update 524 exactly.
+  These disposable runs did not advance the saved update 500.
+
+  | Seconds | Previous | Optimized |
+  | --- | ---: | ---: |
+  | Build and verify | 5.110 | 5.416 |
+  | First full update | 9.968 | 9.015 |
+  | Warm simulation and replay, median | 4.926 | 2.700 |
+  | Warm learning, median | 1.382 | 1.323 |
+  | Warm full update, median | 6.382 | 4.251 |
+  | All 12 updates including saves | 81.637 | 58.452 |
+
+  Total time fell 28.4% excluding setup, reload, shutdown and assessments.
+  The warm median fell 33.4%. A temporary native timing probe attributed
+  40% of step time in one warm batch to checking presentation callers.
+  Resolving those branches at startup accounted for most of the gain.
+  The intermediate version with compact replay and deferred replacement
+  of failed workers took 74.576 s for the same 12 updates. Forcing a
+  different compiler mode changed game outcomes. Restricting the learner
+  to a single BLAS thread changed the weights. Neither change shipped.
+
+  The separate Act 1 comparison passed trace and checkpoint checks but
+  missed its 50× speed target at 43.52×. Build and verification took
+  5.079 s, fresh processes 38.628 s, the first pool 4.554 s, warm
+  evaluation 0.888 s median and training with saves 1.098 s median.
+  The two-room reuse check matched eight fresh traces and rejected a
+  mid-trial reset. The two-room timing comparison was not rerun.
 - [x] Compare five identical expanded updates (501–505, 200 complete
   campaigns each arm) from disposable copies of the archived update 500.
   Before and after parallel replay and the minibatch changes, builds took

@@ -12,7 +12,7 @@ from .training import act_policy, ppo
 from .training.act_one import _require
 from .training.storage import unique_fields
 from tests.check_divine_catalog import BUILD
-from tests.check_linked_build import ACT_PIN, CAMPAIGN_PIN
+from tests.check_linked_build import ACT_PIN, CAMPAIGN_PIN, PRE_FAST_CAMPAIGN
 
 LIMIT = 2500
 REPEATS = 2
@@ -44,15 +44,20 @@ def _spec(campaign=CAMPAIGN_PIN, *, extended=False, relic_bonus=False):
 
 
 def _specs():
-    return (*(_spec(host) for host in CAMPAIGN_HOSTS), _spec(extended=True),
-            _spec(extended=True, relic_bonus=True))
+    """Canonical checkpoint specs keyed by the recording host and training options."""
+    specs = {(host, False, False): _spec(host) for host in CAMPAIGN_HOSTS}
+    # Earlier hosts did not support expanded maps or campaign assessments.
+    for host in (PRE_FAST_CAMPAIGN, CAMPAIGN_PIN):
+        for bonus in (False, True):
+            specs[host, True, bonus] = _spec(host, extended=True, relic_bonus=bonus)
+    return specs
 
 
 def _saved_spec(db, run, n):
     """Validate the active learner under the write transaction before updating it."""
     row = db.execute("SELECT spec FROM learners WHERE run=? AND n=? AND id=(SELECT max(id) FROM learners)",
                      (run, n)).fetchone()
-    _require(row and row[0] in _specs(), "Stale PPO checkpoint")
+    _require(row and row[0] in _specs().values(), "Stale PPO checkpoint")
     return row[0]
 
 
@@ -254,7 +259,7 @@ class Checkpoints:
             run, last, spec, payload, digest = row
             schedule(run, last, 0)
             specs = _specs()
-            _require(spec in specs and digest == _digest(run, last, spec, "", payload), "Invalid PPO state")
+            _require(spec in specs.values() and digest == _digest(run, last, spec, "", payload), "Invalid PPO state")
             state = ppo.unpack(payload)
             history, assessments = [], []
             records = db.execute("SELECT n,record,actor,fingerprint,digest,assessment,assessment_digest "
@@ -269,22 +274,22 @@ class Checkpoints:
                 _require(index >= previous, "PPO campaign host went backwards")
                 previous = index
                 plan = record.get("plan")
-                batch_spec = specs[index]
                 if "plan" in record and not (isinstance(plan, dict) and plan.keys() == {"extended"}
                                              and plan["extended"] is False):
-                    _require(index == len(CAMPAIGN_HOSTS) - 1 and isinstance(plan, dict)
+                    _require(isinstance(plan, dict)
                              and plan.keys() == {"extended", "relic_bonus", "pickups", "curriculum", "replacements"}
                              and plan["extended"] is True and type(plan["relic_bonus"]) is bool
                              and type(plan["pickups"]) is int and 0 <= plan["pickups"] <= record["metrics"]["decisions"]
                              and type(plan["curriculum"]) is type(plan["replacements"]) is int,
                              "Invalid expanded PPO plan")
-                    batch_spec = specs[-1 if plan["relic_bonus"] else -2]
+                extended = plan is not None and plan["extended"]
+                batch_spec = specs.get((CAMPAIGN_HOSTS[index], extended, extended and plan["relic_bonus"]))
+                _require(batch_spec is not None, "Invalid expanded PPO host")
                 _require(n == len(history) + 1 and checksum == _digest(run, n, batch_spec, raw, fingerprint)
                          and (frozen is not None) == (n % INTERVAL == 0)
                          and (frozen is None or sha256(frozen).digest() == fingerprint),
                          "Invalid PPO history")
                 cases, retry = record["cases"], record["retries"]
-                extended = plan is not None and plan["extended"]
                 counts = validate_batch(run, n, retry, cases, history=history if extended else None)
                 if extended:
                     _require(counts.items() <= plan.items(), "Mismatched PPO curriculum counts")

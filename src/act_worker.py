@@ -426,12 +426,20 @@ def _run_trials(runtime, models, draw, progress, cancelled, seeds, *, practice=F
         # A cold host costs more than a warm generation. Keep exhausted lanes
         # parked and restart the group together when capacity runs low.
         grouped = lanes is not None and lanes.campaign and workers > 1
-        if grouped and any(lane["count"] >= LANE_LIMIT for lane in lanes.lanes):
+        available = list(range(workers))
+        if grouped and fallback:
+            # One cold replacement can hold up an entire 40-game PPO batch.
+            # Keep working with the warm pool if it has at least 75% of its
+            # lanes and enough trials left for the full primary schedule.
+            warm = [i for i in available if 0 < lanes.lanes[i]["count"] < LANE_LIMIT]
+            if (4 * len(warm) >= 3 * workers
+                    and sum(LANE_LIMIT - lanes.lanes[i]["count"] for i in warm) >= total):
+                available = warm
+        if grouped and any(lanes.lanes[i]["count"] >= LANE_LIMIT for i in available):
             for future in [pool.submit(lanes.recycle, i) for i in range(workers)]:
                 future.result()
         pending = {}
         retries = []
-        available = list(range(workers))
         while len(cases) < total:
             if cancelled.is_set():
                 raise InterruptedError
@@ -447,8 +455,8 @@ def _run_trials(runtime, models, draw, progress, cancelled, seeds, *, practice=F
                 except TrialFailure as failure:
                     if not fallback or failure.draw not in fallback:
                         raise
-                    # Park this failed process until the next batch. Put its
-                    # preassigned spare on the next warm lane to finish.
+                    # Park this failed process. Put its preassigned spare on
+                    # the next warm lane to finish.
                     seed, new_draw = fallback[failure.draw]
                     retries.append((seed, failure.network, new_draw))
                     continue

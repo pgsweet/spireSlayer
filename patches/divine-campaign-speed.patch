@@ -1,0 +1,138 @@
+Campaign presentation fast path. Apply after divine-campaign.patch.
+See divine-campaign.patch for upstream copyright and MIT license.
+
+diff --git a/src/Sts2.NativeSim.Core/PersistentNativeCombatEnvironment.cs b/src/Sts2.NativeSim.Core/PersistentNativeCombatEnvironment.cs
+--- a/src/Sts2.NativeSim.Core/PersistentNativeCombatEnvironment.cs
++++ b/src/Sts2.NativeSim.Core/PersistentNativeCombatEnvironment.cs
+@@ -2547,5 +2547,6 @@
+         }
+         P(T("MegaCrit.Sts2.Core.TestSupport.TestMode").GetProperty("IsOff", BindingFlags.Public | BindingFlags.Static)!.GetMethod!, nameof(SuppressScopedPresentationGuard));
+         P(T("MegaCrit.Sts2.Core.TestSupport.TestMode").GetProperty("IsOn", BindingFlags.Public | BindingFlags.Static)!.GetMethod!, nameof(EnableTransformPresentationGuard));
++        InstallPresentationBranches(ha, hmt, harmony, patch);
+         // Native combat completion normally persists the run and updates profile progress. A
+         // headless isolated combat has neither backing store, and must never touch the user's
+@@ -2736,12 +2737,4 @@
+             return false;
+         }
+-        // Hand of Greed reads the target's VFX position from an absent combat scene.
+-        // Only skip this lookup; native damage and fatal gold still run.
+-        if (_activeEnvironment?._runMode == true && IsPresentationCaller(
+-                "MegaCrit.Sts2.Core.Models.Cards.HandOfGreed+<OnPlay>"))
+-        {
+-            __result = false;
+-            return false;
+-        }
+         if (_activeEnvironment?._runMode == true) return true;
+         string[] guardedCallers =
+@@ -2770,41 +2763,73 @@
+     }
+-    // Prefix -> patched TestMode getter -> game caller. Avoid scanning every stack frame.
+-    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+-    private static bool IsPresentationCaller(string name)
+-    {
+-        var method = new StackFrame(3).GetMethod();
+-        string? caller = method?.DeclaringType?.FullName;
+-        // Doll Room's opening audio reads a missing debug audio singleton before options exist.
+-        if (caller == "MegaCrit.Sts2.Core.Models.Events.DollRoom" && method?.Name == "BeforeEventStarted")
+-            return true;
+-        // Skip only scene lookups on the native test-mode branches. Keep Sandpit's
+-        // removal/kill logic and the bots' power application in their native methods.
+-        const string sandpit = "MegaCrit.Sts2.Core.Models.Powers.SandpitPower";
+-        if (caller == sandpit && method?.Name == "AfterApplied")
+-            return true;
+-        string? owner = method?.DeclaringType?.DeclaringType?.FullName;
+-        string? state = method?.DeclaringType?.Name;
+-        if (owner == sandpit && (state!.StartsWith("<AfterPowerAmountChanged>", StringComparison.Ordinal) ||
+-            state.StartsWith("<UpdateCreaturePositions>", StringComparison.Ordinal) ||
+-            state.StartsWith("<AfterRemoved>", StringComparison.Ordinal)))
+-            return true;
+-        if (owner is "MegaCrit.Sts2.Core.Models.Monsters.Zapbot" or "MegaCrit.Sts2.Core.Models.Monsters.Guardbot" or
+-            "MegaCrit.Sts2.Core.Models.Monsters.Noisebot" or "MegaCrit.Sts2.Core.Models.Monsters.Stabbot")
+-            return state!.StartsWith("<AfterAddedToRoom>", StringComparison.Ordinal);
+-        return caller?.StartsWith(name, StringComparison.Ordinal) == true ||
+-            caller?.StartsWith("MegaCrit.Sts2.Core.Commands.CardCmd+<Transform>", StringComparison.Ordinal) == true;
+-    }
+-
+-    private static bool EnableTransformPresentationGuard(ref bool __result)
+-    {
+-        // Rolling Boulder can deal damage directly instead of waiting for a VFX signal.
+-        // Leave target selection, damage and the next turn's amount to the native power.
+-        if (_activeEnvironment?._runMode == true &&
+-            IsPresentationCaller(
+-                "MegaCrit.Sts2.Core.Models.Powers.RollingBoulderPower+<AfterPlayerTurnStart>"))
+-        {
+-            __result = true;
+-            return false;
+-        }
++    // Campaign RPC supports only run_reset and run_step. In this pinned build
++    // only the following direct TestMode reads take a scene-free branch.
++    // Resolve those calls once, without walking every gameplay stack.
++    private void InstallPresentationBranches(Assembly ha, Type hmt, object harmony, MethodInfo patch)
++    {
++        var code = ha.GetType("HarmonyLib.CodeInstruction", true)!;
++        var rewrite = typeof(PersistentNativeCombatEnvironment).GetMethod(
++            nameof(SelectPresentationBranches), BindingFlags.Static | BindingFlags.NonPublic)!.MakeGenericMethod(code);
++        var transpiler = Activator.CreateInstance(hmt, rewrite);
++        void Install(string name, string method = "MoveNext")
++        {
++            var target = T("MegaCrit.Sts2.Core." + name).GetMethod(method,
++                BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly)
++                ?? throw new MissingMethodException(name, method);
++            patch.Invoke(harmony, [target, null, null, transpiler, null]);
++        }
++
++        Install("Models.Events.DollRoom", "BeforeEventStarted");
++        Install("Models.Powers.SandpitPower", "AfterApplied");
++        Install("Models.Powers.SandpitPower+<AfterPowerAmountChanged>d__13");
++        Install("Models.Powers.SandpitPower+<AfterRemoved>d__14");
++        Install("Models.Powers.SandpitPower+<UpdateCreaturePositions>d__18");
++        Install("Models.Powers.RollingBoulderPower+<AfterPlayerTurnStart>d__8");
++        Install("Models.Monsters.Guardbot+<AfterAddedToRoom>d__6");
++        Install("Models.Monsters.Noisebot+<AfterAddedToRoom>d__7");
++        Install("Models.Monsters.Stabbot+<AfterAddedToRoom>d__8");
++        Install("Models.Monsters.Zapbot+<AfterAddedToRoom>d__8");
++        Install("Models.Cards.HandOfGreed+<OnPlay>d__10");
++        Install("Commands.CardCmd+<Transform>d__13");
++    }
++
++    // Harmony is loaded from the verified runtime. Keep its types out of the
++    // compile-time dependencies and preserve instruction labels and blocks.
++    private static IEnumerable<TCode> SelectPresentationBranches<TCode>(
++        IEnumerable<TCode> instructions, MethodBase original)
++    {
++        var opcode = typeof(TCode).GetField("opcode")!;
++        var operand = typeof(TCode).GetField("operand")!;
++        int on = 0, off = 0;
++        foreach (var instruction in instructions)
++        {
++            if (operand.GetValue(instruction) is MethodInfo getter &&
++                getter.DeclaringType?.FullName == "MegaCrit.Sts2.Core.TestSupport.TestMode" &&
++                getter.Name is "get_IsOn" or "get_IsOff")
++            {
++                if (!Equals(opcode.GetValue(instruction), System.Reflection.Emit.OpCodes.Call) ||
++                    !getter.IsStatic || getter.ReturnType != typeof(bool) || getter.GetParameters().Length != 0)
++                    throw new InvalidOperationException($"Changed TestMode read in {original}");
++                bool enabled = getter.Name == "get_IsOn";
++                if (enabled) on++; else off++;
++                opcode.SetValue(instruction, enabled ? System.Reflection.Emit.OpCodes.Ldc_I4_1 :
++                                                       System.Reflection.Emit.OpCodes.Ldc_I4_0);
++                operand.SetValue(instruction, null);
++            }
++            yield return instruction;
++        }
++        var expected = original.DeclaringType!.Name switch
++        {
++            "<AfterRemoved>d__14" => (0, 2),
++            "<Transform>d__13" => (1, 1),
++            "SandpitPower" or "<AfterPowerAmountChanged>d__13" or "<UpdateCreaturePositions>d__18"
++                or "<AfterPlayerTurnStart>d__8" => (1, 0),
++            _ => (0, 1)
++        };
++        if ((on, off) != expected)
++            throw new InvalidOperationException($"Changed presentation branches in {original.DeclaringType}");
++    }
++
++    private static bool EnableTransformPresentationGuard(ref bool __result)
++    {
+         if (_activeEnvironment?._runMode == true) return true;
+         string[] testModeCallers =

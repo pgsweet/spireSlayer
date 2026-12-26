@@ -12,9 +12,10 @@ from tests.check_divine_catalog import RUNS, VENDOR
 
 
 ROOT = RUNS.parent
-CAMPAIGN_PIN = "BDCCBDE40FF3EBBD9A8961E912B8EB214FD2B528CA10A8214AC5167942CA0DFE"
+CAMPAIGN_PIN = "C4CC37272DA150C785B4B0482CD1FF864B31F5EAB29FA0DFA4315B6612F058A8"
 ACT_PIN = "3A1817F2C0A050D43B7C59F05C03FB274819DB3E936B58B7412D30E4506DA91C"
 # Historical metadata only. Never use these to accept a worker build.
+PRE_FAST_CAMPAIGN = "BDCCBDE40FF3EBBD9A8961E912B8EB214FD2B528CA10A8214AC5167942CA0DFE"
 PRE_PPO_MAPS_CAMPAIGN = "FC9CE7A7D4D0DBAC5E4012274EBC50DC03D78CEB6EA9F6D424D7158E4004EC1B"
 PRE_TEST_SUBJECT_CAMPAIGN = "94C81F7E5F4F831DB4F9368E6CBB6CF27FD8E4250893CD3D163EE4CFFF636B3D"
 PRE_CRUSHER_CAMPAIGN = "13DA857D009FE1DB1ED3EE18D002446C8C7BD36FB5A5098EBFB0A3BBC2E33273"
@@ -72,6 +73,7 @@ def build(directory, *, act=False, campaign=False):
         verify_sources(directory, act=True)
     if campaign:
         subprocess.run(["git", "apply", ROOT / "patches/divine-campaign.patch"], cwd=directory, check=True)
+        subprocess.run(["git", "apply", ROOT / "patches/divine-campaign-speed.patch"], cwd=directory, check=True)
         verify_sources(directory, act=act, campaign=True)
     project = "src/Sts2.NativeSim.GodotHost/Sts2.NativeSim.GodotHost.csproj"
     subprocess.run(["dotnet", "build", project, "-c", "Debug", "-m:1",

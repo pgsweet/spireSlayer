@@ -19,6 +19,10 @@ test and a short completion message. Leave unrelated work for later.
   continuation targets update 1500 with expanded training and outcome
   rewards only. Check the dashboard before acting. The user controls
   stop and resume. See the [matched timings and bonus pilot](plan.md#ppo-training).
+  The faster campaign host takes effect automatically when a job starts.
+  The matched 12-update continuation took 58.452 s versus 81.637 s.
+  Median warm time was 4.251 s including learning and saves. Assessments,
+  startup and late campaigns can increase the time for a full session.
   [Live Play](http://127.0.0.1:8766/#live) defaults to the latest saved
   PPO update and also offers earlier evaluated updates. Keep the game
   closed until the user launches it. The update 270 backup under

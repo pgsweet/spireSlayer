@@ -418,8 +418,13 @@ Only the in-memory evaluation changes. The CLI can repeat the entire result;
 recorded draws must reproduce the full saved campaign result, or the Act 1
 trace digest for a legacy single-act champion.
 
-The campaign host applies [a separate patch](patches/divine-campaign.patch)
-after the Act 1 patch, with its own build pins and handshake. In campaign
+The campaign host applies [campaign support](patches/divine-campaign.patch)
+and [presentation guards](patches/divine-campaign-speed.patch) after the
+Act 1 patch, with its own build pins and handshake. At startup Harmony
+selects the same scene-free branches at 14 direct TestMode reads in 12
+named methods. A changed getter signature or count fails startup.
+This replaces repeated stack inspection for those callers. The separate
+game-over check and save restrictions stay active. In campaign
 mode, Dense Vegetation and Act 2's The Lantern Key can start combat on
 the existing Unknown node. The Lantern Key requires the exact Fight
 option on the Keep the Key page. The host checks the two-room stack,
@@ -631,9 +636,8 @@ frozen v4 actor plays slot zero with a distinct draw per game.
 Only decisions with alternatives in the final action mask are recorded.
 The recorder freezes each projected observation as JSON bytes immediately
 and joins them with actions and rewards in the original v1 packet format.
-Increases in cumulative
-campaign fitness are credited to the most recent such decision, including
-the terminal remainder. Each compressed packet binds the case, actor
+Credit increases in campaign fitness, including the terminal remainder,
+to the most recent such decision. Each compressed packet binds the case, actor
 digest and observations. The parent checks size bounds, action masks,
 act order and exact reward totals before returning trials in schedule
 order. Ordinary, hybrid and frozen evaluations omit this packet.
@@ -646,10 +650,13 @@ The encoder validates each complete trajectory and builds the sparse PPO
 samples in one pass while the next campaigns run. Samples carry narrow
 column indices, the complete mask and the frozen probabilities in legal
 slot order, including zeros. Minibatches reconstruct the dense rows.
-The learner checks actor
-and critic identity, joins in schedule order and rejects incomplete evidence.
+The learner checks actor and critic identity, joins in schedule order
+and rejects incomplete evidence.
 Frozen replay tools can still request decoded frames. A failed native trial
 parks its lane so another ready worker can handle that slot's reserved map.
+Expanded batches defer cold replacements while at least three quarters
+of the workers are warm and have enough combined trials left for the
+primary schedule. The 64-trial limit and per-slot reserves still apply.
 
 [PPO](src/training/ppo.py) uses the same v4 actor and a training-only
 scalar critic. [Minibatches](src/training/ppo_net.py) trace embedding
@@ -706,6 +713,9 @@ and reject unknown fingerprints or a reversal of the order in
 specification without changing the digests of historical batches. The
 worker build always requires the current source fingerprint.
 Expanded batches use schema 2 specifications and retain a per-batch plan.
+Only the current campaign host and its immediate predecessor
+(`PRE_FAST_CAMPAIGN`) support expanded plans. Match each batch and
+assessment to its recorded host, schedule and bonus setting.
 Every 100th expanded update stores the Act 1 panel and a separate frozen
 50-map campaign panel together in one transaction. Invalid trials have
 no outcome score. Neither panel may influence the training schedule.

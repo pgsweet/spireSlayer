@@ -101,6 +101,31 @@ class MapTests(TestCase):
             worker.run_rollouts(self.lanes, self.model, pairs[:1], self.fail, Event(), reserves=[reserves[0][:1]])
         self.assertEqual(self.send.call_count, 1)
 
+    def test_expanded_batches_defer_cold_workers_until_the_warm_pool_shrinks(self):
+        lanes = self.enterContext(worker._Lanes(("root", "build", "pin"), 4, campaign=True))
+        pairs = list(zip(worker.PPO_POOL[:4], range(4)))
+        reserves = [list(zip(worker.PPO_POOL[4:8], range(4, 8)))]
+
+        def execute(counts):
+            for lane, count in zip(lanes.lanes, counts, strict=True):
+                lane["count"] = count
+            used = []
+
+            def send(index, request):
+                used.append(index)
+                return [campaign_case(*request[:3]), self.digest, "trajectory"]
+
+            with patch.object(lanes, "send", send), patch.object(rollout, "unpack", return_value=[]):
+                rows = worker.run_rollouts(lanes, self.model, pairs, lambda *_: None, Event(), reserves=reserves)
+            self.assertEqual([(case["seed"], case["draw"]) for case, _ in rows], pairs)
+            return set(used)
+
+        self.assertEqual(execute([1, 2, 3, 0]), {0, 1, 2})
+        self.assertEqual(execute([1, 2, 3, worker.LANE_LIMIT]), {0, 1, 2})
+        self.assertEqual(execute([worker.LANE_LIMIT - 1] * 3 + [0]), {0, 1, 2, 3})
+        self.assertEqual(execute([1, 2, 0, 0]), {0, 1, 2, 3})
+        self.assertEqual(execute([0, 0, 0, 0]), {0, 1, 2, 3})
+
     def test_expanded_requests_are_explicit_and_exclusive(self):
         def read(seed, mode, *, pooled=True):
             header = [seed, 99, 0, act.MENU_VERSION, self.digest, mode]

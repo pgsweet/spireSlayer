@@ -16,7 +16,8 @@ from src.dashboard import Runs
 from src.ppo_training import PPOTraining
 from src.training import act_policy, ppo
 from tests import check_ppo, test_dashboard
-from tests.check_linked_build import PRE_CRUSHER_CAMPAIGN, PRE_LANTERN_CAMPAIGN, PRE_TEST_SUBJECT_CAMPAIGN
+from tests.check_linked_build import (PRE_CRUSHER_CAMPAIGN, PRE_FAST_CAMPAIGN, PRE_LANTERN_CAMPAIGN,
+                                      PRE_PPO_MAPS_CAMPAIGN, PRE_TEST_SUBJECT_CAMPAIGN)
 from tests.test_act_speed import campaign_case
 
 
@@ -221,17 +222,17 @@ class TrainingTests(TestCase):
         with self.assertRaisesRegex(ValueError, "Invalid PPO history"):
             db.load_actor(17, 2)
 
-    def _historical_batch(self, host):
+    def _historical_batch(self, host, *, spec_host=None):
         """Recreate the old checkpoint format, including its host-bound digests."""
         self.job._batch(None)
         n = self.job.update
-        spec = store._json(dict(json.loads(store._spec()), campaign=host))
 
         def digest(data, payload):
             return sha256(store._json([17, n, spec]).encode() + data.encode() + payload).digest()
 
         with closing(sqlite3.connect(self.job.store.path)) as db, db:
-            state, = db.execute("SELECT state FROM learners").fetchone()
+            state, current = db.execute("SELECT state,spec FROM learners").fetchone()
+            spec = store._json(dict(json.loads(current), campaign=spec_host or host))
             raw, actor = db.execute("SELECT record,fingerprint FROM batches WHERE n=?", (n,)).fetchone()
             record = json.loads(raw)
             if host == PRE_LANTERN_CAMPAIGN:
@@ -274,6 +275,77 @@ class TrainingTests(TestCase):
 
     def test_pre_test_subject_history_upgrades_without_rewriting_older_batches(self):
         self._continue_mixed_history((PRE_LANTERN_CAMPAIGN, PRE_CRUSHER_CAMPAIGN, PRE_TEST_SUBJECT_CAMPAIGN))
+
+    def test_pre_fast_history_keeps_both_expanded_plans_and_pending_campaign_assessment(self):
+        self.enterContext(patch.object(store, "INTERVAL", 3))
+        self.enterContext(patch.object(store, "CAMPAIGN_INTERVAL", 3))
+        self._historical_batch(PRE_FAST_CAMPAIGN)
+        self.job.extended = True
+        self._historical_batch(PRE_FAST_CAMPAIGN)
+        self.job.relic_bonus = True
+        original = self._historical_batch(PRE_FAST_CAMPAIGN)
+        path = self.job.store.path
+        before = sha256(path.read_bytes()).digest()
+        loaded = self.load()
+        self.assertFalse(loaded.blocked)
+        self.assertTrue(loaded.extended and loaded.relic_bonus)
+        self.assertEqual(loaded.history, self.job.history)
+        self.assertEqual(ppo.pack(loaded.state), ppo.pack(self.job.state))
+        old_actor = act_policy.pack(loaded.state.actor)
+        self.assertEqual(act_policy.pack(loaded.store.load_actor(17, 3)[2]), old_actor)
+        self.assertEqual(sha256(path.read_bytes()).digest(), before)
+
+        rows = [dict(generation=3, seed=s, outcome="invalid") for s in act_worker.HOLDOUTS]
+        panel = [campaign_case(s, store.CAMPAIGN_DRAW, 0) for s in act_worker.PPO_HOLDOUTS]
+        with patch.object(holdout, "compare", return_value=rows), \
+                patch.object(act_worker, "run_ppo_holdout", return_value=panel):
+            loaded._assess(None)
+        with closing(sqlite3.connect(path)) as db:
+            self.assertEqual(db.execute("SELECT spec FROM learners").fetchone(), (original,))
+            prior = db.execute("SELECT * FROM batches ORDER BY n").fetchall()
+        resumed = self.load()
+        self.assertEqual(resumed.assessments, loaded.assessments)
+        self.assertEqual(resumed.assessments[0]["campaign"]["valid"], len(panel))
+        resumed._batch(None)
+        with closing(sqlite3.connect(path)) as db:
+            self.assertEqual(db.execute("SELECT * FROM batches WHERE n<=3 ORDER BY n").fetchall(), prior)
+            self.assertEqual(db.execute("SELECT spec FROM learners").fetchone(),
+                             (store._spec(extended=True, relic_bonus=True),))
+        restored = self.load()
+        self.assertEqual(restored.history, resumed.history)
+        self.assertEqual(restored.assessments, resumed.assessments)
+        self.assertEqual(ppo.pack(restored.state), ppo.pack(resumed.state))
+        self.assertEqual(act_policy.pack(restored.store.load_actor(17, 3)[2]), old_actor)
+
+    def test_expanded_history_must_use_the_exact_recorded_host_spec(self):
+        self.job.extended = True
+        self._historical_batch(PRE_FAST_CAMPAIGN, spec_host=store.CAMPAIGN_PIN)
+        self.job._batch(None)
+        with self.assertRaisesRegex(ValueError, "Invalid PPO history"):
+            self.job.store.load()
+
+    def _reject_expanded_host(self, host):
+        self.job.extended = True
+        self._historical_batch(host)
+        before = sha256(self.job.store.path.read_bytes()).digest()
+        with self.assertRaisesRegex(ValueError, "Invalid PPO state"):
+            self.job.store.load()
+        with self.assertRaisesRegex(ValueError, "Stale PPO checkpoint"):
+            self.job._batch(None)
+        self.assertEqual(sha256(self.job.store.path.read_bytes()).digest(), before)
+
+    def test_expanded_plan_rejects_pre_map_host(self):
+        self._reject_expanded_host(PRE_PPO_MAPS_CAMPAIGN)
+
+    def test_expanded_plan_rejects_unknown_host(self):
+        self._reject_expanded_host("a" * 64)
+
+    def test_expanded_history_cannot_go_back_to_pre_fast_host(self):
+        self.job.extended = True
+        self.job._batch(None)
+        self._historical_batch(PRE_FAST_CAMPAIGN)
+        with self.assertRaisesRegex(ValueError, "campaign host went backwards"):
+            self.job.store.load()
 
     def _continue_mixed_history(self, hosts):
         last = len(hosts)
