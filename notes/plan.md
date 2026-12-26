@@ -233,6 +233,44 @@ on SPIRETRAIN06 (4231277780). No incomplete batch was scored.
 - [ ] Investigate the separate invalid inventory on SPIREVAL40 during
   the update 25 assessment. This did not stop training.
 
+### PPO update 203
+
+Run `1855907281086845` stopped at update 202. The four attempts at
+update 203 failed before scoring. The [frozen replay](../README.md#ppo-training)
+uses the saved actor on a read-only snapshot of that checkpoint.
+
+- [x] Resolve each card draft independently on SPIRETRAIN13. Draw
+  4231288585 took Setup Strike and Conflagration from groups 2 and 3.
+  Draw 4231288705 took Spite and Setup Strike from groups 2 and 1.
+  Both groups closed after the corresponding picks.
+- [x] Suppress the scene-dependent death sound in the headless host
+  while retaining the Crusher and Rocket death callbacks. Reproduce
+  and replay the failures on SPIRETRAIN15 (4231288627) and
+  SPIRETRAIN25 (4231288672). All four draws ended in verified deaths
+  with identical results and decisions on cold and reused workers.
+  The four draws took 4.815 s cold and 1.424 s warm.
+- [x] Reproduce a later retry at update 212 on SPIRETRAIN13, draw
+  4231290045. In Act 2 a Tough Egg appeared and died between decisions.
+  Record its live spawn at the native roster change and require a matching
+  final outcome. The same game ended at step 295 twice with matching
+  decisions and results.
+- [x] Continue a disposable copy through updates 203–212. All 400 games
+  completed without retries. Training took 84.292 s total, 11.886 s for
+  update 203 and 8.256 s per update at the median. The learner, optimizer,
+  history and eight assessment reports reloaded exactly at 203 and 212.
+  The dashboard checkpoint remained at update 202.
+- [x] Two independent 600-game Act 1 checks matched fresh, cold and
+  reused traces and reloaded their training histories. Build and
+  verification took 6.955 and 6.091 s, fresh evaluation 45.988 and
+  45.396 s, first pooled evaluation 5.357 and 4.986 s, and median warm
+  evaluation 1.027 and 0.979 s. Median warm training including breeding
+  and saves took 1.227 and 1.518 s. The separate two-room benchmark
+  matched all 200 cases on each of three batches (16.51–16.77×).
+- [ ] The Act 1 warm evaluation speedups of 44.79× and 46.37× missed
+  the unchanged 50× target. These ratios do not measure PPO training.
+- [ ] Investigate the older unconfirmed combat result at update 162 on
+  SPIRETRAIN18 if it recurs. No pre-update actor is available for that draw.
+
 ### Hybrid training experiment
 
 - [x] Add optional [hybrid learning](../README.md#three-act-training)

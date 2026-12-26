@@ -114,8 +114,10 @@ class CampaignTests(unittest.TestCase):
         self.assertEqual(self.calls.count("generate_room_rewards"), 1)
         frames = campaign(loss=1, lantern_act=1)
         frames[-1]["enemy_outcomes"].pop()
-        with self.assertRaisesRegex(ValueError, "Incomplete enemy feed"):
+        with self.assertRaisesRegex(ValueError, "Incomplete enemy feed") as failure:
             self.attempt(frames)
+        self.assertIn("Act 2", failure.exception.__notes__[0])
+        self.assertIn("outcomes", failure.exception.__notes__[0])
 
     def test_lantern_key_fight_requires_act_two_exact_event_option_and_unknown_node(self):
         for act in (0, 2):
@@ -177,6 +179,48 @@ class CampaignTests(unittest.TestCase):
         frames[-1]["enemy_outcomes"].pop()
         with self.assertRaisesRegex(ValueError, "Incomplete enemy feed"):
             self.attempt(frames)
+
+    def test_short_lived_summon_requires_both_spawn_and_final_outcome(self):
+        def fight():
+            frames = campaign(loss=1, lantern_act=1)
+            egg = dict(combat_id=7, model_id="TOUGH_EGG")
+            frames[-1]["transition"]["enemy_summons"] = [egg]
+            frames[-1]["enemy_outcomes"].append(dict(egg, outcome="defeated"))
+            return frames
+
+        result = self.attempt(fight())
+        self.assertEqual([a["kills"] for a in result["acts"]], [2, 1])
+        frames = fight()
+        frames[-1]["enemy_outcomes"][-1]["outcome"] = "escaped"
+        self.assertEqual(self.attempt(frames)["acts"][-1]["kills"], 0)
+        frames = fight()
+        creatures = frames[-1]["observation"]["combat"]["creatures"]
+        creatures.append(dict(creatures[-1], combat_id=7, model_id="TOUGH_EGG"))
+        frames[-1]["enemy_outcomes"][-1]["outcome"] = "alive"
+        self.assertEqual(self.attempt(frames)["acts"][-1]["kills"], 0)
+        for error in ("missing", "duplicate", "changed", "alive", "no outcome", "outside combat", "reused",
+                      "player"):
+            frames = fight()
+            end = frames[-1]
+            summons = end["transition"]["enemy_summons"]
+            if error == "missing":
+                del end["transition"]["enemy_summons"]
+            elif error == "duplicate":
+                summons.append(summons[0])
+            elif error == "changed":
+                summons[0]["model_id"] = "OTHER"
+            elif error == "alive":
+                end["enemy_outcomes"][-1]["outcome"] = "alive"
+            elif error == "no outcome":
+                end["enemy_outcomes"].pop()
+            elif error == "outside combat":
+                frames[2]["transition"]["enemy_summons"] = summons
+            elif error == "player":
+                summons[0]["combat_id"] = end["observation"]["combat"]["creatures"][0]["combat_id"]
+            else:
+                summons[0]["combat_id"] = end["enemy_outcomes"][0]["combat_id"]
+            with self.subTest(error=error), self.assertRaises(ValueError):
+                self.attempt(frames)
 
     def test_three_bosses_and_kills_score_once_across_acts(self):
         result = self.attempt(campaign())

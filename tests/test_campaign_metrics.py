@@ -8,8 +8,9 @@ from unittest.mock import patch
 from src.training import act_policy
 from src.training.campaign_metrics import Metrics, summarize, validate
 from tests.check_act_pilot import BUILD, play
+from tests.test_act_policy import visible
 from tests.test_campaign import campaign
-from tests.test_room_choices import action, rewards
+from tests.test_room_choices import action, card_groups, rewards
 
 
 def observe(metrics, options, pick=0, *, relics=(), act=0, after=()):
@@ -27,6 +28,26 @@ def node(kind):
 
 
 class CampaignMetricsTests(unittest.TestCase):
+    def test_two_card_rewards_are_independently_selectable_before_one_later_fight(self):
+        model = act_policy.policy(7, embeddings=True, shared_menu=True)
+        for order in ((0, 1), (1, 0)):
+            metrics = Metrics(reward_fights=True)
+            for n, frame in enumerate([card_groups(), card_groups(order[0]), card_groups(*order)]):
+                obs = visible(frame)["observation"]
+                decision = act_policy.encode_act(frame, campaign=True, model=model)
+                legal = {a["action_id"]: a for a in frame["legal_actions"]}
+                metrics.offer(obs, decision.slots, legal)
+                probs = model.probabilities(decision.vector, decision.mask)
+                self.assertEqual({slot for slot, p in zip(decision.slots, probs) if p > 0}, set(legal))
+                self.assertEqual(len(legal), 7 - 3 * n)
+                for group in order[n:]:
+                    self.assertIn(f"choose_room_reward:{group}:card:0:X", legal)
+                    self.assertIn(f"choose_room_reward:{group}:skip", legal)
+            self.assertEqual(set(legal), {"leave_room_rewards"})
+            metrics.enter_fight()
+            metrics.enter_fight()
+            self.assertEqual(metrics.summary()["reward_fights"], 1)
+
     def test_reward_fights_require_a_skippable_offer_and_a_later_fight(self):
         m = Metrics(reward_fights=True)
         options = {

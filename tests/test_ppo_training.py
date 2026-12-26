@@ -16,7 +16,7 @@ from src.dashboard import Runs
 from src.ppo_training import PPOTraining
 from src.training import act_policy, ppo
 from tests import check_ppo, test_dashboard
-from tests.check_linked_build import PRE_LANTERN_CAMPAIGN
+from tests.check_linked_build import PRE_CRUSHER_CAMPAIGN, PRE_LANTERN_CAMPAIGN
 from tests.test_act_speed import campaign_case
 
 
@@ -96,18 +96,23 @@ class TrainingTests(TestCase):
     def _historical_batch(self, host):
         """Recreate the old checkpoint format, including its host-bound digests."""
         self.job._batch(None)
+        n = self.job.update
         spec = store._json(dict(json.loads(store._spec()), campaign=host))
 
         def digest(data, payload):
-            return sha256(store._json([17, 1, spec]).encode() + data.encode() + payload).digest()
+            return sha256(store._json([17, n, spec]).encode() + data.encode() + payload).digest()
 
         with closing(sqlite3.connect(self.job.store.path)) as db, db:
             state, = db.execute("SELECT state FROM learners").fetchone()
-            raw, actor = db.execute("SELECT record,fingerprint FROM batches").fetchone()
+            raw, actor = db.execute("SELECT record,fingerprint FROM batches WHERE n=?", (n,)).fetchone()
             record = json.loads(raw)
-            raw = store._json({k: record[k] for k in ("retries", "cases", "metrics")})
+            if host == PRE_LANTERN_CAMPAIGN:
+                del record["campaign"]
+            else:
+                record["campaign"] = host
+            raw = store._json(record)
             db.execute("UPDATE learners SET spec=?, digest=?", (spec, digest("", state)))
-            db.execute("UPDATE batches SET record=?, digest=?", (raw, digest(raw, actor)))
+            db.execute("UPDATE batches SET record=?, digest=? WHERE n=?", (raw, digest(raw, actor), n))
         return spec
 
     def test_pre_lantern_checkpoint_resumes_without_rewriting_prior_updates(self):
@@ -136,6 +141,37 @@ class TrainingTests(TestCase):
         self.assertEqual(restored.assessments, resumed.assessments)
         self.assertEqual(ppo.pack(restored.state), ppo.pack(resumed.state))
 
+    def test_mixed_host_history_finishes_assessment_and_continues_with_current_host(self):
+        self.enterContext(patch.object(store, "INTERVAL", 2))
+        self._historical_batch(PRE_LANTERN_CAMPAIGN)
+        original = self._historical_batch(PRE_CRUSHER_CAMPAIGN)
+        loaded = self.load()
+        self.assertFalse(loaded.blocked)
+        self.assertEqual(loaded.history, self.job.history)
+        self.assertEqual(ppo.pack(loaded.state), ppo.pack(self.job.state))
+        rows = [dict(generation=2, seed=s, outcome="invalid") for s in act_worker.HOLDOUTS]
+        with patch.object(holdout, "compare", return_value=rows):
+            loaded._assess(None)
+        with closing(sqlite3.connect(self.job.store.path)) as db:
+            self.assertEqual(db.execute("SELECT spec FROM learners").fetchone(), (original,))
+            prior = db.execute("SELECT * FROM batches ORDER BY n").fetchall()
+        loaded._batch(None)
+        with closing(sqlite3.connect(self.job.store.path)) as db:
+            self.assertEqual(db.execute("SELECT * FROM batches WHERE n<=2 ORDER BY n").fetchall(), prior)
+            self.assertEqual(db.execute("SELECT spec FROM learners").fetchone(), (store._spec(),))
+            raw, = db.execute("SELECT record FROM batches WHERE n=3").fetchone()
+            self.assertEqual(json.loads(raw)["campaign"], store.CAMPAIGN_PIN)
+        resumed = self.load()
+        self.assertEqual(resumed.history, loaded.history)
+        self.assertEqual(resumed.assessments, loaded.assessments)
+        self.assertEqual(ppo.pack(resumed.state), ppo.pack(loaded.state))
+
+    def test_known_host_downgrades_rejected_even_with_valid_digests(self):
+        self.job._batch(None)
+        self._historical_batch(PRE_CRUSHER_CAMPAIGN)
+        with self.assertLogs("src.ppo_training", "ERROR"):
+            self.assertTrue(self.load().blocked)
+
     def test_unknown_host_cannot_resume_even_if_all_checksums_match(self):
         self._historical_batch("a" * 64)
         with self.assertLogs("src.ppo_training", "ERROR"):
@@ -150,6 +186,43 @@ class TrainingTests(TestCase):
                 self.assertTrue(all(10**6 <= d < 2**32 and d not in draws for k, d in batch))
                 draws.update(d for k, d in batch)
         self.assertEqual(len(draws), 3 * store.GAMES * (1 + store.RETRIES))
+
+    def test_frozen_replay_uses_only_next_update_draws_and_cannot_save(self):
+        self.enterContext(patch.object(check_ppo, "RUNS", self.directory))
+        self.job._batch(None)
+        self.collect.reset_mock()
+        before = sha256(self.job.store.path.read_bytes()).digest()
+        pairs = [store.schedule(17, 2, r)[r] for r in (0, 3)]
+        draws = [draw for _, draw in pairs]
+        with patch.object(act_worker, "prepared", return_value=nullcontext(1)) as prepare:
+            for run, invalid in ((16, draws), (17, draws * 2), (17, [store.schedule(17, 1, 0)[0][1]])):
+                with self.assertRaises(ValueError):
+                    check_ppo.replay(None, run, self.directory, invalid)
+            prepare.assert_not_called()
+            result = check_ppo.replay(None, 17, self.directory, draws)
+        self.assertEqual(result["update"], 2)
+        self.assertEqual([case["draw"] for case in result["cases"]], draws)
+        self.assertEqual(self.collect.call_count, 2)
+        for call in self.collect.call_args_list:
+            self.assertEqual(call.args[2], pairs)
+            self.assertEqual(act_policy.pack(call.args[1]), act_policy.pack(self.job.state.actor))
+        self.assertEqual(sha256(self.job.store.path.read_bytes()).digest(), before)
+
+    def test_frozen_replay_rejects_changed_decisions_even_if_results_match(self):
+        self.enterContext(patch.object(check_ppo, "RUNS", self.directory))
+        self.job._batch(None)
+        self.collect.reset_mock()
+
+        def drift(*args):
+            batch = rollouts(*args)
+            if self.collect.call_count == 2:
+                batch[0][1].clear()
+            return batch
+
+        self.collect.side_effect = drift
+        with patch.object(act_worker, "prepared", return_value=nullcontext(1)):
+            with self.assertRaisesRegex(ValueError, "Changed PPO replay"):
+                check_ppo.replay(None, 17, self.directory, [store.schedule(17, 2, 0)[0][1]])
 
     def test_retry_discard_and_resume_optimizer_exactly(self):
         def retry(*args):

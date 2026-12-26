@@ -27,11 +27,21 @@ SOFTWARE.
 diff --git a/src/Sts2.NativeSim.Core/PersistentNativeCombatEnvironment.cs b/src/Sts2.NativeSim.Core/PersistentNativeCombatEnvironment.cs
 --- a/src/Sts2.NativeSim.Core/PersistentNativeCombatEnvironment.cs
 +++ b/src/Sts2.NativeSim.Core/PersistentNativeCombatEnvironment.cs
+@@ -50,3 +50,3 @@
+     private readonly Dictionary<string, (object Map, string Hash)> _layouts = new();
+-    private bool _finished, _cardResolved;
++    private bool _finished;
+     private DefeatProbe.DeathProbe? _probe;
 @@ -102,3 +102,3 @@
          methods = new[] { "hello", "run_reset", "run_step", "close" },
 -        supported_subset = "Ironclad A0 Act 1 pilot v2"
 +        supported_subset = "Ironclad A0 frozen campaign v1"
      };
+@@ -212,3 +212,3 @@
+         _trials++;
+-        _entered = 0; _finished = false; _cardResolved = false;
++        _entered = 0; _finished = false;
+         _pendingRewardsSet = null; _pendingRewardSelection = null; _choiceBegun = null;
 @@ -311,5 +311,5 @@
          ThrowIfPoisoned();
 -        if (!_runMode || _finished || _history.Count >= 1600 ||
@@ -45,13 +55,20 @@ diff --git a/src/Sts2.NativeSim.Core/PersistentNativeCombatEnvironment.cs b/src/
              "choose_map" => _runStage == "map",
 +            "advance_act" => _runStage == "act_transition" && ReflectionTools.Get(_run!, "CurrentActIndex") is 0 or 1,
              "play_card" or "end_turn" or "use_potion" or "discard_potion" => _probe != null,
-@@ -399,3 +400,4 @@
+@@ -394,8 +395,10 @@
+-            var result = Capture(new { kind = action.Kind, action_id = actionId, elapsed_ms = timer.Elapsed.TotalMilliseconds, history_length = _history.Count });
++            var result = Capture(new { kind = action.Kind, action_id = actionId, elapsed_ms = timer.Elapsed.TotalMilliseconds,
++                history_length = _history.Count, enemy_summons = _probe?.TakeEnemySummons() });
+             if (_runStage == "combat" && (result.Terminated || !Alive("Enemies")))
+             {
+                 if (_probe == null) throw new InvalidOperationException("Missing combat evidence");
+                 result = result with { EnemyOutcomes = _probe.Finish() };
                  _probe = null;
 -                _finished = result.Terminated || IsActEndingBoss(ReflectionTools.Get(_run!, "CurrentRoom")!);
 +                _finished = result.Terminated || (ReflectionTools.Get(_run!, "CurrentActIndex") is 2 &&
 +                    IsActEndingBoss(ReflectionTools.Get(_run!, "CurrentRoom")!));
              }
-@@ -1390,2 +1392,80 @@
+@@ -1390,2 +1393,80 @@
 
 +    // Pause the original event at its screen boundary. The native minigame owns
 +    // the grid, tool effects, currency, curse, reward offer and continuation.
@@ -132,11 +149,11 @@ diff --git a/src/Sts2.NativeSim.Core/PersistentNativeCombatEnvironment.cs b/src/
 +    }
 +
      private IReadOnlyList<LegalAction> BuildEventActions()
-@@ -1394,2 +1474,3 @@
+@@ -1394,2 +1475,3 @@
          if (_pendingChoice is not null) return BuildChoiceActions(_pendingChoice);
 +        if (_sphere != null) return SphereActions();
          if (_event is null) return [];
-@@ -1423,2 +1504,7 @@
+@@ -1423,2 +1505,7 @@
          if (_event is null) throw new ProtocolException("invalid_action", "No native event is active.");
 +        if (_sphere != null)
 +        {
@@ -144,11 +161,11 @@ diff --git a/src/Sts2.NativeSim.Core/PersistentNativeCombatEnvironment.cs b/src/
 +            return;
 +        }
          object? option = ReflectionTools.Enumerate(ReflectionTools.Get(_event, "CurrentOptions")).ElementAtOrDefault(optionIndex);
-@@ -1438,2 +1524,3 @@
+@@ -1438,2 +1525,3 @@
          finally { _eventPresentationScope = false; _scopedScheduledTask = null; }
 +        if (_sphere != null) return;
          if (completesVictoryRoom)
-@@ -1456,5 +1543,5 @@
+@@ -1456,5 +1544,5 @@
 -        if (_pendingChoice is null) await BindEventCombatIfEnteredAsync();
 +        if (_pendingChoice is null) await BindEventCombatIfEnteredAsync(option);
      }
@@ -156,7 +173,7 @@ diff --git a/src/Sts2.NativeSim.Core/PersistentNativeCombatEnvironment.cs b/src/
 -    private async Task BindEventCombatIfEnteredAsync()
 +    private async Task BindEventCombatIfEnteredAsync(object option)
      {
-@@ -1469,4 +1556,7 @@
+@@ -1469,4 +1557,7 @@
          if (room is null || ReflectionTools.Get(room, "RoomType")?.ToString() is not ("Monster" or "Elite" or "Boss")) return;
 -        if (_eventId != "DENSE_VEGETATION" || ReflectionTools.Get(room, "RoomType")?.ToString() != "Monster" ||
 +        bool lanternFight = _eventId == "THE_LANTERN_KEY" && ReflectionTools.Get(_run!, "CurrentActIndex") is 1 &&
@@ -165,7 +182,7 @@ diff --git a/src/Sts2.NativeSim.Core/PersistentNativeCombatEnvironment.cs b/src/
 +            ReflectionTools.Get(room, "RoomType")?.ToString() != "Monster" ||
              ReflectionTools.Get(_run!, "CurrentRoomCount") is not 2)
              throw new ProtocolException("unsupported_room", "Nested event combat");
-@@ -1489,2 +1579,9 @@
+@@ -1489,2 +1580,9 @@
          bool finished = (bool)ReflectionTools.Get(_event, "IsFinished")!;
 +        object prompt = new { model_id = _eventId, options, finished };
 +        if (_sphere != null)
@@ -175,26 +192,44 @@ diff --git a/src/Sts2.NativeSim.Core/PersistentNativeCombatEnvironment.cs b/src/
 +                sphere = new { hidden = board.Hidden, remaining = board.Remaining, tool = _sphereTool ?? "Select" } };
 +        }
          object observation = new
-@@ -1501,3 +1598,3 @@
+@@ -1501,3 +1599,3 @@
              },
 -            @event = new { model_id = _eventId, options, finished },
 +            @event = prompt,
              visible = VisibleInventory(),
-@@ -1587,3 +1684,3 @@
+@@ -1514,3 +1612,2 @@
+     {
+-        _cardResolved = false;
+         object room = ReflectionTools.Get(_run!, "CurrentRoom") ?? throw new ProtocolException("invalid_state", "No current room can generate rewards.");
+@@ -1565,4 +1662,8 @@
+         object reward = rewards[rewardIndex];
+         bool card = reward.GetType().Name == "CardReward";
+-        if (card && (_cardResolved || (optionIndex < 0 && ReflectionTools.Get(reward, "CanSkip") is not true)))
++        // A room can offer several independent card drafts. The resolved index set
++        // above covers both takes and skips, just as it does when building the mask.
++        if (ReflectionTools.Get(reward, "SuccessfullySelected") is true)
++            throw new InvalidOperationException("Reward already taken");
++        if (card && optionIndex < 0 && ReflectionTools.Get(reward, "CanSkip") is not true)
+             throw new InvalidOperationException("Unsupported card reward");
+@@ -1582,3 +1683,2 @@
+         _resolvedRoomRewards.Add(rewardIndex);
+-        if (card) _cardResolved = true;
+     }
+@@ -1587,3 +1687,3 @@
      {
 -        bool nested = _eventId == "DENSE_VEGETATION";
 +        bool nested = _eventId is "DENSE_VEGETATION" or "THE_LANTERN_KEY";
          if (_roomRewardsSet == null || _rewardCompletion == null ||
-@@ -1591,2 +1688,3 @@
+@@ -1591,2 +1691,3 @@
              throw new InvalidOperationException("Not in one normal reward room");
 +        bool boss = IsActEndingBoss(ReflectionTools.Get(_run!, "CurrentRoom")!);
          object runManager = ReflectionTools.GetStatic(T("MegaCrit.Sts2.Core.Runs.RunManager"), "Instance")!;
-@@ -1608,3 +1706,3 @@
+@@ -1608,3 +1709,3 @@
          _cardInstanceIds.Clear();
 -        _runStage = "map";
 +        _runStage = boss ? "act_transition" : "map";
      }
-@@ -1636,4 +1734,16 @@
+@@ -1636,4 +1737,16 @@
              if (ReflectionTools.Invoke(runManager, "SetActInternal", priorAct + 1) is Task setAct) await setAct.ConfigureAwait(false);
 +            if (actCount != 3 || !Equals(ReflectionTools.Get(_run!, "CurrentActIndex"), priorAct + 1))
 +                throw new InvalidOperationException("Unexpected act sequence");
@@ -212,12 +247,33 @@ diff --git a/src/Sts2.NativeSim.Core/PersistentNativeCombatEnvironment.cs b/src/
 -            _runStage = "map";
 +            _runStage = "event";
              return;
-@@ -2312,2 +2422,4 @@
+@@ -2312,2 +2425,4 @@
          P(T("MegaCrit.Sts2.Core.Commands.RelicSelectCmd").GetMethod("FromChooseARelicScreen", BindingFlags.Public | BindingFlags.Static)!, nameof(CaptureRelicChoice));
 +        P(T("MegaCrit.Sts2.Core.Nodes.Events.Custom.CrystalSphere.NCrystalSphereScreen")
 +            .GetMethod("ShowScreen", BindingFlags.Public | BindingFlags.Static)!, nameof(CaptureSphere));
          P(T("MegaCrit.Sts2.Core.Nodes.Screens.NRewardsScreen").GetMethod("ShowScreen", BindingFlags.Public | BindingFlags.Static)!, nameof(CaptureRewardsScreen));
-@@ -2524,3 +2636,11 @@
+@@ -2349,3 +2464,6 @@
+         P(audioManager.GetProperty("Instance", BindingFlags.Public | BindingFlags.Static)!.GetMethod!, nameof(ReturnGameOverPresentationObject));
+         P(audioManager.GetMethod("PlayMusic", BindingFlags.Public | BindingFlags.Instance)!, nameof(SkipVoid));
++        // The two Kaiser Crab arms play a death sound even without a scene.
++        P(audioManager.GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
++            .Single(m => m.Name == "PlayOneShot" && m.ReturnType == typeof(void) && m.GetParameters().Length == 2), nameof(SkipVoid));
+         Type debugAudio = T("MegaCrit.Sts2.Core.Audio.Debug.NDebugAudioManager");
+@@ -2517,4 +2635,12 @@
+     private static bool ReturnGameOverPresentationObject(MethodBase __originalMethod, ref object? __result)
+     {
+-        if (!IsGameOverPresentationCall()) return true;
++        if (!IsGameOverPresentationCall())
++        {
++            // Keep both native BeforeDeath hooks intact. Only provide a receiver
++            // for the disabled sound call in these two monster callbacks.
++            var caller = new StackFrame(2).GetMethod();
++            if (_activeEnvironment?._runMode != true || caller?.Name != "BeforeDeath" ||
++                caller.DeclaringType?.FullName is not ("MegaCrit.Sts2.Core.Models.Monsters.Crusher" or
++                    "MegaCrit.Sts2.Core.Models.Monsters.Rocket")) return true;
++        }
+         __result = RuntimeHelpers.GetUninitializedObject(((MethodInfo)__originalMethod).ReturnType);
+@@ -2524,3 +2650,11 @@
      {
 -        if (!_eventPresentationScope) return true;
 +        // Amalgamator resumes after the card picker, outside the initial event scope.
@@ -230,7 +286,7 @@ diff --git a/src/Sts2.NativeSim.Core/PersistentNativeCombatEnvironment.cs b/src/
 +                    "MegaCrit.Sts2.Core.Models.Events.Amalgamator") return true;
 +        }
          __result = RuntimeHelpers.GetUninitializedObject(((MethodInfo)__originalMethod).ReturnType);
-@@ -2575,3 +2695,21 @@
+@@ -2575,3 +2709,21 @@
      {
 -        string? caller = new StackFrame(3).GetMethod()?.DeclaringType?.FullName;
 +        var method = new StackFrame(3).GetMethod();

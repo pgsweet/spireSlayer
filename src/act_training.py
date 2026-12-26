@@ -20,7 +20,8 @@ from .training.evolution import _rank
 from .training.storage import unique_fields
 from tests.check_divine_catalog import BUILD
 from tests.check_linked_build import (ACT_PIN, CAMPAIGN_PIN, PRE_COMPACT_ACT, PRE_COMPACT_CAMPAIGN,
-                                      PRE_EVENTS_ACT, PRE_EVENTS_CAMPAIGN, PRE_LANTERN_CAMPAIGN)
+                                      PRE_CRUSHER_CAMPAIGN, PRE_EVENTS_ACT, PRE_EVENTS_CAMPAIGN,
+                                      PRE_LANTERN_CAMPAIGN)
 from tests.linked_diagnostic import SEEDS
 
 LOG = logging.getLogger(__name__)
@@ -43,6 +44,8 @@ PRE_HOLDOUT_SPEC = dict(SPEC, host="C5DE6850737048F35DFBCC8B29F675D697B9C8771513
 PRE_POOL_SPEC = dict(SPEC, host="65196238E706158561794A74407FE2E2B832C073EC82EF07B6DDAFF0396695BB")
 POOL_SPEC = dict(SPEC, schema=4, seeds=list(act_worker.TRAINING_POOL), schedule="shuffle-pairs-v1")
 ACT_HOSTS = (ACT_PIN, PRE_EVENTS_ACT, PRE_COMPACT_ACT)
+# Compatible campaign checkpoint layouts, oldest to newest. PPO batches can only advance.
+CAMPAIGN_HOSTS = (PRE_LANTERN_CAMPAIGN, PRE_CRUSHER_CAMPAIGN, CAMPAIGN_PIN)
 POOL_SPECS = tuple(dict(POOL_SPEC, host=pin) for pin in ACT_HOSTS)
 CAMPAIGN_SPEC = dict(POOL_SPEC, schema=6, host=CAMPAIGN_PIN, reward="campaign-progress-v1")
 PRE_AMALGAMATOR_SPEC = dict(CAMPAIGN_SPEC, host="1A926EE592FE04D37BD04B982FBFA74DFCA13E01DAB93C5DEFAFEB58F8A85540")
@@ -248,8 +251,8 @@ def campaign_spec(adaptive, embeddings, species_size=None, *, selective=False, a
 
 
 def _matches_campaign(spec, expected):
-    """The pre-Lantern host used the same layouts, including hybrid and compact archives."""
-    return spec == _json(expected) or spec == _json(dict(expected, host=PRE_LANTERN_CAMPAIGN))
+    """These hosts share the same layouts, including hybrid and compact archives."""
+    return any(spec == _json(dict(expected, host=host)) for host in reversed(CAMPAIGN_HOSTS))
 
 
 def campaign_config(spec):

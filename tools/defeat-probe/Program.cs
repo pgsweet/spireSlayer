@@ -120,6 +120,7 @@ using (var probe = new DeathProbe(summonState, trackSummons: true))
     summonState.Creatures.Add(ally);
     summonState.Changed();
     Check(ally.Hooked, "ally not tracked");
+    Check(probe.TakeEnemySummons() is null, "unexpected initial or allied enemy summon");
     ally.Die();
     summonState.Creatures.Remove(ally);
     summonState.Changed();
@@ -135,11 +136,21 @@ using (var probe = new DeathProbe(summonState, trackSummons: true))
     spawn.Die();
     summonState.Creatures.Remove(spawn);
     summonState.Changed();
+    Check(probe.TakeEnemySummons() is [ { combat_id: 2, model_id: "B" } ], "lost short-lived summon");
+    Check(probe.TakeEnemySummons() is null, "repeated summon");
     Check(probe.Finish().SequenceEqual([
         new DeathProbe.Result(1, "A", "alive"),
         new DeathProbe.Result(2, "B", "defeated")
     ]), "summon defeat");
     Check(!spawn.Hooked, "summon leak");
+}
+using (var probe = new DeathProbe(summonState, trackSummons: true))
+{
+    summonState.Creatures.Add(new Creature(2, "B") { IsDead = true });
+    summonState.Changed();
+    Check(probe.TakeEnemySummons() is null, "dead on arrival");
+    Reject(() => probe.Finish(), "death");
+    summonState.Creatures.RemoveAt(1);
 }
 using (var probe = new DeathProbe(summonState, trackSummons: true))
 {

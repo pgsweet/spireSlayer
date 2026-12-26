@@ -6,6 +6,7 @@ namespace DefeatProbe;
 public sealed class DeathProbe : IDisposable
 {
     public sealed record Result(int combat_id, string model_id, string outcome);
+    public sealed record Summon(int combat_id, string model_id);
     private sealed record Identity(int Id, string Model, string Side);
     private sealed class Member(Identity identity)
     {
@@ -21,6 +22,7 @@ public sealed class DeathProbe : IDisposable
     private bool disposed;
     private readonly bool trackSummons;
     private readonly HashSet<int> ids = [];
+    private readonly List<Summon> summons = [];
 
     public DeathProbe(object combatState, bool trackSummons = false)
     {
@@ -41,7 +43,7 @@ public sealed class DeathProbe : IDisposable
         }
     }
 
-    private void Attach(object creature)
+    private void Attach(object creature, bool summoned = false)
     {
         var identity = Identify(creature);
         if (!ids.Add(identity.Id)) throw new InvalidOperationException("duplicate combat ID");
@@ -50,6 +52,17 @@ public sealed class DeathProbe : IDisposable
         roster.Add(creature, member);
         Hook(creature, "Died", () => Transition(creature, member, true));
         Hook(creature, "Revived", () => Transition(creature, member, false));
+        if (summoned && identity.Side == "Enemy")
+            summons.Add(new(identity.Id, identity.Model));
+    }
+
+    // A summon may die and leave the room before the next decision frame.
+    public Summon[]? TakeEnemySummons()
+    {
+        if (summons.Count == 0) return null;
+        var batch = summons.OrderBy(s => s.combat_id).ToArray();
+        summons.Clear();
+        return batch;
     }
 
     private static object Read(object target, string name) =>
@@ -125,7 +138,7 @@ public sealed class DeathProbe : IDisposable
         if (trackSummons && !settled)
             foreach (var creature in present)
                 if (!roster.ContainsKey(creature))
-                    Attach(creature);
+                    Attach(creature, summoned: true);
         if (present.Concat(escaped).Any(c => !roster.ContainsKey(c)))
             throw new InvalidOperationException("Encountered unknown creature or reused ID");
         foreach (var (creature, member) in roster)

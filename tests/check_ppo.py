@@ -1,11 +1,14 @@
-"""Disposable PPO pilot or matched v4 comparison on the restricted campaign workers."""
+"""Disposable PPO pilot, matched comparison or frozen replay on restricted campaign workers."""
 
 import argparse
+from contextlib import closing
 from hashlib import sha256
 import json
 from pathlib import Path
+import sqlite3
 from statistics import median
 from tempfile import TemporaryDirectory
+from threading import Event
 from time import perf_counter
 
 from src import act_worker, holdout, ppo_checkpoint as store
@@ -16,6 +19,34 @@ from src.training.act_one import _require
 from tests import check_hybrid
 from tests.check_curriculum import HOLDOUT_DRAW, _paired
 from tests.check_divine_catalog import RUNS
+
+
+def replay(root, run, directory, draws):
+    """Reproduce selected failures from the next batch without training or saving."""
+    _require(1 <= len(draws) <= store.GAMES and all(type(d) is int for d in draws)
+             and len(set(draws)) == len(draws), "Expected distinct PPO draws")
+    path = store.Checkpoints(directory).path
+    _require(path.is_file() and not path.is_symlink(), "Missing PPO checkpoint")
+    with TemporaryDirectory(dir=RUNS) as temp:
+        copy = store.Checkpoints(Path(temp))
+        with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as source, \
+                closing(sqlite3.connect(copy.path)) as target:
+            source.backup(target)
+        saved, state, history, _ = copy.load()
+    _require(run == saved and state is not None, "Wrong PPO run")
+    n = len(history) + 1
+    seeds = {draw: seed for retry in range(store.RETRIES + 1)
+             for seed, draw in store.schedule(run, n, retry)}
+    _require(all(d in seeds for d in draws), "Draw outside next PPO update")
+    pairs = [(seeds[d], d) for d in draws]
+    with act_worker.prepared(root, campaign=True) as lanes:
+        def collect():
+            return act_worker.run_rollouts(lanes, state.actor, pairs, lambda *_: None, Event())
+
+        first = collect()
+        _require(len(first) == len(pairs) and first == collect(), "Changed PPO replay on worker reuse")
+    cases = [{k: row[k] for k in ("seed", "draw", "outcome", "steps", "trace_sha256")} for row, _ in first]
+    return dict(run_id=run, update=n, cases=cases)
 
 
 def _learner(root, run, updates):
@@ -74,7 +105,17 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--isolated-simulator", type=Path, required=True)
     parser.add_argument("--run-id", type=int, required=True)
-    parser.add_argument("--compare", action="store_true",
-                        help="Match training game counts with hybrid and evolution, then compare two frozen draws.")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--compare", action="store_true",
+                      help="Match training game counts with hybrid and evolution, then compare two frozen draws.")
+    mode.add_argument("--replay-next", type=Path, metavar="DIRECTORY",
+                      help="Load a read-only checkpoint snapshot and replay next-update draws twice.")
+    parser.add_argument("--draw", type=int, nargs="+", help="Draw numbers for --replay-next.")
     args = parser.parse_args()
-    print(json.dumps(experiment(args.isolated_simulator, args.run_id, compare=args.compare), allow_nan=False))
+    if bool(args.replay_next) != bool(args.draw):
+        parser.error("--replay-next and --draw must be used together")
+    if args.replay_next:
+        result = replay(args.isolated_simulator, args.run_id, args.replay_next, args.draw)
+    else:
+        result = experiment(args.isolated_simulator, args.run_id, compare=args.compare)
+    print(json.dumps(result, allow_nan=False))

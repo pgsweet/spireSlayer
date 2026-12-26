@@ -42,6 +42,24 @@ def rewards():
     return result
 
 
+def card_groups(*resolved):
+    """Two room rewards with a common card in the same option slot."""
+    offers, actions = [], []
+    for index, other in enumerate(("Y", "Z")):
+        options = [dict(model_id="X"), dict(model_id=other)]
+        offers.append(dict(reward_index=index, kind="card", resolved=index in resolved, options=options))
+        if index in resolved:
+            continue
+        prefix = f"choose_room_reward:{index}"
+        for slot, card in enumerate(("X", other)):
+            actions.append(action(f"{prefix}:card:{slot}:{card}", "choose_room_reward", reward_index=index,
+                                  option_index=slot, reward_kind="card", model_id=card))
+        actions.append(action(f"{prefix}:skip", "choose_room_reward", reward_index=index,
+                              option_index=-1, reward_kind="CardReward", model_id=None))
+    actions.append(action("leave_room_rewards", "leave_room_rewards"))
+    return menu("room_reward_choice", actions, room_rewards=dict(rewards=offers))
+
+
 def returned_map():
     current = dict(col=1, row=0)
     choices = [dict(col=0, row=1), dict(col=2, row=1)]
@@ -54,6 +72,21 @@ def returned_map():
 
 
 class RoomChoiceTests(unittest.TestCase):
+    def test_card_reward_groups_reject_stale_missing_and_cross_wired_actions(self):
+        for index in (0, 1):
+            frame = card_groups(index)
+            frame["legal_actions"].insert(0, card_groups()["legal_actions"][3 * index])
+            with self.subTest(stale=index), self.assertRaises(ValueError):
+                room_action_ids(frame)
+            frame = card_groups(index)
+            frame["legal_actions"].pop(0)
+            with self.subTest(missing=1 - index), self.assertRaises(ValueError):
+                room_action_ids(frame)
+        frame = card_groups()
+        frame["legal_actions"][3]["parameters"]["reward_index"] = 0
+        with self.assertRaises(ValueError):
+            room_action_ids(frame)
+
     def test_skip_is_not_leave_and_resolved_offers_drop_out(self):
         frame = rewards()
         actions = frame["legal_actions"]

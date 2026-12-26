@@ -7,11 +7,12 @@ import math
 import sqlite3
 
 from . import act_worker, measurements
+from .act_training import CAMPAIGN_HOSTS
 from .training import act_policy, ppo
 from .training.act_one import _require
 from .training.storage import unique_fields
 from tests.check_divine_catalog import BUILD
-from tests.check_linked_build import ACT_PIN, CAMPAIGN_PIN, PRE_LANTERN_CAMPAIGN
+from tests.check_linked_build import ACT_PIN, CAMPAIGN_PIN
 
 LIMIT = 2500
 REPEATS = 2
@@ -30,6 +31,18 @@ def _spec(campaign=CAMPAIGN_PIN):
                       campaign=campaign, evaluation=ACT_PIN, reward="campaign-progress-v1",
                       maps=act_worker.TRAINING_POOL, repeats=REPEATS, retries=RETRIES,
                       interval=INTERVAL, holdouts=act_worker.HOLDOUTS, assessment_draw=measurements.DRAW))
+
+
+def _specs():
+    return tuple(_spec(host) for host in CAMPAIGN_HOSTS)
+
+
+def _saved_spec(db, run, n):
+    """Validate the active learner under the write transaction before updating it."""
+    row = db.execute("SELECT spec FROM learners WHERE run=? AND n=? AND id=(SELECT max(id) FROM learners)",
+                     (run, n)).fetchone()
+    _require(row and row[0] in _specs(), "Stale PPO checkpoint")
+    return row[0]
 
 
 def schedule(run, n, retry):
@@ -107,9 +120,9 @@ class Checkpoints:
             if n == 1:
                 db.execute("INSERT INTO learners(n,spec,state,digest,run) VALUES (?,?,?,?,?)", data)
             else:
-                changed = db.execute("UPDATE learners SET n=?, spec=?, state=?, digest=? "
-                                     "WHERE run=? AND n=? AND spec IN (?,?) AND id=(SELECT max(id) FROM learners)",
-                                     (*data, n - 1, spec, _spec(PRE_LANTERN_CAMPAIGN)))
+                previous = _saved_spec(db, run, n - 1)
+                changed = db.execute("UPDATE learners SET n=?, spec=?, state=?, digest=? WHERE run=? AND n=? AND spec=?",
+                                     (*data, n - 1, previous))
                 _require(changed.rowcount == 1, "Stale PPO checkpoint")
             db.execute("INSERT INTO batches(run,n,record,actor,fingerprint,digest) VALUES (?,?,?,?,?,?)",
                        (run, n, raw, frozen, fingerprint, _digest(run, n, spec, raw, fingerprint)))
@@ -122,11 +135,10 @@ class Checkpoints:
         with closing(self._connect()) as db, db:
             # A stopped evaluation can finish under the unchanged Act 1 host after an upgrade.
             db.execute("BEGIN IMMEDIATE")
-            row = db.execute("SELECT spec FROM learners WHERE run=? AND n=?", (run, n)).fetchone()
-            _require(row and row[0] in (_spec(), _spec(PRE_LANTERN_CAMPAIGN)), "Stale PPO assessment")
+            spec = _saved_spec(db, run, n)
             changed = db.execute("UPDATE batches SET assessment=?, assessment_digest=? "
                                  "WHERE run=? AND n=? AND fingerprint=? AND assessment IS NULL",
-                                 (raw, _digest(run, n, row[0], raw, fingerprint), run, n, fingerprint))
+                                 (raw, _digest(run, n, spec, raw, fingerprint), run, n, fingerprint))
             _require(changed.rowcount == 1, "Stale PPO assessment")
         return stats
 
@@ -139,22 +151,22 @@ class Checkpoints:
             _require(row is not None, "Missing PPO state")
             run, last, spec, payload, digest = row
             schedule(run, last, 0)
-            current, prior = _spec(), _spec(PRE_LANTERN_CAMPAIGN)
-            _require(spec in (current, prior) and digest == _digest(run, last, spec, "", payload), "Invalid PPO state")
+            specs = _specs()
+            _require(spec in specs and digest == _digest(run, last, spec, "", payload), "Invalid PPO state")
             state = ppo.unpack(payload)
             history, assessments = [], []
             records = db.execute("SELECT n,record,actor,fingerprint,digest,assessment,assessment_digest "
                                  "FROM batches WHERE run=? ORDER BY n", (run,))
-            # Only the original format omitted the campaign host. Bind each batch to its
-            # actual collector without rewriting historical records on the first new save.
-            batch_spec = prior
+            # The original host (index zero) is the sole format without a host marker.
+            previous = 0
             for n, raw, frozen, fingerprint, checksum, report, check in records:
                 record = json.loads(raw, object_pairs_hook=unique_fields)
-                if "campaign" in record:
-                    _require(record["campaign"] == CAMPAIGN_PIN, "Unknown PPO campaign host")
-                    batch_spec = current
-                else:
-                    _require(batch_spec == prior, "Missing PPO campaign host")
+                _require(isinstance(record, dict) and ("campaign" not in record or
+                         record["campaign"] in CAMPAIGN_HOSTS[1:]), "Unknown PPO campaign host")
+                index = CAMPAIGN_HOSTS.index(record["campaign"], 1) if "campaign" in record else 0
+                _require(index >= previous, "PPO campaign host went backwards")
+                previous = index
+                batch_spec = specs[index]
                 _require(n == len(history) + 1 and checksum == _digest(run, n, batch_spec, raw, fingerprint)
                          and (frozen is not None) == (n % INTERVAL == 0)
                          and (frozen is None or sha256(frozen).digest() == fingerprint),

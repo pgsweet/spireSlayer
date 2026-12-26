@@ -220,7 +220,8 @@ without enumerating combinations. Continue an existing run normally: the
 saved weights still fit and earlier generations keep their original scores.
 
 Campaigns support Dense Vegetation and Act 2 Lantern Key fights, Crystal Sphere tool and tile
-choices, Doll Room choices, Amalgamator card combinations and up to six
+choices, Doll Room choices, Amalgamator card combinations, independent
+card drafts in a single room and up to six
 living enemies. Act 1 assessments also handle Dense Vegetation. Use **Continue** with
 existing campaign weights.
 Unsupported decisions or missing evidence
@@ -266,6 +267,18 @@ evaluations per method at the end. The check uses disposable checkpoints.
 
 ```powershell
 .\.venv\Scripts\python.exe -B -W error -m tests.check_ppo --isolated-simulator "D:\Steam\steamapps\common\Slay the Spire 2" --run-id 7
+```
+
+To investigate a failed PPO batch, use the run ID and draw numbers from
+the failure with the checkpoint immediately **before** that update.
+`--replay-next` takes a directory, opens the database read-only and
+validates a temporary snapshot. It accepts up to 40 distinct draws from
+the next update and its retries. It compares results and decisions twice
+with frozen weights and leaves the learner and history unchanged.
+For example, with the local update 202 backup available, run
+
+```powershell
+.\.venv\Scripts\python.exe -B -W error -m tests.check_ppo --isolated-simulator "D:\Steam\steamapps\common\Slay the Spire 2" --run-id 1855907281086845 --replay-next runs/crusher-1855907281086845-u202 --draw 4231288585 4231288627 4231288672 4231288705
 ```
 
 ### Before continuing training

@@ -149,6 +149,10 @@ def play(call, model, seed, draw, *, verbose=False, limit=ACT_STEPS, network=Non
         action, legal = _link(frames, i, legal, allow_prompt=True, act_index=act_index)
         obs = frame["observation"]
         kind = obs["decision"]["kind"]
+        summons = frame["transition"].get("enemy_summons")
+        if summons is not None:
+            _require(campaign and "combat" in obs and isinstance(summons, list) and summons,
+                     "Unexpected enemy summons")
         event_fight = False
         if i:
             previous = frames[i - 1]["observation"]
@@ -218,20 +222,32 @@ def play(call, model, seed, draw, *, verbose=False, limit=ACT_STEPS, network=Non
         if "combat" in obs:
             if roster is None:
                 _require(event_fight or (action and action["kind"] == "choose_map"), "Unexpected combat entry")
-                roster = _enemy_roster(obs)
-                _require(roster, "Missing initial enemies")
+                roster = {}
                 fights += 1
                 if metrics is not None:
                     metrics.enter_fight()
                 fight_start = i
-            else:
-                for key, name in _enemy_roster(obs).items():
-                    _require(roster.setdefault(key, name) == name, "Reused combat ID")
+            visible = _enemy_roster(obs)
+            _require(visible or i != fight_start, "Missing initial enemies")
+            # The native probe observes live spawns even if they disappear within
+            # this action. Each still needs a matching, verified final outcome.
+            for summon in summons or ():
+                key = _number(summon["combat_id"])
+                _require(key not in roster and all(c["combat_id"] != key or c["side"] == "Enemy"
+                         for c in obs["combat"]["creatures"]), "Reused summon ID")
+                roster[key] = _name(summon["model_id"])
+            for key, name in visible.items():
+                _require(roster.setdefault(key, name) == name, "Reused combat ID")
             view, _ = _pilot_view(obs)
             won = None if obs.get("outstanding_choice") else _combat(view, legal)
             if won is not None:
                 previous_points = ledger.enemy_points
-                _credit(ledger, fights, roster, frame)
+                try:
+                    _credit(ledger, fights, roster, frame)
+                except (KeyError, ValueError) as exc:
+                    exc.add_note(f"Act {act_index + 1}, step {i}, fight {fights}, observed {roster}, "
+                                 f"outcomes {frame.get('enemy_outcomes')}")
+                    raise
                 confirmed_kill = ledger.enemy_points > previous_points
                 _require((state["current_hp"] > 0) is won, "Inconsistent player result")
                 roster = None

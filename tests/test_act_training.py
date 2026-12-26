@@ -15,7 +15,7 @@ from src.dashboard import Runs
 from src.frozen_champion import load_champion
 from src.training.act_reward import fitness
 from tests import test_dashboard
-from tests.check_linked_build import PRE_LANTERN_CAMPAIGN
+from tests.check_linked_build import PRE_CRUSHER_CAMPAIGN, PRE_LANTERN_CAMPAIGN
 from tests.test_act_worker import result
 
 
@@ -47,14 +47,15 @@ def run(runtime, models, draw, progress, cancelled, *, seeds):
 
 
 class RankingTests(TestCase):
-    def test_pre_lantern_campaign_host_preserves_archive_and_hybrid_metadata(self):
-        for options in (dict(), dict(species_size=25), dict(species_size=50, selective=True),
-                        dict(species_size=50, selective=True, archive=True),
-                        dict(species_size=50, selective=True, archive=True, exposure=()),
-                        dict(species_size=50, selective=True, archive=True, exposure=tuple(range(20)), hybrid=True)):
-            with self.subTest(options=options):
+    def test_earlier_campaign_hosts_preserve_archive_and_hybrid_metadata(self):
+        layouts = (dict(), dict(species_size=25), dict(species_size=50, selective=True),
+                   dict(species_size=50, selective=True, archive=True),
+                   dict(species_size=50, selective=True, archive=True, exposure=()),
+                   dict(species_size=50, selective=True, archive=True, exposure=tuple(range(20)), hybrid=True))
+        for host, options in product((PRE_LANTERN_CAMPAIGN, PRE_CRUSHER_CAMPAIGN), layouts):
+            with self.subTest(host=host, options=options):
                 current = training.campaign_spec(True, True, **options)
-                prior = dict(current, host=PRE_LANTERN_CAMPAIGN)
+                prior = dict(current, host=host)
                 raw = training._json(prior)
                 config = training.campaign_config(raw)
                 self.assertEqual(config, training.campaign_config(training._json(current)))
