@@ -1,11 +1,22 @@
 # Campaign handoff
 
-Snapshot after the v4 hybrid run and [PPO pilot](plan.md#ppo-training).
-Read [AGENTS.md](../AGENTS.md) before changing anything. Leave training
-stopped unless requested.
+## Start here
+
+PPO finished at **update 1500 of 1500**. The dashboard was idle, the
+game was closed and no assessment or retry was pending. The earlier
+nine-update continuation is complete. Read [AGENTS.md](../AGENTS.md)
+and recheck the dashboard before acting. Leave training stopped unless
+requested. The last code change on `main` was `fd4449f`.
+
+If asked what to investigate next, start with the
+[training and holdout results](plan.md#ppo-training). The learner recorded
+97 training victories across 1500 updates, but no victories on the ten
+full-campaign panels. Check where runs end in Acts 2 and 3 and report
+invalid trials separately. No further training method has been chosen.
 
 For reported training bugs, the user wants a focused fix, a brief
-test and a short completion message. Leave unrelated work for later.
+test and a short completion message. For speed work, prioritize seconds
+saved on full updates and report measured percentage gains frequently.
 
 ## Resume safely
 
@@ -13,19 +24,25 @@ test and a short completion message. Leave unrelated work for later.
   [Dashboard](http://127.0.0.1:8766/#simulator) on the PC, or the existing
   private [Tailscale route](../README.md#phone-access) on the phone. No
   live game window required. Never send live input or change the game save.
-- PPO run `1855907281086845` reached **1491 updates** with 59 Act 1
-  assessments. Update 1492 exhausted the original three reserves. A
-  disposable copy completed it on the fourth reserve. Nine more updates
-  reach the existing target of 1500. The earlier update 500 recovery copy
-  is under `runs/ppo-baseline-1855907281086845-u500/`. The requested
-  continuation targets update 1500 with expanded training and outcome
-  rewards only. Check the dashboard before acting. The user controls
-  stop and resume. See the [matched timings and bonus pilot](plan.md#ppo-training).
+- PPO run `1855907281086845` has **60 Act 1 assessments and 10 full
+  campaign assessments**. Expanded training is on and the optional free
+  relic bonus is off. The local resumable learner and optimizer are in
+  `runs/simulator-dashboard/ppo-training.sqlite3`. The recovery copy in
+  `runs/ppo-baseline-1855907281086845-u500/` is from update 500.
+  If the user requests more training, use **Simulator → PPO → Continue**
+  and enter the number of additional updates. **New run** starts over.
+- Update 1492 previously exhausted its three reserve maps. The final
+  attempt (`SPIREP239`, draw `4231494953`) hit an unsupported popup in
+  Trial → Double Down. Commit `fd4449f` extended per-slot recovery to
+  seven reserves. The saved update used the fourth round and recorded
+  40 completed games and six replacements. The native popup remains
+  unsupported. Never score an incomplete game or silently change its action.
+- See the [matched timings and bonus pilot](plan.md#ppo-training).
   The faster campaign host takes effect automatically when a job starts.
   The matched 12-update continuation took 58.452 s versus 81.637 s.
   Median warm time was 4.251 s including learning and saves. Assessments,
   startup and late campaigns can increase the time for a full session.
-  [Live Play](http://127.0.0.1:8766/#live) defaults to the latest saved
+- [Live Play](http://127.0.0.1:8766/#live) defaults to the latest saved
   PPO update and also offers earlier evaluated updates. Keep the game
   closed until the user launches it. The update 270 backup under
   `runs/route-1855907281086845-u270/` is for [replay](plan.md#ppo-update-271).
@@ -36,6 +53,9 @@ test and a short completion message. Leave unrelated work for later.
   [PPO](../README.md#ppo-training) is a separate simulator tab with a
   separate checkpoint. Never use **Campaign > New run** to start PPO.
   Choose **Campaign** in Live Play for the existing champion list.
+
+## Earlier runs and live setup
+
 - Previous run `1005279504291770` completed **500 generations**. Generation 472,
   model #19 led qualification. The supported game assembly is back.
   Spire Observer 0.6.0 is installed. The verified 0.5.0 backup is under
@@ -104,17 +124,23 @@ test and a short completion message. Leave unrelated work for later.
   Both generation 500 champion cases matched. Two isolated replays of
   generation 501 matched and were never saved. The 20 frozen assessment
   reports are separate from the database.
-- Check current state first. If busy, leave it running. **Continue** adds
-  generations with the original settings. **New run** defaults to 50 models,
-  500 generations with adaptive maps, learned embeddings and the reward
-  curriculum. Hybrid learning starts unchecked.
-  It replaces the resumable population on first successful save.
-  Do not start either without user
-  direction. A cancelled job can resume from the last completed generation.
+
+## Check the dashboard
+
+If busy, leave it running. In the genetic Campaign tab, **Continue** adds
+generations with the original settings. **New run** defaults to 50 models,
+500 generations with adaptive maps, learned embeddings and the reward
+curriculum. Hybrid learning starts unchecked. A new run replaces the
+resumable population on first successful save. Do not start either
+without user direction. A cancelled job can resume from the last
+completed generation.
 
 ```powershell
 $s = Invoke-RestMethod http://127.0.0.1:8766/api/benchmarks
 $s.busy
+$s.ppo | Select-Object run_id,status,update,target,extended,relic_bonus,blocked,error
+$s.ppo.assessments | Select-Object -Last 1
+$s.ppo.campaign_assessments | Format-Table update,valid,invalid,clears,act3,victories
 $s.act | Select-Object status,generation,target,limit,error
 ```
 
@@ -122,7 +148,7 @@ If the server is offline, see [Windows setup](../README.md#simulator-benchmark).
 The existing private server uses `--port 8766 --tailscale` with
 `--isolated-simulator "D:\Steam\steamapps\common\Slay the Spire 2"`.
 Check for an existing process first. Look for recent dashboard logs under `runs/`.
-The active database is `runs/simulator-dashboard/act-training.sqlite3`.
+The separate genetic Campaign database is `runs/simulator-dashboard/act-training.sqlite3`.
 Use read-only SQLite for inspection and SQLite backup to a disposable
 directory for save/reload tests. Never commit local runs, logs or weights.
 
@@ -142,11 +168,12 @@ The legal mask comes from verified simulator data, never screenshots.
   a separate 20-map qualification for the archive. V4 measures fights after
   optional rewards to schedule early maps. Keep holdouts out of calibration.
   Legacy runs retain their saved ranking and breeding rules.
-- [PPO](../src/ppo_training.py) starts a single v4 learner. Each update
-  uses 40 games across all 20 training maps. Only complete batches can
-  update the policy. Every 25 updates the frozen policy plays the Act 1
-  panel after the checkpoint commits. Continue restores Adam and resumes
-  a missing assessment before collecting new training data.
+- [PPO](../src/ppo_training.py) trains one v4 learner on 40 complete games
+  per update. Original mode plays each of 20 maps twice. Expanded mode
+  uses 40 distinct maps, with up to ten revisits from recent training
+  and the rest from a 500-seed pool. Frozen evaluations run every 25
+  updates for Act 1 and every 100 expanded updates for the full campaign.
+  Continue restores Adam and finishes any pending evaluation first.
 - [Worker](../src/act_worker.py): keep isolation, host pins, weight digests
   and 64-trial cap. Row 16 is the grid maximum. The boss can be on
   row 15 in Act 2 and row 14 in Act 3.
@@ -208,8 +235,10 @@ node --test tests/trial_progress.test.cjs
 
 ## Open work
 
-1. Verify an Act 3 victory on a native trace. [Update 271](plan.md#ppo-update-271)
-   reached two different Act 3 bosses and lost both fights.
+1. Inspect the first recorded PPO training victory at update 663 in
+   the saved batch evidence. Compare later-act outcomes against frozen
+   evaluations. A recorded training win alone cannot establish performance
+   on unseen maps. Keep the holdouts out of training and model selection.
 2. Investigate remaining simulator errors from the first worker traceback:
    event fights beyond Dense Vegetation, The Lantern Key and Battleworn Dummy,
    ambiguous roster or hand, death or

@@ -154,6 +154,21 @@ of reward choices against the earlier policy remains open.
 
 ### PPO training
 
+- [x] Run `1855907281086845` completed update 1500 with expanded training
+  and the optional relic bonus off. The dashboard recorded 97 campaign
+  victories in training, starting at update 663. The final frozen Act 1
+  assessment had 43 wins in 49 valid games and one invalid trial.
+  The separate full-campaign assessment at 1500 had 44 valid and six
+  invalid games. Of the valid games, 39 cleared Act 1, nine reached
+  Act 3 and none won the campaign. Across all ten full-campaign reports
+  (600–1500), 70 of 460 valid games reached Act 3 with zero victories.
+  The reports reuse the same 50 holdout maps. Exclude the 40 invalid
+  games from outcome rates.
+- [x] Recover exhausted PPO reserves in `fd4449f`. All 39 focused tests
+  in `tests.test_ppo_training` and `tests.test_ppo_maps` passed. A disposable
+  copy resumed at 1491, completed 1492 and reloaded identical learner
+  bytes. The subsequent dashboard run reached 1500. See the
+  [handoff](handoff.md#resume-safely) for the remaining popup limitation.
 - [x] Compare expanded updates 501–512 against `49fb349`, from the same
   archived update 500. Each arm completed 480 campaigns with the same
   seven reserved replacements. All 12 packed learners matched byte for
