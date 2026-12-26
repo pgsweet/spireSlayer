@@ -262,7 +262,7 @@ def play(call, model, seed, draw, *, verbose=False, limit=ACT_STEPS, network=Non
             for key, name in visible.items():
                 _require((not initial or key in roster) and roster.setdefault(key, name) == name,
                          "Reused combat ID")
-            view, _ = _pilot_view(obs)
+            view, player = _pilot_view(obs)
             won = None if obs.get("outstanding_choice") else _combat(view, legal, act_index=act_index)
             if initial:
                 _require(won and all(row["outcome"] == "defeated" for row in frame["enemy_outcomes"]),
@@ -287,7 +287,12 @@ def play(call, model, seed, draw, *, verbose=False, limit=ACT_STEPS, network=Non
                     if metrics is not None:
                         metrics.record_boss(frames[boss_start:])
                 if recorder is not None:
-                    recorder.fight_result(won)
+                    if recorder.long_term:
+                        for key, stat in (("current_hp", "hp"), ("max_hp", "max_hp")):
+                            _require(_number(state[key]) == _number(obs["visible"][key]) == _number(player[stat]),
+                                     "Conflicting post-fight HP")
+                    recorder.fight_result(won, act=act_index, depth=len(route), hp=state["current_hp"],
+                                          maximum=state.get("max_hp"))
                 if not won:
                     return finish(False, damage_bonus(frames, fight_start))
                 if route[-1]["point_type"] == "Elite" and confirmed_kill:
@@ -319,6 +324,9 @@ def play(call, model, seed, draw, *, verbose=False, limit=ACT_STEPS, network=Non
             choice = (decision.sample(model, rng) if gradient is None else
                       decision.sample(model, rng, gradient=gradient))
             if recorder is not None and not decision.forced:
+                if recorder.long_term:
+                    _require(max(0, _number(obs["visible"]["floor"]) - 1) == len(route),
+                             "Decision floor disagrees with route")
                 recorder.record(frame, choice, act_index)
         except ValueError as exc:
             exc.add_note(f"Act {act_index + 1}, step {i}, {kind}, after {choice}, legal={len(legal)}")

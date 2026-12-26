@@ -6,7 +6,7 @@ from hashlib import sha256
 
 import numpy as np
 
-from . import act_embeddings, act_map, linked_policy as linked
+from . import act_embeddings, act_map, decision_context as context, linked_policy as linked
 from .act_embeddings import CARD, RELIC, EmbeddingPolicy
 from .act_menus import KINDS as ROOM_KINDS, SPHERE_TOOLS, menu_options
 from .act_prompts import KINDS as PROMPTS, card_picks, follow_up
@@ -20,6 +20,7 @@ VERSION = 2
 EMBEDDING_VERSION = act_embeddings.VERSION
 MENU_VERSION = 4
 ATTENTION_VERSION = 5
+CONTEXT_VERSION = 6
 KINDS = ROOM_KINDS + PROMPTS
 BITS = act_embeddings.WIDTH
 MAX_MENU = 128
@@ -51,6 +52,8 @@ MENU_BYTES = EMBEDDING_BYTES + 8 * _HIDDEN * (MENU_INPUTS - INPUTS)
 EXTRA_POTIONS = 5
 ATTENTION_INPUTS = MENU_INPUTS + EXTRA_POTIONS * BITS
 _ATTENTION_HEADER = b"ACT5QK\xf8\x7f"
+CONTEXT_INPUTS = ATTENTION_INPUTS + context.SHARED + MAX_MENU * context.DETAIL
+_CONTEXT_HEADER = b"ACT6CX\xf8\x7f"
 
 
 class MenuPolicy(EmbeddingPolicy):
@@ -91,28 +94,34 @@ class MenuPolicy(EmbeddingPolicy):
 class AttentionPolicy(MenuPolicy):
     """PPO-only shared legal-action scorer. V4 remains the legacy learner."""
 
-    def __init__(self, seed):
+    inputs = ATTENTION_INPUTS
+    header = _ATTENTION_HEADER
+
+    @staticmethod
+    def shapes():
         from .attention import SHAPES
+        return SHAPES
+
+    def __init__(self, seed):
         rng = np.random.default_rng(seed)
-        for name, shape in SHAPES.items():
+        for name, shape in self.shapes().items():
             scale = 1 if name == "_embeddings" else shape[0] ** -0.5
             setattr(self, name, rng.normal(0, scale, shape) if name != "bias" else np.zeros(shape))
 
     def _parameters(self):
-        from .attention import SHAPES
-        return tuple(getattr(self, name) for name in SHAPES)
+        return tuple(getattr(self, name) for name in self.shapes())
 
     def _topology(self):
-        from .attention import HIDDEN, SHAPES
-        for name, shape in SHAPES.items():
+        from .attention import HIDDEN
+        for name, shape in self.shapes().items():
             p = getattr(self, name)
             _require(type(p) is np.ndarray and p.shape == shape and p.dtype == np.float64
                      and np.isfinite(p).all(), "Invalid attention parameters")
-        return ATTENTION_INPUTS, HIDDEN, ACTIONS
+        return self.inputs, HIDDEN, ACTIONS
 
     def _readout(self, observation, legal_mask, *, prefix=None):
         from .attention import Forward
-        _require(isinstance(observation, np.ndarray) and observation.shape == (ATTENTION_INPUTS,)
+        _require(isinstance(observation, np.ndarray) and observation.shape == (self.inputs,)
                  and observation.dtype.kind in "iuf" and np.isfinite(observation).all()
                  and isinstance(legal_mask, np.ndarray) and legal_mask.shape == (ACTIONS,)
                  and legal_mask.dtype == np.bool_ and legal_mask.any(), "Invalid attention input")
@@ -120,7 +129,20 @@ class AttentionPolicy(MenuPolicy):
         return result.hidden[0], result.probs[0]
 
 
+class ContextPolicy(AttentionPolicy):
+    """V6 adds observation and interaction projections to the V5 parameter layout."""
+    inputs = CONTEXT_INPUTS
+    header = _CONTEXT_HEADER
+
+    @staticmethod
+    def shapes():
+        from .attention import CONTEXT_SHAPES
+        return CONTEXT_SHAPES
+
+
 def version(model):
+    if isinstance(model, ContextPolicy):
+        return CONTEXT_VERSION
     if isinstance(model, AttentionPolicy):
         return ATTENTION_VERSION
     if isinstance(model, MenuPolicy):
@@ -130,9 +152,9 @@ def version(model):
 
 def pack(model):
     """Preserve the legacy C-order float64 stream. Tag the extended layout."""
-    if type(model) is AttentionPolicy:
+    if type(model) in (AttentionPolicy, ContextPolicy):
         model._topology()
-        return _ATTENTION_HEADER + b"".join(p.astype("<f8", copy=False).tobytes() for p in model._parameters())
+        return model.header + b"".join(p.astype("<f8", copy=False).tobytes() for p in model._parameters())
     inputs = MENU_INPUTS if isinstance(model, MenuPolicy) else INPUTS
     _require(type(model) in (NeuralPolicy, EmbeddingPolicy, MenuPolicy)
              and model._topology() == (inputs, _HIDDEN, ACTIONS)
@@ -145,12 +167,14 @@ def pack(model):
 
 def unpack(data):
     _require(type(data) is bytes, "Invalid Act weight payload")
-    if data.startswith(_ATTENTION_HEADER):
-        from .attention import POLICY_BYTES as size, SHAPES
+    if data.startswith((_ATTENTION_HEADER, _CONTEXT_HEADER)):
+        from .attention import POLICY_BYTES as attention_size, CONTEXT_BYTES
+        cls, size = ((ContextPolicy, CONTEXT_BYTES) if data.startswith(_CONTEXT_HEADER)
+                     else (AttentionPolicy, attention_size))
         _require(len(data) == size, "Invalid attention payload")
-        model = AttentionPolicy.__new__(AttentionPolicy)
-        offset = len(_ATTENTION_HEADER)
-        for name, shape in SHAPES.items():
+        model = cls.__new__(cls)
+        offset = len(cls.header)
+        for name, shape in cls.shapes().items():
             values = np.frombuffer(data, "<f8", int(np.prod(shape)), offset)
             setattr(model, name, values.astype(np.float64, copy=True).reshape(shape))
             offset += values.nbytes
@@ -203,13 +227,15 @@ def _inventory(cards, items):
     return deck / 10, upgrades / 10, relics / 5
 
 
-def _context(state, embeddings=None, *, out=None, extra=None):
+def _context(state, embeddings=None, *, out=None, extra=None, details=None, act_index=0):
     hp, maximum = _number(state["current_hp"]), _number(state["max_hp"])
     limit = MAX_POTIONS + (EXTRA_POTIONS if extra is not None else 0)
     _require(0 < hp <= maximum and state["deck"] and len(state["potions"]) <= limit,
              "Invalid visible inventory")
     # Validate before caching: True and 1 otherwise produce equal tuple keys.
     cards = tuple((c["model_id"], _number(c["upgrades"])) for c in state["deck"])
+    if details is not None:
+        context.state(details, state, act_index, cards)
     encode_inventory = _inventory if embeddings is None else embeddings.inventory
     inventory = encode_inventory(cards, tuple(state["relics"]))
     if out is None:
@@ -417,13 +443,18 @@ def _encode_decision(frame, legal, act_index, *, campaign=False, model=None, tra
         _require(legal and not obs["terminal"], "Expected a live decision")
         shared = isinstance(model, MenuPolicy)
         attention = isinstance(model, AttentionPolicy)
-        encoded = np.zeros(ATTENTION_INPUTS if attention else MENU_INPUTS if shared else INPUTS, dtype=np.float32)
+        encoded = np.zeros(model.inputs if attention else MENU_INPUTS if shared else INPUTS, dtype=np.float32)
+        detailed = isinstance(model, ContextPolicy)
+        if detailed:
+            options_start = ATTENTION_INPUTS + context.SHARED
+            details = encoded[options_start:].reshape(MAX_MENU, context.DETAIL)
         vector = encoded[:INPUTS]
         slots = [None] * ACTIONS
         offset = linked.INPUTS
         embeddings = model if isinstance(model, EmbeddingPolicy) else None
         _context(obs["visible"], embeddings if trace is None else trace, out=vector[offset:offset + _CONTEXT],
-                 extra=encoded[MENU_INPUTS:] if attention else None)
+                 extra=encoded[MENU_INPUTS:ATTENTION_INPUTS] if attention else None,
+                 details=encoded[ATTENTION_INPUTS:] if detailed else None, act_index=act_index)
         offset += _CONTEXT
         kind = obs["decision"]["kind"]
         extended = False
@@ -462,6 +493,8 @@ def _encode_decision(frame, legal, act_index, *, campaign=False, model=None, tra
                 rows[0, -3:] = (choice["min_select"] / MAX_MENU, choice["max_select"] / MAX_MENU,
                                 len(choice["selected_ids"]) / MAX_MENU)
             for i, item in enumerate(choice["options"], 1):
+                if detailed:
+                    context.level(details[i], item.get("upgrades"))
                 name = _name(item["model_id"])
                 source = embeddings if trace is None else trace.at(_menu_column(i))
                 rows[i, len(KINDS):-3] = _identity(name) if source is None else source.embedding(CARD, name)
@@ -473,6 +506,8 @@ def _encode_decision(frame, legal, act_index, *, campaign=False, model=None, tra
             rows = vector[-MAX_MENU * _OPTION:].reshape(MAX_MENU, _OPTION)
             for i, (key, action, identity, cost) in enumerate(options):
                 params = legal[key]["parameters"]
+                if detailed:
+                    context.offer(details[i], obs, action, params)
                 slots[MENU + i] = key
                 rows[i, KINDS.index(action)] = 1
                 if identity:

@@ -1,4 +1,4 @@
-"""Clipped PPO with a training-only critic and optional V5 outcome prediction."""
+"""Clipped PPO with a training-only critic and optional outcome prediction."""
 
 from copy import deepcopy
 from dataclasses import dataclass
@@ -15,6 +15,7 @@ from .act_one import _require
 
 VERSION = "ppo-v1"
 ATTENTION_VERSION = "ppo-v2"
+CONTEXT_VERSION = "ppo-v3"
 OUTCOME_WEIGHT = 0.1
 EPOCHS = 3
 MINIBATCH = 256
@@ -39,6 +40,16 @@ _AUXILIARY = (attention.VALUE + 1, 4)  # value, fight survival, act clear, victo
 _AUX_SIZE = int(np.prod(_AUXILIARY))
 _V5_PARAMETERS = (attention.POLICY_BYTES - len(act._ATTENTION_HEADER)) // 8 + _AUX_SIZE
 ATTENTION_BYTES = _HEADER.size + attention.POLICY_BYTES + 8 * (_AUX_SIZE + 2 * _V5_PARAMETERS) + 32
+_CONTEXT_TAG = CONTEXT_VERSION.encode().ljust(8, b"\0")
+_LONG = (attention.VALUE + 1, 8)  # V5 plus fight HP, next boss, five floors, remaining progress
+_LONG_SIZE = int(np.prod(_LONG))
+_V6_PARAMETERS = (attention.CONTEXT_BYTES - len(act._CONTEXT_HEADER)) // 8 + _LONG_SIZE
+CONTEXT_BYTES = _HEADER.size + attention.CONTEXT_BYTES + 8 * (_LONG_SIZE + 2 * _V6_PARAMETERS) + 32
+_FORMATS = {
+    act.MenuPolicy: (_TAG, STATE_BYTES, act.MENU_BYTES, (_CRITIC,), _PARAMETERS),
+    act.AttentionPolicy: (_ATTENTION_TAG, ATTENTION_BYTES, attention.POLICY_BYTES, _AUXILIARY, _V5_PARAMETERS),
+    act.ContextPolicy: (_CONTEXT_TAG, CONTEXT_BYTES, attention.CONTEXT_BYTES, _LONG, _V6_PARAMETERS),
+}
 
 
 @dataclass
@@ -53,12 +64,12 @@ class State:
         return (*self.actor._parameters(), self.critic)
 
     def validate(self):
-        larger = type(self.actor) is act.AttentionPolicy
-        topology = (act.ATTENTION_INPUTS, attention.HIDDEN) if larger else (act.MENU_INPUTS, act._HIDDEN)
-        _require(type(self.actor) in (act.MenuPolicy, act.AttentionPolicy) and
+        larger = isinstance(self.actor, act.AttentionPolicy)
+        topology = (self.actor.inputs, attention.HIDDEN) if larger else (act.MENU_INPUTS, act._HIDDEN)
+        _require(type(self.actor) in _FORMATS and
                  self.actor._topology() == (*topology, act.ACTIONS)
                  and type(self.step) is int and 0 <= self.step < 2**63
-                 and type(self.critic) is np.ndarray and self.critic.shape == (_AUXILIARY if larger else (_CRITIC,)),
+                 and type(self.critic) is np.ndarray and self.critic.shape == _FORMATS[type(self.actor)][3],
                  "Invalid PPO state")
         params = self.parameters()
         _require(len(params) == len(self.first) == len(self.second), "Invalid PPO optimizer size")
@@ -71,35 +82,57 @@ class State:
 
 def initialize(actor):
     """Start a fresh optimizer. Do not attach training state to the supplied policy."""
-    _require(type(actor) in (act.MenuPolicy, act.AttentionPolicy), "Expected a PPO policy")
-    critic = np.zeros(_AUXILIARY if type(actor) is act.AttentionPolicy else _CRITIC)
+    _require(type(actor) in _FORMATS, "Expected a PPO policy")
+    critic = np.zeros(_FORMATS[type(actor)][3])
     params = (*actor._parameters(), critic)
     state = State(deepcopy(actor), critic, *(tuple(np.zeros_like(w) for w in params) for _ in range(2)))
     state.validate()
     return state
 
 
+def upgrade(state):
+    """Extend a verified V5 learner on private copies, with no initial policy shift."""
+    state.validate()
+    _require(type(state.actor) is act.AttentionPolicy, "Only V5 can upgrade to V6")
+    actor = act.ContextPolicy.__new__(act.ContextPolicy)
+    for name, shape in actor.shapes().items():
+        setattr(actor, name, getattr(state.actor, name).copy() if name in attention.SHAPES else np.zeros(shape))
+
+    def expand(critic):
+        result = np.zeros(_LONG)
+        result[:, :critic.shape[1]] = critic
+        return result
+
+    def extend(moments):
+        return (*(v.copy() for v in moments[:-1]), np.zeros_like(actor.composition),
+                np.zeros_like(actor.interaction), expand(moments[-1]))
+
+    result = State(actor, expand(state.critic), extend(state.first), extend(state.second), state.step)
+    result.validate()
+    return result
+
+
 def pack(state):
     """Fixed-width, checksummed actor, critic and Adam moments in little-endian order."""
     state.validate()
-    tag = _ATTENTION_TAG if type(state.actor) is act.AttentionPolicy else _TAG
+    tag = _FORMATS[type(state.actor)][0]
     data = b"".join([_HEADER.pack(tag, state.step), act.pack(state.actor),
                      *(w.astype("<f8", copy=False).tobytes() for w in (state.critic, *state.first, *state.second))])
     return data + sha256(data).digest()
 
 
 def unpack(data):
-    larger = type(data) is bytes and data.startswith(_ATTENTION_TAG)
-    _require(type(data) is bytes and len(data) == (ATTENTION_BYTES if larger else STATE_BYTES)
-             and (larger or data.startswith(_TAG))
-             and sha256(memoryview(data)[:-32]).digest() == data[-32:], "Invalid PPO checkpoint")
+    cls = next((kind for kind, fmt in _FORMATS.items() if type(data) is bytes and data.startswith(fmt[0])), None)
+    _require(cls is not None, "Invalid PPO checkpoint")
+    _, length, actor_size, shape, count = _FORMATS[cls]
+    _require(len(data) == length and sha256(memoryview(data)[:-32]).digest() == data[-32:], "Invalid PPO checkpoint")
     _, step = _HEADER.unpack_from(data)
-    start = _HEADER.size + (attention.POLICY_BYTES if larger else act.MENU_BYTES)
+    start = _HEADER.size + actor_size
     actor = act.unpack(data[_HEADER.size:start])
-    size = _AUX_SIZE if larger else _CRITIC
-    count = _V5_PARAMETERS if larger else _PARAMETERS
+    _require(type(actor) is cls, "Mismatched PPO checkpoint")
+    size = int(np.prod(shape))
     values = np.frombuffer(data, "<f8", count=size + 2 * count, offset=start).astype(np.float64, copy=True)
-    critic = values[:size].reshape(_AUXILIARY if larger else (_CRITIC,))
+    critic = values[:size].reshape(shape)
     offsets = np.cumsum([w.size for w in actor._parameters()])
 
     def moments(block):
@@ -247,7 +280,7 @@ def _loss(batch, advantage, target):
 
 
 def _outcome_loss(logits, labels):
-    """Binary cross entropy on observed results only. Targets never enter the actor."""
+    """Cross entropy on observed results, with fractional targets for HP and progress."""
     mask = labels != -1
     count = mask.sum()
     error = np.logaddexp(0, logits) - labels * logits
@@ -288,7 +321,7 @@ def update(state, trajectories, seed, cancelled, *, extended=False, relic_bonus=
              "Expected on-policy PPO trajectories")
     rng = np.random.default_rng(seed)
     samples, advantages = [], []
-    larger = type(state.actor) is act.AttentionPolicy
+    larger = isinstance(state.actor, act.AttentionPolicy)
     labels = []
     fingerprint = None
     for path in trajectories:
@@ -318,9 +351,16 @@ def update(state, trajectories, seed, cancelled, *, extended=False, relic_bonus=
 
     if larger:
         labels = np.asarray(labels)
-        _require(labels.shape == (len(samples), 3) and labels.dtype.kind == "i"
-                 and np.isin(labels[:, 0], [-1, 0, 1]).all() and np.isin(labels[:, 1:], [0, 1]).all(),
+        context = isinstance(state.actor, act.ContextPolicy)
+        _require(labels.shape == (len(samples), 7 if context else 3)
+                 and (labels.dtype.kind in "if" if context else labels.dtype.kind == "i")
+                 and np.isin(labels[:, 0], [-1, 0, 1]).all() and np.isin(labels[:, 1:3], [0, 1]).all(),
                  "Invalid PPO outcomes")
+        if context:
+            hp, progress = labels[:, 3], labels[:, 6]
+            _require(np.isin(labels[:, 4:6], [-1, 0, 1]).all()
+                     and ((hp == -1) | ((hp >= 0) & (hp <= 1))).all()
+                     and ((progress >= 0) & (progress <= 1)).all(), "Invalid long-term outcomes")
     adv = np.asarray(advantages)
     targets = adv + np.array([s.value for s in samples])
     std = adv.std()

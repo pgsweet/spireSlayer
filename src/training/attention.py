@@ -1,4 +1,4 @@
-"""V5 shared legal-action attention. The collector and PPO use the same forward pass."""
+"""Shared legal-action attention. The collector and PPO use the same forward pass."""
 
 from math import prod
 
@@ -38,6 +38,13 @@ SHAPES = dict(context=(_GLOBAL, HIDDEN), spatial=(_SPATIAL, HIDDEN), bias=(HIDDE
               token=(_TOKEN, KEY), kind=(_CELL + act.MAX_MENU, KEY), query=(HIDDEN, KEY),
               state=(HIDDEN, KEY), mix=(KEY, KEY), score=(KEY,), _embeddings=emb._SHAPE)
 POLICY_BYTES = len(act._ATTENTION_HEADER) + 8 * sum(map(prod, SHAPES.values()))
+CONTEXT_SHAPES = dict(SHAPES, composition=(act.context.SHARED + BITS, HIDDEN),
+                      interaction=(act.context.DETAIL + 2 * BITS, KEY))
+CONTEXT_BYTES = len(act._CONTEXT_HEADER) + 8 * sum(map(prod, CONTEXT_SHAPES.values()))
+# Position of the pooled learned deck and relic vectors in the shared input.
+_DECK = linked.HEADER + 4 + BITS
+_RELICS = _DECK + 2 * BITS
+_OFFER_DATA = act.ATTENTION_INPUTS + act.context.SHARED
 
 
 def _layout():
@@ -114,7 +121,7 @@ class Forward:
             start = end
         bottles = g[:, _BASE:_BASE + BITS]
         bottles[:] = x[:, _POTIONS:_COMBAT].reshape(len(x), -1, BITS).sum(axis=1)
-        bottles += x[:, act.MENU_INPUTS:].reshape(len(x), -1, BITS).sum(axis=1)
+        bottles += x[:, act.MENU_INPUTS:act.ATTENTION_INPUTS].reshape(len(x), -1, BITS).sum(axis=1)
         c = self.combat = np.flatnonzero(modes == _COMBAT_MODE)
         if c.size:
             start = _BASE + BITS
@@ -150,8 +157,13 @@ class Forward:
                 region = slice(act_map.INPUTS, None)
             self.spatial.append((ids, features, region))
             base[ids] += features @ model.spatial[region]
+        keys = self.tokens @ model.token + model.kind[self.kinds]
+        if isinstance(model, act.ContextPolicy):
+            self._context_features(x, owner, slot)
+            base += self.inventory @ model.composition
+            keys += self.interaction @ model.interaction
         h = self.h = np.tanh(base)
-        self.keys = np.tanh(self.tokens @ model.token + model.kind[self.kinds])
+        self.keys = np.tanh(keys)
         self.q = (h @ model.query) / np.sqrt(WIDTH)
         dots = (self.keys * self.q[owner]).reshape(-1, HEADS, WIDTH).sum(axis=2)
         weights = np.exp(dots - np.maximum.reduceat(dots, self.starts, axis=0)[owner])
@@ -166,6 +178,23 @@ class Forward:
         self.probs = np.zeros(mask.shape)
         self.probs[self.legal] = scores / self.reduce(scores)[owner]
         _require(np.isfinite(self.probs).all(), "Nonfinite attention logits")
+
+    def _context_features(self, x, owner, slot):
+        """Pair each identity with its upgrade level and the learned relic inventory."""
+        self.deck = self.inputs[:, _DECK:_DECK + BITS]
+        self.relics = self.inputs[:, _RELICS:_RELICS + BITS]
+        self.inventory = np.column_stack((x[:, act.ATTENTION_INPUTS:_OFFER_DATA], self.deck * self.relics))
+        meta = np.zeros((len(slot), act.context.DETAIL))
+        if self.menus.size:
+            offers = self.kinds == _OFFER
+            rows = x[:, _OFFER_DATA:].reshape(len(x), act.MAX_MENU, act.context.DETAIL)
+            meta[offers] = rows[owner[offers], slot[offers] - act.MENU]
+        play = self.kinds == _PLAY
+        meta[play, 2] = self.tokens[play, _CARD - 2]
+        meta[play, 3] = 1
+        self.level = meta[:, 2:3]
+        identity = self.tokens[:, :BITS]
+        self.interaction = np.column_stack((meta, identity * self.level, identity * self.relics[owner]))
 
     def reduce(self, rows):
         return np.add.reduceat(rows, self.starts, axis=0)
@@ -184,7 +213,7 @@ class Batch(Forward):
         self.actions = np.arange(len(samples)), np.array([s.action for s in samples])
         self.old = np.zeros(self.mask.shape)
         self.old[self.mask] = np.concatenate([s.old for s in samples])
-        x = self.scratch = np.zeros((len(samples), act.ATTENTION_INPUTS))
+        x = self.scratch = np.zeros((len(samples), state.actor.inputs))
         for i, sample in enumerate(samples):
             x[i, sample.cols] = sample.values
         self.table = _Table(samples)
@@ -223,8 +252,17 @@ class Batch(Forward):
         for ids, features, region in self.spatial:
             spatial[region] = features.T @ base[ids]
         context = self.inputs.T @ base
-        table = self._embedding_gradient(base @ model.context.T, dk @ model.token[:BITS].T)
-        return context, spatial, base.sum(axis=0), dtoken, dkind, dquery, dstate, dmix, dscore, table, critic
+        g, item = base @ model.context.T, dk @ model.token[:BITS].T
+        extra = ()
+        if isinstance(model, act.ContextPolicy):
+            extra = self.inventory.T @ base, self.interaction.T @ dk
+            cross = base @ model.composition[-BITS:].T
+            level, held = np.split(dk @ model.interaction[-2 * BITS:].T, 2, axis=1)
+            item += level * self.level + held * self.relics[owner]
+            g[:, _DECK:_DECK + BITS] += cross * self.relics
+            g[:, _RELICS:_RELICS + BITS] += cross * self.deck + self.reduce(held * self.tokens[:, :BITS])
+        table = self._embedding_gradient(g, item)
+        return context, spatial, base.sum(axis=0), dtoken, dkind, dquery, dstate, dmix, dscore, table, *extra, critic
 
     def _embedding_gradient(self, g, item):
         # Only inventory, hand and offer identity columns refer to trainable embeddings.

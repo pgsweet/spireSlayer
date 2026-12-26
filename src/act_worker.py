@@ -153,15 +153,17 @@ def _read_lease(root):
 
 
 def _payload_size(version):
-    if type(version) is int and version == act.ATTENTION_VERSION:
-        from .training.attention import POLICY_BYTES as attention_size
-        return attention_size
+    if type(version) is int and version in (act.ATTENTION_VERSION, act.CONTEXT_VERSION):
+        from .training import attention
+        return attention.CONTEXT_BYTES if version == act.CONTEXT_VERSION else attention.POLICY_BYTES
     sizes = {act.VERSION: POLICY_BYTES, act.EMBEDDING_VERSION: act.EMBEDDING_BYTES, act.MENU_VERSION: act.MENU_BYTES}
     _require(type(version) is int and version in sizes, "Invalid Act version")
     return sizes[version]
 
 
 def payload_version(data):
+    if data.startswith(act._CONTEXT_HEADER):
+        return act.CONTEXT_VERSION
     if data.startswith(act._ATTENTION_HEADER):
         return act.ATTENTION_VERSION
     if len(data) == act.MENU_BYTES:
@@ -171,7 +173,7 @@ def payload_version(data):
 
 def _valid_extension(header):
     seed, draw, network, version, _, mode = header
-    if version not in (act.MENU_VERSION, act.ATTENTION_VERSION):
+    if version not in (act.MENU_VERSION, act.ATTENTION_VERSION, act.CONTEXT_VERSION):
         return False
     if mode == PRACTICE:
         return seed in TRAINING_POOL and version == act.MENU_VERSION
@@ -213,7 +215,7 @@ def _trial(play, call, request, *, holdout=False, campaign=False, ppo=False, ppo
     seed, draw, network, version, digest, payload = request
     limit = max(species.SIZES) if campaign or holdout else NETWORKS
     if ppo or ppo_eval:
-        _require(campaign and network == 0 and version in (act.MENU_VERSION, act.ATTENTION_VERSION),
+        _require(campaign and network == 0 and version in (act.MENU_VERSION, act.ATTENTION_VERSION, act.CONTEXT_VERSION),
                  "Invalid PPO request")
     _require(seed in _seed_pool(holdout, ppo, ppo_eval, independent) and type(draw) is int and 0 <= draw < 2**32
              and (not independent or draw in PPO_TEST_DRAWS)
@@ -357,7 +359,7 @@ def run_practice(runtime, population, seed, draw, progress, cancelled):
 def run_rollouts(runtime, model, schedule, progress, cancelled, *, reserves=(), critic=None):
     """Play independent draws using one frozen policy. Preserve schedule order for training."""
     _require(isinstance(runtime, _Lanes) and runtime.campaign and runtime.lanes
-             and type(model) in (act.MenuPolicy, act.AttentionPolicy) and isinstance(schedule, (list, tuple))
+             and type(model) in (act.MenuPolicy, act.AttentionPolicy, act.ContextPolicy) and isinstance(schedule, (list, tuple))
              and 1 <= len(schedule) <= 100
              and all(isinstance(item, (list, tuple)) and len(item) == 2
                      and item[0] in _PPO_TRAINING and type(item[1]) is int and 0 <= item[1] < 2**32
@@ -381,7 +383,8 @@ def run_rollouts(runtime, model, schedule, progress, cancelled, *, reserves=(), 
 def run_ppo_holdout(lanes, model, draw, progress, cancelled, *, independent=False):
     """Evaluate one frozen actor on every held-out campaign, without recording trajectories."""
     _require(isinstance(lanes, _Lanes) and lanes.campaign and lanes.lanes
-             and type(model) in (act.MenuPolicy, act.AttentionPolicy) and type(draw) is int and 0 <= draw < 2**32,
+             and type(model) in (act.MenuPolicy, act.AttentionPolicy, act.ContextPolicy)
+             and type(draw) is int and 0 <= draw < 2**32,
              "Invalid PPO evaluation")
     _require(type(independent) is bool and (not independent or draw in PPO_TEST_DRAWS),
              "Invalid independent evaluation draw")
