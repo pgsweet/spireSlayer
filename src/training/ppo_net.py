@@ -120,9 +120,17 @@ class Batch:
         self.mask = np.stack([s.mask for s in samples])
         self.actions = np.arange(len(samples)), np.array([s.action for s in samples])
         self.old = np.stack([s.old for s in samples])
-        x = np.zeros((len(samples), act.MENU_INPUTS))
+        # Reuse the same column-major scratch space for the input derivative.
+        # Both passes gather or scatter complete columns for dense products.
+        x = self.scratch = np.zeros((len(samples), act.MENU_INPUTS), order="F")
+        used = np.zeros(act.MENU_INPUTS, dtype=bool)
         for i, s in enumerate(samples):
             x[i, s.cols] = s.values
+            cols = s.cols
+            if x[i, act.INPUTS]:
+                # Shared menus replace their raw option columns with the pool.
+                cols = cols[(cols < _START) | (cols >= act.INPUTS)]
+            used[cols] = True
         self.table = _Table(samples)
         self.table.insert(x, model._embeddings)
         self.shared = shared = np.flatnonzero(x[:, act.INPUTS])
@@ -138,9 +146,9 @@ class Batch:
             self.counts = np.bincount(owner)
             x[shared, _START:act.INPUTS] = 0
             x[shared, _POOL] = options.sum(axis=1) / self.visible[:, None]
+            used[_POOL] |= x[shared, _POOL].any(axis=0)
         # Omit zero padding from dense products. Keep trainable zero inputs in the
         # derivative even when every instance of that input is currently zero.
-        used = x.any(axis=0)
         used[self.table.locations[1].ravel()] = True
         self.columns = np.flatnonzero(used)
         self.features = x[:, self.columns]
@@ -178,7 +186,7 @@ class Batch:
             dz[self.shared] = np.add.reduceat(choice, self.starts, axis=0)
         dw1 = np.zeros_like(model._w1)
         dw1[:, self.columns] = dz.T @ self.features
-        dx = np.zeros((len(dz), act.MENU_INPUTS))
+        dx = self.scratch
         dx[:, self.columns] = dz @ self.weights
         if self.shared.size:
             # Every visible option contributes to the mean, including masked picks.

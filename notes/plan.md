@@ -171,6 +171,41 @@ of reward choices against the earlier policy remains open.
   median warm evaluation 0.905 s (50.01×) and median warm training with
   breeding and saves 1.149 s. Trace and checkpoint comparisons passed.
   This ratio measures worker reuse on the fixed Act 1 workload.
+- [x] Run the [matched comparison](../tests/check_ppo.py) with run ID 7.
+  All three methods used 1,680 training games without retries. PPO started
+  from the same weights as the first member of each 25-model population.
+  Compare the final PPO policy to each population's qualification leader.
+  All 50 held-out Act 1 maps were valid for all methods on each draw.
+
+| Training method | Training budget | Mean floor on 71001 | Mean floor on 71002 | Bosses in 100 games | Act 1 wins |
+| --- | --- | ---: | ---: | ---: | ---: |
+| PPO | 42 updates | 10.54 | 9.36 | 12 | 0 |
+| Evolution | 24 generations | 6.64 | 5.88 | 0 | 0 |
+| Hybrid | 14 generations | 5.54 | 4.94 | 0 | 0 |
+
+PPO reached higher floors on both draws. It also took longer to train.
+The first comparison took 181.82 s for PPO, 56.89 s for evolution and
+49.94 s for hybrid. These are training timings excluding builds and
+evaluation. Other tests overlapped part of the PPO run. The two draws
+reuse the same 50 maps. This measures a single short training seed,
+and does not establish an advantage at equal wall time or over the
+existing generation 330 campaign.
+
+- [x] Reuse the PPO input buffer during backpropagation and index active
+  input columns while constructing the minibatch. A repeat of the same
+  42 updates took 146.67 s, including 6.50 s for the first update, with
+  median warm update 3.33 s. It matched the original final actor bytes,
+  155,893 learned decisions, 1,896 optimizer steps and update 25 evaluation.
+  The first 25 updates took 83.05 s against 91.19 s in the original
+  standalone pilot. These timings vary with machine load.
+  Updates 2–10 averaged 3,049 decisions and took a median 2.61 s.
+  Updates 33–42 averaged 4,322 decisions and took a median 3.86 s.
+  The learning phase alone rose from 405 to 472 microseconds per
+  decision. More decisions accounted for much of the longer updates.
+
+- [ ] Repeat on independent initializations. Compare at equal wall time
+  as well as equal game counts and track boss clears on held-out maps.
+  Keep a hand-scoring architecture change separate from the optimizer test.
 
 ### Hybrid training experiment
 

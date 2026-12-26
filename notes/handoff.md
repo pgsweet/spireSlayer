@@ -115,7 +115,7 @@ combat and rewards. No hand-coded strategy, action labels or seed inputs.
 The legal mask comes from verified simulator data, never screenshots.
 
 - The [scheduler](../src/act_training.py) gives all parents the same
-  2, 5, 10 or 20 maps. A failed trial
+  set of maps. Current adaptive runs use 2, 3, 5 or 10 maps. A failed trial
   can trigger up to three whole-batch retries on the same maps with a new
   common draw. Validation errors stop the job. Never score partial batches.
 - [Campaign](../src/campaign.py) and [pilot](../tests/check_act_pilot.py)
@@ -123,6 +123,11 @@ The legal mask comes from verified simulator data, never screenshots.
   a separate 20-map qualification for the archive. V4 measures fights after
   optional rewards to schedule early maps. Keep holdouts out of calibration.
   Legacy runs retain their saved ranking and breeding rules.
+- [PPO](../src/ppo_training.py) starts a single v4 learner. Each update
+  uses 40 games across all 20 training maps. Only complete batches can
+  update the policy. Every 25 updates the frozen policy plays the Act 1
+  panel after the checkpoint commits. Continue restores Adam and resumes
+  a missing assessment before collecting new training data.
 - [Worker](../src/act_worker.py): keep isolation, host pins, weight digests
   and 64-trial cap. Row 16 is the grid maximum, not a universal boss row.
   Generation 515 failed before saving because Act 2 ended on row 15.

@@ -46,6 +46,25 @@ class MathTests(TestCase):
             p = actor.probabilities(decision.vector, decision.mask)
             np.testing.assert_allclose(updated.probs[i], p, atol=1e-14, rtol=0)
 
+    def test_sparse_columns_and_gradients_survive_scratch_reuse(self):
+        # Exercise both pooled menus and ordinary rows with zero-valued trainable lookups.
+        self.state.actor._embeddings.fill(0)
+        batch = ppo_net.Batch(self.state, self.samples)
+        dense = batch.scratch.copy()
+        expected = dense.any(axis=0)
+        expected[batch.table.locations[1].ravel()] = True
+        np.testing.assert_array_equal(batch.columns, np.flatnonzero(expected))
+        np.testing.assert_array_equal(batch.features, dense[:, expected])
+        _, logits, values = ppo._loss(batch, self.rng.normal(size=len(self.samples)),
+                                      self.rng.normal(size=len(self.samples)))
+        gradients = batch.backward(logits, values)
+        self.assertTrue(gradients[-2].any())
+        # Prior derivatives in the buffer must not leak into subsequent gradients.
+        batch.scratch.fill(np.nan)
+        for a, b in zip(gradients, batch.backward(logits, values), strict=True):
+            np.testing.assert_array_equal(a, b)
+        np.testing.assert_array_equal(batch.features, dense[:, expected])
+
     def test_spatial_and_sixth_enemy_outputs_stay_distinct_from_shared_menus(self):
         combat = visible(combat_frame())
         enemies = combat["observation"]["combat"]["creatures"]

@@ -607,7 +607,9 @@ See [rollout regressions](tests/test_ppo_rollout.py).
 [PPO](src/training/ppo.py) uses the same v4 actor and a training-only
 scalar critic. [Minibatches](src/training/ppo_net.py) trace embedding
 lookups in the production encoder, then rebuild each lookup from current
-weights on every pass. The critic uses the mean hidden state over legal
+weights on every pass. The backward pass reuses the input buffer. Gather
+features before overwriting it and keep zero-valued embedding columns
+in the gradient. The critic uses the mean hidden state over legal
 candidates for shared menus. Old probabilities and values are calculated
 with the frozen collector. Compute advantages separately for each complete
 campaign with zero terminal value, gamma 1, lambda 0.97 and 100 displayed
