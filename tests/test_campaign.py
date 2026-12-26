@@ -216,6 +216,17 @@ class CampaignTests(unittest.TestCase):
         self.assertEqual(self.calls[-2:], [action_id, "end"])
         obs["combat"]["phase"] = "Start"
         self.assertEqual(self.attempt(frames)["acts"][0]["kills"], 1)
+        # The terminal boss recheck must use the same policy capacity as the original decision.
+        wide = deepcopy(frames)
+        belt = wide[-3]["observation"]["visible"]["potions"]
+        belt[:] = [None] * 6
+        actor = AttentionPolicy(41)
+        self.assertEqual(self.attempt(wide, actor)["acts"][0]["kills"], 1)
+        with self.assertRaisesRegex(ValueError, "Invalid visible inventory"):
+            self.attempt(wide)
+        belt.extend([None] * 5)
+        with self.assertRaisesRegex(ValueError, "Invalid visible inventory"):
+            self.attempt(wide, actor)
         invalid = opening_fight()
         invalid[-2]["observation"]["combat"]["phase"] = "Start"
         with self.assertRaisesRegex(ValueError, "opening"):
@@ -294,7 +305,7 @@ class CampaignTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Premature outcome"):
             self.attempt(frames)
 
-    def attempt(self, frames):
+    def attempt(self, frames, actor=None):
         steps = iter(frames)
         self.calls = []
 
@@ -311,7 +322,7 @@ class CampaignTests(unittest.TestCase):
             return reply
 
         with patch("tests.check_act_pilot.verify_decision"):
-            return play(call, policy(0), "test", 42, network=0, campaign=True)
+            return play(call, actor if actor is not None else policy(0), "test", 42, network=0, campaign=True)
 
     def test_dense_vegetation_routes_rewards_and_counts_only_observed_kills(self):
         result = self.attempt(campaign(event_fight=True))

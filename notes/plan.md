@@ -154,6 +154,87 @@ of reward choices against the earlier policy remains open.
 
 ### PPO training
 
+#### V7 combat and live follow-ups
+
+- [x] Add [V7 combat attention](../README.md#v7-combat-attention) with 591,664
+  actor parameters and ten training-only outcome predictions. Track
+  possible basic Strike finishes, defensive choices, full HP rests, gold
+  and the Cheese event outside learning. Expanded updates sample 40
+  distinct maps from 2,000, with at most eight Act 3 revisits. The recurring
+  campaign panel has 100 maps. The two-draw independent panel has 500.
+- [x] Install Observer 0.8.0 with verified combat overlay support for
+  generated cards, simple grids, discard and exhaust choices. The
+  previous 0.6.0 files are backed up. Offline fixtures cover selection,
+  follow-ups and parent action completion.
+- [ ] Verify Skill Potion, Attack Potion, Headbutt and partial selections
+  in a supervised game. No live gameplay was performed during development.
+- [x] Recover genuine row-17 boss layouts and turn-start kills using
+  verified map edges and independent opening rosters. On the original
+  200-map panel, replay both fixed draws with each frozen V6 actor.
+  The table uses all valid trials after these fixes. No replacements.
+
+  | Saved update | Invalid before | Invalid after | Act 1 clears | Reached Act 3 | Reached final boss | Won |
+  | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+  | 900 | 32 | 1 | 350 | 177 | 77 | 4 / 399 |
+  | 1,000 | 36 | 0 | 339 | 168 | 68 | 2 / 400 |
+
+  The sole remaining invalid was Trial Double Down on `SPIREY031`,
+  draw 73001. Confirming would abandon the run. It remains unscored.
+  These few wins give limited evidence about differences in strength.
+- [x] Upgrade a disposable copy of V6 update 1,000. Action probabilities
+  matched on all 17 synthetic scenarios before learning. All 50 Act 1 trials and
+  49 previously valid recurring campaigns matched exactly. `SPIREX049`
+  changed from invalid to confirmed death. On 100 recurring campaign
+  maps the upgraded actor cleared Act 1 in 87 games, reached Act 3 in
+  51 and won none. All trials were valid.
+- [x] Recheck boss card choices using the same model that collected
+  the trial. The independent panel exposed a larger potion belt on
+  `SPIREV016` (draw 73001) that the legacy five-slot limit rejected
+  after the fight. The replay now completes. The legacy limit remains
+  in force for older policies.
+- [x] Run the frozen V6 update 1,000 actor after migration to V7, before
+  any further learning, on 500 independent maps with two fixed draws.
+  All 400 results on the original 200 maps matched V6 exactly. Of 997
+  valid campaigns, 833 cleared Act 1, 435 reached Act 3, 179 reached
+  its boss and six won. Three abandon confirmations remained unscored
+  (`SPIREV067` and `SPIREV119` on draw 73001, `SPIREV191` on 73002).
+  No maps were replaced and the learner remained byte-identical.
+- [x] Compare four expanded updates on copies of the same V6 learner
+  with the relic bonus off. Both checkpoints reloaded exactly, retained
+  the original actor and reproduced four trajectories with fresh and
+  reused workers. Each model used its own training schedule.
+
+  | Measure | V6 | V7 |
+  | --- | ---: | ---: |
+  | Build and verification, seconds | 5.353 | 5.585 |
+  | First full update, seconds | 14.829 | 16.157 |
+  | Median subsequent update, seconds | 8.331 | 9.387 |
+  | Four updates including learning and saves, seconds | 40.987 | 43.465 |
+  | Decisions | 66,015 | 67,876 |
+  | Later-act revisits | 64 | 32 |
+  | Invalid attempts replaced | 2 | 1 |
+  | Reached Act 3 | 75 | 82 |
+  | Campaign victories | 2 / 160 | 2 / 160 |
+
+  V7 took 6.0% longer overall. Its 160 games included 74 Defends
+  and 42 finishing Strike choices in 166 estimated finish opportunities,
+  897 Defends in 4,488 choices with known nonattacking intents,
+  153 heals at 153 full-health sites offering Smith, 1,752 gold takes
+  and 1,339 skips, and 10 Search versus 11 Gorge choices. Finish
+  estimates exclude powers and omit relics and on-play effects.
+  These are decisions from a short pilot. Improved play is unproven.
+- [x] The final matched Act 1 speed check passed the 50× gate at
+  64.52×. Build and verification took 5.204 s, fresh processes 38.194 s,
+  the first pooled batch 4.414 s, median warm evaluation 0.592 s and
+  median warm training including breeding and saves 0.840 s. The PPO
+  timings above measure separate three-act training jobs.
+- [x] Repeat the two-room check. Three 200-case batches matched the
+  baseline at 20.10×, 20.16× and 20.37×. Cold start including setup
+  took 12.190 s. Eight reused traces matched fresh workers. The
+  mid-trial reset was rejected.
+
+#### Earlier PPO experiments
+
 - [x] Evaluate V5 update 500 on 200 independent maps with two fixed
   draws. Of 396 valid campaigns, 325 cleared Act 1, 57 cleared Act 2,
   nine reached the Act 3 boss and one won. Two Trial abandonment prompts
@@ -198,7 +279,7 @@ of reward choices against the earlier policy remains open.
   The two versions have distinct practice schedules. V6 took 26.2% longer
   overall. Three V6 replacements followed invalid map points and three
   followed incomplete enemy records involving Living Shield and Turret
-  Operator. Both checks still reject those cases. A first pass before
+  Operator. Both checks rejected those cases at that time. A first pass before
   reusing the training buffer took 37.382 and 44.712 seconds respectively
   with the same counts. Buffer reuse improved an isolated 12,320-decision
   optimizer test with byte-identical results. A full-session speedup and

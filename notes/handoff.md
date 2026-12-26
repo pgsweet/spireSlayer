@@ -2,26 +2,24 @@
 
 ## Start here
 
-PPO V5 finished at **update 500 of 500**. The dashboard was idle and
-the game closed. Read [AGENTS.md](../AGENTS.md) and recheck the dashboard
-before acting. Leave the active learner stopped unless requested.
-The optional [V6 upgrade](../README.md#v6-attention) was tested only
-on disposable copies. Before learning, it reproduced both saved
-50-game assessments exactly. The matched Act 1 speed check passed at
-71.19×. See [timings and checks](plan.md#ppo-training).
-The refreshed dashboard verified the V5 learner, both assessment panels
-and the Campaign and two-room histories. Final checks passed 597 Python
-tests, 46 offline Live Play tests and 56 JavaScript tests.
+The refreshed dashboard was idle at **PPO V6 update 1,000 of 1,000**.
+The game was closed. Read [AGENTS.md](../AGENTS.md)
+and recheck the dashboard before acting. Leave the active learner stopped
+unless requested. The optional [V7 upgrade](../README.md#v7-combat-attention)
+was verified on disposable copies. See the [comparisons](plan.md#v7-combat-and-live-follow-ups).
+The current V6 actor won 2/400 independent attempts. Update 900 won
+4/399 valid attempts. Hold these maps out of training and selection.
 
-Start with the [training and holdout results](plan.md#ppo-training).
-V5 won four of 20,000 training games. At update 500 it won once in 396
-valid attempts on the separate 200-map evaluation. Of those 396, 325
-cleared Act 1, 57 reached Act 3 and nine reached its boss. Four attempts
-were unscored. Keep this set out of training and checkpoint selection.
-Measure V6 on the same frozen evaluation after further training.
-The speed comparison alone cannot establish a win-rate improvement.
-Use [paired probes](../live/ppo_probe.py) to track intent, rest and
-gold choices during training. No strategic overrides were added.
+V7 adds combat attention, three turn and fight outcome targets, 2,000
+training seeds and diagnostic counts under **Recent updates**. It took
+6% longer overall than V6 on four complete updates per model. The test
+still showed defensive choices on possible finishing turns, full-health
+heals and skipped gold. No strategic overrides were added. Compare these
+measurements after the first 100 V7 updates with the relic bonus off.
+Review the first recurring 100-map campaign assessment alongside the
+frozen baseline. The [synthetic probes](../live/ppo_probe.py) include exact and one-short
+damage controls. Offline checks passed 625 Python tests, 50 Live Play
+tests and 58 JavaScript tests.
 
 For reported training bugs, the user wants a focused fix, a brief
 test and a short completion message. For speed work, prioritize seconds
@@ -33,17 +31,18 @@ saved on full updates and report measured percentage gains frequently.
   [Dashboard](http://127.0.0.1:8766/#simulator) on the PC, or the existing
   private [Tailscale route](../README.md#phone-access) on the phone. No
   live game window required. Never send live input or change the game save.
-- PPO run `3322684396578780` has **20 Act 1 assessments and five full
+- PPO run `3322684396578780` has **40 Act 1 assessments and ten full
   campaign assessments**. Expanded training is on and the optional free
   relic bonus is off. The local resumable learner and optimizer are in
-  `runs/simulator-dashboard/ppo-training.sqlite3`. The recovery copy in
-  `runs/ppo-baseline-3322684396578780-u500/` was verified at V5 update 500.
+  `runs/simulator-dashboard/ppo-training.sqlite3`. Recovery copies under `runs/`
+  include `ppo-baseline-3322684396578780-u1000/` for V6 and
+  `ppo-baseline-3322684396578780-u500/` for V5.
   The older V4 run `1855907281086845` finished at update 1500.
   If the user requests more training, use **Simulator → PPO → Continue**
-  and enter the number of additional updates. Choose **Upgrade to V6**
-  explicitly to preserve the V5 weights and optimizer and add the new
+  and enter the number of additional updates. Choose **Upgrade to V7**
+  explicitly to preserve the V6 weights and optimizer and add the new
   features. The first successful save makes the transition one-way in the
-  working database. Evaluated V5 actors remain available for Live Play.
+  working database. Evaluated V5 and V6 actors remain available for Live Play.
   New run starts from scratch. Keep all baseline copies separate.
 - V4 update 1492 previously exhausted its three reserve maps. The final
   attempt (`SPIREP239`, draw `4231494953`) hit an unsupported popup in
@@ -73,8 +72,10 @@ saved on full updates and report measured percentage gains frequently.
 
 - Previous run `1005279504291770` completed **500 generations**. Generation 472,
   model #19 led qualification. The supported game assembly is back.
-  Spire Observer 0.6.0 is installed. The 0.7.0 build with visible V6
-  offer and route data passed offline checks and remains uninstalled.
+  Spire Observer 0.8.0 is installed with the visible offer and route
+  data from 0.7.0 and combat card follow-ups. The verified 0.6.0
+  backup is in `runs/SpireObserver-0.6.0-before-0.8.0/`. Supervised
+  playtesting of these controls remains open.
   The verified 0.5.0 backup is under
   `runs/SpireObserver-0.5.0-before-card-purpose`. The restarted dashboard
   loaded the same run, 20 assessments and two-room generation 20.
@@ -155,7 +156,7 @@ completed generation.
 ```powershell
 $s = Invoke-RestMethod http://127.0.0.1:8766/api/benchmarks
 $s.busy
-$s.ppo | Select-Object run_id,status,update,target,attention,context,extended,relic_bonus,blocked,error
+$s.ppo | Select-Object run_id,status,update,target,attention,context,combat,extended,relic_bonus,blocked,error
 $s.ppo.assessments | Select-Object -Last 1
 $s.ppo.campaign_assessments | Format-Table update,valid,invalid,clears,act3,victories
 $s.act | Select-Object status,generation,target,limit,error
@@ -185,18 +186,20 @@ The legal mask comes from verified simulator data, never screenshots.
   a separate 20-map qualification for the archive. V4 measures fights after
   optional rewards to schedule early maps. Keep holdouts out of calibration.
   Legacy runs retain their saved ranking and breeding rules.
-- [PPO](../src/ppo_training.py) trains one V4, V5 or V6 learner on 40 complete
+- [PPO](../src/ppo_training.py) trains one V4–V7 learner on 40 complete
   games per update. Original mode plays each of 20 maps twice. Expanded mode
   uses 40 distinct maps, with up to ten revisits for V4/V5 and 16 for
   V6. V6 favors maps with repeated Act 2 or Act 3 boss or elite losses.
-  The rest come from a 500-seed pool. Frozen evaluations run every 25
+  V7 reserves up to eight Act 3 revisits and draws at least 32 maps
+  uniformly from the rest of a 2,000-seed pool. Earlier expanded modes
+  use 500 seeds. Frozen evaluations run every 25
   updates for Act 1 and every 100 expanded updates for the full campaign.
   Continue restores the model and Adam and finishes any pending evaluation
-  first. The optional independent 200-map evaluation is a separate CLI
+  first. The optional independent evaluation (500 maps in V7, 200 earlier) is a separate CLI
   check with no dashboard writes or replacement seeds.
 - [Worker](../src/act_worker.py): keep isolation, host pins, weight digests
-  and 64-trial cap. Row 16 is the grid maximum. The boss can be on
-  row 15 in Act 2 and row 14 in Act 3.
+  and 64-trial cap. The input grid has 16 rows. The boss can be on
+  rows 15–17 in Act 2 and 14–17 in Act 3.
   Generation 515 failed before saving because Act 2 ended on row 15.
   Fixed in `6638e33`; no manual retry or database repair is pending.
   See [contracts and migrations](../CODE_BIBLE.md#campaign-training).
