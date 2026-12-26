@@ -16,6 +16,7 @@ from .act_one import _require
 VERSION = "ppo-v1"
 ATTENTION_VERSION = "ppo-v2"
 CONTEXT_VERSION = "ppo-v3"
+COMBAT_VERSION = "ppo-v4"
 OUTCOME_WEIGHT = 0.1
 EPOCHS = 3
 MINIBATCH = 256
@@ -45,7 +46,13 @@ _LONG = (attention.VALUE + 1, 8)  # V5 plus fight HP, next boss, five floors, re
 _LONG_SIZE = int(np.prod(_LONG))
 _V6_PARAMETERS = (attention.CONTEXT_BYTES - len(act._CONTEXT_HEADER)) // 8 + _LONG_SIZE
 CONTEXT_BYTES = _HEADER.size + attention.CONTEXT_BYTES + 8 * (_LONG_SIZE + 2 * _V6_PARAMETERS) + 32
+_COMBAT_TAG = COMBAT_VERSION.encode().ljust(8, b"\0")
+_COMBAT = (attention.VALUE + 1, 11)  # V6 plus defeat this turn, HP loss and fight duration
+_COMBAT_SIZE = int(np.prod(_COMBAT))
+_V7_PARAMETERS = (attention.COMBAT_BYTES - len(act._COMBAT_HEADER)) // 8 + _COMBAT_SIZE
+COMBAT_BYTES = _HEADER.size + attention.COMBAT_BYTES + 8 * (_COMBAT_SIZE + 2 * _V7_PARAMETERS) + 32
 _FORMATS = {
+    act.CombatPolicy: (_COMBAT_TAG, COMBAT_BYTES, attention.COMBAT_BYTES, _COMBAT, _V7_PARAMETERS),
     act.MenuPolicy: (_TAG, STATE_BYTES, act.MENU_BYTES, (_CRITIC,), _PARAMETERS),
     act.AttentionPolicy: (_ATTENTION_TAG, ATTENTION_BYTES, attention.POLICY_BYTES, _AUXILIARY, _V5_PARAMETERS),
     act.ContextPolicy: (_CONTEXT_TAG, CONTEXT_BYTES, attention.CONTEXT_BYTES, _LONG, _V6_PARAMETERS),
@@ -94,18 +101,32 @@ def upgrade(state):
     """Extend a verified V5 learner on private copies, with no initial policy shift."""
     state.validate()
     _require(type(state.actor) is act.AttentionPolicy, "Only V5 can upgrade to V6")
-    actor = act.ContextPolicy.__new__(act.ContextPolicy)
-    for name, shape in actor.shapes().items():
-        setattr(actor, name, getattr(state.actor, name).copy() if name in attention.SHAPES else np.zeros(shape))
+    return _extend(state, act.ContextPolicy, ("composition", "interaction"))
+
+
+def upgrade_combat(state):
+    """Keep V6 predictions exact until the new output projections learn."""
+    state.validate()
+    _require(type(state.actor) is act.ContextPolicy, "Only V6 can upgrade to V7")
+    return _extend(state, act.CombatPolicy, attention.COMBAT_OUTPUTS)
+
+
+def _extend(state, cls, outputs):
+    actor = cls(seed=0)
+    old = state.actor.shapes()
+    for name in old:
+        setattr(actor, name, getattr(state.actor, name).copy())
+    for name in outputs:
+        getattr(actor, name).fill(0)
 
     def expand(critic):
-        result = np.zeros(_LONG)
+        result = np.zeros(_FORMATS[cls][3])
         result[:, :critic.shape[1]] = critic
         return result
 
     def extend(moments):
-        return (*(v.copy() for v in moments[:-1]), np.zeros_like(actor.composition),
-                np.zeros_like(actor.interaction), expand(moments[-1]))
+        added = actor._parameters()[len(old):]
+        return (*(v.copy() for v in moments[:-1]), *(np.zeros_like(v) for v in added), expand(moments[-1]))
 
     result = State(actor, expand(state.critic), extend(state.first), extend(state.second), state.step)
     result.validate()
@@ -193,6 +214,7 @@ class Prepared:
     menus: list
     pickups: tuple
     outcomes: list | None = None
+    diagnostics: dict | None = None
 
     def __len__(self):
         return len(self.samples)
@@ -228,8 +250,12 @@ def prepare(case, fingerprint, packet, actor, critic):
     samples = []
     outcomes = [] if isinstance(actor, act.AttentionPolicy) else None
     path = rollout.unpack(case, fingerprint, packet, frozen, samples=samples, outcomes=outcomes)
+    diagnostics = None
+    if isinstance(actor, act.CombatPolicy):
+        from . import decision_stats
+        diagnostics = decision_stats.count(path)
     return Prepared(fingerprint, critic.copy(), samples, [row[2] for row in path], _menus(path),
-                    relic_pickups(path), outcomes)
+                    relic_pickups(path), outcomes, diagnostics)
 
 
 def _menus(path):
@@ -352,7 +378,7 @@ def update(state, trajectories, seed, cancelled, *, extended=False, relic_bonus=
     if larger:
         labels = np.asarray(labels)
         context = isinstance(state.actor, act.ContextPolicy)
-        _require(labels.shape == (len(samples), 7 if context else 3)
+        _require(labels.shape == (len(samples), state.critic.shape[1] - 1 if context else 3)
                  and (labels.dtype.kind in "if" if context else labels.dtype.kind == "i")
                  and np.isin(labels[:, 0], [-1, 0, 1]).all() and np.isin(labels[:, 1:3], [0, 1]).all(),
                  "Invalid PPO outcomes")
@@ -361,6 +387,11 @@ def update(state, trajectories, seed, cancelled, *, extended=False, relic_bonus=
             _require(np.isin(labels[:, 4:6], [-1, 0, 1]).all()
                      and ((hp == -1) | ((hp >= 0) & (hp <= 1))).all()
                      and ((progress >= 0) & (progress <= 1)).all(), "Invalid long-term outcomes")
+        if isinstance(state.actor, act.CombatPolicy):
+            extra = labels[:, 7:]
+            _require(np.isin(extra[:, 0], [-1, 0, 1]).all()
+                     and ((extra == -1) | ((extra >= 0) & (extra <= 1))).all()
+                     and ((extra == -1) == (extra[:, :1] == -1)).all(), "Invalid combat outcomes")
     adv = np.asarray(advantages)
     targets = adv + np.array([s.value for s in samples])
     std = adv.std()

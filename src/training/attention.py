@@ -21,6 +21,7 @@ _MENU = _MAP + act_map.INPUTS
 _POTIONS = linked.INPUTS + 4 + 4 * BITS
 _CARD = BITS + 1 + linked.CARD_WIDTH
 _FOE = linked.ENEMY_WIDTH + 3 * BITS
+_HAND_DIVISOR, _FOE_DIVISOR = 5, 3
 # Option identity first in all token types, then properties, then the actual target.
 _ITEM = max(_CARD, act._OPTION)
 _TOKEN = _ITEM + _FOE
@@ -41,6 +42,15 @@ POLICY_BYTES = len(act._ATTENTION_HEADER) + 8 * sum(map(prod, SHAPES.values()))
 CONTEXT_SHAPES = dict(SHAPES, composition=(act.context.SHARED + BITS, HIDDEN),
                       interaction=(act.context.DETAIL + 2 * BITS, KEY))
 CONTEXT_BYTES = len(act._CONTEXT_HEADER) + 8 * sum(map(prod, CONTEXT_SHAPES.values()))
+# V7 reuses V6 observations. Project each entity before pooling so its
+# attributes stay associated, even when none of the legal moves target it.
+_UNIT = 16
+_RESOURCES = slice(2, 6 + linked.STATS)
+COMBAT_SHAPES = dict(CONTEXT_SHAPES, hand_encoder=(_CARD, _UNIT), foe_encoder=(_FOE, _UNIT),
+                     resource_encoder=(_RESOURCES.stop - _RESOURCES.start, _UNIT),
+                     combat_state=(3 * _UNIT, HIDDEN), combat_key=(_UNIT, KEY))
+COMBAT_OUTPUTS = ("combat_state", "combat_key")
+COMBAT_BYTES = len(act._COMBAT_HEADER) + 8 * sum(map(prod, COMBAT_SHAPES.values()))
 # Position of the pooled learned deck and relic vectors in the shared input.
 _DECK = linked.HEADER + 4 + BITS
 _RELICS = _DECK + 2 * BITS
@@ -124,10 +134,12 @@ class Forward:
         bottles += x[:, act.MENU_INPUTS:act.ATTENTION_INPUTS].reshape(len(x), -1, BITS).sum(axis=1)
         c = self.combat = np.flatnonzero(modes == _COMBAT_MODE)
         if c.size:
+            hand = x[c[:, None, None], _HAND_COLS]
+            foes = x[c[:, None, None], _ENEMY_COLS]
             start = _BASE + BITS
-            g[c, start:start + _CARD] = x[c[:, None, None], _HAND_COLS].sum(axis=1, dtype=float) / 5
+            g[c, start:start + _CARD] = hand.sum(axis=1, dtype=float) / _HAND_DIVISOR
             start += _CARD
-            g[c, start:start + _FOE] = x[c[:, None, None], _ENEMY_COLS].sum(axis=1, dtype=float) / 3
+            g[c, start:start + _FOE] = foes.sum(axis=1, dtype=float) / _FOE_DIVISOR
         m = self.menus = np.flatnonzero(modes == _MENU_MODE)
         if m.size:
             # The encoder packs ordinary menu rows consecutively, including
@@ -162,6 +174,8 @@ class Forward:
             self._context_features(x, owner, slot)
             base += self.inventory @ model.composition
             keys += self.interaction @ model.interaction
+        if c.size and isinstance(model, act.CombatPolicy):
+            self._combat_features(x, owner, hand, foes, base, keys)
         h = self.h = np.tanh(base)
         self.keys = np.tanh(keys)
         self.q = (h @ model.query) / np.sqrt(WIDTH)
@@ -202,6 +216,32 @@ class Forward:
         np.multiply(identity, self.level, out=self.interaction[:, -2 * BITS:-BITS])
         held = self.relics if len(x) == 1 else self.relics[owner]
         np.multiply(identity, held, out=self.interaction[:, -BITS:])
+
+    def _combat_features(self, x, owner, hand, foes, base, keys):
+        """Share encoders between all visible entities and each legal item/target pair."""
+        model, c = self.model, self.combat
+        self.hand, self.foes = hand, foes
+        self.resources = x[c, _RESOURCES]
+        # No biases here. Absent cards, enemies and targets contribute exactly zero.
+        self.cards = np.tanh(hand @ model.hand_encoder)
+        self.enemies = np.tanh(foes @ model.foe_encoder)
+        cards = self.cards.sum(axis=1) / _HAND_DIVISOR
+        enemies = self.enemies.sum(axis=1) / _FOE_DIVISOR
+        resources = self.resources @ model.resource_encoder
+        self.battle = np.concatenate((cards, enemies, resources), axis=1)
+        base[c] += self.battle @ model.combat_state
+        if c.size == len(x):
+            self.moves, self.move_starts = slice(None), self.starts
+        else:
+            # Compact mixed minibatches. Order within each legal action set is unchanged.
+            self.moves = np.flatnonzero(self.kinds <= _TARGET)
+            self.move_starts = np.searchsorted(self.moves, self.starts[c])
+            owner = np.searchsorted(c, owner[self.moves])
+        moves = self.tokens[self.moves]
+        self.items, self.targets = moves[:, :_CARD], moves[:, _ITEM:]
+        pairs = self.items @ model.hand_encoder + self.targets @ model.foe_encoder
+        self.cross = np.tanh(pairs + (cards + enemies + resources)[owner])
+        keys[self.moves] += self.cross @ model.combat_key
 
     def reduce(self, rows):
         return np.add.reduceat(rows, self.starts, axis=0)
@@ -271,17 +311,43 @@ class Batch(Forward):
             item += level * self.level + held * self.relics[owner]
             g[:, _DECK:_DECK + BITS] += cross * self.relics
             g[:, _RELICS:_RELICS + BITS] += cross * self.deck + self.reduce(held * self.tokens[:, :BITS])
-        table = self._embedding_gradient(g, item)
+        hand_delta = None
+        if isinstance(model, act.CombatPolicy):
+            combat, hand_delta = self._combat_gradient(base, dk, item)
+            extra += combat
+        table = self._embedding_gradient(g, item, hand_delta)
         return context, spatial, base.sum(axis=0), dtoken, dkind, dquery, dstate, dmix, dscore, table, *extra, critic
 
-    def _embedding_gradient(self, g, item):
+    def _combat_gradient(self, base, dk, item):
+        model, c = self.model, self.combat
+        if not c.size:
+            return tuple(np.zeros(shape) for name, shape in COMBAT_SHAPES.items()
+                         if name not in CONTEXT_SHAPES), None
+        dbase, dkeys = base[c], dk[self.moves]
+        dpair = (dkeys @ model.combat_key.T) * (1 - self.cross ** 2)
+        # Each pool feeds both the state projection and every action in that state.
+        pooled = (dbase @ model.combat_state.T).reshape(len(c), 3, _UNIT)
+        pooled += np.add.reduceat(dpair, self.move_starts, axis=0)[:, None, :]
+        dcards = pooled[:, :1] * (1 - self.cards ** 2) / _HAND_DIVISOR
+        denemies = pooled[:, 1:2] * (1 - self.enemies ** 2) / _FOE_DIVISOR
+        hand = self.items.T @ dpair + self.hand.reshape(-1, _CARD).T @ dcards.reshape(-1, _UNIT)
+        foe = self.targets.T @ dpair + self.foes.reshape(-1, _FOE).T @ denemies.reshape(-1, _UNIT)
+        resources = self.resources.T @ pooled[:, 2]
+        item[self.moves] += dpair @ model.hand_encoder[:BITS].T
+        gradients = hand, foe, resources, self.battle.T @ dbase, self.cross.T @ dkeys
+        return gradients, dcards @ model.hand_encoder[:BITS].T
+
+    def _embedding_gradient(self, g, item, hand_delta):
         # Only inventory, hand and offer identity columns refer to trainable embeddings.
         dx = self.scratch
         dx[self.table.locations] = 0
         dx[:, linked.INPUTS:_POTIONS] = g[:, linked.HEADER:linked.HEADER + _POTIONS - linked.INPUTS]
         if self.combat.size:
             start = _BASE + BITS
-            dx[self.combat[:, None, None], _HAND_COLS[:, :BITS]] = g[self.combat, None, start:start + BITS] / 5
+            cards = g[self.combat, None, start:start + BITS] / _HAND_DIVISOR
+            if hand_delta is not None:
+                cards = cards + hand_delta
+            dx[self.combat[:, None, None], _HAND_COLS[:, :BITS]] = cards
         if self.menus.size:
             m = self.menus
             options = dx[:, _MENU:act.INPUTS].reshape(len(dx), -1, act._OPTION)
