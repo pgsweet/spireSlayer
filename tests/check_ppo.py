@@ -39,7 +39,8 @@ def replay(root, run, directory, draws, *, extended=None):
         extended = history[-1].get("extended", False)
     retries = act_worker.PPO_RESERVES if extended else store.RETRIES
     seeds = {draw: seed for retry in range(retries + 1)
-             for seed, draw in store.schedule(run, n, retry, history=history if extended else None)}
+             for seed, draw in store.schedule(run, n, retry, history=history if extended else None,
+                                               context=isinstance(state.actor, act_policy.ContextPolicy))}
     _require(all(d in seeds for d in draws), "Draw outside next PPO update")
     pairs = [(seeds[d], d) for d in draws]
     with act_worker.prepared(root, campaign=True) as lanes:
@@ -91,6 +92,66 @@ def compare_bonus(root, run, directory, updates):
                 report[name] = dict(seconds=times, **totals,
                                     panel=store.campaign_summary(job.update, rows))
         return dict(start=start, updates=updates, games_per_arm=updates * store.GAMES, arms=report)
+
+
+def compare_context(root, run, directory, updates):
+    """Time expanded V5 and V6 from the same learner. Each uses its own practice schedule."""
+    _require(type(updates) is int and 2 <= updates <= store.INTERVAL, "Expected 2 to 25 updates")
+    path = store.Checkpoints(directory).path
+    _require(path.is_file() and not path.is_symlink(), "Missing PPO checkpoint")
+    with TemporaryDirectory(dir=RUNS) as temp:
+        jobs = {}
+        with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as source:
+            source.execute("BEGIN")
+            for name in ("v5", "v6"):
+                folder = Path(temp) / name
+                folder.mkdir()
+                with closing(sqlite3.connect(store.Checkpoints(folder).path)) as target:
+                    source.backup(target)
+                job = PPOTraining(Runs(folder), (root,))
+                _require(job.run_id == run and job.state and type(job.state.actor) is act_policy.AttentionPolicy
+                         and not job._due() and job.update + updates <= store.LIMIT, "Expected a complete V5 learner")
+                job.extended, job.context = True, name == "v6"
+                jobs[name] = job
+        start = jobs["v5"].update
+        arms = {}
+        for name, job in jobs.items():
+            began = perf_counter()
+            with act_worker.prepared(root, campaign=True) as lanes:
+                build = perf_counter() - began
+                actor = ppo.upgrade(job.state).actor if job.context else job.state.actor
+                times = []
+                for _ in range(updates):
+                    before = perf_counter()
+                    job._batch(lanes)
+                    times.append(perf_counter() - before)
+                    print(name, job.update, job.history[-1]["decisions"], round(times[-1], 3), flush=True)
+                    if job._due():
+                        with act_worker.prepared(root) as panel:
+                            job._assess(panel, lanes)
+                saved, state, history, reports = job.store.load()
+                _require(saved == run and history == job.history and reports == job.assessments
+                         and ppo.pack(state) == ppo.pack(job.state), "Changed PPO learner on reload")
+                if start % store.INTERVAL == 0:
+                    previous = job.store.load_actor(run, start)[2]
+                    _require(type(previous) is act_policy.AttentionPolicy, "Lost prior V5 actor")
+                with closing(sqlite3.connect(job.store.path)) as db:
+                    raw, = db.execute("SELECT record FROM batches WHERE run=? AND n=?", (run, start+1)).fetchone()
+                cases = json.loads(raw)["cases"][:4]
+                pairs = [(row["seed"], row["draw"]) for row in cases]
+
+                def replay(pool):
+                    return act_worker.run_rollouts(pool, actor, pairs, lambda *_: None, Event())
+
+                warm = replay(lanes)
+                with act_worker._Lanes(lanes.runtime, len(pairs), campaign=True) as cold:
+                    _require([c for c, _ in warm] == cases and warm == replay(cold) == replay(cold),
+                             "Cold and reused PPO trajectories disagree")
+                totals = {k: sum(r[k] for r in history[start:])
+                          for k in ("steps", "decisions", "curriculum", "replacements", "act3", "victories")}
+                arms[name] = dict(build=build, seconds=times, warm_median=median(times[1:]),
+                                  training=sum(times), **totals)
+        return dict(run_id=run, start=start, games_per_arm=updates * store.GAMES, arms=arms)
 
 
 def compare_attention(root, run, updates):
@@ -208,15 +269,21 @@ if __name__ == "__main__":
                       help="Compare expanded training with and without the relic reward on two disposable copies.")
     mode.add_argument("--compare-attention", action="store_true",
                       help="Run fresh V4 and V5 models on paired maps and draws, including reload and reuse checks.")
+    mode.add_argument("--compare-context", type=Path, metavar="DIRECTORY",
+                      help="Compare continued V5 and upgraded V6 on disposable copies of a V5 learner.")
     parser.add_argument("--updates", type=int, help="Additional updates per arm, default 3.")
     parser.add_argument("--expanded", action="store_true", help="Replay the expanded schedule on a legacy save.")
     parser.add_argument("--draw", type=int, nargs="+", help="Draw numbers for --replay-next.")
     args = parser.parse_args()
     if bool(args.replay_next) != bool(args.draw):
         parser.error("--replay-next and --draw must be used together")
-    if args.expanded and not args.replay_next or args.updates is not None and not (args.compare_bonus or args.compare_attention):
-        parser.error("--expanded requires --replay-next and --updates requires a bonus or attention comparison.")
-    if args.compare_attention:
+    comparison = args.compare_bonus or args.compare_attention or args.compare_context
+    if args.expanded and not args.replay_next or args.updates is not None and not comparison:
+        parser.error("--expanded requires --replay-next and --updates requires a PPO comparison.")
+    if args.compare_context:
+        result = compare_context(args.isolated_simulator, args.run_id, args.compare_context,
+                                 3 if args.updates is None else args.updates)
+    elif args.compare_attention:
         result = compare_attention(args.isolated_simulator, args.run_id, 3 if args.updates is None else args.updates)
     elif args.compare_bonus:
         result = compare_bonus(args.isolated_simulator, args.run_id, args.compare_bonus,

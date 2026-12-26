@@ -78,7 +78,7 @@ class LaunchTests(TestCase):
         play.monitor(folder, selected, game)
 
     def test_ppo_audit_records_the_resolved_update(self):
-        self.manifest.write_text('{"version":"0.6.0"}')
+        self.manifest.write_text('{"version":"0.7.0"}')
         model = act_policy.policy(31, embeddings=True, shared_menu=True)
         with patch.object(play.Checkpoints, "load_actor", return_value=(73, 500, model)) as load:
             folder, selected, game = play._start(None, audit=True, ppo_selection=(None, None))
@@ -86,7 +86,7 @@ class LaunchTests(TestCase):
         game.poll.return_value = 0
         play.monitor(folder, selected, game)
         header = json.loads(folder.with_suffix(".jsonl").read_bytes())
-        session = dict(run_id=73, update=500, version="0.6.0")
+        session = dict(run_id=73, update=500, version="0.7.0")
         self.assertEqual(header, dict(event="session", **session))
         row, = decisions([header, offer("a")])
         self.assertEqual(row["session"], session)

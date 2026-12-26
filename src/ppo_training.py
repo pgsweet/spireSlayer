@@ -39,7 +39,8 @@ class PPOTraining:
 
     def _restore_options(self):
         row = self.history[-1] if self.history else {}
-        self.attention = self.state is not None and type(self.state.actor) is act_policy.AttentionPolicy
+        self.attention = self.state is not None and isinstance(self.state.actor, act_policy.AttentionPolicy)
+        self.context = self.state is not None and isinstance(self.state.actor, act_policy.ContextPolicy)
         self.extended = row.get("extended", False)
         self.relic_bonus = row.get("relic_bonus", False)
 
@@ -53,13 +54,16 @@ class PPOTraining:
                     phase=self.phase, done=self.done, total=self.total, retry=self.retry,
                     cancelling=self.status == "running" and self.cancelled.is_set(), blocked=self.blocked,
                     extended=self.extended, relic_bonus=self.relic_bonus, attention=self.attention,
-                    campaign_interval=store.CAMPAIGN_INTERVAL,
-                    error=self.error, history=[{k: v for k, v in row.items() if k != "_late"} for row in self.history],
+                    context=self.context, campaign_interval=store.CAMPAIGN_INTERVAL,
+                    error=self.error, history=[{k: v for k, v in row.items() if not k.startswith("_")}
+                                               for row in self.history],
                     assessments=self.assessments,
                     campaign_assessments=[a["campaign"] for a in self.assessments if "campaign" in a])
 
     def request(self, update, run_id, *, fresh=False, updates=None, stop=False, extended=None, relic_bonus=None,
-                attention=None):
+                attention=None, context=None):
+        _require(context is None or (context is True and not stop and attention is not False),
+                 "Invalid V6 selection")
         _require(attention is None or (type(attention) is bool and fresh and not stop),
                  "The model can only be selected on a new PPO run")
         _require(type(update) is int and 0 <= update <= store.LIMIT and type(run_id) is int
@@ -85,6 +89,9 @@ class PPOTraining:
                 return self.run_id
             if self.runs.worker and self.runs.worker.is_alive():
                 return None
+            if context and not fresh:
+                _require(self.state is not None and type(self.state.actor) is act_policy.AttentionPolicy and updates,
+                         "Only a V5 learner can upgrade to V6")
             if fresh:
                 new_id = secrets.randbelow(2**52 - 1) + 1
                 _require(new_id != self.run_id, "PPO run ID collision")
@@ -97,7 +104,10 @@ class PPOTraining:
             elif fresh:
                 self._restore_options()
             if fresh:
-                self.attention = attention is True
+                self.attention = attention is True or context is True
+                self.context = context is True
+            elif context:
+                self.context = True
             self.target = self.update + updates
             self.status, self.error = "running", None
             self.cancelled.clear()
@@ -125,10 +135,13 @@ class PPOTraining:
     def _batch(self, lanes):
         n = self.update + 1
         state = self.state
+        upgrading = self.context and state is not None and type(state.actor) is act_policy.AttentionPolicy
+        if upgrading:
+            state = ppo.upgrade(state)
         if state is None:
             # Match slot zero in the 25-network comparison for a given run ID.
             seed = self.run_id * 25
-            actor = (act_policy.AttentionPolicy(seed) if self.attention
+            actor = (act_policy.ContextPolicy(seed) if self.context else act_policy.AttentionPolicy(seed) if self.attention
                      else act_policy.policy(seed, embeddings=True, shared_menu=True))
             state = ppo.initialize(actor)
 
@@ -143,8 +156,8 @@ class PPOTraining:
                 self._check_stop()
                 self.phase, self.done, self.total, self.retry = "rollout", 0, store.GAMES, retry
             try:
-                schedule = store.schedule(self.run_id, n, retry, history=curriculum)
-                reserves = ([store.schedule(self.run_id, n, i, history=curriculum)
+                schedule = store.schedule(self.run_id, n, retry, history=curriculum, context=self.context)
+                reserves = ([store.schedule(self.run_id, n, i, history=curriculum, context=self.context)
                              for i in range(1, act_worker.PPO_RESERVES + 1)] if self.extended else ())
                 rows = act_worker.run_rollouts(lanes, state.actor, schedule, report, self.cancelled,
                                                reserves=reserves, critic=state.critic)
@@ -159,7 +172,7 @@ class PPOTraining:
 
         self._check_stop()
         cases = [case for case, _ in rows]
-        store.validate_batch(self.run_id, n, retry, cases, history=curriculum)
+        store.validate_batch(self.run_id, n, retry, cases, history=curriculum, context=self.context)
         trajectories, pickups = [], 0
         for case, trajectory in rows:
             ready = isinstance(trajectory, ppo.Prepared)
@@ -179,7 +192,7 @@ class PPOTraining:
         with self.runs.lock:
             self._check_stop()
             row = self.store.save(self.run_id, n, learned, retry, cases, stats,
-                                  history=curriculum, relic_bonus=self.relic_bonus, pickups=pickups)
+                                  history=curriculum, relic_bonus=self.relic_bonus, pickups=pickups, upgrade=upgrading)
             self.state, self.previous = learned, None
             self.history = [*self.history, row]
             self.phase = None

@@ -7,7 +7,7 @@ namespace SpireObserver;
 
 internal static class CampaignProjection
 {
-    public static object Visible(RunState run, int? floor = null)
+    public static object Visible(RunState run, int? floor = null, bool showRoute = false)
     {
         var player = run.Players.Single();
         return new
@@ -18,7 +18,11 @@ internal static class CampaignProjection
             boss = run.Act.BossEncounter.Id.Entry,
             deck = player.Deck.Cards.Select(c => new { model_id = c.Id.Entry, upgrades = c.CurrentUpgradeLevel }).ToArray(),
             relics = player.Relics.Select(r => r.Id.Entry).ToArray(),
-            potions = player.PotionSlots.Select(p => p?.Id.Entry).ToArray()
+            potions = player.PotionSlots.Select(p => p?.Id.Entry).ToArray(),
+            // Project only the map symbols. Unknown points stay unknown.
+            upcoming = showRoute ? run.CurrentMapPoint?.Children
+                .OrderBy(p => p.coord.col).ThenBy(p => p.coord.row)
+                .Select(p => p.PointType.ToString()).ToArray() : null
         };
     }
 
@@ -31,7 +35,8 @@ internal static class CampaignProjection
         {
             ["schema_version"] = 2, ["terminal"] = false, ["victory"] = false,
             ["run"] = new { act_index = run.CurrentActIndex, ascension = run.AscensionLevel, gold = run.Players[0].Gold },
-            ["visible"] = Visible(run), ["decision"] = new { kind }, [room] = data
+            ["visible"] = Visible(run, showRoute: room is "rest_site" or "room_rewards" or "outstanding_rewards"),
+            ["decision"] = new { kind }, [room] = data
         };
         return new { observation, build_menu = true, command_ids = commands.Keys.ToArray(),
                      terminated = false, victory = false };

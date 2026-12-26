@@ -1,0 +1,137 @@
+Public menu context for Act 1 and campaign. Apply after the respective speed and encounter patches.
+See divine-act.patch for upstream copyright and MIT license.
+
+diff --git a/src/Sts2.NativeSim.Core/PersistentNativeCombatEnvironment.cs b/src/Sts2.NativeSim.Core/PersistentNativeCombatEnvironment.cs
+--- a/src/Sts2.NativeSim.Core/PersistentNativeCombatEnvironment.cs
++++ b/src/Sts2.NativeSim.Core/PersistentNativeCombatEnvironment.cs
+@@ -831,2 +831,20 @@
+
++    // The wire projection can grow without changing schema-3 engine hashes or
++    // invalidating recorded trajectories. Only the new policy fields opt out.
++    [AttributeUsage(AttributeTargets.Property)]
++    private sealed class ContextOnlyAttribute : Attribute { }
++
++    private static readonly JsonSerializerOptions HashOptions = new()
++    {
++        TypeInfoResolver = new System.Text.Json.Serialization.Metadata.DefaultJsonTypeInfoResolver
++        {
++            Modifiers = { info =>
++            {
++                for (int i = info.Properties.Count - 1; i >= 0; i--)
++                    if (info.Properties[i].AttributeProvider?.IsDefined(typeof(ContextOnlyAttribute), false) == true)
++                        info.Properties.RemoveAt(i);
++            }}
++        }
++    };
++
+     private string ComputeStateHash(object observation)
+@@ -839,3 +857,3 @@
+         };
+-        return Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(hashPayload)));
++        return Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(hashPayload, HashOptions)));
+     }
+@@ -1365,3 +1383,3 @@
+             rest_site = new { options, selected = _restSelectionStarted && _pendingChoice is null },
+-            visible = VisibleInventory(),
++            visible = VisibleInventory(showRoute: _pendingChoice is null),
+             outstanding_choice = choice, outstanding_rewards = CustomRewardsSnapshot(),
+@@ -1786,3 +1804,7 @@
+             (string kind, string? modelId) = MerchantEntryIdentity(entry);
+-            return (object)new { entry_index = index, kind, model_id = modelId, cost = ReflectionTools.Get(entry, "Cost"), stocked = ReflectionTools.Get(entry, "IsStocked"), enough_gold = ReflectionTools.Get(entry, "EnoughGold") };
++            object? stocked = ReflectionTools.Get(entry, "IsStocked");
++            int? level = kind == "card" && stocked is true
++                ? UpgradeLevel(ReflectionTools.Get(ReflectionTools.Get(entry, "CreationResult")!, "Card")!) : null;
++            return (object)new ShopOffer(index, kind, modelId, ReflectionTools.Get(entry, "Cost"), stocked,
++                ReflectionTools.Get(entry, "EnoughGold"), level);
+         }).ToArray();
+@@ -1817,14 +1839,38 @@
+
+-    private object VisibleInventory() => new
+-    {
+-        boss = Entry(ReflectionTools.Get(ReflectionTools.Get(_run!, "Act")!, "BossEncounter")!),
+-        floor = ReflectionTools.Get(_run!, "ActFloor"),
+-        current_hp = ReflectionTools.Get(ReflectionTools.Get(_player!, "Creature")!, "CurrentHp"),
+-        max_hp = ReflectionTools.Get(ReflectionTools.Get(_player!, "Creature")!, "MaxHp"),
+-        gold = ReflectionTools.Get(_player!, "Gold"),
+-        deck = ReflectionTools.Enumerate(ReflectionTools.Get(ReflectionTools.Get(_player!, "Deck")!, "Cards"))
++    private sealed record ShopOffer(int entry_index, string kind, string? model_id, object? cost,
++        object? stocked, object? enough_gold, [property: ContextOnly] int? upgrades);
++    private sealed record RoomOffer(int reward_index, string kind, object[] options, bool resolved,
++        [property: ContextOnly] int? amount);
++    private sealed record RewardOffer(string kind, string? model_id, string implementation, object? selected,
++        string[] cards, [property: ContextOnly] int? amount, [property: ContextOnly] int[]? upgrades);
++    private sealed record ChoiceCard(string option_id, string model_id, [property: ContextOnly] int upgrades);
++    private sealed record BundleCard(string model_id, [property: ContextOnly] int upgrades);
++    private sealed record Inventory(string boss, object? floor, object? current_hp, object? max_hp, object? gold,
++        object[] deck, string[] relics, string?[] potions, [property: ContextOnly] string[]? upcoming);
++
++    private static int UpgradeLevel(object card) =>
++        ReflectionTools.Get(card, "CurrentUpgradeLevel") is int level && level >= 0
++            ? level : throw new InvalidOperationException("Missing visible card upgrade count");
++
++    private static int? GoldAmount(object reward)
++    {
++        if (reward.GetType().Name != "GoldReward") return null;
++        return ReflectionTools.Get(reward, "IsPopulated") is true &&
++               ReflectionTools.Get(reward, "Amount") is int amount && amount >= 0
++            ? amount : throw new InvalidOperationException("Missing visible gold amount");
++    }
++
++    private object VisibleInventory(bool showRoute = false) => new Inventory(
++        boss: Entry(ReflectionTools.Get(ReflectionTools.Get(_run!, "Act")!, "BossEncounter")!),
++        floor: ReflectionTools.Get(_run!, "ActFloor"),
++        current_hp: ReflectionTools.Get(ReflectionTools.Get(_player!, "Creature")!, "CurrentHp"),
++        max_hp: ReflectionTools.Get(ReflectionTools.Get(_player!, "Creature")!, "MaxHp"),
++        gold: ReflectionTools.Get(_player!, "Gold"),
++        deck: ReflectionTools.Enumerate(ReflectionTools.Get(ReflectionTools.Get(_player!, "Deck")!, "Cards"))
+             .Where(c => c != null).Select(c => new { model_id = Entry(c!), upgrades = ReflectionTools.Get(c!, "CurrentUpgradeLevel") }).ToArray(),
+-        relics = ReflectionTools.Enumerate(ReflectionTools.Get(_player!, "Relics")).Where(x => x != null).Select(x => Entry(x!)).ToArray(),
+-        potions = ReflectionTools.Enumerate(ReflectionTools.Get(_player!, "PotionSlots")).Select(x => x == null ? null : Entry(x)).ToArray()
+-    };
++        relics: ReflectionTools.Enumerate(ReflectionTools.Get(_player!, "Relics")).Where(x => x != null).Select(x => Entry(x!)).ToArray(),
++        potions: ReflectionTools.Enumerate(ReflectionTools.Get(_player!, "PotionSlots")).Select(x => x == null ? null : Entry(x)).ToArray(),
++        // Reuse the map's public point types and ordering. Never resolve an Unknown symbol.
++        upcoming: (showRoute || _pendingRewardsSet != null) && ReflectionTools.Get(_run!, "CurrentMapPoint") != null
++            ? BuildMapActions().Select(a => (string)a.Parameters["point_type"]!).ToArray() : null);
+
+@@ -2045,8 +2091,10 @@
+         if (_pendingRewardsSet is null) return null;
+-        object SnapshotReward(object reward) => new {
+-            kind = RewardKind(reward), model_id = RewardModelId(reward), implementation = reward.GetType().Name,
+-            selected = ReflectionTools.Get(reward, "SuccessfullySelected"),
+-            cards = reward.GetType().Name == "CardReward"
+-                ? ReflectionTools.Enumerate(ReflectionTools.Get(reward, "Cards")).Where(c => c != null).Select(c => Entry(c!)).ToArray()
+-                : Array.Empty<string>() };
++        object SnapshotReward(object reward)
++        {
++            object[]? cards = reward.GetType().Name == "CardReward"
++                ? ReflectionTools.Enumerate(ReflectionTools.Get(reward, "Cards")).OfType<object>().ToArray() : null;
++            return new RewardOffer(RewardKind(reward), RewardModelId(reward), reward.GetType().Name,
++                ReflectionTools.Get(reward, "SuccessfullySelected"), cards?.Select(c => Entry(c)).ToArray() ?? [],
++                GoldAmount(reward), cards?.Select(UpgradeLevel).ToArray());
++        }
+         object[] rewards = ReflectionTools.Enumerate(ReflectionTools.Get(_pendingRewardsSet, "Rewards")).Where(reward => reward is not null).Select((reward, index) =>
+@@ -2082,3 +2130,5 @@
+                 : [];
+-            return (object)new { reward_index = index, kind = model.GetType().Name.Replace("Reward", "", StringComparison.Ordinal).ToLowerInvariant(), options, resolved = _resolvedRoomRewards.Contains(index) || (bool)ReflectionTools.Get(model, "SuccessfullySelected")! };
++            return (object)new RoomOffer(index, RewardKind(model), options,
++                _resolvedRoomRewards.Contains(index) || (bool)ReflectionTools.Get(model, "SuccessfullySelected")!,
++                GoldAmount(model));
+         }).ToArray();
+@@ -2091,3 +2141,3 @@
+             room_rewards = new { rewards, current_hp = ReflectionTools.Get(ReflectionTools.Get(_player!, "Creature")!, "CurrentHp") },
+-            visible = VisibleInventory(),
++            visible = VisibleInventory(showRoute: true),
+             decision = new { kind = "room_reward_choice", legal_actions = actions }, terminal = false, victory = false
+@@ -2443,3 +2493,4 @@
+             option_id = optionIds[index],
+-            cards = ReflectionTools.Enumerate(bundle).Where(card => card is not null).Select(card => new { model_id = Entry(card!) }).ToArray()
++            cards = ReflectionTools.Enumerate(bundle).OfType<object>()
++                .Select(card => new BundleCard(Entry(card), UpgradeLevel(card))).ToArray()
+         }).ToArray();
+@@ -2700,3 +2751,4 @@
+         }).ToArray();
+-        object[] snapshots = cards.Select((card, index) => (object)new { option_id = optionIds[index], model_id = Entry(card) }).ToArray();
++        object[] snapshots = cards.Select((card, index) =>
++            (object)new ChoiceCard(optionIds[index], Entry(card), UpgradeLevel(card))).ToArray();
+         string provenance = string.Join(" > ", new StackTrace().GetFrames()

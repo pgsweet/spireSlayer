@@ -75,6 +75,24 @@ class CampaignFrameTests(TestCase):
         self.assertEqual(live.slots, native.slots)
         np.testing.assert_array_equal(live.vector, native.vector)
 
+    def test_card_levels_reach_v6_without_changing_commands_or_older_models(self):
+        packet = json.loads((self.folder / "hand.jsonl").read_bytes().splitlines()[0])
+        frame = packet["frame"]
+        options = frame["observation"]["outstanding_choice"]["options"]
+        self.assertEqual([card["upgrades"] for card in options], [0, 1])
+        actor = act_policy.ContextPolicy(17)
+        previous = act_policy.AttentionPolicy(17)
+        current, _, commands = decode(frame, model=actor)
+        before, _, _ = decode(frame, model=previous)
+        for card in options:
+            del card["upgrades"]  # Observer 0.6.0
+        legacy, _, bindings = decode(frame, model=actor)
+        after, _, _ = decode(frame, model=previous)
+        self.assertEqual(commands, bindings)
+        np.testing.assert_array_equal(current.mask, legacy.mask)
+        np.testing.assert_array_equal(before.vector, after.vector)
+        self.assertFalse(np.array_equal(current.vector, legacy.vector))
+
     def test_compiled_map_preview_is_visible_before_dispatch_and_pause_cancels_move(self):
         entries = [json.loads(line) for line in (self.folder / "map.jsonl").read_bytes().splitlines()]
         row, = decisions(entries)

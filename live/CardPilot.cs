@@ -133,7 +133,7 @@ internal static class CardPilot
             if (!byCard.Remove(card, out var holder)) return null;
             bool picked = selected.Contains(card);
             if (!picked && !Usable(holder)) return null;
-            options.Add(new(card.Id.Entry, picked, () =>
+            options.Add(new(card.Id.Entry, card.CurrentUpgradeLevel, picked, () =>
             {
                 if (grid) picks = new(id, new(selected) { card }, selected.Count + 1 == max);
                 // Card holders subscribe to Pressed rather than the button's Released.
@@ -189,7 +189,8 @@ internal static class CardPilot
         bundlePick = null;
         var options = bundles.Select((bundle, i) => new
         {
-            option_id = $"bundle-{i}", cards = bundle.Select(c => new { model_id = c.Id.Entry }).ToArray()
+            option_id = $"bundle-{i}",
+            cards = bundle.Select(c => new { model_id = c.Id.Entry, upgrades = c.CurrentUpgradeLevel }).ToArray()
         }).ToArray();
         for (int i = 0; i < buttons.Length; i++)
         {

@@ -82,14 +82,14 @@ internal static class HandPilot
         {
             if (picked.Contains(card, ReferenceEqualityComparer.Instance))
             {
-                options.Add(new(card.Id.Entry, true, null));
+                options.Add(new(card.Id.Entry, card.CurrentUpgradeLevel, true, null));
                 continue;
             }
             var holder = hand.ActiveHolders.SingleOrDefault(h => ReferenceEquals(h.CardModel, card));
             if (holder == null || !ReferenceEquals(holder.CardNode?.Model, card)
                 || !holder.IsVisibleInTree() || holder.IsQueuedForDeletion()
                 || !Ready(holder.Hitbox)) return null;
-            options.Add(new(card.Id.Entry, false, () =>
+            options.Add(new(card.Id.Entry, card.CurrentUpgradeLevel, false, () =>
             {
                 picked = [.. picked, card];
                 if (holder.EmitSignal(NCardHolder.SignalName.Pressed, holder) != Error.Ok)

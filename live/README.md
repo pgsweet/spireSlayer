@@ -38,7 +38,7 @@ partially completed manual selections may need manual input. Unconfirmed
 actions time out and pause the pilot. The new controls have offline coverage
 only. No live end-to-end campaign has been verified yet.
 
-For standalone PPO play with Observer 0.6.0, run
+For standalone PPO play with Observer 0.6.0 or 0.7.0, run
 ` .\.venv\Scripts\python.exe -B -m live.play --ppo ` from the repository root.
 Use `--ppo 500` to pin a specific retained update. Add `--plan-route` or
 `--audit` for the optional features below. Keep the companion running.
@@ -100,7 +100,13 @@ the denominator. This reads the checkpoint without sampling moves,
 starting the game or running a simulator. See the
 [measured example](../notes/plan.md#campaign-playtest-follow-up).
 
-## Card selection context
+## Visible decision context
+
+Observer 0.7.0 supplies the displayed gold amount, upgrade counts on
+offered cards, and the next connected map symbols at rewards and rest
+sites. Question marks stay unknown. PPO v6 uses these fields when
+available. Observer 0.6.0 still works with PPO. The extra fields are
+unknown on that build and in older recordings. Earlier models ignore them.
 
 Observer 0.6.0 adds the card picker's operation to supported prompts. A
 v4 champion can distinguish gaining, removing, upgrading, transforming
@@ -149,7 +155,7 @@ disappear on game exit. Interrupted sessions may leave local observations.
 
 ### Optional decision log
 
-For a supervised test with 0.6.0, double-click
+For a supervised test with 0.7.0, double-click
 [PlayWithAudit.cmd](PlayWithAudit.cmd) or use the command below from the
 repository root. Both **start the game**. Use the separate test profile
 and the controls above. Omit `--plan-route` to audit per-room sampling.

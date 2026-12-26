@@ -11,10 +11,12 @@ from tests.check_divine_catalog import RUNS, VENDOR
 
 
 ROOT = RUNS.parent
-CAMPAIGN_PIN = "0A705B00A58FABD58D8FFE888691A576D27DE2E7D9C8D6E70E1ACC6EFD84FCCA"
-ACT_PIN = "499E05603C53928EA4220A93F953DE46E8BFA5D014B7A374024C2482E6E6DD16"
+CAMPAIGN_PIN = "61FBB6DE7A569A2F53814A090ACB1E4C0608F4894780839CA65AF88EA5B06A8E"
+ACT_PIN = "F0F42B8B028131E0B588A0DEC6E3F6525289CE1E658C3EE384185DD317FA43DF"
 PRE_FAST_ACT = "3A1817F2C0A050D43B7C59F05C03FB274819DB3E936B58B7412D30E4506DA91C"
 # Historical metadata only. Never use these to accept a worker build.
+PRE_CONTEXT_ACT = "499E05603C53928EA4220A93F953DE46E8BFA5D014B7A374024C2482E6E6DD16"
+PRE_CONTEXT_CAMPAIGN = "0A705B00A58FABD58D8FFE888691A576D27DE2E7D9C8D6E70E1ACC6EFD84FCCA"
 PRE_ENCOUNTERS_CAMPAIGN = "C4CC37272DA150C785B4B0482CD1FF864B31F5EAB29FA0DFA4315B6612F058A8"
 PRE_FAST_CAMPAIGN = "BDCCBDE40FF3EBBD9A8961E912B8EB214FD2B528CA10A8214AC5167942CA0DFE"
 PRE_PPO_MAPS_CAMPAIGN = "FC9CE7A7D4D0DBAC5E4012274EBC50DC03D78CEB6EA9F6D424D7158E4004EC1B"
@@ -57,6 +59,8 @@ def verify_sources(directory, *, act=False, campaign=False):
 
 
 def build(directory, *, act=False, campaign=False):
+    if campaign and not act:
+        raise ValueError("Campaign requires the Act host")
     archive = directory / "sources.zip"
     subprocess.run(["git", "archive", "--format=zip", f"--output={archive}", REVISION,
                     "LICENSE", "NOTICE.md", ".gitattributes", "global.json", "Directory.Build.props",
@@ -79,12 +83,16 @@ def build(directory, *, act=False, campaign=False):
             raise ValueError("Changed intermediate Act source")
         if not campaign:
             subprocess.run(["git", "apply", ROOT / "patches/divine-act-speed.patch"], cwd=directory, check=True)
-            verify_sources(directory, act=True)
     if campaign:
         subprocess.run(["git", "apply", ROOT / "patches/divine-campaign.patch"], cwd=directory, check=True)
         subprocess.run(["git", "apply", ROOT / "patches/divine-campaign-speed.patch"], cwd=directory, check=True)
         subprocess.run(["git", "apply", ROOT / "patches/divine-campaign-encounters.patch"], cwd=directory, check=True)
-        verify_sources(directory, act=act, campaign=True)
+    if act:
+        prior = PRE_CONTEXT_CAMPAIGN if campaign else PRE_CONTEXT_ACT
+        if hashlib.sha256(core.read_bytes().replace(b"\r\n", b"\n")).hexdigest().upper() != prior:
+            raise ValueError("Changed intermediate menu source")
+        subprocess.run(["git", "apply", ROOT / "patches/divine-visible-context.patch"], cwd=directory, check=True)
+        verify_sources(directory, act=True, campaign=campaign)
     project = "src/Sts2.NativeSim.GodotHost/Sts2.NativeSim.GodotHost.csproj"
     subprocess.run(["dotnet", "build", project, "-c", "Debug", "-m:1",
                     "-p:UseSharedCompilation=false", "-p:Optimize=true"], cwd=directory, check=True, timeout=120)

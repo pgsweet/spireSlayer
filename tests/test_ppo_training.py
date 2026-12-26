@@ -38,7 +38,9 @@ class DashboardTests(TestCase):
         initial = self.request("/api/benchmarks")[1]
         for change in (dict(extended=1, relic_bonus=False), dict(extended=True),
                        dict(extended=False, relic_bonus=True), dict(relic_bonus=None, extended=None),
-                       dict(attention=1), dict(attention=None), dict(fresh=False, attention=True)):
+                       dict(attention=1), dict(attention=None), dict(fresh=False, attention=True),
+                       dict(context=1), dict(context=False), dict(context=True, attention=False),
+                       dict(context=True, fresh=False)):
             self.assertEqual(self.post(json.dumps(params | change), path)[0], 400)
         self.assertEqual(initial["ppo"]["status"], "ready")
         self.assertEqual(initial["ppo"]["games_per_update"], 40)
@@ -56,12 +58,13 @@ class DashboardTests(TestCase):
 
         with patch.object(act_worker, "prepared", side_effect=block):
             try:
-                status, reply = self.post(json.dumps(params | dict(extended=True, relic_bonus=True, attention=True)), path)
+                status, reply = self.post(json.dumps(params | dict(extended=True, relic_bonus=True, context=True)), path)
                 self.assertEqual(status, 201)
                 self.assertTrue(ready.wait(4))
                 self.assertTrue(self.request("/api/benchmarks")[1]["busy"])
                 self.assertTrue(self.request("/api/benchmarks")[1]["ppo"]["relic_bonus"])
                 self.assertTrue(self.request("/api/benchmarks")[1]["ppo"]["attention"])
+                self.assertTrue(self.request("/api/benchmarks")[1]["ppo"]["context"])
                 self.assertEqual(self.post(json.dumps(params), path)[0], 409)
                 self.assertEqual(self.post("{}", "/api/benchmarks")[0], 409)
                 campaign = dict(generation=0, run_id=0, fresh=True, generations=1)
@@ -90,6 +93,21 @@ def rollouts(lanes, actor, schedule, report, cancelled, *, reserves=(), critic=N
     return rows
 
 
+def attention_rollouts(lanes, actor, schedule, report, cancelled, *, reserves, critic):
+    digest = sha256(act_policy.pack(actor)).hexdigest()
+    rows = rollouts(lanes, actor, schedule, report, cancelled)
+    results = []
+    for case, path in rows:
+        record = rollout.Recorder(outcomes=True, long_term=isinstance(actor, act_policy.ContextPolicy))
+        for frame, key, _ in path:
+            frame["observation"]["visible"]["floor"] = 2
+            frame["observation"]["run"]["act_floor"] = 2
+            record.record(frame, key, 0)
+        record.fight_result(False, act=0, depth=1, hp=0, maximum=case["max_hp"])
+        results.append((case, ppo.prepare(case, digest, record.pack(case, digest), actor, critic)))
+    return results
+
+
 class TrainingTests(TestCase):
     def setUp(self):
         self.directory = Path(self.enterContext(TemporaryDirectory()))
@@ -101,19 +119,7 @@ class TrainingTests(TestCase):
         return PPOTraining(Runs(self.directory), (None,))
 
     def test_v5_only_on_new_run_preserves_model_on_resume_and_rejects_replacement(self):
-        def prepare(lanes, actor, schedule, report, cancelled, *, reserves, critic):
-            digest = sha256(act_policy.pack(actor)).hexdigest()
-            rows = rollouts(lanes, actor, schedule, report, cancelled)
-            results = []
-            for case, path in rows:
-                record = rollout.Recorder(outcomes=True)
-                for frame, key, _ in path:
-                    record.record(frame, key, 0)
-                record.fight_result(False)
-                results.append((case, ppo.prepare(case, digest, record.pack(case, digest), actor, critic)))
-            return results
-
-        self.collect.side_effect = prepare
+        self.collect.side_effect = attention_rollouts
         with patch.object(act_worker, "prepared", return_value=nullcontext(1)):
             run = self.job.request(0, 17, fresh=True, updates=1, extended=True, relic_bonus=False, attention=True)
             self.job.runs.worker.join(10)
@@ -138,6 +144,63 @@ class TrainingTests(TestCase):
         with self.assertRaisesRegex(ValueError, "change PPO model"):
             restored._batch(None)
         self.assertEqual(restored.store.path.read_bytes(), before)
+
+    def test_v6_upgrade_is_atomic_and_retains_assessed_v5_actors(self):
+        self.enterContext(patch.object(store, "INTERVAL", 3))
+        self.enterContext(patch.object(act_worker, "prepared", return_value=nullcontext(1)))
+        self.collect.side_effect = attention_rollouts
+        job = self.job
+        job.attention = job.extended = True
+        for _ in range(3):
+            job._batch(None)
+        before = ppo.pack(job.state)
+        rows = [dict(generation=3, seed=s, outcome="invalid") for s in act_worker.HOLDOUTS]
+        with patch.object(holdout, "compare", return_value=rows):
+            job._assess(None)
+        original = job.store.path.read_bytes()
+        with patch.object(job.store, "save", side_effect=OSError("failed save")), self.assertLogs("src.ppo_training"):
+            self.assertEqual(job.request(3, 17, updates=1, context=True), 17)
+            job.runs.worker.join(10)
+        self.assertEqual(job.status, "failed")
+        self.assertFalse(job.context)
+        self.assertEqual(job.store.path.read_bytes(), original)
+        self.assertEqual(ppo.pack(job.state), before)
+        self.assertEqual(job.request(3, 17, updates=1, context=True), 17)
+        job.runs.worker.join(10)
+        self.assertEqual(job.status, "completed")
+        resumed = self.load()
+        self.assertTrue(resumed.view()["context"])
+        self.assertNotIn("_practice", resumed.view()["history"][0])
+        self.assertEqual(ppo.pack(resumed.state), ppo.pack(job.state))
+        old = resumed.store.load_actor(17, 3)[2]
+        self.assertEqual(act_policy.pack(old), act_policy.pack(ppo.unpack(before).actor))
+        self.assertEqual(act_policy.version(resumed.store.load_actor(17, 4)[2]), 6)
+        with self.assertRaisesRegex(ValueError, "V5"):
+            resumed.request(4, 17, updates=1, context=True)
+        self.assertEqual(resumed.request(4, 17, updates=1), 17)
+        resumed.runs.worker.join(10)
+        self.assertEqual(resumed.status, "completed")
+        self.assertGreater(resumed.state.step, job.state.step)
+        self.assertEqual(ppo.pack(self.load().state), ppo.pack(resumed.state))
+        resumed.state, resumed.context = ppo.unpack(before), False
+        original = resumed.store.path.read_bytes()
+        with self.assertRaisesRegex(ValueError, "change PPO model"):
+            resumed._batch(None)
+        self.assertEqual(resumed.store.path.read_bytes(), original)
+
+    def test_fresh_v6_and_reject_upgrading_v4(self):
+        self.job._batch(None)
+        with self.assertRaisesRegex(ValueError, "V5"):
+            self.job.request(1, 17, updates=1, context=True)
+        self.collect.side_effect = attention_rollouts
+        with patch.object(act_worker, "prepared", return_value=nullcontext(1)):
+            run = self.job.request(1, 17, fresh=True, updates=1, context=True)
+            self.job.runs.worker.join(10)
+        self.assertEqual(self.job.status, "completed")
+        self.assertNotEqual(run, 17)
+        self.assertTrue(self.load().context)
+        self.assertFalse(self.load().extended)
+        self.assertEqual(act_policy.version(self.job.store.load_actor(run, 1)[2]), 6)
 
     def test_expanded_schedule_is_distinct_reproducible_and_uses_only_training_results(self):
         history = []
@@ -315,7 +378,7 @@ class TrainingTests(TestCase):
             state, current = db.execute("SELECT state,spec FROM learners").fetchone()
             pin = spec_host or host
             spec = store._json(dict(json.loads(current), campaign=pin,
-                                    evaluation=store.ACT_PIN if pin == store.CAMPAIGN_PIN else store.PRE_FAST_ACT))
+                                    evaluation=store._EVALUATORS.get(pin, store.PRE_FAST_ACT)))
             raw, actor = db.execute("SELECT record,fingerprint FROM batches WHERE n=?", (n,)).fetchone()
             record = json.loads(raw)
             if host == PRE_LANTERN_CAMPAIGN:

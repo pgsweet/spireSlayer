@@ -117,6 +117,36 @@ test("A new PPO run resets the model choice and Continue keeps the saved archite
   }
 });
 
+test("Continue offers an explicit upgrade only for V5, and V6 resumes without switching models", async () => {
+  for (const [attention, context, upgrade] of [[true, false, true], [false, false, false],
+    [true, true, false], [true, undefined, false]]) {
+    const { $, requests, submit } = fixture(extendedRun({ attention, context }));
+    $("#startPpo").onclick();
+    assert.equal($("#ppoContextSetting").hidden, !upgrade);
+    assert.equal($("#ppoContext").checked, false);
+    if (upgrade) assert.match($("#ppoContextNote").textContent, /first save/);
+    if (context) assert.match($("#ppoConfig").textContent, /V6 attention.*16 later-act/);
+    $("#ppoContext").checked = true;
+    await submit();
+    assert.deepEqual(requests[0][2], { update: 500, run_id: 9, fresh: false, updates: 100,
+      extended: true, relic_bonus: false, ...(upgrade ? { context: true } : {}) });
+  }
+});
+
+test("New V6 run resets stale model selections and keeps the 40-game budget", async () => {
+  const { $, requests, submit } = fixture(extendedRun({ attention: true, context: true }));
+  $("#newPpo").onclick();
+  assert.equal($("#ppoContextSetting").hidden, false);
+  $("#ppoAttention").checked = true;
+  $("#ppoContext").checked = true;
+  $("#ppoContext").onchange();
+  assert.equal($("#ppoAttention").checked, false);
+  assert.match($("#trainingPreview").textContent, /4,000 training games/);
+  await submit();
+  assert.deepEqual(requests[0][2], { update: 500, run_id: 9, fresh: true, updates: 100,
+    extended: true, relic_bonus: false, context: true });
+});
+
 test("A server change while choosing an attention model requires a fresh dialog", async () => {
   const { $, simulator, requests, submit } = fixture(extendedRun({ attention: false }));
   $("#newPpo").onclick();

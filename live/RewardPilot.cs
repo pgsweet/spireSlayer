@@ -83,6 +83,8 @@ internal sealed class RewardPilot
                 if (button == null || !Ready(button) || button.Reward is not { IsPopulated: true } reward ||
                     !ReferenceEquals(reward.Player, run.Players[0])) return null;
                 var (kind, ids) = Describe(reward);
+                int? amount = reward is GoldReward gold ? gold.Amount : null;
+                var upgrades = (reward as CardReward)?.Cards.Select(c => c.CurrentUpgradeLevel).ToArray();
                 bool resolved = skipped.Contains(reward);
                 if (!resolved)
                 {
@@ -108,10 +110,10 @@ internal sealed class RewardPilot
                     if (terminal) commands.Add($"{key}:skip", () => skipped.Add(reward));
                 }
                 if (terminal)
-                    rewards.Add(new { reward_index = index, kind, resolved,
-                        options = ids.Select(model_id => new { model_id }).ToArray() });
+                    rewards.Add(new { reward_index = index, kind, resolved, amount,
+                        options = ids.Select((model_id, i) => new { model_id, upgrades = upgrades?[i] }).ToArray() });
                 else
-                    children.Add(new { kind, selected = false, implementation = reward.GetType().Name,
+                    children.Add(new { kind, selected = false, implementation = reward.GetType().Name, amount, upgrades,
                         cards = ids, model_id = kind == "card" ? null : ids.FirstOrDefault() });
             }
             if (!terminal)

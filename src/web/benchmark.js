@@ -10,8 +10,10 @@ const ppoAssessmentDue = (t) => t.update > 0 && t.update % t.interval === 0 &&
 const ppoCampaignDue = (t) => t.history.at(-1)?.extended && t.update % t.campaign_interval === 0 &&
   t.campaign_assessments.at(-1)?.update !== t.update;
 const finalPpoAssessment = (t) => t.update === t.limit && (ppoAssessmentDue(t) || ppoCampaignDue(t));
-const ppoModel = (t) => t.attention === true ? "V5 attention" : "V4";
+const ppoModel = (t) => t.context === true ? "V6 attention" : t.attention === true ? "V5 attention" : "V4";
 const canChooseAttention = (t, fresh) => fresh && typeof t.extended === "boolean" && typeof t.attention === "boolean";
+const canChooseContext = (t, fresh) => typeof t.context === "boolean" &&
+  (canChooseAttention(t, fresh) || (!fresh && t.attention && !t.context && t.update < t.limit));
 
 function ppoBudget(t, start, target, extended) {
   const count = (interval) => Math.floor(target / interval) - Math.floor(start / interval);
@@ -208,6 +210,17 @@ const simulator = {
     show("#ppoAttentionSetting", attention);
     show("#ppoAttentionNote", attention);
     $("#ppoAttention").checked = false;
+    const context = ppo && canChooseContext(t, fresh);
+    show("#ppoContextSetting", context);
+    show("#ppoContextNote", context);
+    $("#ppoContext").checked = false;
+    $("#ppoContextLabel").textContent = fresh ? "V6 attention model" : "Upgrade to V6";
+    $("#ppoContextNote").textContent = (fresh
+      ? "Learn from visible offers, upgrades and nearby rooms with four additional predictions."
+      : "Keep V5 weights and optimizer history. After the first save, training continues only in V6.") +
+      " With expanded training, up to 16 of 40 games revisit later acts, prioritizing repeated boss and elite losses.";
+    $("#ppoContext").onchange = () => { if ($("#ppoContext").checked) $("#ppoAttention").checked = false; };
+    $("#ppoAttention").onchange = () => { if ($("#ppoAttention").checked) $("#ppoContext").checked = false; };
     if (ppoOptions) {
       // Legacy checkpoints have no recorded preference. Offer the new schedule on continuation.
       $("#ppoExtended").checked = fresh || (t.history.at(-1)?.extended ?? true);
@@ -295,7 +308,8 @@ const simulator = {
     if (kind === "ppo") {
       const options = { fresh, kind, updates: $("#trainingGenerations").valueAsNumber,
         ...ppoSettings(training, $("#ppoExtended").checked, $("#ppoRelicBonus").checked) };
-      if (canChooseAttention(training, fresh) && $("#ppoAttention").checked) options.attention = true;
+      if (canChooseContext(training, fresh) && $("#ppoContext").checked) options.context = true;
+      else if (canChooseAttention(training, fresh) && $("#ppoAttention").checked) options.attention = true;
       return options;
     }
     const options = { fresh, kind, generations: $("#trainingGenerations").valueAsNumber };
@@ -318,7 +332,7 @@ const simulator = {
     if (!$("#problem").hidden) notice = "Disconnected. Waiting for an update.";
     else if (
       !t ||
-      (kind === "ppo" && (t.blocked || t.attention !== training.attention ||
+      (kind === "ppo" && (t.blocked || t.attention !== training.attention || t.context !== training.context ||
         t.assessments.length !== training.assessments.length ||
         t.campaign_assessments?.length !== training.campaign_assessments?.length)) ||
       t.run_id !== training.run_id ||
@@ -1475,7 +1489,8 @@ const ppoView = {
       $("#ppoCount").textContent = simulator.data.busy ? "Another job is running"
         : t.update ? fmt(t.update * t.games_per_update) + " training games" : "";
     }
-    const schedule = t.extended ? "Expanded training with 500 new maps" : "Original training on 20 maps";
+    const schedule = t.extended ? "Expanded training with 500 new maps" +
+      (t.context ? " and up to 16 later-act revisits" : "") : "Original training on 20 maps";
     const reward = t.relic_bonus ? "Experimental relic bonus on" : "Outcome rewards only";
     $("#ppoConfig").textContent = t.update || running
       ? `${ppoModel(t)} · ${t.games_per_update} campaigns per update · ${schedule} · ${reward}. Choose PPO in Live Play to launch a saved update.`

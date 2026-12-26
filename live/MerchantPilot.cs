@@ -73,7 +73,9 @@ internal sealed class MerchantPilot
                 return null;
             int index = entries.Count;
             int cost = entry.Cost;
-            entries.Add(new { entry_index = index, kind, model_id = id, cost,
+            int? upgrades = entry is MerchantCardEntry { IsStocked: true } offer
+                ? offer.CreationResult!.Card.CurrentUpgradeLevel : null;
+            entries.Add(new { entry_index = index, kind, model_id = id, cost, upgrades,
                               stocked = entry.IsStocked, enough_gold = entry.EnoughGold });
             if (!entry.IsStocked || !entry.EnoughGold) continue;
             var slot = slots.SingleOrDefault(s => ReferenceEquals(s.Entry, entry));
