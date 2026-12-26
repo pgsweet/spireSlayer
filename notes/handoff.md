@@ -12,8 +12,8 @@ stopped unless requested.
   live game window required. Never send live input or change the game save.
 - Run `1005279504291770` completed **500 generations**. Generation 472,
   model #19 led qualification. The supported game assembly is back.
-  Spire Observer 0.5.0 is installed with 0.4.0 backed up under
-  `runs/SpireObserver-0.4.0-20261225-192438`. The restarted dashboard
+  Spire Observer 0.6.0 is installed. The verified 0.5.0 backup is under
+  `runs/SpireObserver-0.5.0-before-card-purpose`. The restarted dashboard
   loaded the same run, 20 assessments and two-room generation 20.
   The [first 0.4.0 audit](plan.md#campaign-playtest-follow-up) verified
   gold and card offers. Treasure and hand prompts retain offline coverage.
@@ -25,6 +25,17 @@ stopped unless requested.
   `runs/SpireObserver-0.5.0-before-centering-9dc9ecb`. Verify corrected
   alignment and contrast on the next supervised playtest.
   Do not launch or control the game for checks.
+- A compact backup of this active run under `runs/baseline-1005279504291770-g500`
+  reloaded 500 generations, 50 offspring, 20 reports and the same qualification
+  leader. It excludes older runs. The original database is still active.
+  **Continue** preserves v3 and schema 11. A **New run** enables
+  [shared menu scoring and the reward curriculum](plan.md#reward-curriculum-and-shared-menu-scoring)
+  by default with learned embeddings. The first successful save replaces
+  the resumable population. No new dashboard run has started.
+  The disposable 12-generation v4 check completed with 600 scored and
+  240 qualification trials, no retries, and a verified checkpoint.
+  The separate 600-trial Act 1 check matched traces and missed the 50×
+  speed gate at 43.42×. Both diagnostic budgets have been used.
 - [Offline reward probes](plan.md#campaign-playtest-follow-up) found
   strong position sensitivity across all ten retained champions.
   [Curriculum pilot](plan.md#curriculum-pilot) run 7 used all 2,600
@@ -92,10 +103,11 @@ The legal mask comes from verified simulator data, never screenshots.
   2, 5, 10 or 20 maps. A failed trial
   can trigger up to three whole-batch retries on the same maps with a new
   common draw. Validation errors stop the job. Never score partial batches.
-- [Campaign](../src/campaign.py) and [pilot](../tests/check_act_pilot.py):
-  validate every act, rank by total boss clears then summed outcome fitness.
-  [Genetics](../src/training/act_genetics.py) keeps three elites, produces
-  15 mutants and four crossovers, and adds three random networks.
+- [Campaign](../src/campaign.py) and [pilot](../tests/check_act_pilot.py)
+  validate every act. New species runs use mean fitness then clears and
+  a separate 20-map qualification for the archive. V4 measures fights after
+  optional rewards to schedule early maps. Keep holdouts out of calibration.
+  Legacy runs retain their saved ranking and breeding rules.
 - [Worker](../src/act_worker.py): keep isolation, host pins, weight digests
   and 64-trial cap. Row 16 is the grid maximum, not a universal boss row.
   Generation 515 failed before saving because Act 2 ended on row 15.
@@ -168,6 +180,6 @@ node --test tests/trial_progress.test.cjs
 4. For future speed work, profile long late-game campaigns, checkpoint
    writes and retries separately. More steps per trial can increase wall
    time even at the same steps per second.
-5. The [first curriculum pilot](plan.md#curriculum-pilot) had mixed results.
-   Test independent population seeds and longer exposure before changing
-   the training schedule. Keep holdouts out of learning and selection.
+5. The [first curriculum pilot](plan.md#curriculum-pilot) tested a different
+   easy-first schedule. Compare independent v4 populations on frozen
+   holdouts and probe event follow-ups before claiming a strategic gain.

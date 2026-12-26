@@ -46,8 +46,8 @@ def measure(runtime, parents):
     return rows, seconds
 
 
-def campaign_digest(run, generation, cases, *, adaptive=False, size=training.SIZE, archive=False):
-    seeds = training.generation_seeds(run, generation, adaptive, archive=archive)
+def campaign_digest(run, generation, cases, *, adaptive=False, size=training.SIZE, archive=False, exposure=None):
+    seeds = training.generation_seeds(run, generation, adaptive, archive=archive, exposure=exposure)
     training.evaluate(run, generation, cases, seeds=seeds, size=size)
     ordered = sorted(cases, key=lambda c: (c["seed"], c["network"]))
     return sha256(json.dumps(ordered, sort_keys=True, allow_nan=False).encode()).hexdigest()
@@ -68,26 +68,27 @@ def snapshot(directory, *, include_archive=False):
         if not (type(run) is int and 0 < run < 2**52 and type(last) is int and 1 <= last < training.LIMIT):
             raise ValueError("Expected a resumable campaign")
         config = training.campaign_config(spec)
+        training.verify_exposure(db, run, last, config)
         adaptive, embeddings = config.adaptive, config.embeddings
         parents = []
         for slot, data, checksum in db.execute("SELECT slot,model,digest FROM population ORDER BY slot"):
             if slot != len(parents) or sha256(data).digest() != checksum:
                 raise ValueError("Invalid population")
             model = worker.unpack_policy(data)
-            if not training.model_matches(model, embeddings):
+            if not training.model_matches(model, embeddings, config.exposure):
                 raise ValueError("Campaign policy does not match checkpoint")
             parents.append(model)
     if len(parents) != config.size:
         raise ValueError("Incomplete population")
     result = run, last + 1, parents, adaptive
-    return (*result, config.archive) if include_archive else result
+    return (*result, config.archive, config.exposure) if include_archive else result
 
 
-def preflight(lanes, run, generation, parents, adaptive=False, archive=False):
+def preflight(lanes, run, generation, parents, adaptive=False, archive=False, exposure=None):
     """Exercise the frozen population on every training map with each scheduled draw."""
-    upcoming = training.generation_seeds(run, generation, adaptive, archive=archive)
+    upcoming = training.generation_seeds(run, generation, adaptive, archive=archive, exposure=exposure)
     width = len(upcoming)
-    if archive and adaptive:
+    if archive and (adaptive or exposure is not None):
         # Exercise the exact upcoming batch. A stage may end mid-shuffle,
         # and three-map groups leave a final pair in the 20-map pool.
         rest = tuple(seed for seed in worker.TRAINING_POOL if seed not in upcoming)
@@ -124,8 +125,8 @@ def preflight(lanes, run, generation, parents, adaptive=False, archive=False):
 
 def replay_next(root, directory, repeats, expected):
     """Time identical full batches from a read-only snapshot, including host rollovers."""
-    run, n, parents, adaptive, archive = snapshot(directory, include_archive=True)
-    seeds = training.generation_seeds(run, n, adaptive, archive=archive)
+    run, n, parents, adaptive, archive, exposure = snapshot(directory, include_archive=True)
+    seeds = training.generation_seeds(run, n, adaptive, archive=archive, exposure=exposure)
     elapsed = []
     with worker.prepared(root, campaign=True) as lanes:
         for i in range(repeats):
@@ -133,7 +134,8 @@ def replay_next(root, directory, repeats, expected):
             rows = worker.run_population(lanes, parents, training.SPEC["draw_start"] + n,
                                          lambda *_: None, Event(), seeds=seeds)
             elapsed.append(perf_counter() - start)
-            digest = campaign_digest(run, n, rows, adaptive=adaptive, size=len(parents), archive=archive)
+            digest = campaign_digest(run, n, rows, adaptive=adaptive, size=len(parents),
+                                     archive=archive, exposure=exposure)
             if expected is None:
                 expected = digest
             if expected != digest:
@@ -144,7 +146,7 @@ def replay_next(root, directory, repeats, expected):
           f"{median(elapsed[1:]):.3f}s median after startup")
 
 
-def campaign_check(root, generations, population_size=None):
+def campaign_check(root, generations, population_size=None, *, reward_curriculum=False):
     """Time the production campaign path without touching the dashboard checkpoint."""
     with TemporaryDirectory(dir=RUNS) as temp:
         job = training.ActTraining(Runs(Path(temp)), (root,))
@@ -152,6 +154,7 @@ def campaign_check(root, generations, population_size=None):
         job.species_size = population_size
         job.selective = job.archive = population_size is not None
         job.embeddings = population_size is not None
+        job.exposure = () if reward_curriculum else None
         elapsed = []
         start = perf_counter()
         with worker.prepared(root, campaign=True) as lanes:
@@ -160,15 +163,25 @@ def campaign_check(root, generations, population_size=None):
                 start = perf_counter()
                 job._generation(lanes)
                 elapsed.append(perf_counter() - start)
+                if reward_curriculum and n in (training.curriculum.CALIBRATION, training.curriculum.CALIBRATION + 1):
+                    print(f"Generation {n} exposure totals: {job.exposure}, next pair: {job.view()['upcoming']}",
+                          flush=True)
                 if n % 10 == 0 or n == generations:
                     print(f"Generation {n}: {sum(elapsed):.2f}s cumulative, "
                           f"{sum(h['retries'] for h in job.history)} retries", flush=True)
-        if job.store.load()[3] != job.history:
+        _, _, restored, history = job.store.load()
+        if (history != job.history or job.store.exposure != job.exposure or
+                any(worker.pack_policy(a) != worker.pack_policy(b)
+                    for a, b in zip(job.population, restored, strict=True))):
             raise ValueError("Campaign checkpoint did not round trip")
         trials = sum(map(len, job.batches))
         reached = [sum(h["reached"][i] for h in job.history) for i in range(2)]
         victories = sum(h["victories"] for h in job.history)
         steps = sum(c["steps"] for batch in job.batches for c in batch)
+        if reward_curriculum:
+            print("Fights after optional rewards:", sum(c["metrics"]["reward_fights"]
+                                                       for batch in job.batches for c in batch))
+            print(f"First training generation: {elapsed[0]:.3f}s, full training: {sum(elapsed):.3f}s")
         print(f"{trials} scored trials, {steps} steps, {trials / sum(elapsed):.2f} trials/s, "
               f"{median(elapsed):.3f}s median generation, {sum(elapsed) / generations:.3f}s mean")
         print(f"Act 2: {reached[0]}, Act 3: {reached[1]}, victories: {victories}")
@@ -227,7 +240,11 @@ if __name__ == "__main__":
     parser.add_argument("--expect-digest")
     parser.add_argument("--population-size", type=int, choices=training.species.SIZES,
                         help="Test a fresh species campaign with learned embeddings")
+    parser.add_argument("--reward-curriculum", action="store_true",
+                        help="Exercise v4 shared menus and the reward curriculum with a fresh species campaign")
     args = parser.parse_args()
+    if args.reward_curriculum and args.population_size is None:
+        parser.error("--reward-curriculum requires --population-size")
     if args.population_size is not None and args.campaign_generations is None:
         parser.error("--population-size requires --campaign-generations")
     if not math.isfinite(args.target) or args.target <= 0:
@@ -247,6 +264,7 @@ if __name__ == "__main__":
     elif args.campaign_generations is None:
         check(args.isolated_simulator, args.repeats, args.target)
     elif 1 <= args.campaign_generations <= training.LIMIT:
-        campaign_check(args.isolated_simulator, args.campaign_generations, args.population_size)
+        campaign_check(args.isolated_simulator, args.campaign_generations, args.population_size,
+                       reward_curriculum=args.reward_curriculum)
     else:
         parser.error(f"Expected 1 to {training.LIMIT} campaign generations")

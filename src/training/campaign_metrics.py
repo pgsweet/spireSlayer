@@ -1,4 +1,4 @@
-"""Descriptive counts from verified campaign transitions. Never used for selection."""
+"""Verified campaign observations for reporting and map scheduling. Never used for fitness."""
 
 from collections import Counter, defaultdict
 import re
@@ -15,13 +15,40 @@ _COUNTS = ("elite_offered", "elite_taken", "elite_forced",
 class Metrics:
     """One accumulator per trial. Only publish its summary on a verified result."""
 
-    def __init__(self):
+    def __init__(self, *, reward_fights=False):
         self.counts = dict.fromkeys(_COUNTS, 0)
+        if reward_fights:
+            self.counts["reward_fights"] = 0
+        self._reward_pending = False
         self.floors = []
         self.held = []
         self.bosses = []
         self._stock = set()
         self._pending = None
+
+    def offer(self, obs, slots, legal):
+        """Track skippable offers using the policy's verified mask, independent of its pick."""
+        if "reward_fights" not in self.counts or self._reward_pending or "combat" in obs:
+            return
+        prompt = obs["decision"]["kind"]
+        if prompt not in ("card_choice", "option_choice", "treasure_relic_choice",
+                          "room_reward_choice", "custom_reward_choice"):
+            return
+        # The host can list an unavailable potion alongside the sole legal skip.
+        available = [legal[key] for key in slots if key is not None]
+        if len(available) < 2:
+            return
+        if prompt in ("card_choice", "option_choice"):
+            self._reward_pending = any(not a["parameters"]["option_ids"] for a in available)
+        else:
+            self._reward_pending = any(a["kind"] in ("skip_treasure", "leave_room_rewards",
+                                                     "skip_custom_rewards") for a in available)
+
+    def enter_fight(self):
+        """Count the verified fight once, even across reopened menus and multiple rewards."""
+        if self._reward_pending:
+            self.counts["reward_fights"] += 1
+            self._reward_pending = False
 
     def observe(self, previous, action, current):
         """Call after the pilot links the acknowledged action to the previous legal menu."""
@@ -109,7 +136,7 @@ class Metrics:
 def validate(metrics, acts=None):
     """Reject inconsistent counts, malformed inventory IDs and invalid floor coverage."""
     fields = {*_COUNTS, "floors", "held"}
-    _require(isinstance(metrics, dict) and metrics.keys() in (fields, fields | {"bosses"})
+    _require(isinstance(metrics, dict) and fields <= metrics.keys() <= fields | {"bosses", "reward_fights"}
              and all(type(metrics[k]) is int and metrics[k] >= 0 for k in _COUNTS)
              and metrics["elite_taken"] <= metrics["elite_offered"]
              and metrics["shop_bought"] <= metrics["shop_offered"]
@@ -127,6 +154,10 @@ def validate(metrics, acts=None):
                  and names == sorted(set(names)), "Invalid observed relic inventory")
     _require(metrics["elite_offered"] + metrics["elite_forced"] <= sum(map(len, floors)),
              "Too many elite opportunities")
+    if "reward_fights" in metrics:
+        count = metrics["reward_fights"]
+        _require(type(count) is int and 0 <= count <= sum(map(len, floors))
+                 and (acts is None or count <= sum(a["fights"] for a in acts)), "Invalid reward fight count")
     if acts is not None:
         visits = sum(node["point_type"] == "Elite" for a in acts for node in a["route"])
         _require(all(len(a["route"]) == len(row) for a, row in zip(acts, floors))
@@ -165,12 +196,16 @@ def summarize(cases):
     visits, amounts = Counter(), Counter()
     relics = defaultdict(lambda: dict(acts=0, clears=0))
     trials = wins = 0
+    reward_fights = measured = 0
     for case in cases:
         if "metrics" not in case:
             continue
         data, acts = case["metrics"], case["acts"]
         validate(data, acts)
         trials += 1
+        if "reward_fights" in data:
+            reward_fights += data["reward_fights"]
+            measured += 1
         for key in _COUNTS:
             totals[key] += data[key]
         for i, stage in enumerate(acts):
@@ -183,6 +218,8 @@ def summarize(cases):
                 relics[name]["clears"] += stage["cleared"]
     if not trials:
         return None
+    if measured == trials:
+        totals["reward_fights"] = reward_fights
     floors = [dict(act=act, row=row, trials=n, mean_relics=round(amounts[act, row] / n, 2))
               for (act, row), n in sorted(visits.items())]
     return dict(totals, trials=trials, elite_wins=wins, floors=floors, bosses=boss_stats.summarize(cases),

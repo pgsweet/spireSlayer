@@ -28,6 +28,64 @@ def simulate(runtime, parents, draw, progress, cancelled, *, seeds):
 
 
 class SpeciesCampaignTests(TestCase):
+    def test_shared_menu_curriculum_calibrates_only_on_commit_and_resumes(self):
+        folder = Path(self.enterContext(TemporaryDirectory()))
+        job = training.ActTraining(Runs(folder), (None,))
+        self.enterContext(patch.object(act_worker, "prepared", return_value=nullcontext(None)))
+
+        def instrument(runtime, parents, draw, progress, cancelled, *, seeds):
+            def offer(i, total, case):
+                case["metrics"]["reward_fights"] = int(
+                    case["network"] < act_worker.TRAINING_POOL.index(case["seed"]))
+                progress(i, total, case)
+            simulate(runtime, parents, draw, offer, cancelled, seeds=seeds)
+
+        self.enterContext(patch.object(act_worker, "run_population", instrument))
+        panel = [campaign_case(seed, training.qualification.DRAW, 24, track=True)
+                 for seed in act_worker.TRAINING_POOL]
+        self.enterContext(patch.object(training.qualification, "evaluate", return_value=panel))
+        for kwargs in [dict(embeddings=False, population_size=25), dict(embeddings=True)]:
+            with self.assertRaises(ValueError):
+                job.request(0, 0, fresh=True, generations=9, reward_curriculum=True, **kwargs)
+        run = job.request(0, 0, fresh=True, generations=9, population_size=25,
+                          embeddings=True, reward_curriculum=True)
+        job.runs.worker.join(60)
+        self.assertEqual(job.status, "completed", job.error)
+        self.assertTrue(job.view()["reward_curriculum"])
+        self.assertEqual(job.exposure, ())
+        with patch.object(job.store, "save", side_effect=sqlite3.OperationalError):
+            with self.assertRaises(training.CheckpointFailure):
+                job._generation(None)
+        self.assertEqual((job.generation, job.exposure), (9, ()))
+        resumed = training.ActTraining(Runs(folder), (None,))
+        self.assertEqual(resumed.request(9, run, generations=2), run)
+        resumed.runs.worker.join(60)
+        self.assertEqual(resumed.status, "completed", resumed.error)
+        totals = tuple(range(20))
+        self.assertEqual(resumed.exposure, totals)
+        pair = training.curriculum.reward_pair(run, 11, totals)
+        self.assertCountEqual(resumed.view()["seeds"], pair)
+        self.assertEqual(resumed.view()["metrics"]["reward_fights"],
+                         sum(act_worker.TRAINING_POOL.index(s) for s in pair))
+        loaded = training.ActTraining(Runs(folder), (None,))
+        self.assertEqual(loaded.view(), resumed.view())
+        self.assertEqual(loaded.view()["upcoming"], list(training.curriculum.reward_pair(run, 12, totals)))
+        self.assertEqual(snapshot(folder, include_archive=True)[-1], totals)
+        self.assertIsInstance(load_champion(folder)[0], training.act_policy.MenuPolicy)
+        self.assertTrue(all(isinstance(m, training.act_policy.MenuPolicy) for m in loaded.population))
+        self.assertEqual(training.generation_seeds(run, 101, True, archive=True, exposure=totals),
+                         training.generation_seeds(run, 101, True, archive=True))
+        with closing(sqlite3.connect(job.store.path)) as db, db:
+            spec = json.loads(db.execute("SELECT spec FROM active").fetchone()[0])
+            spec["exposure"][0] += 1
+            db.execute("UPDATE active SET spec=?", (training._json(spec),))
+        with self.assertRaises(ValueError):
+            snapshot(folder)
+        with self.assertRaises(ValueError):
+            load_champion(folder)
+        with self.assertRaises(ValueError):
+            training.ActTraining(Runs(folder), (None,))
+
     def test_archive_breeding_crosses_capacity_and_replays_after_reload(self):
         folder = Path(self.enterContext(TemporaryDirectory()))
         job = training.ActTraining(Runs(folder), (None,))

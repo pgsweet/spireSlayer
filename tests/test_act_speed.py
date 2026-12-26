@@ -117,6 +117,24 @@ class SpeedTests(TestCase):
             self.assertEqual(calls[0][0], training.generation_seeds(7, n, True, archive=True))
             self.assertCountEqual([s for seeds, d in calls if d == 20000+n for s in seeds], worker.TRAINING_POOL)
 
+    def test_curriculum_preflight_and_digest_use_the_actual_reward_pair(self):
+        exposure = tuple(range(20))
+        pair = training.curriculum.reward_pair(7, 11, exposure)
+        calls = []
+
+        def simulate(runtime, models, draw, progress, cancelled, *, seeds):
+            calls.append((seeds, draw))
+            return [dict(steps=1, seed=s, network=0, draw=draw) for s in seeds]
+
+        with patch.object(worker, "run_population", simulate), patch("builtins.print"):
+            speed.preflight(object(), 7, 11, [object()], archive=True, exposure=exposure)
+        self.assertEqual(calls[0], (pair, 20011))
+        self.assertCountEqual([s for seeds, draw in calls if draw == 20011 for s in seeds], worker.TRAINING_POOL)
+        cases = [campaign_case(s, 20011, i, track=True) for s, i in product(pair, range(25))]
+        self.assertEqual(len(speed.campaign_digest(7, 11, cases, archive=True, exposure=exposure)), 64)
+        with self.assertRaises(ValueError):
+            speed.campaign_digest(7, 11, cases, archive=True)
+
     def test_adaptive_preflight_keeps_upcoming_batch_and_covers_each_map_once_per_draw(self):
         for n, width in [(100, 2), (101, 5), (300, 5), (301, 10), (600, 10), (601, 20), (1000, 20)]:
             calls = []
@@ -159,7 +177,7 @@ class SpeedTests(TestCase):
             counts.append(trials)
 
         parents = [training.act_policy.policy(1, embeddings=True)] * training.SIZE
-        self.enterContext(patch.object(speed, "snapshot", return_value=(7, 601, parents, True, False)))
+        self.enterContext(patch.object(speed, "snapshot", return_value=(7, 601, parents, True, False, None)))
         lanes = worker._Lanes(("root", "build", "pin"), 2, campaign=True)
         self.enterContext(patch.object(worker, "prepared", return_value=lanes))
         self.enterContext(patch.object(worker.bridge, "_lane", launch))

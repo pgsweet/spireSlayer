@@ -141,7 +141,7 @@ disappear on game exit. Interrupted sessions may leave local observations.
 
 ### Optional decision log
 
-For a supervised test with 0.5.0, double-click
+For a supervised test with 0.6.0, double-click
 [PlayWithAudit.cmd](PlayWithAudit.cmd) or use the command below from the
 repository root. Both **start the game**. Use the separate test profile
 and the controls above. Omit `--plan-route` to audit per-room sampling.

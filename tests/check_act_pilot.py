@@ -13,7 +13,7 @@ import numpy as np
 
 from src.training.act_menus import check_sphere_transition
 from src.training.act_one import _combat, _pilot_view, _require, _same_json, boss_result
-from src.training.act_policy import _encode_decision, encode_act, policy
+from src.training.act_policy import MenuPolicy, _encode_decision, encode_act, policy
 from src.training.act_prompts import check_card_transition
 from src.training.campaign_metrics import Metrics
 from src.training.act_reward import damage_bonus, fitness
@@ -70,7 +70,7 @@ def play(call, model, seed, draw, *, verbose=False, limit=ACT_STEPS, network=Non
     first = None
     opening = None
     acts = []
-    metrics = Metrics() if campaign and track else None
+    metrics = Metrics(reward_fights=isinstance(model, MenuPolicy)) if campaign and track else None
     act_index = 0
     cleared = False
     ancient = "NEOW"
@@ -203,6 +203,8 @@ def play(call, model, seed, draw, *, verbose=False, limit=ACT_STEPS, network=Non
                 roster = _enemy_roster(obs)
                 _require(roster, "Missing initial enemies")
                 fights += 1
+                if metrics is not None:
+                    metrics.enter_fight()
                 fight_start = i
             else:
                 for key, name in _enemy_roster(obs).items():
@@ -246,7 +248,10 @@ def play(call, model, seed, draw, *, verbose=False, limit=ACT_STEPS, network=Non
         if i == limit:
             break
         try:
-            choice = _encode_decision(frame, legal, act_index, campaign=campaign, model=model).sample(model, rng)
+            decision = _encode_decision(frame, legal, act_index, campaign=campaign, model=model)
+            if metrics is not None:
+                metrics.offer(obs, decision.slots, legal)
+            choice = decision.sample(model, rng)
         except ValueError as exc:
             exc.add_note(f"Act {act_index + 1}, step {i}, {kind}, after {choice}, legal={len(legal)}")
             if "event" in obs:

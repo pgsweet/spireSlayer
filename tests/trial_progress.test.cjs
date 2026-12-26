@@ -103,7 +103,8 @@ test("New campaign options are independent, estimate scheduled trials and never 
   const { view: { simulator }, $ } = actFixture();
   const schedule = [[100, 2], [300, 5], [600, 10], [1000, 20]];
   simulator.data = { act: { generation: 99, run_id: 14, interval: 25, networks: 25, limit: 1000,
-    adaptive: true, embeddings: false, schedule, fresh_schedule: [[100, 2], [250, 3], [400, 5], [1000, 10]] } };
+    adaptive: true, embeddings: false, reward_curriculum: false, schedule,
+    fresh_schedule: [[100, 2], [250, 3], [400, 5], [1000, 10]] } };
   $("#trainingLaunch").showModal = () => {};
   const input = $("#trainingGenerations");
   input.validity = { valid: true };
@@ -112,11 +113,15 @@ test("New campaign options are independent, estimate scheduled trials and never 
   assert.equal($("#campaignSettings").hidden, false);
   assert.equal($("#actAdaptive").checked, true);
   assert.equal($("#actEmbeddings").checked, true);
+  assert.equal($("#actCurriculum").checked, true);
   assert.equal($("#actSize").value, "50");
   assert.match($("#trainingPreview").textContent, /120,000 training trials · 20 Act 1 assessments/);
   assert.match($("#trainingPreview").textContent, /10,000 qualification trials/);
   assert.deepEqual({ ...simulator.trainingOptions() },
-    { kind: "act", fresh: true, generations: 500, adaptive: true, embeddings: true, population_size: 50 });
+    { kind: "act", fresh: true, generations: 500, adaptive: true, embeddings: true, reward_curriculum: true, population_size: 50 });
+  $("#actCurriculum").checked = false;
+  assert.equal(simulator.trainingOptions().reward_curriculum, false);
+  $("#actCurriculum").checked = true;
   $("#actAdaptive").checked = false;
   $("#actSize").value = "25";
   $("#actSize").onchange();
@@ -136,8 +141,11 @@ test("New campaign options are independent, estimate scheduled trials and never 
   $("#actAdaptive").onchange();
   assert.match($("#trainingPreview").textContent, /50,000 training trials/);
   assert.deepEqual({ ...simulator.trainingOptions() },
-    { kind: "act", fresh: true, generations: 1000, adaptive: false, embeddings: true, population_size: 25 });
+    { kind: "act", fresh: true, generations: 1000, adaptive: false, embeddings: true, reward_curriculum: true, population_size: 25 });
   $("#actEmbeddings").checked = false;
+  $("#actEmbeddings").onchange();
+  assert.equal($("#actCurriculum").disabled, true);
+  assert.equal(simulator.trainingOptions().reward_curriculum, false);
   $("#actAdaptive").checked = true;
   $("#actSize").value = "100";
   $("#actSize").onchange();
@@ -145,7 +153,12 @@ test("New campaign options are independent, estimate scheduled trials and never 
   assert.equal(simulator.trainingOptions().population_size, 100);
   simulator.openLaunch(true, "act");
   assert.deepEqual({ ...simulator.trainingOptions() },
-    { kind: "act", fresh: true, generations: 500, adaptive: true, embeddings: true, population_size: 50 });
+    { kind: "act", fresh: true, generations: 500, adaptive: true, embeddings: true, reward_curriculum: true, population_size: 50 });
+  assert.equal($("#actCurriculum").disabled, false);
+  delete simulator.data.act.reward_curriculum;
+  simulator.openLaunch(true, "act");
+  assert.equal($("#curriculumSetting").hidden, true);
+  assert.equal("reward_curriculum" in simulator.trainingOptions(), false);
   simulator.openLaunch(false, "act");
   assert.equal($("#add400").hidden, false);
   assert.equal($("#campaignSettings").hidden, true);

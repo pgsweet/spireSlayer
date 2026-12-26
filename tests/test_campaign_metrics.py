@@ -3,9 +3,13 @@
 from copy import deepcopy
 import json
 import unittest
+from unittest.mock import patch
 
+from src.training import act_policy
 from src.training.campaign_metrics import Metrics, summarize, validate
-from tests.test_room_choices import action
+from tests.check_act_pilot import BUILD, play
+from tests.test_campaign import campaign
+from tests.test_room_choices import action, rewards
 
 
 def observe(metrics, options, pick=0, *, relics=(), act=0, after=()):
@@ -23,6 +27,101 @@ def node(kind):
 
 
 class CampaignMetricsTests(unittest.TestCase):
+    def test_reward_fights_require_a_skippable_offer_and_a_later_fight(self):
+        m = Metrics(reward_fights=True)
+        options = {
+            "pick": action("pick", "choose_cards", option_ids=["A"]),
+            "other": action("other", "choose_cards", option_ids=["B"]),
+            "done": action("done", "choose_cards", option_ids=[]),
+        }
+        prompt = dict(decision=dict(kind="card_choice"))
+        m.offer(dict(prompt, combat={}), ("pick", "done"), options)
+        m.offer(prompt, ("pick", "other"), options)
+        m.offer(prompt, (None, "done"), options)
+        m.enter_fight()
+        self.assertEqual(m.summary()["reward_fights"], 0)
+        for _ in range(3):
+            m.offer(prompt, ("pick", "done"), options)
+        self.assertEqual(m.summary()["reward_fights"], 0)
+        m.enter_fight()
+        m.enter_fight()
+        self.assertEqual(m.summary()["reward_fights"], 1)
+        m.offer(prompt, ("pick", "done"), options)
+        self.assertEqual(m.summary()["reward_fights"], 1)
+
+    def test_only_available_custom_rewards_count(self):
+        m = Metrics(reward_fights=True)
+        options = {key: action(key, key) for key in ("choose_custom_reward", "skip_custom_rewards")}
+        prompt = dict(decision=dict(kind="custom_reward_choice"))
+        m.offer(prompt, (None, "skip_custom_rewards"), options)
+        m.enter_fight()
+        self.assertEqual(m.summary()["reward_fights"], 0)
+        m.offer(prompt, tuple(options), options)
+        m.enter_fight()
+        self.assertEqual(m.summary()["reward_fights"], 1)
+
+    def test_reward_fights_are_optional_and_cannot_exceed_verified_fights(self):
+        m = Metrics()
+        for _ in range(2):
+            observe(m, [node("Monster")])
+        data = m.summary()
+        self.assertNotIn("reward_fights", data)
+        acts = [dict(route=[dict(point_type="Monster")] * 2, fights=1)]
+        validate(data, acts)
+        validate(dict(data, reward_fights=1), acts)
+        for count in (True, -1, 0.5, 2, None):
+            with self.subTest(count=count), self.assertRaises(ValueError):
+                validate(dict(data, reward_fights=count), acts)
+
+    def test_summary_only_reports_full_reward_fight_coverage(self):
+        m = Metrics()
+        observe(m, [node("Monster")])
+        act = dict(route=[dict(point_type="Monster")], fights=1, cleared=False, elites=0)
+        legacy = dict(metrics=m.summary(), acts=[act])
+        current = dict(legacy, metrics=dict(m.summary(), reward_fights=1))
+        empty = dict(legacy, metrics=dict(m.summary(), reward_fights=0))
+        self.assertNotIn("reward_fights", summarize([legacy]))
+        self.assertNotIn("reward_fights", summarize([current, legacy]))
+        self.assertEqual(summarize([current, current])["reward_fights"], 2)
+        self.assertEqual(summarize([empty])["reward_fights"], 0)
+
+    def test_fake_campaign_counts_skipped_rewards_before_boss_and_next_act(self):
+        def replay(model):
+            frames = campaign(loss=1, event_fight=True)
+            for frame in frames:
+                obs = frame["observation"]
+                if "room_rewards" in obs:
+                    offer = rewards()
+                    obs["room_rewards"].update(offer["observation"]["room_rewards"])
+                    frame["legal_actions"][:] = offer["legal_actions"]
+            steps = iter(frames)
+
+            def call(method, params=None):
+                if method == "hello":
+                    return dict(supported_subset="Ironclad A0 frozen campaign v1", game_build=BUILD,
+                                server="sts2-native-sim-godot", protocol_version=1,
+                                observation_schema_version=2, certifying=False,
+                                methods=["hello", "run_reset", "run_step", "close"])
+                return next(steps)
+
+            sample = act_policy.Decision.sample
+
+            def leave(decision, model, rng):
+                if "leave_room_rewards" in decision.slots:
+                    return "leave_room_rewards"
+                return sample(decision, model, rng)
+
+            with patch("tests.check_act_pilot.verify_decision"), patch.object(act_policy.Decision, "sample", leave):
+                result = play(call, model, "test", 42, network=0, campaign=True, track=True)
+            validate(result["metrics"], result["acts"])
+            return result
+
+        legacy = replay(act_policy.policy(92, embeddings=True))
+        self.assertNotIn("reward_fights", legacy["metrics"])
+        current = replay(act_policy.policy(92, embeddings=True, shared_menu=True))
+        self.assertEqual(current["metrics"].pop("reward_fights"), 2)
+        self.assertEqual(current, legacy)
+
     def test_only_optional_elite_decisions_are_opportunities(self):
         m = Metrics()
         elite, rest = node("Elite"), node("RestSite")

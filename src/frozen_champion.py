@@ -85,6 +85,7 @@ def load_champion(directory: Path, generation: int | None = None) -> tuple[Neura
                 and type(last) is int and 1 <= last <= training.LIMIT):
             raise ValueError("Invalid active Act 1 checkpoint")
         options = training.campaign_config(spec) if training.is_campaign_spec(spec) else training.CampaignConfig()
+        training.verify_exposure(db, run_id, last, options)
         winner, raw = _select(db, run_id, last, generation, modern, options)
         model, digest = db.execute("SELECT model,digest FROM champions WHERE run=? AND gen=?",
                                    (run_id, winner["generation"])).fetchone()
@@ -104,6 +105,6 @@ def load_champion(directory: Path, generation: int | None = None) -> tuple[Neura
     info = dict(run_id=run_id, generation=winner["generation"], network=winner["network"],
                 fitness=winner.get("fitness"), clears=winner["clears"], cases=winner["cases"])
     parent = act_worker.unpack_policy(model)
-    if not training.model_matches(parent, options.embeddings):
+    if not training.model_matches(parent, options.embeddings, options.exposure):
         raise ValueError("Champion policy does not match the active specification")
     return parent, info

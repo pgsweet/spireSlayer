@@ -18,8 +18,9 @@ or resumes the run. F7 and F9 adjust the move preview delay.
 For a supervised test, [PlayWithAudit.cmd](live/PlayWithAudit.cmd)
 starts the game, [plans each act](live/README.md#plan-a-route-before-combat)
 and keeps a private [decision log](live/README.md#optional-decision-log).
-With Spire Observer 0.5.0, the map highlights the next room in gold and
+With Spire Observer 0.6.0, the map highlights the next room in gold and
 the rest of the planned route in turquoise. F8 pauses for inspection.
+The mod also reports the purpose of supported card pickers to v4 champions.
 
 The [campaign](#three-act-training) trains Ironclad on Standard, Ascension 0,
 from Neow through death or the Act 3 boss. The isolated simulator supplies
@@ -50,10 +51,11 @@ For a longer continuation choose **Continue > 400 generations**, check the
 target, then **Continue training**. This adds 400 to the saved generation
 without replacing the population.
 
-**New run** defaults to 50 networks, 500 generations, adaptive maps and
-learned card and relic embeddings. This gives 120,000 population trials,
+**New run** defaults to 50 networks, 500 generations, adaptive maps,
+learned embeddings and the reward curriculum. This gives 120,000 population trials,
 10,000 qualification trials and 20 Act 1 assessments of 50 games each.
-You can change the generation count and either setting independently.
+Use **New run** to train a v4 policy. The first successful save replaces
+the resumable population. **Continue** preserves the old model and schedule.
 
 - **Adaptive map count** is on by default. Turn it off for two rotating
   maps throughout. Both modes give every network the same maps and action
@@ -63,6 +65,16 @@ You can change the generation count and either setting independently.
   it represents each card and relic across the deck, hand, inventory,
   shops and choices. It learns from outcomes alone. Turn it off to use
   the original fixed identity features.
+- **Shared menu scoring and reward curriculum** requires learned embeddings.
+  This uses the same weights for an option in any slot. Known card operations
+  such as gaining, upgrading and removing cards have separate inputs.
+  Skip stays available when legal. During generations 1–10 the trainer
+  counts fights following optional rewards on each training map. For
+  generations 11–100 it alternates five generations on the ten maps with
+  the most such fights and ten generations covering all 20 maps. Uniform
+  counts keep the ordinary rotation. At generation 101 the normal schedule
+  resumes. This changes map exposure only. No reward is paid for taking
+  or skipping a card. Disable the setting to use the v3 embedding policy.
 
 | Adaptive generations | Maps per network | 25 networks | 50 networks | 100 networks |
 | --- | ---: | ---: | ---: | ---: |
@@ -82,7 +94,7 @@ is idle. This uses a temporary database and includes retries, breeding and
 saves. It reports actual act reach, not a projection of Act 3 speed.
 
 ```powershell
-.\.venv\Scripts\python.exe -B -W error -m tests.check_act_speed --isolated-simulator "D:\Steam\steamapps\common\Slay the Spire 2" --campaign-generations 10 --population-size 50
+.\.venv\Scripts\python.exe -B -W error -m tests.check_act_speed --isolated-simulator "D:\Steam\steamapps\common\Slay the Spire 2" --campaign-generations 12 --population-size 25 --reward-curriculum
 ```
 
 Each trial continues until death or the Act 3 boss result. New species campaigns rank models by mean

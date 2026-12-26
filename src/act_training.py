@@ -14,7 +14,7 @@ import numpy as np
 
 from . import act_worker
 from . import qualification
-from .training import archive_breeding, act_genetics, act_policy, campaign_metrics, champion_archive, species
+from .training import archive_breeding, act_genetics, act_policy, campaign_metrics, champion_archive, curriculum, species
 from .training.evolution import _rank
 from .training.storage import unique_fields
 from tests.check_divine_catalog import BUILD
@@ -75,8 +75,10 @@ def seed_pair(run_id, generation):
     return tuple(order[2 * offset:2 * offset + 2])
 
 
-def generation_seeds(run_id, generation, adaptive=False, *, archive=False):
+def generation_seeds(run_id, generation, adaptive=False, *, archive=False, exposure=None):
     """Every member plays each map once. Shuffle independently from breeding and action draws."""
+    if exposure is not None and curriculum.CALIBRATION < generation <= curriculum.LAST_GENERATION:
+        return curriculum.reward_pair(run_id, generation, exposure)
     stages = act_genetics.ARCHIVE_SCHEDULE if archive else SCHEDULE
     if not adaptive or generation <= stages[0][0]:
         return seed_pair(run_id, generation)
@@ -203,13 +205,22 @@ class CampaignConfig:
     species_size: int | None = None
     selective: bool = False
     archive: bool = False
+    # None preserves older runs. Empty until the tenth complete generation.
+    exposure: tuple | None = None
 
     @property
     def size(self):
         return self.species_size or SIZE
 
 
-def campaign_spec(adaptive, embeddings, species_size=None, *, selective=False, archive=False):
+def campaign_spec(adaptive, embeddings, species_size=None, *, selective=False, archive=False, exposure=None):
+    if exposure is not None:
+        _require(archive and embeddings and isinstance(exposure, tuple)
+                 and len(exposure) in (0, len(act_worker.TRAINING_POOL))
+                 and all(type(n) is int and n >= 0 for n in exposure))
+        base = campaign_spec(adaptive, embeddings, species_size, selective=selective, archive=archive)
+        return dict(base, schema=12, policy=act_policy.MENU_VERSION, inputs=act_policy.MENU_INPUTS,
+                    curriculum="reward-fights-v1", exposure=exposure)
     if archive:
         _require(selective)
         base = campaign_spec(adaptive, embeddings, species_size, selective=True)
@@ -232,6 +243,17 @@ def campaign_spec(adaptive, embeddings, species_size=None, *, selective=False, a
 
 
 def campaign_config(spec):
+    _require(isinstance(spec, str))
+    parsed = json.loads(spec, object_pairs_hook=unique_fields)
+    if isinstance(parsed, dict) and parsed.get("schema") == 12:
+        _require(isinstance(parsed.get("exposure"), list))
+        exposure = tuple(parsed["exposure"])
+        size = parsed.get("networks")
+        for adaptive in (False, True):
+            expected = campaign_spec(adaptive, True, size, selective=True, archive=True, exposure=exposure)
+            if spec == _json(expected):
+                return CampaignConfig(adaptive, True, size, selective=True, archive=True, exposure=exposure)
+        raise ValueError("Invalid reward curriculum checkpoint")
     if spec in (_json(PRE_AMALGAMATOR_SPEC), _json(PRE_SIX_SPEC), _json(PRE_EVENT_SPEC)):
         return CampaignConfig()
     for adaptive in (False, True):
@@ -254,7 +276,8 @@ def campaign_config(spec):
 def compact_archive(spec, config):
     """Only retention-enabled species checkpoints permit receipt-only rows."""
     return config.species_size is not None and spec == _json(campaign_spec(
-        config.adaptive, config.embeddings, config.species_size, selective=config.selective, archive=config.archive))
+        config.adaptive, config.embeddings, config.species_size, selective=config.selective,
+        archive=config.archive, exposure=config.exposure))
 
 
 def campaign_options(spec):
@@ -308,11 +331,13 @@ def decode_record(run_id, generation, raw, config, previous=None):
             lineage = record.pop("lineage", None)
             if config.archive:
                 experiment["archive"] = True
+            if config.exposure is not None:
+                experiment["exposure"] = config.exposure if generation >= curriculum.CALIBRATION else ()
             species.validate(lineage, config.size, generation, previous=previous, archive=config.archive)
         _require(_json(record.pop("experiment", None)) == _json(experiment))
         _require("seeds" in record)
     if "seeds" in record:
-        seeds = generation_seeds(run_id, generation, adaptive, archive=config.archive)
+        seeds = generation_seeds(run_id, generation, adaptive, archive=config.archive, exposure=config.exposure)
         _require(record.pop("seeds") == list(seeds))
     trials = record.pop("qualification", None) if config.selective else None
     _require(not config.selective or isinstance(trials, list))
@@ -321,11 +346,30 @@ def decode_record(run_id, generation, raw, config, previous=None):
     cases = record["cases"]
     if config != CampaignConfig():
         _require(isinstance(cases, list) and cases and isinstance(cases[0], dict) and "acts" in cases[0])
+    if config.exposure is not None:
+        _require(all(isinstance(c, dict) and isinstance(c.get("metrics"), dict)
+                     and "reward_fights" in c["metrics"] for c in cases))
     return cases, record["diversity"], seeds, lineage, trials
 
 
-def model_matches(model, embeddings):
-    return (act_policy.version(model) == act_policy.EMBEDDING_VERSION) == embeddings
+def model_matches(model, embeddings, exposure=None):
+    expected = (act_policy.MENU_VERSION if exposure is not None else
+                act_policy.EMBEDDING_VERSION if embeddings else act_policy.VERSION)
+    return act_policy.version(model) == expected
+
+
+def verify_exposure(db, run_id, last, config):
+    """Bind fast snapshot reads to the same calibration as the archived generation."""
+    if config.exposure is None:
+        return
+    n = curriculum.CALIBRATION
+    _require(bool(config.exposure) == (last >= n))
+    if last >= n:
+        row = db.execute("SELECT cases, model, digest FROM champions WHERE run=? AND gen=?",
+                         (run_id, n)).fetchone()
+        _require(row is not None)
+        champion_archive.verify(*row)
+        decode_record(run_id, n, row[0], config)
 
 
 class Checkpoints:
@@ -337,6 +381,7 @@ class Checkpoints:
         self.species_size = None
         self.selective = False
         self.archive = False
+        self.exposure = None
 
     def _connect(self):
         if self.path.is_symlink():
@@ -346,7 +391,7 @@ class Checkpoints:
         return db
 
     def save(self, run_id, generation, cases, parent, children, *, diversity, seeds=None, adaptive=False,
-             lineage=None, history=None, trials=None, archive=False):
+             lineage=None, history=None, trials=None, archive=False, exposure=None):
         _require(not archive or trials is not None)
         size = len(children)
         if lineage is None:
@@ -354,11 +399,15 @@ class Checkpoints:
         else:
             species.validate(lineage, size, generation, archive=archive)
             _require(seeds is not None and len(cases) == size * len(seeds))
-        embeddings = act_policy.version(parent) == act_policy.EMBEDDING_VERSION
-        _require(type(adaptive) is bool and all(model_matches(child, embeddings) for child in children))
+        embeddings = isinstance(parent, act_policy.EmbeddingPolicy)
+        _require(type(adaptive) is bool and model_matches(parent, embeddings, exposure)
+                 and all(model_matches(child, embeddings, exposure) for child in children))
+        if exposure is not None:
+            _require(archive and bool(exposure) == (generation >= curriculum.CALIBRATION)
+                     and all("reward_fights" in c.get("metrics", {}) for c in cases))
         record = dict(cases=cases, diversity=diversity)
         if seeds is not None:
-            _require(seeds == generation_seeds(run_id, generation, adaptive, archive=archive))
+            _require(seeds == generation_seeds(run_id, generation, adaptive, archive=archive, exposure=exposure))
             record["seeds"] = list(seeds)
         if adaptive or embeddings or lineage is not None:
             _require("acts" in cases[0] and seeds is not None)
@@ -367,6 +416,8 @@ class Checkpoints:
                 record["experiment"]["species_size"] = size
                 if archive:
                     record["experiment"]["archive"] = True
+                if exposure is not None:
+                    record["experiment"]["exposure"] = exposure
                 record["lineage"] = lineage
         if trials is not None:
             _require(lineage is not None and history and
@@ -406,7 +457,7 @@ class Checkpoints:
             if "acts" in cases[0]:
                 _require(seeds is not None)
                 spec = campaign_spec(adaptive, embeddings, size if lineage is not None else None,
-                                     selective=trials is not None, archive=archive)
+                                     selective=trials is not None, archive=archive, exposure=exposure)
             db.execute("INSERT OR REPLACE INTO active VALUES (1,?,?,?)", (run_id, generation, _json(spec)))
             # Compute digests while SQLite writes the previous slots. Only this
             # thread touches the database and map preserves the exact slot order.
@@ -434,6 +485,9 @@ class Checkpoints:
             self.species_size = config.species_size
             self.selective = config.selective
             self.archive = config.archive
+            self.exposure = config.exposure
+            if self.exposure is not None:
+                _require(bool(self.exposure) == (gen >= curriculum.CALIBRATION))
             compact = compact_archive(spec, config)
             batches, history = [], []
             lineage = None
@@ -445,7 +499,7 @@ class Checkpoints:
                 _require(n == len(batches) + 1 and (champion is not None or compact))
                 policy_hash = champion_archive.verify(raw, champion, digest)
                 if champion is not None:
-                    _require(model_matches(act_worker.unpack_policy(champion), self.embeddings))
+                    _require(model_matches(act_worker.unpack_policy(champion), self.embeddings, self.exposure))
                 cases, diversity, seeds, lineage, trials = decode_record(run_id, n, raw, config, lineage)
                 legacy = diversity is None
                 _require(not (modern and legacy) and not (rotating and seeds is None))
@@ -461,6 +515,8 @@ class Checkpoints:
                 if not legacy:
                     _metrics(history, winner, diversity, lineage, scores, cases)
                 batches.append(cases)
+                if self.exposure is not None and n == curriculum.CALIBRATION:
+                    _require(self.exposure == curriculum.calibrate(run_id, batches, size=config.size))
                 history.append(winner)
             _require(modern == modern_spec)
             _require(campaign == is_campaign_spec(spec))
@@ -475,7 +531,7 @@ class Checkpoints:
                 if self.species_size is not None and i == 0:
                     _require(digest.hex() == history[-1]["_model_hash"])
                 population.append(act_worker.unpack_policy(data))
-                _require(model_matches(population[-1], self.embeddings))
+                _require(model_matches(population[-1], self.embeddings, self.exposure))
             _require(len(population) == config.size)
             return run_id, batches, population, history
 
@@ -492,6 +548,7 @@ class ActTraining:
         self.species_size = self.store.species_size
         self.selective = self.store.selective
         self.archive = self.store.archive
+        self.exposure = self.store.exposure
         self.target = self.generation
         self.status = "completed" if self.batches else "ready"
         self.error = None
@@ -557,7 +614,7 @@ class ActTraining:
         elif 0 < (n := selection or self.generation) <= self.generation:
             detail = dict(generation=n, complete=True, cases=self.batches[n - 1])
         upcoming = generation_seeds(self.run_id, self.generation + 1, self.adaptive,
-                                    archive=self.archive) if self.generation < LIMIT else ()
+                                    archive=self.archive, exposure=self.exposure) if self.generation < LIMIT else ()
         seeds = upcoming
         if detail and detail["complete"]:
             champion = self.history[detail["generation"] - 1]
@@ -570,6 +627,7 @@ class ActTraining:
         total = self.population_size * len(upcoming if live else seeds)
         return dict(run_id=self.run_id, status=self.status, generation=self.generation,
                     adaptive=self.adaptive, embeddings=self.embeddings, metrics=metrics,
+                    reward_curriculum=self.exposure is not None,
                     archive_breeding=self.archive, fresh_schedule=act_genetics.ARCHIVE_SCHEDULE,
                     schedule=act_genetics.ARCHIVE_SCHEDULE if self.archive else SCHEDULE,
                     legacy=bool(self.history and "fitness" not in self.history[-1]),
@@ -584,13 +642,15 @@ class ActTraining:
                     total=total, history=[_history_row(h) for h in self.history], detail=detail)
 
     def request(self, generation, run_id, *, generations=None, fresh=False, stop=False,
-                adaptive=False, embeddings=False, population_size=None):
+                adaptive=False, embeddings=False, population_size=None, reward_curriculum=False):
         # Omission preserves the old fixed-size API for legacy clients. The
         # dashboard always supplies a size for a new species campaign.
         _require(population_size is None or (fresh is True and not stop and
                  type(population_size) is int and population_size in species.SIZES))
         _require(type(adaptive) is bool and type(embeddings) is bool
                  and (fresh and not stop or not (adaptive or embeddings)))
+        _require(type(reward_curriculum) is bool and
+                 (not reward_curriculum or (population_size is not None and embeddings)))
         _require(type(generation) is int and 0 <= generation <= LIMIT and type(run_id) is int
                  and 0 <= run_id < 2**52 and type(fresh) is bool)
         if not stop:
@@ -610,11 +670,12 @@ class ActTraining:
                 _require(new_id != self.run_id)
                 self.previous = (self.run_id, self.population, self.batches, self.history,
                                  self.measurements, self.measurement_error, self.adaptive, self.embeddings,
-                                 self.species_size, self.selective, self.archive)
+                                 self.species_size, self.selective, self.archive, self.exposure)
                 self.run_id, self.population, self.batches, self.history = new_id, None, [], []
                 self.adaptive, self.embeddings = adaptive, embeddings
                 self.species_size = population_size
                 self.selective = self.archive = population_size is not None
+                self.exposure = () if reward_curriculum else None
                 self.measurements, self.measurement_error = [], None
             elif not self.population:
                 return None
@@ -633,7 +694,7 @@ class ActTraining:
         if self.previous is not None:
             (self.run_id, self.population, self.batches, self.history,
              self.measurements, self.measurement_error, self.adaptive, self.embeddings,
-             self.species_size, self.selective, self.archive) = self.previous
+             self.species_size, self.selective, self.archive, self.exposure) = self.previous
             self.previous = None
             self.target = self.generation
         self.live, self.status, self.error = None, status, error
@@ -652,14 +713,14 @@ class ActTraining:
                              (self.run_id, generation)).fetchone()
         _require(row and row[1] is not None and champion_archive.verify(*row) == expected["_model_hash"])
         model = act_worker.unpack_policy(row[1])
-        _require(model_matches(model, self.embeddings))
+        _require(model_matches(model, self.embeddings, self.exposure))
         return model
 
     def _generation(self, runtime):
         n = self.generation + 1
         size = self.population_size
         draw = SPEC["draw_start"] + n
-        seeds = generation_seeds(self.run_id, n, self.adaptive, archive=self.archive)
+        seeds = generation_seeds(self.run_id, n, self.adaptive, archive=self.archive, exposure=self.exposure)
         seen = set()
 
         def progress(index, total, case):
@@ -674,7 +735,8 @@ class ActTraining:
 
         parents = self.population
         if parents is None:
-            parents = [act_policy.policy(self.run_id * size + i, embeddings=self.embeddings) for i in range(size)]
+            parents = [act_policy.policy(self.run_id * size + i, embeddings=self.embeddings,
+                                         shared_menu=self.exposure is not None) for i in range(size)]
         # All parents must face the same maps and action stream. A failed batch
         # contributes no points; never reroll just the failing individual.
         for attempt in range(MAX_RETRIES + 1):
@@ -694,6 +756,9 @@ class ActTraining:
         self._check_stop()
         cases = sorted(self.live, key=lambda c: (c["network"], c["seed"]))
         scores, best = evaluate(self.run_id, n, cases, seeds=seeds, size=size, selective=self.selective)
+        exposure = self.exposure
+        if exposure is not None and n == curriculum.CALIBRATION:
+            exposure = curriculum.calibrate(self.run_id, [*self.batches, cases], size=size)
         trials = None
         lineage = None
         diversity = act_genetics.diversity(parents)
@@ -727,10 +792,11 @@ class ActTraining:
             try:
                 self.store.save(self.run_id, n, cases, parents[best["network"]], children,
                                 diversity=best["diversity"], seeds=seeds, adaptive=self.adaptive, lineage=lineage,
-                                history=history, trials=trials, archive=self.archive)
+                                history=history, trials=trials, archive=self.archive, exposure=exposure)
             except (sqlite3.Error, OSError, ValueError) as exc:
                 raise CheckpointFailure from exc
             self.population, self.previous = children, None
+            self.exposure = exposure
             if lineage is not None:
                 retained = {h["generation"] for h in champion_archive.top(history)}
                 for row in history:

@@ -171,6 +171,11 @@ const simulator = {
       $("#actSize").value = "50";
       $("#actAdaptive").checked = true;
       $("#actEmbeddings").checked = true;
+      // The dashboard serves static files from disk even before its next restart.
+      const supportsCurriculum = typeof t.reward_curriculum === "boolean";
+      show("#curriculumSetting", supportsCurriculum);
+      show("#curriculumNote", supportsCurriculum);
+      $("#actCurriculum").checked = supportsCurriculum;
     }
     if (act && !fresh && t.schedule) summary.textContent += " " + campaignConfig(t) + ".";
     if (act && !fresh && t.upcoming?.length)
@@ -187,6 +192,7 @@ const simulator = {
       const adaptive = fresh ? $("#actAdaptive").checked : t.adaptive;
       const schedule = fresh ? t.fresh_schedule ?? t.schedule : t.schedule;
       if (settings) {
+        $("#actCurriculum").disabled = !$("#actEmbeddings").checked;
         $("#seedSchedule").textContent = adaptive
           ? schedule.map(([end, count], i) =>
             `${count} maps in generations ${i ? schedule[i - 1][0] + 1 : 1}–${end}`).join(", ") + "."
@@ -207,6 +213,7 @@ const simulator = {
         `Every ${t.interval} generations, the frozen champion plays 50 unseen maps.`;
     };
     $("#actAdaptive").onchange = input.oninput;
+    $("#actEmbeddings").onchange = input.oninput;
     $("#actSize").onchange = input.oninput;
     $("#add400").onclick = () => {
       input.value = 400;
@@ -224,6 +231,8 @@ const simulator = {
       options.population_size = Number($("#actSize").value);
       options.adaptive = $("#actAdaptive").checked;
       options.embeddings = $("#actEmbeddings").checked;
+      if (typeof training.reward_curriculum === "boolean")
+        options.reward_curriculum = options.embeddings && $("#actCurriculum").checked;
     }
     return options;
   },
@@ -559,7 +568,8 @@ function campaignConfig(t) {
   return campaignSize(t) + " networks · " + (t.species_enabled ? "Dynamic species · " : "") +
     (t.archive_breeding ? "Archive breeding · " : "") +
     (t.adaptive ? "Adaptive map count" : "Fixed at 2 maps") +
-    (t.embeddings ? " · Learned card and relic embeddings" : " · Fixed card and relic features");
+    (t.embeddings ? " · Learned card and relic embeddings" : " · Fixed card and relic features") +
+    (t.reward_curriculum ? " · Shared menu scoring and reward curriculum" : "");
 }
 
 function campaignTrials(schedule, size, adaptive, start, target) {
@@ -1140,6 +1150,7 @@ function decisionMetrics(t) {
     ["Elite wins, including forced", ratio(m.elite_wins, m.elite_taken + m.elite_forced)],
     ["Relic rewards taken", ratio(m.relic_taken, m.relic_offered)],
     ["Relic rewards skipped", m.relic_skipped],
+    ...(Number.isInteger(m.reward_fights) ? [["Fights after optional rewards", m.reward_fights]] : []),
     ["Shop purchases / affordable relics", ratio(m.shop_bought, m.shop_offered)],
   ]);
   renderRows("#floorMetrics", m.floors.map((f) => [f.act, f.row, f.trials, f.mean_relics.toFixed(2)]));

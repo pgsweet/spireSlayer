@@ -599,6 +599,9 @@
           <label><input type="checkbox" id="actAdaptive" aria-describedby="seedSchedule" checked />Adaptive map count</label>
           <p id="seedSchedule"></p>
           <label><input type="checkbox" id="actEmbeddings" checked />Learn card and relic embeddings</label>
+          <label id="curriculumSetting" hidden><input type="checkbox" id="actCurriculum" checked aria-describedby="curriculumNote" />Shared menu scoring and reward curriculum</label>
+          <p id="curriculumNote" hidden>Learn from the same card in any slot. After 10 generations, revisit maps
+            with more fights after optional rewards through generation 100. Requires learned embeddings.</p>
         </fieldset>
         <label for="trainingGenerations">Generations <span id="trainingRange"></span></label>
         <input id="trainingGenerations" type="number" min="1" step="1" required autofocus />

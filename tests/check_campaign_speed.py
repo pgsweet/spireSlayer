@@ -95,7 +95,8 @@ def check(root, history, generations, expected=None, maximum=None):
                 any(act_worker.pack_policy(a) != act_worker.pack_policy(b)
                     for a, b in zip(population, job.population, strict=True))):
             raise ValueError("Changed results or offspring on checkpoint reload")
-        digests = [campaign_digest(run, n, cases, adaptive=job.adaptive, size=job.population_size)
+        digests = [campaign_digest(run, n, cases, adaptive=job.adaptive, size=job.population_size,
+                                   archive=job.archive, exposure=job.exposure)
                    for n, cases in enumerate(batches[first:], first + 1)]
         digest = sha256("".join(digests).encode()).hexdigest()
         report = dict(run=run, first_generation=first + 1, generations=generations, sha256=digest,

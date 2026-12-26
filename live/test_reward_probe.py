@@ -82,3 +82,22 @@ class RewardProbeTests(TestCase):
             for card in cards:
                 expected = np.mean([slots[i, order.index(card)] for i, order in enumerate(permutations(cards))])
                 self.assertAlmostEqual(result["mean_by_card"][card], expected)
+
+    def test_evolved_shared_menu_preserves_live_card_probabilities_and_commands(self):
+        model = act_policy.policy(19, embeddings=True, shared_menu=True)
+        child = model.clone(rng=np.random.default_rng(29), mutation_rate=0.15, mutation_strength=0.06)
+        champion = Champion(1, 2, 3, act_policy.unpack(act_policy.pack(child)))
+        for done in (False, True):
+            expected = None
+            for order in permutations(reward_probe.CARDS):
+                rows = advise(champion, reward_probe._rewards(order, gold_done=done))
+                by_command = {row["action_id"]: row for row in rows}
+                for i, card in enumerate(order):
+                    self.assertEqual(by_command[f"reward:102:{i}"]["label"], "Take " + card.replace("_", " ").title())
+                by_label = {row["label"]: row["probability"] for row in rows}
+                self.assertEqual(len(by_label), 5 if done else 7)
+                if expected is None:
+                    expected = by_label
+                self.assertEqual(by_label.keys(), expected.keys())
+                for label, probability in by_label.items():
+                    self.assertAlmostEqual(probability, expected[label], places=14)

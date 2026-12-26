@@ -443,6 +443,37 @@ One fixed draw on reused holdouts cannot isolate a training change. The
 current run's qualification leader (generation 472, slot 19) is a different
 model. The archived results cover Act 1 only.
 
+### Reward curriculum and shared menu scoring
+
+- [x] Audit the recorded Lead Paperweight event. The relic arrived before
+  the optional Fasten and Equilibrium offer. Generation 472, model 19
+  dispatched Skip. Frozen replay assigned it 96.68%. All ten related
+  retained champions favored Skip on that offer (94.8–96.7%).
+- [x] V4 shares scores across menu slots and separates the operation of
+  supported card pickers. Offline checks cover all six orders of three
+  cards, repeats, optional and mandatory prompts, selected cards and
+  command bindings. Observer 0.6.0 and the simulator encode the same
+  upgrade operation in the compiled fixture. Unverified purposes stay unknown.
+  On the recorded two-card menu with gain supplied explicitly, swapping
+  the card identities changed probabilities by at most 5.6 × 10⁻¹⁷ across
+  25 independently initialized and mutated test models.
+- [x] Exercise the [new campaign setting](../README.md#three-act-training)
+  with a disposable 25-model population. The 12-generation run used
+  600 scored campaign trials and 240 qualification trials with no retries.
+  The first ten generations gave 40–95 fights following optional rewards
+  per training map. Generations 11 and 12 used the new schedule.
+  The population accumulated 1,622 such fights in 52,321 steps. Reload
+  matched all offspring, history and calibration. No Act 2 entries.
+  Build and verification took 6.020 s, first generation 6.651 s, all
+  generations 28.522 s and median generation 1.993 s.
+- [x] The separate fixed Act 1 check matched traces and reloaded its
+  checkpoint. Fresh evaluations took 38.627 s, cold pooled 4.693 s and
+  median warm 0.890 s. The 43.42× ratio missed the 50× gate. Median warm
+  training with breeding and saves took 1.109 s.
+- [ ] Compare independent full runs and frozen holdouts before concluding
+  that reward decisions or clear rates improved. Verify the operation
+  labels during a future supervised playtest.
+
 ### Curriculum pilot
 
 Run 7 used the original 25-network breeder and fixed identity features.
