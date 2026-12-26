@@ -1,0 +1,205 @@
+"""On-policy clipped PPO with a shared v4 encoder and a training-only value head."""
+
+from copy import deepcopy
+from dataclasses import dataclass
+from hashlib import sha256
+from math import sqrt
+from struct import Struct
+
+import numpy as np
+
+from . import act_policy as act, ppo_net
+from .act_one import _require
+
+VERSION = "ppo-v1"
+EPOCHS = 3
+MINIBATCH = 256
+LEARNING_RATE = 0.0001
+CLIP = 0.2
+MAX_NORM = 0.5
+MAX_KL = 0.02
+LAMBDA = 0.97
+ENTROPY_BONUS = 0.01
+VALUE_WEIGHT = 0.5
+# Rewards are integer tenths. One unit here represents 100 displayed fitness points.
+REWARD_SCALE = 1000.0
+
+_HEADER = Struct("<8sQ")
+_TAG = VERSION.encode().ljust(8, b"\0")
+_CRITIC = act._HIDDEN + 1
+_PARAMETERS = (act.MENU_BYTES - len(act._MENU_HEADER)) // 8 + _CRITIC
+STATE_BYTES = _HEADER.size + act.MENU_BYTES + 8 * (_CRITIC + 2 * _PARAMETERS) + 32
+
+
+@dataclass
+class State:
+    actor: act.MenuPolicy
+    critic: np.ndarray
+    first: tuple
+    second: tuple
+    step: int = 0
+
+    def parameters(self):
+        return (*self.actor._parameters(), self.critic)
+
+    def validate(self):
+        _require(type(self.actor) is act.MenuPolicy and
+                 self.actor._topology() == (act.MENU_INPUTS, act._HIDDEN, act.ACTIONS)
+                 and type(self.step) is int and 0 <= self.step < 2**63
+                 and type(self.critic) is np.ndarray and self.critic.shape == (_CRITIC,),
+                 "Invalid PPO state")
+        params = self.parameters()
+        _require(len(params) == len(self.first) == len(self.second), "Invalid PPO optimizer size")
+        for weight, m, v in zip(params, self.first, self.second, strict=True):
+            _require(all(type(p) is np.ndarray and p.dtype == np.float64 and p.shape == weight.shape
+                         and np.isfinite(p).all() for p in (weight, m, v))
+                     and (v >= 0).all() and (self.step or not (m.any() or v.any())),
+                     "Invalid PPO weights or moments")
+
+
+def initialize(actor):
+    """Start a fresh optimizer. Do not attach training state to the supplied policy."""
+    _require(type(actor) is act.MenuPolicy, "PPO requires a v4 policy")
+    critic = np.zeros(_CRITIC)
+    params = (*actor._parameters(), critic)
+    state = State(deepcopy(actor), critic, *(tuple(np.zeros_like(w) for w in params) for _ in range(2)))
+    state.validate()
+    return state
+
+
+def pack(state):
+    """Fixed-width, checksummed actor, critic and Adam moments in little-endian order."""
+    state.validate()
+    data = b"".join([_HEADER.pack(_TAG, state.step), act.pack(state.actor),
+                     *(w.astype("<f8", copy=False).tobytes() for w in (state.critic, *state.first, *state.second))])
+    return data + sha256(data).digest()
+
+
+def unpack(data):
+    _require(type(data) is bytes and len(data) == STATE_BYTES and data.startswith(_TAG)
+             and sha256(memoryview(data)[:-32]).digest() == data[-32:], "Invalid PPO checkpoint")
+    _, step = _HEADER.unpack_from(data)
+    start = _HEADER.size + act.MENU_BYTES
+    actor = act.unpack(data[_HEADER.size:start])
+    values = np.frombuffer(data, "<f8", count=_CRITIC + 2 * _PARAMETERS, offset=start).astype(np.float64, copy=True)
+    critic = values[:_CRITIC]
+    offsets = np.cumsum([w.size for w in actor._parameters()])
+
+    def moments(block):
+        return tuple(v.reshape(w.shape) for v, w in
+                     zip(np.split(block, offsets), (*actor._parameters(), critic), strict=True))
+
+    state = State(actor, critic, moments(values[_CRITIC:_CRITIC + _PARAMETERS]),
+                  moments(values[_CRITIC + _PARAMETERS:]), step)
+    state.validate()
+    return state
+
+
+def _gae(rewards, values):
+    """One complete episode with zero terminal bootstrap and undiscounted campaign return."""
+    advantage = np.empty(len(values))
+    next_value = carry = 0.0
+    for i in reversed(range(len(values))):
+        carry = rewards[i] / REWARD_SCALE + next_value - values[i] + LAMBDA * carry
+        advantage[i] = carry
+        next_value = values[i]
+    return advantage
+
+
+def _loss(batch, advantage, target):
+    """Derivatives of the clipped policy loss, value regression and entropy bonus."""
+    p, old, picked = batch.probs, batch.old, batch.actions
+    n = len(advantage)
+    ratio = p[picked] / old[picked]
+    clipped = ratio.clip(1 - CLIP, 1 + CLIP)
+    surrogate = np.minimum(advantage * ratio, advantage * clipped)
+    # The clipped side is constant only for helpful excursions past the bound.
+    active = advantage * ratio <= advantage * clipped
+    factor = -np.where(active, advantage * ratio, 0.0) / n
+    dlogits = -factor[:, None] * p
+    dlogits[picked] += factor
+
+    logp = np.log(np.maximum(p, np.finfo(float).tiny))
+    entropy = -(p * logp).sum(axis=1)
+    dlogits += ENTROPY_BONUS / n * p * (logp + entropy[:, None])
+    error = batch.values - target
+    dvalue = VALUE_WEIGHT / n * error
+    kl = (old * (np.log(np.maximum(old, np.finfo(float).tiny)) - logp)).sum() / n
+    metrics = np.array([-surrogate.mean(), 0.5 * np.mean(error ** 2), entropy.mean(), max(0.0, kl)])
+    _require(np.isfinite(metrics).all(), "Invalid PPO loss")
+    return metrics, dlogits, dvalue
+
+
+def _adam(state, grads):
+    norm = sqrt(sum((g * g).sum() for g in grads))
+    _require(np.isfinite(norm), "Nonfinite PPO gradient")
+    scale = MAX_NORM / max(norm, MAX_NORM)
+    state.step += 1
+    correction = sqrt(1 - 0.999**state.step)
+    rate = LEARNING_RATE * correction / (1 - 0.9**state.step)
+    for param, grad, m, v in zip(state.parameters(), grads, state.first, state.second, strict=True):
+        grad *= scale
+        m *= 0.9
+        m += 0.1 * grad
+        v *= 0.999
+        v += 0.001 * grad ** 2
+        param -= rate * m / (np.sqrt(v) + 1e-5 * correction)
+
+
+def _check_cancel(cancelled):
+    if cancelled.is_set():
+        raise InterruptedError
+
+
+def update(state, trajectories, seed, cancelled):
+    """Learn from complete, independently terminated on-policy episodes on a private copy."""
+    _check_cancel(cancelled)
+    state.validate()
+    seed_parts = seed if isinstance(seed, (tuple, list)) else (seed,)
+    _require(seed_parts and all(type(n) is int and n >= 0 for n in seed_parts)
+             and isinstance(trajectories, (tuple, list)) and trajectories,
+             "Expected on-policy PPO trajectories")
+    rng = np.random.default_rng(seed)
+    samples, advantages = [], []
+    for path in trajectories:
+        _require(isinstance(path, (tuple, list)) and path, "Empty PPO trajectory")
+        rewards, values = [], []
+        for row in path:
+            _check_cancel(cancelled)
+            _require(isinstance(row, (tuple, list)) and len(row) == 3 and type(row[2]) is int and row[2] >= 0,
+                     "Invalid PPO transition")
+            sample = ppo_net.encode(state, row[0], row[1])
+            samples.append(sample)
+            values.append(sample.value)
+            rewards.append(row[2])
+        advantages.extend(_gae(rewards, values))
+
+    adv = np.asarray(advantages)
+    targets = adv + np.array([s.value for s in samples])
+    std = adv.std()
+    if std > 1e-8:
+        adv = (adv - adv.mean()) / std
+    result = deepcopy(state)
+    totals = np.zeros(4)
+    seen = 0
+    for _ in range(EPOCHS):
+        order = rng.permutation(len(samples))
+        epoch_kl = 0.0
+        for indices in np.array_split(order, (len(order) + MINIBATCH - 1) // MINIBATCH):
+            _check_cancel(cancelled)
+            batch = ppo_net.Batch(result, [samples[i] for i in indices])
+            metrics, dlogits, dvalue = _loss(batch, adv[indices], targets[indices])
+            if not seen:
+                _require(metrics[3] < 1e-8, "PPO rollout probability mismatch")
+            totals += metrics * len(indices)
+            epoch_kl += metrics[3] * len(indices)
+            seen += len(indices)
+            _adam(result, batch.backward(dlogits, dvalue))
+        # Measure drift over a complete pass. A single unusual minibatch must
+        # never keep the remaining trajectories from contributing a gradient.
+        if epoch_kl / len(samples) > MAX_KL:
+            break
+    _check_cancel(cancelled)
+    result.validate()
+    report = dict(zip(("policy_loss", "value_loss", "entropy", "kl"), map(float, totals / seen), strict=True))
+    return result, dict(report, decisions=len(samples))

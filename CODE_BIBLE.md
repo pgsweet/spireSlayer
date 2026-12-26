@@ -604,6 +604,25 @@ act order and exact reward totals before returning trials in schedule
 order. Ordinary, hybrid and frozen evaluations omit this packet.
 See [rollout regressions](tests/test_ppo_rollout.py).
 
+[PPO](src/training/ppo.py) uses the same v4 actor and a training-only
+scalar critic. [Minibatches](src/training/ppo_net.py) trace embedding
+lookups in the production encoder, then rebuild each lookup from current
+weights on every pass. The critic uses the mean hidden state over legal
+candidates for shared menus. Old probabilities and values are calculated
+with the frozen collector. Compute advantages separately for each complete
+campaign with zero terminal value, gamma 1, lambda 0.97 and 100 displayed
+fitness points per value unit. Standardize policy advantages across the
+batch. The value targets retain their original scale.
+
+Optimize all actor layers, card and relic embeddings and critic together
+on private copies. Use up to three shuffled passes, at most 256 decisions
+per minibatch, Adam at 0.0001, ratio clipping at 0.2, gradient norm limit
+0.5, entropy coefficient 0.01 and value coefficient 0.5. Mean KL divergence
+above 0.02 over a pass ends the update after that pass. The dashboard KL
+averages the training minibatches. The fixed-size `ppo-v1` state stores
+the actor, critic, optimizer step and both Adam moments. See
+[math checks](tests/test_ppo_math.py) and [learner checks](tests/test_ppo.py).
+
 Graph `avg_fitness` and `max_fitness` in chronological order, in displayed
 points (divide by ten and by the map count). Both are derived from all completed network totals
 on load or commit. Champion `fitness` is not necessarily the maximum because

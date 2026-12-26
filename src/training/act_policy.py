@@ -191,7 +191,7 @@ def _potions(obs, slots, creatures):
         slots[index] = action["action_id"]
 
 
-def _combat_features(frame, prefix, extra, slots, legal, overflow, campaign, embeddings):
+def _combat_features(frame, prefix, extra, slots, legal, overflow, campaign, embeddings, trace=None):
     obs, player = _pilot_view(frame["observation"])
     _require(obs.get("outstanding_choice") is None and obs.get("outstanding_rewards") is None,
              "Unexpected combat prompt")
@@ -249,7 +249,8 @@ def _combat_features(frame, prefix, extra, slots, legal, overflow, campaign, emb
         prefix[start:start + linked.CARD_WIDTH] = [
             *(name == k for k in linked.CARDS), _number(card["upgrades"]), cost / 5]
         start = (MAX_ENEMIES + 1) * 3 * BITS + i * (BITS + 1)
-        extra[start:start + BITS] = _identity(name) if embeddings is None else embeddings.embedding(CARD, name)
+        source = embeddings if trace is None else trace.at(linked.INPUTS + _CONTEXT + start)
+        extra[start:start + BITS] = _identity(name) if source is None else source.embedding(CARD, name)
         extra[start + BITS] = card["costs_x"]
     return extended
 
@@ -265,6 +266,13 @@ class Decision:
     def mask(self):
         return np.array([s is not None for s in self.slots])
 
+    def prefix(self, mask):
+        if self.extended_combat:
+            return None
+        if mask[MENU:].any():
+            return _SHORT_MENU
+        return linked.INPUTS + _CONTEXT + _COMBAT + (act_map.INPUTS if mask[MAP:MENU].any() else 0)
+
     def sample(self, model, rng, *, gradient=None):
         _require(self.embeddings is (model if isinstance(model, EmbeddingPolicy) else None),
                  "Decision was encoded with different embeddings")
@@ -275,11 +283,7 @@ class Decision:
             rng.random()
             return next(slot for slot in self.slots if slot is not None)
         mask = self.mask
-        prefix = None if self.extended_combat else _SHORT_MENU
-        if not self.extended_combat and not mask[MENU:].any():
-            prefix = linked.INPUTS + _CONTEXT + _COMBAT
-            if mask[MAP:MENU].any():
-                prefix += act_map.INPUTS
+        prefix = self.prefix(mask)
         if gradient is None:
             probs = model.probabilities(self.vector, mask, prefix=prefix)
         else:
@@ -288,6 +292,10 @@ class Decision:
         if gradient is not None:
             gradient.record(hidden, probs, mask, index)
         return self.slots[index]
+
+
+def _menu_column(i):
+    return INPUTS - MAX_MENU * _OPTION + i * _OPTION + len(KINDS)
 
 
 def _menu_identity(embeddings, obs, action, params, identity):
@@ -320,8 +328,8 @@ def encode_act(frame, *, act_index=0, campaign=False, model=None):
     return _encode_decision(frame, None, act_index, campaign=campaign, model=model)
 
 
-def _encode_decision(frame, legal, act_index, *, campaign=False, model=None):
-    """The simulator's transition check already validates both legal-action copies."""
+def _encode_decision(frame, legal, act_index, *, campaign=False, model=None, trace=None):
+    """Optionally trace the positions of differentiable embedding lookups for PPO."""
     try:
         obs = frame["observation"]
         if legal is None:
@@ -333,13 +341,13 @@ def _encode_decision(frame, legal, act_index, *, campaign=False, model=None):
         slots = [None] * ACTIONS
         offset = linked.INPUTS
         embeddings = model if isinstance(model, EmbeddingPolicy) else None
-        _context(obs["visible"], embeddings, out=vector[offset:offset + _CONTEXT])
+        _context(obs["visible"], embeddings if trace is None else trace, out=vector[offset:offset + _CONTEXT])
         offset += _CONTEXT
         kind = obs["decision"]["kind"]
         extended = False
         if kind == "combat_action":
             extended = _combat_features(frame, vector[:linked.INPUTS], vector[offset:offset + _COMBAT],
-                                        slots, legal, vector[-MAX_MENU * _OPTION:], campaign, embeddings)
+                                        slots, legal, vector[-MAX_MENU * _OPTION:], campaign, embeddings, trace)
         elif kind == "map_choice":
             _require(obs["map"]["boss"] == obs["visible"]["boss"], "Conflicting boss")
             values, choices = act_map.encode_map(frame, act_index=act_index)
@@ -373,7 +381,8 @@ def _encode_decision(frame, legal, act_index, *, campaign=False, model=None):
                                 len(choice["selected_ids"]) / MAX_MENU)
             for i, item in enumerate(choice["options"], 1):
                 name = _name(item["model_id"])
-                rows[i, len(KINDS):-3] = _identity(name) if embeddings is None else embeddings.embedding(CARD, name)
+                source = embeddings if trace is None else trace.at(_menu_column(i))
+                rows[i, len(KINDS):-3] = _identity(name) if source is None else source.embedding(CARD, name)
                 rows[i, -1] = picks[i] is None
         else:
             nested = obs.get("outstanding_choice") is not None or obs.get("outstanding_rewards") is not None
@@ -385,7 +394,8 @@ def _encode_decision(frame, legal, act_index, *, campaign=False, model=None):
                 slots[MENU + i] = key
                 rows[i, KINDS.index(action)] = 1
                 if identity:
-                    rows[i, len(KINDS):-3] = _menu_identity(embeddings, obs, action, params, identity)
+                    source = embeddings if trace is None else trace.at(_menu_column(i))
+                    rows[i, len(KINDS):-3] = _menu_identity(source, obs, action, params, identity)
                 elif shared and "reward_kind" in params:
                     # Gold has no model ID. Skips identify the type of group they resolve.
                     rows[i, len(KINDS):-3] = _identity(params["reward_kind"])

@@ -1,0 +1,112 @@
+"""Numerical checks across ordinary actions, shared menus and reused embedding rows."""
+
+from unittest import TestCase
+
+import numpy as np
+
+from src.training import act_policy as act, ppo, ppo_net
+from tests.test_act_map import frame_for
+from tests.test_act_menus import shop, treasure
+from tests.test_act_policy import card_prompt, visible
+from tests.test_event_regressions import sphere
+from tests.test_linked_policy import combat_frame
+from tests.test_menu_policy import picker
+from tests.test_room_choices import action, rewards
+
+
+def frames():
+    selected = card_prompt(4, lo=2, hi=3, selected=("1",))
+    selected["observation"]["outstanding_choice"]["options"][1]["model_id"] = "MASKED"
+    combat = visible(combat_frame())
+    inventory = combat["observation"]["visible"]
+    inventory["deck"] *= 4
+    inventory["relics"].extend(("ANCHOR", "X"))
+    return [combat, visible(frame_for()), picker(("A", "B", "C")), selected,
+            visible(shop()), visible(treasure()), visible(rewards())]
+
+
+class MathTests(TestCase):
+    def setUp(self):
+        self.state = ppo.initialize(act.policy(2, embeddings=True, shared_menu=True))
+        self.rng = np.random.default_rng(113)
+        self.state.critic[:] = self.rng.normal(0, 0.3, len(self.state.critic))
+        self.frames = frames()
+        self.samples = [ppo_net.encode(self.state, f, f["legal_actions"][0]["action_id"]) for f in self.frames]
+        self.batch = ppo_net.Batch(self.state, self.samples)
+
+    def test_batched_readout_matches_exact_inference_after_reembedding(self):
+        np.testing.assert_allclose(self.batch.probs, self.batch.old, atol=1e-14, rtol=0)
+        self.state.actor._embeddings += self.rng.normal(size=self.state.actor._embeddings.shape)
+        updated = ppo_net.Batch(self.state, self.samples)
+        self.assertGreater(np.linalg.norm(updated.probs - updated.old), 0.01)
+        self.assertTrue((updated.probs[~updated.mask] == 0).all())
+        for i, f in enumerate(self.frames):
+            actor = self.state.actor
+            decision = act.encode_act(f, campaign=True, model=actor)
+            p = actor.probabilities(decision.vector, decision.mask)
+            np.testing.assert_allclose(updated.probs[i], p, atol=1e-14, rtol=0)
+
+    def test_spatial_and_sixth_enemy_outputs_stay_distinct_from_shared_menus(self):
+        combat = visible(combat_frame())
+        enemies = combat["observation"]["combat"]["creatures"]
+        enemies.extend(dict(enemies[1], combat_id=i) for i in range(13, 17))
+        combat["observation"]["combat"]["playable_targets"][0].append(16)
+        combat["legal_actions"].append(action("strike6", "play_card", instance_id="a", card_id=17, target_id=16))
+        board = sphere("Small")
+        mixed = [
+            ppo_net.encode(self.state, combat, "strike6"),
+            ppo_net.encode(self.state, board, board["legal_actions"][-1]["action_id"]),
+            ppo_net.encode(self.state, card_prompt(127), "choose_cards:q:pick:126"),
+        ]
+        batch = ppo_net.Batch(self.state, mixed)
+        self.assertEqual(batch.shared.tolist(), [2])
+        self.assertEqual(batch.actions[1].tolist(), [act.MENU, act.MENU + 120, act.MENU + 127])
+        np.testing.assert_allclose(batch.probs, batch.old, atol=1e-14, rtol=0)
+
+    def test_gradient_of_joint_ppo_objective_matches_central_differences(self):
+        advantages = self.rng.normal(size=len(self.samples))
+        target = self.rng.normal(size=len(self.samples))
+        _, dlogits, dv = ppo._loss(self.batch, advantages, target)
+        gradients = self.batch.backward(dlogits, dv)
+
+        def objective():
+            stats, _, _ = ppo._loss(ppo_net.Batch(self.state, self.samples), advantages, target)
+            loss, value, entropy, _ = stats
+            return loss + ppo.VALUE_WEIGHT * value - ppo.ENTROPY_BONUS * entropy
+
+        for weight, grad in zip(self.state.parameters(), gradients, strict=True):
+            with self.subTest(shape=weight.shape):
+                # Embedding outputs round to float32 even during inference. Use a
+                # larger perturbation than that quantization for their derivative.
+                table = weight is self.state.actor._embeddings
+                eps = 0.002 if table else 1e-6
+                delta = self.rng.normal(size=weight.shape)
+                original = weight.copy()
+                weight[:] = original + eps * delta
+                plus = objective()
+                weight[:] = original - eps * delta
+                minus = objective()
+                weight[:] = original
+                self.assertGreater(np.linalg.norm(grad), 0)
+                self.assertAlmostEqual((plus - minus) / (2 * eps), (grad * delta).sum(),
+                                       delta=1e-6 if table else 1e-7)
+
+    def test_clipped_surrogate_blocks_only_the_favorable_side(self):
+        # Eliminate entropy and value effects by comparing the policy term
+        # against the same batch with zero advantages.
+        rows = len(self.samples)
+        p = self.batch.probs[self.batch.actions]
+        ratios = np.array([1.25, 0.75, 0.75, 1.25, 1., 1., 1.])
+        self.batch.old[self.batch.actions] = p / ratios
+        _, entropy, _ = ppo._loss(self.batch, np.zeros(rows), self.batch.values)
+        _, g, _ = ppo._loss(self.batch, np.array([1., -1., 1., -1., 0., 0., 0.]), self.batch.values)
+        g -= entropy
+        np.testing.assert_array_equal(g[[0, 1]], 0)
+        self.assertLess(g[self.batch.actions][2], 0)
+        self.assertGreater(g[self.batch.actions][3], 0)
+        np.testing.assert_array_equal(g[~self.batch.mask], 0)
+
+    def test_gae_uses_next_state_and_terminal_zero(self):
+        # Last transition returns .5 with V=.4. First has reward .3 and V=.6.
+        np.testing.assert_allclose(ppo._gae([300, 500], [0.6, 0.4]), [0.1 + ppo.LAMBDA * 0.1, 0.1])
+        np.testing.assert_allclose(ppo._gae([100], [0.2]), [-0.1])
