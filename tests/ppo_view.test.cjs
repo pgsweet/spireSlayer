@@ -62,12 +62,126 @@ test("PPO starts from a dedicated dialog and posts only PPO options", async () =
   $("#startPpo").onclick();
   assert.equal($("#trainingUnit").textContent, "Updates");
   assert.equal($("#campaignSettings").hidden, true);
+  assert.equal($("#ppoSettings").hidden, true);
   assert.equal($("#trainingGenerations").valueAsNumber, 100);
   assert.match($("#trainingPreview").textContent, /4,000 .*200 /);
   await submit();
   assert.deepEqual(requests, [["POST", "/api/ppo-training", { update: 0, run_id: 0, fresh: true, updates: 100 }]]);
   assert.equal($("#startPpo").disabled, true);
   assert.equal($("#trainingLaunch").open, false);
+});
+
+function extendedRun(extra = {}) {
+  const update = extra.update ?? 500;
+  return { update, run_id: 9, status: "completed", extended: true, relic_bonus: false, campaign_interval: 100,
+    history: [{ update, fitness: 200, games: 40, floor: 12, bosses: 33, clears: 28, act3: 3, victories: 1,
+      decisions: 6000, steps: 9000, retries: 0, entropy: 0.6, kl: 0.001, policy_loss: -0.02, value_loss: 0.1,
+      extended: true, relic_bonus: false, pickups: 80, curriculum: 8 }],
+    assessments: [{ update, valid: 50, invalid: 0, wins: 35, bosses: 45, floor: 15, kills: 18 }],
+    campaign_assessments: [], ...extra };
+}
+
+test("A legacy PPO checkpoint offers 1,000 more updates and budgets both future evaluations", async () => {
+  const saved = extendedRun({ extended: false });
+  delete saved.history[0].extended;
+  const { $, requests, submit } = fixture(saved);
+  $("#startPpo").onclick();
+  assert.equal($("#ppoSettings").hidden, false);
+  assert.equal($("#ppoExtended").checked, true);
+  assert.equal($("#ppoRelicBonus").checked, false);
+  assert.equal($("#trainingGenerations").valueAsNumber, 1000);
+  assert.equal($("#trainingTarget").textContent, "Target: 1500");
+  assert.match($("#trainingPreview").textContent, /40,000 training games.*2,000 Act 1.*500 full campaign/);
+  await submit();
+  assert.deepEqual(requests[0][2], { update: 500, run_id: 9, fresh: false, updates: 1000,
+    extended: true, relic_bonus: false });
+});
+
+test("PPO respects the remaining budget and starts a fresh run without inheriting a pending evaluation", () => {
+  const legacy = extendedRun({ update: 2475, extended: false });
+  delete legacy.history[0].extended;
+  const { $ } = fixture(legacy);
+  $("#startPpo").onclick();
+  assert.equal($("#trainingGenerations").valueAsNumber, 25);
+  assert.match($("#trainingPreview").textContent, /1,000 training games.*50 Act 1.*50 full campaign/);
+  const fresh = fixture(extendedRun({ update: 2500, assessments: [], relic_bonus: true }));
+  fresh.$("#newPpo").onclick();
+  assert.equal(fresh.$("#ppoRelicBonus").checked, false);
+  assert.match(fresh.$("#trainingPreview").textContent, /4,000 training games.*200 Act 1.*50 full campaign/);
+});
+
+test("PPO relic bonus is opt-in and unavailable outside expanded training", async () => {
+  for (const enabled of [true, false]) {
+    const { $, requests, submit } = fixture({ extended: false, relic_bonus: false,
+      campaign_interval: 100, campaign_assessments: [] });
+    $("#startPpo").onclick();
+    assert.equal($("#ppoExtended").checked, true);
+    assert.equal($("#ppoRelicBonus").checked, false);
+    $("#ppoRelicBonus").checked = true;
+    $("#ppoExtended").checked = enabled;
+    $("#ppoExtended").onchange();
+    assert.equal($("#ppoRelicBonus").disabled, !enabled);
+    assert.match($("#trainingPreview").textContent, enabled ? /50 full campaign/ : /0 full campaign/);
+    await submit();
+    assert.deepEqual(requests[0][2], { update: 0, run_id: 0, fresh: true, updates: 100,
+      extended: enabled, relic_bonus: enabled });
+  }
+});
+
+test("PPO restores settings and invalidates a launch if pending evaluation reports appear", async () => {
+  const saved = extendedRun({ update: 2400, relic_bonus: true });
+  const { $, simulator, requests, submit } = fixture({ ...saved, assessments: [] });
+  assert.match($("#ppoStage").textContent, /Campaign evaluation pending/);
+  assert.match($("#ppoCampaignEvaluation").textContent, /Pending/);
+  $("#startPpo").onclick();
+  assert.equal($("#ppoRelicBonus").checked, true);
+  assert.equal($("#trainingGenerations").valueAsNumber, 100);
+  assert.match($("#trainingPreview").textContent, /250 Act 1.*100 full campaign/);
+  simulator.data.ppo = { ...saved, campaign_assessments: [
+    { update: 2400, valid: 47, invalid: 3, clears: 35, act3: 5, victories: 2 },
+  ] };
+  simulator.render();
+  assert.equal($("#ppoCampaignScores").hidden, false);
+  assert.deepEqual($("#ppoCampaignAssessments").children[0].children.map((c) => c.textContent),
+    ["2400", "35", "5", "2 / 47", "3"]);
+  assert.match($("#ppoCampaignEvaluation").textContent, /4.3%/);
+  assert.equal($("#confirmTraining").disabled, true);
+  await submit();
+  assert.equal(requests.length, 0);
+});
+
+test("Campaign assessment uses the saved update, and stop omits PPO options", async () => {
+  const { $, requests } = fixture(extendedRun({ status: "running", phase: "campaign_assessment",
+    update: 600, target: 800, done: 8, total: 50 }));
+  assert.match($("#ppoStage").textContent, /600 .*800.*Campaign evaluation/);
+  assert.equal($("#ppoProgress").value, 8);
+  assert.equal($("#ppoProgress").max, 50);
+  await $("#startPpo").onclick();
+  assert.deepEqual(requests, [["POST", "/api/ppo-training/cancel", { update: 600, run_id: 9 }]]);
+});
+
+test("The last evaluations can resume with the saved settings and no new training", async () => {
+  const { $, requests } = fixture(extendedRun({ update: 2500, assessments: [] }));
+  assert.equal($("#startPpo").disabled, false);
+  assert.match($("#startPpo").innerHTML, /evaluation/);
+  await $("#startPpo").onclick();
+  assert.deepEqual(requests[0][2], { update: 2500, run_id: 9, fresh: false, updates: 0,
+    extended: true, relic_bonus: false });
+});
+
+test("No valid campaigns is distinct from no wins, and a saved 20-map setting stays off", () => {
+  const t = extendedRun({ update: 606, extended: false, campaign_assessments: [
+    { update: 500, valid: 50, invalid: 0, clears: 12, act3: 3, victories: 0 },
+    { update: 600, valid: 0, invalid: 50, clears: 0, act3: 0, victories: 0 },
+  ] });
+  t.history[0].extended = false;
+  const { $ } = fixture(t);
+  assert.match($("#ppoCampaignEvaluation").textContent, /No valid games at update 600/);
+  assert.equal($("#ppoCampaignAssessments").children[1].children[3].textContent, "0 / 50");
+  $("#startPpo").onclick();
+  assert.equal($("#ppoExtended").checked, false);
+  assert.equal($("#ppoRelicBonus").disabled, true);
+  assert.match($("#trainingPreview").textContent, /0 full campaign/);
 });
 
 test("PPO continuation counts pending evaluations and rejects a stale checkpoint", async () => {

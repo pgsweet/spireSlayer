@@ -48,21 +48,21 @@
 #trainingLaunch .close {
   flex-shrink: 0;
 }
-#trainingLaunch:has(#campaignSettings:not([hidden])) {
+#trainingLaunch:has(fieldset:not([hidden])) {
   width: min(540px, 94%);
 }
-#campaignSettings {
+#trainingLaunch fieldset {
   border: 0;
   border-block: 1px solid var(--line);
   padding: 0 0 14px;
   margin: 16px 0;
 }
-#campaignSettings legend {
+#trainingLaunch legend {
   font-size: 12px;
   color: var(--sub);
   padding: 0 8px 0 0;
 }
-#campaignSettings label {
+#trainingLaunch fieldset label {
   display: flex;
   gap: 8px;
   align-items: center;
@@ -70,20 +70,20 @@
   cursor: pointer;
   font-weight: 550;
 }
-#campaignSettings input {
+#trainingLaunch fieldset input {
   width: 16px;
   height: 16px;
   margin: 0;
   accent-color: var(--accent);
 }
-#campaignSettings p {
+#trainingLaunch fieldset p {
   margin: 4px 0 0;
   font-size: 12px;
 }
-#campaignSettings p:not(#speciesNote) {
+#trainingLaunch fieldset p:not(#speciesNote) {
   margin-left: 24px;
 }
-#campaignSettings label:has(input:disabled) {
+#trainingLaunch fieldset label:has(input:disabled) {
   color: var(--sub);
   cursor: default;
 }
@@ -1121,12 +1121,12 @@
   #actTraining .actions button {
     flex: 1 0 auto;
   }
-  #ppoScores th {
+  :is(#ppoScores, #ppoCampaignScores) th {
     white-space: normal;
     overflow-wrap: normal;
     vertical-align: bottom;
   }
-  #ppoScores :is(td, th) {
+  :is(#ppoScores, #ppoCampaignScores) :is(td, th) {
     padding-inline: 4px;
   }
   .training-results :is(td, th) {

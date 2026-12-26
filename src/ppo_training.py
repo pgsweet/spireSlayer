@@ -1,4 +1,4 @@
-"""On-policy Ironclad training with an independent learner and a frozen Act 1 panel."""
+"""On-policy Ironclad training with independent frozen evaluation panels."""
 
 from contextlib import ExitStack
 from hashlib import sha256
@@ -35,6 +35,12 @@ class PPOTraining:
             self.blocked, self.status = True, "failed"
             self.error = "Could not verify the PPO checkpoint. Training is disabled to preserve it."
         self.target = self.update
+        self._restore_options()
+
+    def _restore_options(self):
+        row = self.history[-1] if self.history else {}
+        self.extended = row.get("extended", False)
+        self.relic_bonus = row.get("relic_bonus", False)
 
     @property
     def update(self):
@@ -45,15 +51,21 @@ class PPOTraining:
                     interval=store.INTERVAL, games_per_update=store.GAMES, status=self.status,
                     phase=self.phase, done=self.done, total=self.total, retry=self.retry,
                     cancelling=self.status == "running" and self.cancelled.is_set(), blocked=self.blocked,
-                    error=self.error, history=self.history, assessments=self.assessments)
+                    extended=self.extended, relic_bonus=self.relic_bonus, campaign_interval=store.CAMPAIGN_INTERVAL,
+                    error=self.error, history=[{k: v for k, v in row.items() if k != "_late"} for row in self.history],
+                    assessments=self.assessments,
+                    campaign_assessments=[a["campaign"] for a in self.assessments if "campaign" in a])
 
-    def request(self, update, run_id, *, fresh=False, updates=None, stop=False):
+    def request(self, update, run_id, *, fresh=False, updates=None, stop=False, extended=None, relic_bonus=None):
         _require(type(update) is int and 0 <= update <= store.LIMIT and type(run_id) is int
                  and 0 <= run_id < 2**52 and type(fresh) is bool and type(stop) is bool,
                  "Invalid PPO request")
         if stop:
-            _require(updates is None and not fresh, "Invalid PPO cancellation")
+            _require(updates is None and not fresh and extended is relic_bonus is None, "Invalid PPO cancellation")
         else:
+            _require((extended is None and relic_bonus is None) or
+                     (type(extended) is type(relic_bonus) is bool and (extended or not relic_bonus)),
+                     "Invalid PPO settings")
             finishing = not fresh and update == store.LIMIT
             remaining = store.LIMIT if fresh else store.LIMIT - update
             _require(type(updates) is int and (0 if finishing else 1) <= updates <= remaining,
@@ -75,6 +87,10 @@ class PPOTraining:
                 self.run_id, self.state, self.history, self.assessments = new_id, None, [], []
             elif self.state is None or (updates == 0 and not self._due()):
                 return None
+            if extended is not None:
+                self.extended, self.relic_bonus = extended, relic_bonus
+            elif fresh:
+                self._restore_options()
             self.target = self.update + updates
             self.status, self.error = "running", None
             self.cancelled.clear()
@@ -92,6 +108,7 @@ class PPOTraining:
             self.previous = None
             self.target = self.update
         self.status, self.error, self.phase = status, error, None
+        self._restore_options()
         self.done = self.total = self.retry = 0
 
     def _check_stop(self):
@@ -110,22 +127,30 @@ class PPOTraining:
                 self._check_stop()
                 self.done = done
 
+        curriculum = self.history if self.extended else None
         for retry in range(store.RETRIES + 1):
             with self.runs.lock:
                 self._check_stop()
                 self.phase, self.done, self.total, self.retry = "rollout", 0, store.GAMES, retry
             try:
-                schedule = store.schedule(self.run_id, n, retry)
-                rows = act_worker.run_rollouts(lanes, state.actor, schedule, report, self.cancelled)
+                schedule = store.schedule(self.run_id, n, retry, history=curriculum)
+                if self.extended:
+                    reserves = [store.schedule(self.run_id, n, i, history=curriculum)
+                                for i in range(1, store.RETRIES + 1)]
+                    rows = act_worker.run_rollouts(lanes, state.actor, schedule, report, self.cancelled,
+                                                   reserves=reserves)
+                    retry = max(((case["draw"] - schedule[0][1]) // store.GAMES for case, _ in rows), default=0)
+                else:
+                    rows = act_worker.run_rollouts(lanes, state.actor, schedule, report, self.cancelled)
                 break
             except act_worker.TrialFailure as exc:
-                if retry == store.RETRIES:
+                if self.extended or retry == store.RETRIES:
                     raise
                 LOG.warning("Discarding incomplete PPO batch %s: %s", n, exc)
 
         self._check_stop()
         cases = [case for case, _ in rows]
-        store.validate_batch(self.run_id, n, retry, cases)
+        store.validate_batch(self.run_id, n, retry, cases, history=curriculum)
         trajectories = []
         for case, trajectory in rows:
             _require(0 < len(trajectory) <= case["steps"]
@@ -135,12 +160,15 @@ class PPOTraining:
         with self.runs.lock:
             self._check_stop()
             self.phase = "learning"
-        learned, stats = ppo.update(state, trajectories, [self.run_id, n], self.cancelled)
+        pickups = sum(len(ppo.relic_pickups(path)) for path in trajectories) if self.extended else 0
+        learned, stats = ppo.update(state, trajectories, [self.run_id, n], self.cancelled,
+                                    extended=self.extended, relic_bonus=self.relic_bonus)
         _require(stats["decisions"] == sum(map(len, trajectories)) and learned.step > state.step,
                  "Incomplete PPO update")
         with self.runs.lock:
             self._check_stop()
-            row = self.store.save(self.run_id, n, learned, retry, cases, stats)
+            row = self.store.save(self.run_id, n, learned, retry, cases, stats,
+                                  history=curriculum, relic_bonus=self.relic_bonus, pickups=pickups)
             self.state, self.previous = learned, None
             self.history = [*self.history, row]
             self.phase = None
@@ -149,13 +177,30 @@ class PPOTraining:
         return self.update and self.update % store.INTERVAL == 0 and (
             not self.assessments or self.assessments[-1]["update"] < self.update)
 
-    def _assess(self, lanes):
+    def _campaign_due(self):
+        return self.update % store.CAMPAIGN_INTERVAL == 0 and self.history[-1].get("extended", False)
+
+    def _assess(self, lanes, campaign=None):
         # This phase starts only after saving. A stop leaves a resumable update.
         self._check_stop()
         weights = act_policy.pack(self.state.actor)
         fingerprint = sha256(weights)
         models = [(dict(generation=self.update, network=0), fingerprint.hexdigest(), weights)]
         rows = holdout.compare(lanes, models, measurements.DRAW, cancelled=self.cancelled)
+        if self._campaign_due():
+            with self.runs.lock:
+                self._check_stop()
+                self.phase, self.done, self.total = "campaign_assessment", 0, len(act_worker.PPO_HOLDOUTS)
+
+            def report(done, total, case):
+                with self.runs.lock:
+                    self._check_stop()
+                    self.done = done
+
+            full = act_worker.run_ppo_holdout(campaign, self.state.actor, store.CAMPAIGN_DRAW,
+                                               report, self.cancelled)
+            _require(act_policy.pack(self.state.actor) == weights, "PPO evaluation changed weights")
+            rows = dict(act1=rows, campaign=full)
         with self.runs.lock:
             self._check_stop()
             result = self.store.assess(self.run_id, self.update, fingerprint.digest(), rows)
@@ -174,7 +219,9 @@ class PPOTraining:
                             self.phase, self.done, self.total, self.retry = "assessment", 0, len(act_worker.HOLDOUTS), 0
                         if assessment is None:
                             assessment = pools.enter_context(act_worker.prepared(self.runtime[0]))
-                        self._assess(assessment)
+                        if self._campaign_due() and training is None:
+                            training = pools.enter_context(act_worker.prepared(self.runtime[0], campaign=True))
+                        self._assess(assessment, training)
                     if self.update == self.target:
                         break
                     if training is None:
@@ -186,8 +233,8 @@ class PPOTraining:
             else:
                 status = "failed"
                 LOG.exception("PPO training stopped after update %s", self.update)
-                if self.phase == "assessment":
-                    error = f"Update {self.update} saved. Its Act 1 assessment failed."
+                if self.phase in ("assessment", "campaign_assessment"):
+                    error = f"Update {self.update} saved. Its evaluation failed and will retry on resume."
                 elif isinstance(exc, act_worker.TrialFailure):
                     error = f"PPO update {self.update + 1} stopped during simulation ({exc}). No partial batch was used."
                 elif self.update == self.target:

@@ -37,6 +37,11 @@ diff --git a/src/Sts2.NativeSim.Core/PersistentNativeCombatEnvironment.cs b/src/
 -        supported_subset = "Ironclad A0 Act 1 pilot v2"
 +        supported_subset = "Ironclad A0 frozen campaign v1"
      };
+@@ -203,3 +203,3 @@
+             (request.Seed is not ("SPIRETEST1" or "SPIRETEST2") &&
+-             !System.Text.RegularExpressions.Regex.IsMatch(request.Seed, @"\ASPIRE(?:VAL[0-4][0-9]|TRAIN(?:0[0-35-8]|1[1-58-9]|2[135]))\z")) ||
++             !System.Text.RegularExpressions.Regex.IsMatch(request.Seed, @"\ASPIRE(?:VAL[0-4][0-9]|TRAIN(?:0[0-35-8]|1[1-58-9]|2[135])|P[0-4][0-9]{2}|X0[0-4][0-9])\z")) ||
+             request.Encounter != "first" || request.Enemies != null || request.RngCounters != null ||
 @@ -212,3 +212,3 @@
          _trials++;
 -        _entered = 0; _finished = false; _cardResolved = false;

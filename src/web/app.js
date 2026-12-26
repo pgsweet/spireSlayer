@@ -473,7 +473,7 @@ async function refresh() {
     $("#new").disabled = active || !!benchmark?.busy;
     $("#new").title = $("#new").disabled ? "Run in progress" : "";
     $("#connection").textContent =
-      benchmark?.act?.assessing || (ppoRunning && benchmark.ppo.phase === "assessment") ? "Assessing"
+      benchmark?.act?.assessing || (ppoRunning && ["assessment", "campaign_assessment"].includes(benchmark.ppo.phase)) ? "Assessing"
       : active || ppoRunning || benchmark?.training?.status === "running" || benchmark?.act?.status === "running"
         ? "Training"
         : benchmark?.busy ? "Simulating" : "Connected";

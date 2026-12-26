@@ -26,6 +26,10 @@ HOLDOUTS = tuple(f"SPIREVAL{i:02d}" for i in range(50))
 TRAINING_POOL = SEEDS + tuple(f"SPIRETRAIN{i:02d}" for i in (
     0, 1, 2, 3, 5, 6, 7, 8, 11, 12, 13, 14, 15, 18, 19, 21, 23, 25,
 ))
+PPO_POOL = tuple(f"SPIREP{i:03d}" for i in range(500))
+PPO_HOLDOUTS = tuple(f"SPIREX{i:03d}" for i in range(50))
+PPO_EVAL = "ppo-eval-v1"
+_PPO_TRAINING = TRAINING_POOL + PPO_POOL
 
 
 NETWORKS = 25
@@ -123,6 +127,16 @@ def payload_version(data):
     return act.EMBEDDING_VERSION if len(data) == act.EMBEDDING_BYTES else act.VERSION
 
 
+def _valid_extension(header):
+    seed, _, network, version, _, mode = header
+    if version != act.MENU_VERSION:
+        return False
+    if mode == PRACTICE:
+        return seed in TRAINING_POOL
+    return type(network) is int and network == 0 and (
+        (mode == rollout.VERSION and seed in _PPO_TRAINING) or (mode == PPO_EVAL and seed in PPO_HOLDOUTS))
+
+
 def read_request(stream, *, allow_practice=False):
     """Bound both the metadata and the exact binary payload; no pickle or file paths."""
     line = stream.readline(512)
@@ -131,10 +145,7 @@ def read_request(stream, *, allow_practice=False):
     _require(line.endswith(b"\n"), "Invalid Act header length")
     header = json.loads(line, object_pairs_hook=unique_fields)
     _require(isinstance(header, list) and (len(header) == 5 or
-             (allow_practice and len(header) == 6
-              and (header[5] == PRACTICE or (header[5] == rollout.VERSION
-                                              and type(header[2]) is int and header[2] == 0))
-              and header[3] == act.MENU_VERSION and header[0] in TRAINING_POOL)), "Invalid Act header")
+             (allow_practice and len(header) == 6 and _valid_extension(header))), "Invalid Act header")
     size = _payload_size(header[3])
     data = stream.read(size)
     _require(len(data) == size, "Truncated Act policy")
@@ -145,10 +156,19 @@ pack_policy = act.pack
 unpack_policy = act.unpack
 
 
-def _trial(play, call, request, *, holdout=False, campaign=False):
+def _seed_pool(holdout, ppo, ppo_eval):
+    _require(sum((holdout, ppo, ppo_eval)) <= 1, "Conflicting map sets")
+    if ppo or ppo_eval:
+        return PPO_HOLDOUTS if ppo_eval else _PPO_TRAINING
+    return HOLDOUTS if holdout else TRAINING_POOL
+
+
+def _trial(play, call, request, *, holdout=False, campaign=False, ppo=False, ppo_eval=False):
     seed, draw, network, version, digest, payload = request
     limit = max(species.SIZES) if campaign or holdout else NETWORKS
-    _require(seed in (HOLDOUTS if holdout else TRAINING_POOL) and type(draw) is int and 0 <= draw < 2**32
+    if ppo or ppo_eval:
+        _require(campaign and network == 0 and version == act.MENU_VERSION, "Invalid PPO request")
+    _require(seed in _seed_pool(holdout, ppo, ppo_eval) and type(draw) is int and 0 <= draw < 2**32
              and type(network) is int and 0 <= network < limit, "Invalid Act request")
     size = _payload_size(version)
     if isinstance(payload, bytes):
@@ -197,13 +217,18 @@ def _model_id(value):
     return re.fullmatch("[A-Za-z0-9_.-]{1,128}", _name(value))
 
 
-def validate_case(case, *, legacy=False, holdout=False, stage_number=1, campaign_stage=False):
+def validate_case(case, *, legacy=False, holdout=False, stage_number=1, campaign_stage=False,
+                  ppo=False, ppo_eval=False):
     """Reject incomplete or contradictory results before publishing progress."""
     from .training.act_reward import validate_reward
 
+    seeds = _seed_pool(holdout, ppo, ppo_eval)
+    if ppo or ppo_eval:
+        _require(not legacy and isinstance(case, dict) and case.get("network") == 0
+                 and (campaign_stage or "acts" in case), "Expected a PPO campaign")
     if not legacy and not holdout and isinstance(case, dict) and "acts" in case:
         from .campaign import validate_training
-        return validate_training(case)
+        return validate_training(case, ppo=ppo, ppo_eval=ppo_eval)
 
     fields = {"network", "seed", "draw", "opening", "outcome", "boss", "fights", "points", "steps",
               "route", "hp", "max_hp", "deck", "relics", "trace_sha256"}
@@ -211,7 +236,7 @@ def validate_case(case, *, legacy=False, holdout=False, stage_number=1, campaign
         fields.update(("fitness", "elites", "damage_bonus"))
     _require(isinstance(case, dict) and case.keys() == fields, "Invalid Act case fields")
     limit = max(species.SIZES) if campaign_stage or holdout else NETWORKS
-    _require(_number(case["network"]) < limit and case["seed"] in (HOLDOUTS if holdout else TRAINING_POOL)
+    _require(_number(case["network"]) < limit and case["seed"] in seeds
              and _number(case["draw"]) < 2**32 and _model_id(case["boss"]) and _model_id(case["opening"])
              and re.fullmatch("[0-9a-f]{64}", _name(case["trace_sha256"])), "Invalid Act case identity")
     route = case["route"]
@@ -275,22 +300,39 @@ def run_practice(runtime, population, seed, draw, progress, cancelled):
     return _run_trials(runtime, dict(enumerate(population)), draw, progress, cancelled, (seed,), practice=True)
 
 
-def run_rollouts(runtime, model, schedule, progress, cancelled):
+def run_rollouts(runtime, model, schedule, progress, cancelled, *, reserves=()):
     """Play independent draws using one frozen policy. Preserve schedule order for training."""
     _require(isinstance(runtime, _Lanes) and runtime.campaign and runtime.lanes
              and type(model) is act.MenuPolicy and isinstance(schedule, (list, tuple))
              and 1 <= len(schedule) <= 100
              and all(isinstance(item, (list, tuple)) and len(item) == 2
-                     and item[0] in TRAINING_POOL and type(item[1]) is int and 0 <= item[1] < 2**32
+                     and item[0] in _PPO_TRAINING and type(item[1]) is int and 0 <= item[1] < 2**32
                      for item in schedule)
              and len({draw for _, draw in schedule}) == len(schedule), "Invalid PPO rollout schedule")
     pairs = tuple((seed, draw) for seed, draw in schedule)
-    rows = _run_trials(runtime, {0: model}, None, progress, cancelled, (), rollouts=pairs)
-    order = {draw: i for i, (_, draw) in enumerate(pairs)}
+    _require(len(reserves) <= 3 and all(len(batch) == len(pairs) and
+             all(seed in PPO_POOL and type(draw) is int and 0 <= draw < 2**32 for seed, draw in batch)
+             for batch in reserves), "Invalid PPO reserve schedule")
+    order = {draw: i for batch in (pairs, *reserves) for i, (_, draw) in enumerate(batch)}
+    _require(len(order) == len(pairs) * (1 + len(reserves)), "Duplicate PPO draw")
+    fallback = {draw: batch[i] for prev, batch in zip((pairs, *reserves), reserves)
+                for i, (_, draw) in enumerate(prev)}
+    rows = _run_trials(runtime, {0: model}, None, progress, cancelled, (), rollouts=pairs, fallback=fallback)
     return sorted(rows, key=lambda row: order[row[0]["draw"]])
 
 
-def _run_trials(runtime, models, draw, progress, cancelled, seeds, *, practice=False, rollouts=None):
+def run_ppo_holdout(lanes, model, draw, progress, cancelled):
+    """Evaluate one frozen actor on every held-out campaign, without recording trajectories."""
+    _require(isinstance(lanes, _Lanes) and lanes.campaign and lanes.lanes
+             and type(model) is act.MenuPolicy and type(draw) is int and 0 <= draw < 2**32,
+             "Invalid PPO evaluation")
+    rows = _run_trials(lanes, {0: model}, draw, progress, cancelled, PPO_HOLDOUTS, ppo_eval=True)
+    by_seed = {row["seed"]: row for row in rows}
+    return [by_seed[seed] for seed in PPO_HOLDOUTS]
+
+
+def _run_trials(runtime, models, draw, progress, cancelled, seeds, *, practice=False, rollouts=None,
+                ppo_eval=False, fallback=None):
     """Schedule validated slots and maps, preserving the original slot for single-model panels."""
     lanes = runtime if isinstance(runtime, _Lanes) else None
     if cancelled.is_set():
@@ -310,7 +352,10 @@ def _run_trials(runtime, models, draw, progress, cancelled, seeds, *, practice=F
     else:
         weights = {slot: snapshot(model) for slot, model in models.items()}
 
-    extension = rollout.VERSION if rollouts else PRACTICE if practice else None
+    evidence = bool(rollouts or practice)
+    extension = PPO_EVAL if ppo_eval else None
+    if evidence:
+        extension = rollout.VERSION if rollouts else PRACTICE
 
     def execute(index, seed, network, trial_draw=draw):
         if cancelled.is_set():
@@ -331,13 +376,20 @@ def _run_trials(runtime, models, draw, progress, cancelled, seeds, *, practice=F
         except (RuntimeError, OSError) as exc:
             if lanes and lanes.campaign:
                 lanes.recycle(index, exc)
+            if ppo_eval:
+                return dict(seed=seed, outcome="invalid")
+            if fallback and trial_draw in fallback:
+                # Only native exchange failures can consume a preassigned spare.
+                # A malformed reply or invalid trajectory still stops the update.
+                new_seed, new_draw = fallback[trial_draw]
+                return execute(index, new_seed, network, new_draw)
             raise TrialFailure(seed, trial_draw, network) from exc
-        _require(isinstance(reply, list) and len(reply) == (3 if extension else 2) and reply[1] == expected,
+        _require(isinstance(reply, list) and len(reply) == (3 if evidence else 2) and reply[1] == expected,
                  "Wrong Act weight digest returned by restricted worker")
         case = reply[0]
         _require(isinstance(case, dict) and ("acts" in case) == bool(lanes and lanes.campaign),
                  "Unexpected training horizon")
-        validate_case(case)
+        validate_case(case, ppo=bool(rollouts), ppo_eval=ppo_eval)
         _require((case["seed"], case["draw"], case["network"]) == (seed, trial_draw, network),
                  "Wrong Act case returned by restricted worker")
         if rollouts:
@@ -376,7 +428,7 @@ def _run_trials(runtime, models, draw, progress, cancelled, seeds, *, practice=F
                 if cancelled.is_set():
                     raise InterruptedError
                 cases.append(result)
-                progress(len(cases), total, result[0] if extension else result)
+                progress(len(cases), total, result[0] if evidence else result)
             if not pending and not available and len(cases) < total:
                 # Unusually uneven trials can exhaust every lane mid-batch.
                 available = list(range(workers))

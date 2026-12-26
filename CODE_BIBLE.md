@@ -659,11 +659,20 @@ the actor, critic, optimizer step and both Adam moments. See
 
 [PPOTraining](src/ppo_training.py) shares the dashboard job lock.
 `GET /api/benchmarks` exposes `ppo`. The simulator-only
-`POST /api/ppo-training` takes exactly `run_id, update, fresh, updates`
-and the `/cancel` suffix accepts just the current run ID and update.
+`POST /api/ppo-training` takes `run_id, update, fresh, updates`
+and optionally both booleans `extended, relic_bonus`. Only expanded
+training offers the bonus. The original API preserves the current mode
+on resume. The `/cancel` suffix accepts just the current run ID and update.
 The only zero-update request completes a missing final assessment.
-Collect two independent action draws per training map. A failed worker
-discards the whole batch and permits up to three retries with new draws.
+Original mode collects two independent draws per map with whole-batch retries.
+Expanded mode samples 40 distinct seeds. The deterministic schedule uses
+only the previous 25 training summaries for up to ten later-act revisits.
+After a native exchange fails, a recycled worker can retry the failed
+slot on up to three distinct preassigned maps. The final draw identifies
+the retry depth. Recompute each slot, retry count and revisit count on load.
+Expanded GAE discounts its trace once per noncombat decision across
+fights. The optional bonus credits only inventory-confirmed free choices
+in training targets. The campaign ledger and reported fitness stay unchanged.
 Reject inconsistent evidence before optimization. Publish only after the
 [checkpoint transaction](src/ppo_checkpoint.py) commits.
 
@@ -681,7 +690,12 @@ and reject unknown fingerprints or a reversal of the order in
 `CAMPAIGN_HOSTS`. A successful continuation updates the learner
 specification without changing the digests of historical batches. The
 worker build always requires the current source fingerprint.
-See [job and API tests](tests/test_ppo_training.py), [dashboard tests](tests/ppo_view.test.cjs)
+Expanded batches use schema 2 specifications and retain a per-batch plan.
+Every 100th expanded update stores the Act 1 panel and a separate frozen
+50-map campaign panel together in one transaction. Invalid trials have
+no outcome score. Neither panel may influence the training schedule.
+See [map tests](tests/test_ppo_maps.py), [credit tests](tests/test_ppo_credit.py),
+[job and API tests](tests/test_ppo_training.py), [dashboard tests](tests/ppo_view.test.cjs)
 and the [isolated pilot](tests/check_ppo.py).
 
 Graph `avg_fitness` and `max_fitness` in chronological order, in displayed

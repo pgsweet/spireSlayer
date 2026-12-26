@@ -236,26 +236,39 @@ with 8 HP remaining. This was reproduced in isolation, not in the live game.
 ### PPO training
 
 Open [Simulator](http://127.0.0.1:8766/#simulator), select **PPO** and
-choose **Start training**. The default 100 updates run 4,000 training games
+choose **Start training** for a new learner. The default 100 expanded
+updates run 4,000 training games, 50 full campaign evaluations
 and 200 Act 1 evaluation games before any retries. This starts one new
 Ironclad A0 policy. It leaves the **Campaign** population available to
 continue. Once training stops, **Live Play** can use the latest saved
 update or any earlier evaluated update from the current PPO run. It lists
 updates newest first and keeps the selected weights fixed during play.
 
-Each update plays two campaigns on each of the 20 training maps with
-independent action draws. The policy stays fixed until all 40 finish.
+Use **Continue** to keep the saved policy and optimizer. The first
+continuation from an older checkpoint offers 1,000 additional updates.
+**Expanded training** draws 40 distinct maps per update. At least 30
+come from a pool of 500 new seeds. Up to ten revisit training maps
+where the learner reached later acts in the last 25 updates, including
+up to five slots reserved for Act 3 practice. All campaigns start at Neow.
+If a native worker fails, only that slot retries on up to three reserved
+maps. The policy stays fixed until 40 complete campaigns pass validation.
+Turning expanded training off restores two games on each of the original
+20 maps and the original credit assignment.
 Proximal policy optimization (PPO) trains the whole network, including the
 learned card and relic representations. A value estimate helps assign
 credit to earlier decisions. The learner uses the same legal actions,
-observations and total campaign rewards as v4. There is no breeding,
-scripted strategy, extra reward for a specific action or map curriculum.
+observations and reported campaign fitness as v4. Expanded training
+credits noncombat choices across intervening fights. The optional relic
+experiment adds two points to the learning target for a confirmed
+skippable relic pickup. It defaults off and leaves reported fitness unchanged.
 
 **Training fitness** shows how the policy played while collecting each
 batch, before learning from it. **Act 1 evaluation** tests the newly
 saved policy every 25 updates on the same 50 held-out maps. Compare wins,
 bosses reached and average floor across these evaluations. Invalid games
-are reported separately. Evaluation never updates or selects the policy.
+are reported separately. Every 100th expanded update also tests 50
+separate full campaigns through death or the Act 3 boss. Evaluation
+never updates or selects the policy or supplies curriculum maps.
 
 **Stop** keeps the last complete update. **Continue** restores the policy,
 value estimator and optimizer from `runs/simulator-dashboard/ppo-training.sqlite3`.
@@ -266,7 +279,7 @@ Earlier PPO runs stay on disk. Restarting the dashboard never starts training.
 
 For an isolated check with the dashboard idle, use the game folder from
 the simulator setup. The default exercises 25 updates and one evaluation.
-Add `--compare` for 1,680 training games per method across PPO, hybrid
+Add `--compare` for 1,680 training games per method across original PPO, hybrid
 and evolution, plus 50 games at PPO update 25 and two paired 50-map
 evaluations per method at the end. The check uses disposable checkpoints.
 
@@ -280,7 +293,12 @@ the failure with the checkpoint immediately **before** that update.
 validates a temporary snapshot. It accepts up to 40 distinct draws from
 the next update and its retries. It compares results and decisions twice
 with frozen weights and leaves the learner and history unchanged.
-For example, with the local update 270 backup available, run
+To compare the optional relic reward, use `--compare-bonus DIRECTORY`
+with the matching run ID and optionally `--updates 3` (1–25 per arm).
+Both arms start from disposable copies of one complete checkpoint and
+finish with a frozen campaign panel. Later maps can diverge with progress.
+For replay, add `--expanded` when switching an older save to the new
+schedule. For example, with the local update 270 backup available, run
 
 ```powershell
 .\.venv\Scripts\python.exe -B -W error -m tests.check_ppo --isolated-simulator "D:\Steam\steamapps\common\Slay the Spire 2" --run-id 1855907281086845 --replay-next runs/route-1855907281086845-u270 --draw 4231299488 4231299532

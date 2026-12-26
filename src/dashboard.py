@@ -378,6 +378,10 @@ class Handler(BaseHTTPRequestHandler):
             elif ppo:
                 stop = self.path.endswith("/cancel")
                 expected = {"update", "run_id"} if stop else {"update", "run_id", "fresh", "updates"}
+                if not stop and isinstance(args, dict) and "extended" in args:
+                    expected |= {"extended", "relic_bonus"}
+                    if type(args.get("extended")) is not bool or type(args.get("relic_bonus")) is not bool:
+                        return self._error(400)
                 if not isinstance(args, dict) or set(args) != expected:
                     return self._error(400)
                 number = self.server.benchmarks.ppo.request(**args, stop=stop)

@@ -6,7 +6,25 @@ const hasCheckpoint = (t) => t.before != null || t.generation > 0;
 const holdoutDue = (t) => t.validated_generation < t.generation;
 const ppoAssessmentDue = (t) => t.update > 0 && t.update % t.interval === 0 &&
   t.assessments.at(-1)?.update !== t.update;
-const finalPpoAssessment = (t) => t.update === t.limit && ppoAssessmentDue(t);
+// A pending evaluation belongs to the saved batch, even if the next batch changes settings.
+const ppoCampaignDue = (t) => t.history.at(-1)?.extended && t.update % t.campaign_interval === 0 &&
+  t.campaign_assessments.at(-1)?.update !== t.update;
+const finalPpoAssessment = (t) => t.update === t.limit && (ppoAssessmentDue(t) || ppoCampaignDue(t));
+
+function ppoBudget(t, start, target, extended) {
+  const count = (interval) => Math.floor(target / interval) - Math.floor(start / interval);
+  const games = fmt((target - start) * t.games_per_update);
+  const act1 = count(t.interval) + (start && ppoAssessmentDue(t) ? 1 : 0);
+  if (extended === undefined)
+    return `${games} training games · ${fmt(act1 * 50)} evaluation games. Every ${t.interval} updates, the frozen policy plays 50 unseen Act 1 maps.`;
+  const campaigns = (extended ? count(t.campaign_interval) : 0) + (start && ppoCampaignDue(t) ? 1 : 0);
+  return `${games} training games · ${fmt(act1 * 50)} Act 1 tests · ${fmt(campaigns * 50)} full campaign tests.`;
+}
+
+function ppoSettings(t, extended, bonus) {
+  return typeof t.extended === "boolean" ? { extended, relic_bonus: extended && bonus } : {};
+}
+
 const itemName = (id) => id.replace(/_IRONCLAD$/, "").replace(/^NEOWS_/, "NEOW'S_")
   .toLowerCase().split("_").filter(Boolean).map(title).join(" ") || id;
 // A nonlinear scale keeps the two-room milestones distinct on the full Act 1 ramp.
@@ -182,6 +200,13 @@ const simulator = {
     else if (act && t.legacy) summary.textContent = legacyContinuation;
     else summary.textContent = "Add generations to the checkpoint at generation " + t.generation + ".";
     const settings = act && fresh && !!t.schedule;
+    const ppoOptions = ppo && typeof t.extended === "boolean";
+    show("#ppoSettings", ppoOptions);
+    if (ppoOptions) {
+      // Legacy checkpoints have no recorded preference. Offer the new schedule on continuation.
+      $("#ppoExtended").checked = fresh || (t.history.at(-1)?.extended ?? true);
+      $("#ppoRelicBonus").checked = !fresh && t.relic_bonus;
+    }
     show("#campaignSettings", settings);
     if (settings) {
       $("#actSize").value = "50";
@@ -204,7 +229,8 @@ const simulator = {
     $("#trainingRange").textContent = "(1 to " + max + ")";
     const input = $("#trainingGenerations");
     input.max = max;
-    input.value = Math.min(ppo ? 100 : settings ? 500 : 5, max);
+    const updates = ppoOptions && !fresh && t.history.at(-1)?.extended === undefined ? 1000 : 100;
+    input.value = Math.min(ppo ? updates : settings ? 500 : 5, max);
     show("#continuationOptions", act || ppo);
     show("#add400", act && !settings);
     $("#add400").disabled = max < 400;
@@ -214,12 +240,10 @@ const simulator = {
       const preview = (ppo || (act && t.schedule)) && input.validity.valid;
       show("#trainingPreview", preview);
       if (ppo) {
-        if (preview) {
-          const pending = !fresh && ppoAssessmentDue(t);
-          const checks = Math.floor(target / t.interval) - Math.floor(start / t.interval) + Number(pending);
-          $("#trainingPreview").textContent = `${fmt(input.valueAsNumber * t.games_per_update)} training games · ` +
-            `${fmt(checks * 50)} evaluation games. Every ${t.interval} updates, the frozen policy plays 50 unseen Act 1 maps.`;
-        }
+        const { extended } = this.trainingOptions();
+        $("#ppoRelicBonus").disabled = !extended;
+        if (!extended) $("#ppoRelicBonus").checked = false;
+        if (preview) $("#trainingPreview").textContent = ppoBudget(t, start, target, extended);
         return;
       }
       const options = settings ? this.trainingOptions() : t;
@@ -249,6 +273,7 @@ const simulator = {
     $("#actEmbeddings").onchange = input.oninput;
     $("#actCurriculum").onchange = input.oninput;
     $("#actHybrid").onchange = input.oninput;
+    $("#ppoExtended").onchange = input.oninput;
     $("#actSize").onchange = input.oninput;
     $("#add400").onclick = () => {
       input.value = 400;
@@ -261,7 +286,8 @@ const simulator = {
   },
   trainingOptions() {
     const { training, fresh, kind } = this.launch;
-    if (kind === "ppo") return { fresh, kind, updates: $("#trainingGenerations").valueAsNumber };
+    if (kind === "ppo") return { fresh, kind, updates: $("#trainingGenerations").valueAsNumber,
+      ...ppoSettings(training, $("#ppoExtended").checked, $("#ppoRelicBonus").checked) };
     const options = { fresh, kind, generations: $("#trainingGenerations").valueAsNumber };
     if (kind === "act" && fresh && training.schedule) {
       options.population_size = Number($("#actSize").value);
@@ -282,7 +308,8 @@ const simulator = {
     if (!$("#problem").hidden) notice = "Disconnected. Waiting for an update.";
     else if (
       !t ||
-      (kind === "ppo" && (t.blocked || t.assessments.length !== training.assessments.length)) ||
+      (kind === "ppo" && (t.blocked || t.assessments.length !== training.assessments.length ||
+        t.campaign_assessments?.length !== training.campaign_assessments?.length)) ||
       t.run_id !== training.run_id ||
       (kind === "ppo" ? t.update !== training.update : t.generation !== training.generation) ||
       (kind === "training" && (hasCheckpoint(t) !== hasCheckpoint(training) || (!fresh && holdoutDue(t))))
@@ -1395,16 +1422,33 @@ function trainingControls(id, t, saved, limit, retryEvaluation = false) {
   show(error, !!t.error);
 }
 
+function ppoCampaignResults(t) {
+  const reports = t.campaign_assessments ?? [];
+  const last = reports.at(-1);
+  const pending = ppoCampaignDue(t);
+  show("#ppoCampaignPanel", t.extended || pending || last);
+  if (!t.extended && !pending && !last) return;
+  $("#ppoCampaignInterval").textContent = t.campaign_interval;
+  show("#ppoCampaignScores", !!last);
+  $("#ppoCampaignEvaluation").textContent = pending ? "Pending at update " + t.update
+    : last ? (last.valid ? pct(last.victories / last.valid) + " wins" : "No valid games") + " at update " + last.update
+    : "Next at update " + (Math.floor(t.update / t.campaign_interval) + 1) * t.campaign_interval;
+  renderRows("#ppoCampaignAssessments", reports.slice().reverse().map((s) => [
+    s.update, s.clears, s.act3, s.victories + " / " + s.valid, s.invalid,
+  ]));
+}
+
 const ppoView = {
   render(t) {
     trainingControls("Ppo", t, t.update > 0, t.update >= t.limit, finalPpoAssessment(t));
     const running = t.status === "running";
-    const assessing = t.phase === "assessment";
+    const assessing = t.phase === "assessment" || t.phase === "campaign_assessment";
     const progress = $("#ppoProgress");
     show("#ppoProgress", running);
     if (running) {
       const current = assessing ? t.update : Math.min(t.target, t.update + 1);
-      const phase = { rollout: "Playing campaigns", learning: "Learning", assessment: "Act 1 evaluation" };
+      const phase = { rollout: "Playing campaigns", learning: "Learning", assessment: "Act 1 evaluation",
+        campaign_assessment: "Campaign evaluation" };
       $("#ppoStage").textContent = `Update ${current} / ${t.target} · ${phase[t.phase] ?? "Preparing simulator"}`;
       const measured = t.phase === "rollout" || (assessing && t.done > 0);
       if (measured) {
@@ -1415,14 +1459,18 @@ const ppoView = {
       $("#ppoCount").textContent = [count, t.retry && `Retry ${t.retry}`].filter(Boolean).join(" · ");
     } else {
       const saved = t.update ? "Saved at update " + fmt(t.update) : "Proximal policy optimization";
-      $("#ppoStage").textContent = saved + (ppoAssessmentDue(t) ? " · Evaluation pending" : "");
+      $("#ppoStage").textContent = saved + (ppoCampaignDue(t) ? " · Campaign evaluation pending"
+        : ppoAssessmentDue(t) ? " · Act 1 evaluation pending" : "");
       $("#ppoCount").textContent = simulator.data.busy ? "Another job is running"
         : t.update ? fmt(t.update * t.games_per_update) + " training games" : "";
     }
-    $("#ppoConfig").textContent = `One policy learns from ${t.games_per_update} campaigns per update, two per map. ` +
-      "Choose PPO in Live Play to launch a saved update.";
+    const schedule = t.extended ? "Expanded training with 500 new maps" : "Original training on 20 maps";
+    const reward = t.relic_bonus ? "Experimental relic bonus on" : "Outcome rewards only";
+    $("#ppoConfig").textContent = t.update || running
+      ? `${t.games_per_update} campaigns per update · ${schedule} · ${reward}. Choose PPO in Live Play to launch a saved update.`
+      : `One policy learns from ${t.games_per_update} campaigns per update. Live Play can launch a saved update.`;
     // Saved rows are immutable. Keep the selected chart point during progress polls.
-    const key = [t.run_id, t.update, t.assessments.length].join(":");
+    const key = [t.run_id, t.update, t.assessments.length, t.campaign_assessments?.length, t.extended].join(":");
     if (this.historyKey === key) return;
     this.historyKey = key;
     const latest = t.history.at(-1);
@@ -1444,7 +1492,8 @@ const ppoView = {
     }
     $("#ppoLearning").textContent = fmt(latest.decisions) + " decisions in update " + latest.update;
     renderRows("#ppoHistory", t.history.slice(-25).reverse().map((h) => [
-      h.update, h.fitness.toFixed(1), h.floor.toFixed(2), fmt(h.decisions), fmt(h.steps),
+      h.update, h.fitness.toFixed(1), h.floor.toFixed(2), h.curriculum, h.pickups, h.relic_bonus ? "+2" : "Off",
+      fmt(h.decisions), fmt(h.steps),
       h.entropy.toFixed(3), h.kl.toFixed(4), h.policy_loss.toFixed(4), h.value_loss.toFixed(4), h.retries,
     ]));
     const result = t.assessments.at(-1);
@@ -1457,6 +1506,7 @@ const ppoView = {
     renderRows("#ppoAssessments", t.assessments.slice().reverse().map((s) => [
       s.update, s.wins + " / " + s.valid, s.bosses, s.floor, s.kills, s.invalid,
     ]));
+    ppoCampaignResults(t);
   },
 };
 
@@ -1724,7 +1774,8 @@ document.addEventListener("DOMContentLoaded", () => {
   $("#startPpo").onclick = () => {
     const t = simulator.data.ppo;
     if (t.status === "running") return requestTraining(t, { kind: "ppo", stop: true });
-    if (finalPpoAssessment(t)) return requestTraining(t, { kind: "ppo", fresh: false, updates: 0 });
+    if (finalPpoAssessment(t)) return requestTraining(t, { kind: "ppo", fresh: false, updates: 0,
+      ...ppoSettings(t, t.extended, t.relic_bonus) });
     simulator.openLaunch(t.update === 0, "ppo");
   };
   $("#newPpo").onclick = () => simulator.openLaunch(true, "ppo");

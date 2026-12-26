@@ -405,13 +405,29 @@
                 </table>
               </div>
             </details>
+            <details id="ppoCampaignPanel" open hidden>
+              <summary>Full campaign evaluation <span id="ppoCampaignEvaluation"></span></summary>
+              <p>Every <span id="ppoCampaignInterval"></span> updates with expanded training, the frozen policy plays 50 separate unseen maps
+                through the Act 3 boss or defeat. Invalid games are excluded from the win rate.</p>
+              <div id="ppoCampaignScores" class="generation-scroll" tabindex="0" hidden>
+                <table aria-label="Frozen campaign evaluations">
+                  <thead><tr>
+                    <th>Update</th><th>Act 1 wins</th><th>Act 3 reached</th><th>Campaign wins</th><th>Invalid</th>
+                  </tr></thead>
+                  <tbody id="ppoCampaignAssessments"></tbody>
+                </table>
+              </div>
+            </details>
             <details>
               <summary>Recent updates <span id="ppoLearning"></span></summary>
-              <p>Entropy measures how varied the policy's choices are. KL estimates how much the policy changed in one update.</p>
+              <p>Map revisits count games scheduled for later-act practice. Free relics count confirmed pickups.
+                Fitness excludes the experimental bonus. Entropy measures how varied the policy's choices are.
+                KL estimates how much the policy changed in one update.</p>
               <div class="generation-scroll" tabindex="0">
                 <table aria-label="Latest 25 training updates">
                   <thead><tr>
-                    <th>Update</th><th>Fitness</th><th>Act 1 floor</th><th>Decisions</th><th>Steps</th>
+                    <th>Update</th><th>Fitness</th><th>Act 1 floor</th><th>Map revisits</th><th>Free relics taken</th>
+                    <th>Relic bonus</th><th>Decisions</th><th>Steps</th>
                     <th>Entropy</th><th>KL</th><th>Policy loss</th><th>Value loss</th><th>Retries</th>
                   </tr></thead>
                   <tbody id="ppoHistory"></tbody>
@@ -654,6 +670,15 @@
       </div>
       <form>
         <p id="trainingSummary"></p>
+        <fieldset id="ppoSettings" hidden>
+          <legend>PPO settings</legend>
+          <label><input type="checkbox" id="ppoExtended" aria-describedby="ppoExtendedNote" />Expanded training</label>
+          <p id="ppoExtendedNote">Draw from 500 new maps and revisit maps where the policy reached later acts.
+            Earlier choices get credit for outcomes further ahead. Turn off to use the original 20 maps.</p>
+          <label><input type="checkbox" id="ppoRelicBonus" aria-describedby="ppoRelicNote" />Experimental relic bonus</label>
+          <p id="ppoRelicNote">Add 2 training points for each confirmed free relic pickup.
+            Reported fitness stays unchanged. Leave off to learn from outcomes alone.</p>
+        </fieldset>
         <fieldset id="campaignSettings" hidden>
           <legend>New campaign settings</legend>
           <label for="actSize" class="row">

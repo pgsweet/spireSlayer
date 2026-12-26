@@ -154,6 +154,12 @@ of reward choices against the earlier policy remains open.
 
 ### PPO training
 
+- [x] Resume from update 500 on disposable copies, sample 500 new seeds,
+  revisit later-act training maps and credit noncombat decisions across
+  fights. Checkpoint the optional two-point confirmed relic bonus per
+  batch. The initial isolated update 504 campaign panel had 48 valid
+  trials, two invalid trials and 32 Act 1 wins. This is a pipeline check.
+  Longer-run improvement is still unmeasured.
 - [x] Add [PPO training](../README.md#ppo-training) as an independent
   simulator job. Keep the v4 observation and action layout and the
   existing campaign fitness. Train one actor, its embeddings and a value

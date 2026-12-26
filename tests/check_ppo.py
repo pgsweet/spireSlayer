@@ -21,7 +21,7 @@ from tests.check_curriculum import HOLDOUT_DRAW, _paired
 from tests.check_divine_catalog import RUNS
 
 
-def replay(root, run, directory, draws):
+def replay(root, run, directory, draws, *, extended=None):
     """Reproduce selected failures from the next batch without training or saving."""
     _require(1 <= len(draws) <= store.GAMES and all(type(d) is int for d in draws)
              and len(set(draws)) == len(draws), "Expected distinct PPO draws")
@@ -35,8 +35,10 @@ def replay(root, run, directory, draws):
         saved, state, history, _ = copy.load()
     _require(run == saved and state is not None, "Wrong PPO run")
     n = len(history) + 1
+    if extended is None:
+        extended = history[-1].get("extended", False)
     seeds = {draw: seed for retry in range(store.RETRIES + 1)
-             for seed, draw in store.schedule(run, n, retry)}
+             for seed, draw in store.schedule(run, n, retry, history=history if extended else None)}
     _require(all(d in seeds for d in draws), "Draw outside next PPO update")
     pairs = [(seeds[d], d) for d in draws]
     with act_worker.prepared(root, campaign=True) as lanes:
@@ -47,6 +49,45 @@ def replay(root, run, directory, draws):
         _require(len(first) == len(pairs) and first == collect(), "Changed PPO replay on worker reuse")
     cases = [{k: row[k] for k in ("seed", "draw", "outcome", "steps", "trace_sha256")} for row, _ in first]
     return dict(run_id=run, update=n, cases=cases)
+
+
+def compare_bonus(root, run, directory, updates):
+    """Branch twice from the same learner. Never save either arm to the source."""
+    _require(1 <= updates <= 25, "Expected 1 to 25 comparison updates")
+    path = store.Checkpoints(directory).path
+    _require(path.is_file() and not path.is_symlink(), "Missing PPO checkpoint")
+    with TemporaryDirectory(dir=RUNS) as temp:
+        arms = {}
+        with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as source:
+            source.execute("BEGIN")
+            for name in ("outcomes", "bonus"):
+                folder = Path(temp) / name
+                folder.mkdir()
+                with closing(sqlite3.connect(store.Checkpoints(folder).path)) as db:
+                    source.backup(db)
+                job = PPOTraining(Runs(folder), (root,))
+                _require(job.run_id == run and job.state and not job._due()
+                         and job.update + updates <= store.LIMIT, "Expected a complete resumable PPO update")
+                job.extended, job.relic_bonus = True, name == "bonus"
+                arms[name] = job
+        start = arms["outcomes"].update
+        report = {}
+        with act_worker.prepared(root, campaign=True) as lanes:
+            for name, job in arms.items():
+                times = []
+                for i in range(updates):
+                    before = perf_counter()
+                    job._batch(lanes)
+                    times.append(perf_counter() - before)
+                    if job._due():
+                        with act_worker.prepared(root) as panel:
+                            job._assess(panel, lanes)
+                _require(ppo.pack(job.state) == ppo.pack(job.store.load()[1]), "Comparison learner changed on load")
+                rows = act_worker.run_ppo_holdout(lanes, job.state.actor, store.CAMPAIGN_DRAW,
+                                                    lambda *_: None, Event())
+                report[name] = dict(seconds=times, pickups=sum(r["pickups"] for r in job.history[start:]),
+                                    panel=store.campaign_summary(job.update, rows))
+        return dict(start=start, updates=updates, games_per_arm=updates * store.GAMES, arms=report)
 
 
 def _learner(root, run, updates):
@@ -110,12 +151,22 @@ if __name__ == "__main__":
                       help="Match training game counts with hybrid and evolution, then compare two frozen draws.")
     mode.add_argument("--replay-next", type=Path, metavar="DIRECTORY",
                       help="Load a read-only checkpoint snapshot and replay next-update draws twice.")
+    mode.add_argument("--compare-bonus", type=Path, metavar="DIRECTORY",
+                      help="Compare expanded training with and without the relic reward on two disposable copies.")
+    parser.add_argument("--updates", type=int, help="Additional updates per arm, default 3.")
+    parser.add_argument("--expanded", action="store_true", help="Replay the expanded schedule on a legacy save.")
     parser.add_argument("--draw", type=int, nargs="+", help="Draw numbers for --replay-next.")
     args = parser.parse_args()
     if bool(args.replay_next) != bool(args.draw):
         parser.error("--replay-next and --draw must be used together")
-    if args.replay_next:
-        result = replay(args.isolated_simulator, args.run_id, args.replay_next, args.draw)
+    if args.expanded and not args.replay_next or args.updates is not None and not args.compare_bonus:
+        parser.error("--expanded requires --replay-next and --updates requires --compare-bonus.")
+    if args.compare_bonus:
+        result = compare_bonus(args.isolated_simulator, args.run_id, args.compare_bonus,
+                               3 if args.updates is None else args.updates)
+    elif args.replay_next:
+        result = replay(args.isolated_simulator, args.run_id, args.replay_next, args.draw,
+                        extended=True if args.expanded else None)
     else:
         result = experiment(args.isolated_simulator, args.run_id, compare=args.compare)
     print(json.dumps(result, allow_nan=False))

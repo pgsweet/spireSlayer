@@ -35,6 +35,9 @@ class DashboardTests(TestCase):
         self.assertEqual(self.post(b"", path)[0], 404)
         self.restart((Path("fake"),))
         initial = self.request("/api/benchmarks")[1]
+        for change in (dict(extended=1, relic_bonus=False), dict(extended=True),
+                       dict(extended=False, relic_bonus=True), dict(relic_bonus=None, extended=None)):
+            self.assertEqual(self.post(json.dumps(params | change), path)[0], 400)
         self.assertEqual(initial["ppo"]["status"], "ready")
         self.assertEqual(initial["ppo"]["games_per_update"], 40)
         for bad in (dict(fresh=1), dict(updates=True), dict(updates=0), dict(updates=2501),
@@ -51,10 +54,11 @@ class DashboardTests(TestCase):
 
         with patch.object(act_worker, "prepared", side_effect=block):
             try:
-                status, reply = self.post(json.dumps(params), path)
+                status, reply = self.post(json.dumps(params | dict(extended=True, relic_bonus=True)), path)
                 self.assertEqual(status, 201)
                 self.assertTrue(ready.wait(4))
                 self.assertTrue(self.request("/api/benchmarks")[1]["busy"])
+                self.assertTrue(self.request("/api/benchmarks")[1]["ppo"]["relic_bonus"])
                 self.assertEqual(self.post(json.dumps(params), path)[0], 409)
                 self.assertEqual(self.post("{}", "/api/benchmarks")[0], 409)
                 campaign = dict(generation=0, run_id=0, fresh=True, generations=1)
@@ -72,7 +76,7 @@ class DashboardTests(TestCase):
         self.assertFalse((self.directory / "ppo-training.sqlite3").exists())
 
 
-def rollouts(lanes, actor, schedule, report, cancelled):
+def rollouts(lanes, actor, schedule, report, cancelled, *, reserves=()):
     rows = []
     for i, (seed, draw) in enumerate(schedule):
         case = campaign_case(seed, draw, 0, track=True)
@@ -92,6 +96,99 @@ class TrainingTests(TestCase):
 
     def load(self):
         return PPOTraining(Runs(self.directory), (None,))
+
+    def test_expanded_schedule_is_distinct_reproducible_and_uses_only_training_results(self):
+        history = []
+        seen = set()
+        for n in range(1, 40):
+            pairs = store.schedule(17, n, 0, history=history)
+            seeds = [s for s, _ in pairs]
+            self.assertEqual(len(set(seeds)), 40)
+            self.assertEqual(pairs, store.schedule(17, n, 0, history=history))
+            self.assertTrue(set(seeds) <= set(act_worker.PPO_POOL))
+            self.assertNotEqual(seeds, [s for s, _ in store.schedule(17, n, 1, history=history)])
+            if n == 2:
+                self.assertTrue(set(history[-1]["_late"][3]) <= set(seeds))
+            seen.update(seeds)
+            history.append(dict(_late={2: seeds[:18], 3: seeds[18:22]}))
+        self.assertGreater(len(seen), 440)
+        with self.assertRaises(ValueError):
+            store.schedule(17, 2, 0, history=[dict(_late={2: [act_worker.PPO_HOLDOUTS[0]], 3: []})])
+
+    def test_expanded_batch_only_replaces_failed_slots_and_validates_spares(self):
+        self.job.extended = True
+        def replace(lanes, actor, schedule, report, cancelled, *, reserves):
+            self.assertEqual(len({s for batch in [schedule, *reserves] for s, _ in batch}), 160)
+            chosen = schedule.copy()
+            chosen[4] = reserves[1][4]
+            chosen[15] = reserves[0][15]
+            return rollouts(lanes, actor, chosen, report, cancelled)
+
+        self.collect.side_effect = replace
+        self.job._batch(None)
+        restored = self.load()
+        self.assertEqual(restored.history, self.job.history)
+        self.assertEqual(restored.history[-1]["replacements"], 3)
+        self.assertEqual(restored.history[-1]["retries"], 2)
+        self.assertEqual(self.collect.call_count, 1)
+        cases = [campaign_case(s, draw, 0) for s, draw in store.schedule(17, 1, 0, history=[])]
+        with self.assertRaisesRegex(ValueError, "retry"):
+            store.validate_batch(17, 1, 1, cases, history=[])
+        s, draw = store.schedule(17, 1, 1, history=[])[1]
+        cases[0] = campaign_case(s, draw, 0)
+        with self.assertRaisesRegex(ValueError, "Mismatched"):
+            store.validate_batch(17, 1, 1, cases, history=[])
+
+    def test_bonus_comparison_preserves_origin_and_matches_first_rollouts(self):
+        self.job._batch(None)
+        before = self.job.store.path.read_bytes()
+        rows = [campaign_case(s, store.CAMPAIGN_DRAW, 0) for s in act_worker.PPO_HOLDOUTS]
+        self.collect.reset_mock()
+        with patch.object(check_ppo, "RUNS", self.directory), \
+                patch.object(act_worker, "prepared", return_value=nullcontext(1)), \
+                patch.object(act_worker, "run_ppo_holdout", return_value=rows):
+            report = check_ppo.compare_bonus(None, 17, self.directory, 1)
+        self.assertEqual(report["games_per_arm"], 40)
+        self.assertEqual(set(report["arms"]), {"outcomes", "bonus"})
+        a, b = self.collect.call_args_list
+        self.assertEqual(a.args[2], b.args[2])
+        self.assertEqual(act_policy.pack(a.args[1]), act_policy.pack(b.args[1]))
+        self.assertEqual(before, self.job.store.path.read_bytes())
+
+    def test_extend_loaded_learner_and_roundtrip_both_assessments(self):
+        self.enterContext(patch.object(store, "INTERVAL", 2))
+        self.enterContext(patch.object(store, "CAMPAIGN_INTERVAL", 2))
+        self.job._batch(None)
+        previous = self.job.state.step
+        loaded = self.load()
+        self.assertFalse(loaded.extended)
+        with self.assertRaises(ValueError):
+            loaded.request(1, 17, updates=1, extended=False, relic_bonus=True)
+        with self.assertRaises(ValueError):
+            loaded.request(1, 17, updates=1, extended=1)
+        rows = [dict(generation=2, seed=s, outcome="invalid") for s in act_worker.HOLDOUTS]
+        panel = [campaign_case(s, store.CAMPAIGN_DRAW, 0) for s in act_worker.PPO_HOLDOUTS]
+        panel[0] = dict(seed=act_worker.PPO_HOLDOUTS[0], outcome="invalid")
+        with patch.object(act_worker, "prepared", return_value=nullcontext(1)), \
+                patch.object(holdout, "compare", return_value=rows), \
+                patch.object(act_worker, "run_ppo_holdout", return_value=panel) as evaluate:
+            self.assertEqual(loaded.request(1, 17, updates=1, extended=True, relic_bonus=True), 17)
+            loaded.runs.worker.join(5)
+            self.assertEqual(loaded.status, "completed")
+            self.assertIs(evaluate.call_args.args[1], loaded.state.actor)
+        restored = self.load()
+        self.assertEqual(restored.update, 2)
+        self.assertTrue(restored.extended and restored.relic_bonus)
+        self.assertGreater(restored.state.step, previous)
+        self.assertEqual(ppo.pack(restored.state), ppo.pack(loaded.state))
+        self.assertEqual(restored.history, loaded.history)
+        self.assertEqual(restored.view()["campaign_assessments"],
+                         [dict(update=2, valid=49, invalid=1, clears=0, act3=0, victories=0)])
+        self.assertNotIn("_late", restored.view()["history"][0])
+        self.assertEqual(restored.store.load_actor(17, 2)[:2], (17, 2))
+        for bad in (panel[:-1], panel[::-1], [dict(panel[0], fitness=0), *panel[1:]]):
+            with self.assertRaises(ValueError):
+                store.campaign_summary(2, bad)
 
     def test_live_actor_pins_latest_or_assessed_weights_without_writing(self):
         self.enterContext(patch.object(store, "INTERVAL", 2))

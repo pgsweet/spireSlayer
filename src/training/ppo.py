@@ -23,6 +23,7 @@ ENTROPY_BONUS = 0.01
 VALUE_WEIGHT = 0.5
 # Rewards are integer tenths. One unit here represents 100 displayed fitness points.
 REWARD_SCALE = 1000.0
+RELIC_BONUS = 20  # Two displayed points, applied only to experimental training targets.
 
 _HEADER = Struct("<8sQ")
 _TAG = VERSION.encode().ljust(8, b"\0")
@@ -106,6 +107,52 @@ def _gae(rewards, values):
     return advantage
 
 
+def relic_pickups(path):
+    """Indices of skippable relic picks confirmed by the next recorded inventory."""
+    picked = []
+    for i in range(len(path) - 1):
+        frame, key, _ = path[i]
+        obs = frame["observation"]
+        if obs["decision"]["kind"] not in (
+                "treasure_relic_choice", "room_reward_choice", "custom_reward_choice"):
+            continue
+        # The rollout has already verified each complete menu and the selected ID.
+        choice = next(a for a in frame["legal_actions"] if a["action_id"] == key)
+        kind, params = choice["kind"], choice["parameters"]
+        if kind in ("choose_room_reward", "choose_custom_reward"):
+            if params["reward_kind"] != "relic":
+                continue
+            # A linked alternative costs another reward, even if it costs no gold.
+            if kind == "choose_custom_reward" and (
+                    params["child_index"] != -1 or not obs["outstanding_rewards"]["can_skip"]):
+                continue
+        elif kind != "choose_treasure":
+            continue
+        name = params["model_id"]
+        after = path[i + 1][0]["observation"]["visible"]["relics"]
+        if name and after.count(name) > obs["visible"]["relics"].count(name):
+            picked.append(i)
+    return tuple(picked)
+
+
+def _advantages(path, values, *, extended, relic_bonus):
+    """Keep the raw trial rewards intact, including for the outcome-only control."""
+    rewards = [row[2] for row in path]
+    if relic_bonus:
+        for i in relic_pickups(path):
+            rewards[i] += RELIC_BONUS
+    advantages = _gae(rewards, values)
+    if extended:
+        # For noncombat choices, use one lambda decay per such choice. Accumulate
+        # intervening combat rewards undiscounted and bootstrap at the next menu.
+        # Combat choices (including nested prompts) retain per-decision GAE.
+        menus = [i for i, (frame, _, _) in enumerate(path) if frame["observation"].get("combat") is None]
+        if menus:
+            totals = [sum(rewards[i:j]) for i, j in zip(menus, menus[1:] + [len(path)], strict=True)]
+            advantages[menus] = _gae(totals, [values[i] for i in menus])
+    return advantages
+
+
 def _loss(batch, advantage, target):
     """Derivatives of the clipped policy loss, value regression and entropy bonus."""
     p, old, picked = batch.probs, batch.old, batch.actions
@@ -151,9 +198,10 @@ def _check_cancel(cancelled):
         raise InterruptedError
 
 
-def update(state, trajectories, seed, cancelled):
+def update(state, trajectories, seed, cancelled, *, extended=False, relic_bonus=False):
     """Learn from complete, independently terminated on-policy episodes on a private copy."""
     _check_cancel(cancelled)
+    _require(type(extended) is bool and type(relic_bonus) is bool, "Invalid PPO credit settings")
     state.validate()
     seed_parts = seed if isinstance(seed, (tuple, list)) else (seed,)
     _require(seed_parts and all(type(n) is int and n >= 0 for n in seed_parts)
@@ -163,7 +211,7 @@ def update(state, trajectories, seed, cancelled):
     samples, advantages = [], []
     for path in trajectories:
         _require(isinstance(path, (tuple, list)) and path, "Empty PPO trajectory")
-        rewards, values = [], []
+        values = []
         for row in path:
             _check_cancel(cancelled)
             _require(isinstance(row, (tuple, list)) and len(row) == 3 and type(row[2]) is int and row[2] >= 0,
@@ -171,8 +219,7 @@ def update(state, trajectories, seed, cancelled):
             sample = ppo_net.encode(state, row[0], row[1])
             samples.append(sample)
             values.append(sample.value)
-            rewards.append(row[2])
-        advantages.extend(_gae(rewards, values))
+        advantages.extend(_advantages(path, values, extended=extended, relic_bonus=relic_bonus))
 
     adv = np.asarray(advantages)
     targets = adv + np.array([s.value for s in samples])

@@ -208,11 +208,12 @@ def _lane(root, directory, *, act=False, pooled=False, campaign=False):
                 limit = 65536
                 if pooled or campaign:
                     if len(key) != 6:
-                        from src.act_worker import GRADIENT_CHARS, PRACTICE
+                        from src.act_worker import GRADIENT_CHARS, PPO_EVAL, PRACTICE
                         from src.training import rollout
-                        if not (pooled and campaign and len(key) == 7 and key[5] in (PRACTICE, rollout.VERSION)):
+                        if not (pooled and campaign and len(key) == 7 and key[5] in (PRACTICE, rollout.VERSION, PPO_EVAL)):
                             raise ValueError("Invalid Act request extension")
-                        limit += (GRADIENT_CHARS if key[5] == PRACTICE else rollout.MAX_CHARS) + 128
+                        if key[5] != PPO_EVAL:
+                            limit += (GRADIENT_CHARS if key[5] == PRACTICE else rollout.MAX_CHARS) + 128
                     child.stdin.write(json.dumps(key[:-1]).encode() + b"\n")
                     child.stdin.write(key[-1])
                 else:
