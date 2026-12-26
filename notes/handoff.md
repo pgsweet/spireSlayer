@@ -12,10 +12,18 @@ stopped unless requested.
   live game window required. Never send live input or change the game save.
 - Run `1005279504291770` completed **500 generations**. Generation 472,
   model #19 led qualification. The supported game assembly is back.
-  Spire Observer 0.3.0 is installed with 0.2.0 backed up under
-  `runs/SpireObserver-0.2.0-20261223-122721`. Opening and map frames passed
-  offline checks. No live campaign test yet. Use the [campaign pilot
-  guide](../live/README.md). Do not launch or control the game for checks.
+  Spire Observer 0.4.0 is installed with 0.3.0 backed up under
+  `runs/SpireObserver-0.3.0-20261225-185938`. The restarted dashboard
+  loaded the same run, 20 assessments and two-room generation 20.
+  Treasure and hand prompts passed offline checks. The next live check
+  needs a human to start a separate test profile with the
+  [optional decision log](../live/README.md#optional-decision-log).
+  Do not launch or control the game for checks.
+- [Offline reward probes](plan.md#campaign-playtest-follow-up) found
+  strong position sensitivity across all ten retained champions.
+  [Curriculum pilot](plan.md#curriculum-pilot) run 7 used all 2,600
+  authorized trials. One paired run gave mixed evidence. No further
+  simulation, policy changes or dashboard training are pending.
 - Previous run `1177517786996430` completed **500 generations** under schema 10.
   Generation 392, model #08 led qualification. The new schema 11 schedule,
   archive descendants and exploration apply to new runs only. The public

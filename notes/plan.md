@@ -82,6 +82,15 @@ across all orders of Pommel Strike, Shrug It Off and Anger were
 shifted those to 3.0%, 0.8% and 81.0%. Compare this position sensitivity
 when testing models that share weights across card options.
 
+The ten distinct retained champions (generations 472, 468, 467, 487,
+485, 500, 499, 466, 486 and 479) all assigned their highest probability
+to leaving the gold-only menu, with a range of 97.3% to 98.7%. In each
+of the six orders, every model gave its highest **card** probability
+to the first card with gold available and the third card with gold
+resolved. Both occupy the third action slot because Take Gold and Skip
+Gold precede the cards. All ten favored taking the example Anchor.
+These policies share ancestry and the menus are synthetic.
+
 The example Anchor chest gave Take 98.2%. A skippable three-rare
 Hefty Tablet example before Injury gave Skip 16.2%. The local build
 offers the rare choice before adding Injury, including when skipped.
@@ -103,6 +112,16 @@ missed rewards remain open.
   energy as a diagnostic, not an automatic penalty.
 - [ ] Models appear to use most potions as soon as they get them.
   Compare immediate use with saving potions for later fights.
+
+### Reward order experiment
+
+Test a shared scoring function for individual reward options, with the
+same inventory context and an order-independent summary of the offers.
+Keep the native command bindings and the legal mask. Permuting the three
+cards should permute their probabilities and leave non-card probabilities
+unchanged. Keep board cells and targeting out of this experiment. Compare
+against the current network at equal simulator budgets before considering
+a new checkpoint format. No reward-policy change is active.
 
 ### Hybrid training experiment
 

@@ -92,9 +92,10 @@ disappear on game exit. Interrupted sessions may leave local observations.
 
 ### Optional decision log
 
-For a supervised test with 0.4.0, use the standalone launcher from the
-repository root. This command **starts the game**. Use the separate test
-profile and the controls above. Dashboard launches leave logging off.
+For a supervised test with 0.4.0, double-click
+[PlayWithAudit.cmd](PlayWithAudit.cmd) or use the command below from the
+repository root. Both **start the game**. Use the separate test profile
+and the controls above. Dashboard launches leave logging off.
 
 ```powershell
 .\.venv\Scripts\python.exe -B -m live.play --audit
