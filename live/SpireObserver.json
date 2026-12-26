@@ -3,7 +3,7 @@
   "name": "Spire Observer",
   "author": "Spire Slayer",
   "description": "Optional local campaign pilot for solo Ironclad. F8 starts or pauses. F7 and F9 adjust delay.",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "has_pck": false,
   "has_dll": true,
   "affects_gameplay": true,

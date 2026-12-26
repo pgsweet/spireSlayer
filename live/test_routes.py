@@ -155,8 +155,8 @@ class RouteTests(TestCase):
         ordinary = answer(p, self.champion, self.rng)
         self.assertNotIn("route", ordinary)
 
-    def test_shorter_act_modified_map_and_distant_boss(self):
-        for height in (16, 15):
+    def test_variable_act_height_modified_map_and_distant_boss(self):
+        for height in (16, 15, 17):
             points = [point(6, r, "Unknown", 6) for r in range(1, height-1)]
             points += [point(6, height-1, "RestSite", 0), point(0, height, "Boss")]
             frame = route_frame(act=1, points=points)
@@ -165,6 +165,10 @@ class RouteTests(TestCase):
             self.assertEqual(self.planner.steps[-1].col, 0)
             self.assertEqual(self.planner.steps[0].room, "Unknown")
             self.assertLess(len(json.dumps(response).encode()), 4096)
+            p = packet(frame)
+            reply = answer(p, self.champion, self.rng, planner=self.planner)
+            row, = decisions([dict(p, event="offer"), dict(reply, event="preview")])
+            self.assertEqual(row["route"][-1], dict(col=0, row=height))
 
     def test_nonmap_sampler_unchanged_and_champion_cannot_be_swapped(self):
         p = packet(visible(rewards()))

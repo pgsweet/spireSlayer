@@ -39,6 +39,21 @@ class PPOProbeTests(TestCase):
             np.testing.assert_array_equal(a.mask, b.mask)
             self.assertFalse(np.array_equal(a.vector, b.vector))
 
+    def test_exact_damage_vs_one_short_keeps_legal_alternatives(self):
+        frames = dict(ppo_probe.scenarios())
+        actor = PPOActor(13, 25, act_policy.CombatPolicy(17))
+        report = ppo_probe.probe(actor)["scenarios"]
+        for prefix, energy in (("strike", 1), ("two_strikes", 2)):
+            ids = {r["action_id"] for r in report[prefix + "_exact"]}
+            self.assertEqual(len(ids), energy + 2)
+            self.assertTrue({"play:0:1", "play:1:none", "end_turn"} <= ids)
+            for suffix, delta, block in (("exact", 0, 0), ("short", 1, 0), ("blocked", 0, 1)):
+                name = f"{prefix}_{suffix}"
+                combat = frames[name]["observation"]["combat"]
+                enemy = combat["creatures"][1]
+                self.assertEqual((combat["energy"], enemy["hp"], enemy["block"]), (energy, 6 * energy + delta, block))
+                self.assertEqual({r["action_id"] for r in report[name]}, ids)
+
     def test_complete_distributions_without_sampling_or_mutating(self):
         before = act_policy.pack(self.actor.model)
         with patch.object(act_policy.Decision, "sample", side_effect=AssertionError):

@@ -16,7 +16,9 @@ from live.audit import decisions
 from live.test_audit import offer
 from src.training import act_policy
 from tests.test_act_map import frame_for
+from tests.test_act_menus import rest
 from tests.test_act_policy import visible
+from tests.test_linked_policy import combat_frame
 
 
 class LaunchTests(TestCase):
@@ -74,6 +76,25 @@ class LaunchTests(TestCase):
         first = planned["route"][0]
         self.assertEqual(planned["action_id"], f"choose_map:{first['col']}:{first['row']}")
         self.assertEqual(planned["route"][-1], dict(col=6, row=4))
+        game.poll.return_value = 0
+        play.monitor(folder, selected, game)
+
+    def test_current_observer_v7_combat_and_menu_match_frozen_policy(self):
+        manifest = Path(__file__).with_name("SpireObserver.json")
+        self.manifest.write_bytes(manifest.read_bytes())
+        self.assertEqual(json.loads(self.manifest.read_bytes())["version"], "0.8.0")
+        original = act_policy.CombatPolicy(31)
+        saved = act_policy.unpack(act_policy.pack(original))
+        with patch.object(play.Checkpoints, "load_actor", return_value=(73, 500, saved)):
+            folder, selected, game = play.launch_ppo(73, 500)
+        self.assertIs(selected.model, saved)
+        self.assertEqual(act_policy.version(selected.model), act_policy.COMBAT_VERSION)
+        for frame in (visible(combat_frame()), visible(rest()), visible(frame_for())):
+            frame["observation"]["run"]["act_index"] = 0
+            decision = act_policy.encode_act(frame, model=original, campaign=True)
+            packet = dict(request=str(uuid4()), frame=frame)
+            reply = play.answer(packet, selected, np.random.default_rng(8))
+            self.assertEqual(reply["action_id"], decision.sample(original, np.random.default_rng(8)))
         game.poll.return_value = 0
         play.monitor(folder, selected, game)
 

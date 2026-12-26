@@ -1,4 +1,4 @@
-"""Visible Act 1 map decisions, indexed by absolute destination column."""
+"""Visible map decisions, indexed by absolute destination column."""
 
 from functools import lru_cache
 
@@ -15,9 +15,14 @@ _WIDTH = len(_ROOMS) + ACTIONS + 2
 INPUTS = _ROWS * ACTIONS * _WIDTH + ACTIONS
 
 
+def max_rows(act_index):
+    """The fixed policy grid can have a single boss destination just past its final row."""
+    return _ROWS + int(act_index in (1, 2))
+
+
 def _layout(points):
     # Check types before looking up a layout. True and 1 compare equal in tuple keys.
-    _require(isinstance(points, list) and 0 < len(points) <= _ROWS * ACTIONS, "Invalid map size")
+    _require(isinstance(points, list) and 0 < len(points) <= _ROWS * ACTIONS + 1, "Invalid map size")
     layout = []
     for point in points:
         kind, children = point["point_type"], point["children"]
@@ -28,13 +33,15 @@ def _layout(points):
 
 
 @lru_cache(maxsize=32)
-def _graph(layout):
+def _graph(layout, act_index=0):
     """Cache the checked topology and static features only, never a route or legal menu."""
     rooms, edges = {}, {}
+    limit = max_rows(act_index)
     for node, kind, children in layout:
         col, row = node
-        _require(0 <= col < ACTIONS and 1 <= row <= _ROWS and node not in rooms
-                 and kind in _ROOMS, "Invalid or duplicate map point")
+        _require(0 <= col < ACTIONS and 1 <= row <= limit and node not in rooms
+                 and kind in _ROOMS and (row <= _ROWS or kind == "Boss"),
+                 "Invalid or duplicate map point")
         rooms[node] = kind
         edges[node] = frozenset(children)
         _require(len(edges[node]) == len(children), "Duplicate map edge")
@@ -57,6 +64,10 @@ def _graph(layout):
     vector = np.zeros(INPUTS, dtype=np.float32)
     cells = vector[:-ACTIONS].reshape(_ROWS, ACTIONS, _WIDTH)
     for (col, row), kind in rooms.items():
+        # A row-17 boss is the sole sink. Its column is encoded by the
+        # outgoing edge in every row-16 cell and, on entry, the legal mask.
+        if row > _ROWS:
+            continue
         cell = cells[row - 1, col]
         cell[_ROOMS.index(kind)] = 1
         for destination, _ in edges[col, row]:
@@ -67,7 +78,7 @@ def _graph(layout):
 
 def _history(path, floor, edges, starts):
     visited = path["visited"]
-    _require(isinstance(visited, list) and len(visited) < _ROWS, "Invalid visited path")
+    _require(isinstance(visited, list) and len(visited) <= _ROWS, "Invalid visited path")
     choices = starts
     current = None
     seen = set()
@@ -95,7 +106,7 @@ def encode_map(frame: dict, *, act_index=0) -> tuple[np.ndarray, tuple[str | Non
         _require(obs["decision"]["kind"] == "map_choice" and not obs["terminal"]
                  and obs["run"]["act_index"] == act_index, "Expected a current act map choice")
         path = obs["map"]
-        rooms, edges, starts, template = _graph(_layout(path["points"]))
+        rooms, edges, starts, template = _graph(_layout(path["points"]), act_index)
         floor = obs["run"]["act_floor"]
         if act_index and not path["visited"]:
             _require(type(floor) is int and floor == 1, "Expected the Ancient floor")

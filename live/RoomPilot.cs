@@ -90,7 +90,7 @@ internal sealed class RoomPilot
         else if (frame != null && commands.Count > 0)
             pilot.Tick(now, frame, commands, true, screen.GetInstanceId(), map: map);
         else
-            pilot.Wait("Waiting for controls · manual if needed");
+            pilot.WaitForPrompt(now, screen.GetType().Name);
     }
 
     private static object? Rest(RunState run, NRestSiteRoom room, Dictionary<string, Action> commands)

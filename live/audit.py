@@ -19,11 +19,12 @@ def _labels(frame):
 
 def _preview_route(obs, key, route):
     """Validate the forecast against this offer without sampling a new plan."""
+    index = obs["run"]["act_index"]
     if (obs["decision"]["kind"] != "map_choice" or not isinstance(route, list)
-            or not 1 <= len(route) <= act_map._ROWS
+            or not 1 <= len(route) <= act_map.max_rows(index)
             or not all(isinstance(p, dict) and p.keys() == {"col", "row"} for p in route)):
         raise ValueError("Invalid map preview")
-    rooms, edges, _, _ = act_map._graph(act_map._layout(obs["map"]["points"]))
+    rooms, edges, _, _ = act_map._graph(act_map._layout(obs["map"]["points"]), index)
     coords = list(map(_coord, route))
     col, row = coords[0]
     if (key != f"choose_map:{col}:{row}" or rooms.get(coords[-1]) != "Boss"
@@ -57,6 +58,10 @@ def decisions(entries):
         if event == "navigation":
             if current is not None and current["dispatched"] is not None:
                 current["navigation"].append(entry["label"])
+            continue
+        if event == "waiting_prompt":
+            if current is not None:
+                current.setdefault("waiting_prompts", []).append(entry["screen"])
             continue
         if event in ("offer", "pause"):
             if current is not None:

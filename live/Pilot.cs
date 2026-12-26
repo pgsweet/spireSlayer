@@ -13,8 +13,10 @@ internal sealed class Pilot(string directory, bool audit = false)
     private Guid request;
     private Reply? preview;
     private long requestedAt, previewAt, sentAt;
-    private bool pending;
+    private bool awaitingAction;
     private string? menuMove;
+    private string? blockedPrompt;
+    private long blockedSince;
     private byte[]? sent;
     private readonly List<string> history = [];
 
@@ -48,6 +50,21 @@ internal sealed class Pilot(string directory, bool audit = false)
         preview = null;
         Next = "";
         Status = reason;
+        blockedPrompt = null;
+    }
+
+    public void WaitForPrompt(long now, string screen)
+    {
+        // Short entry animations are normal. Log a stalled selector once per
+        // uninterrupted wait, even if the player resolves it before timeout.
+        if (blockedPrompt != screen) blockedSince = now;
+        if (audit && now - blockedSince >= 1000)
+        {
+            Record(new { @event = "waiting_prompt", screen });
+            blockedSince = long.MaxValue;
+        }
+        Wait($"Waiting for controls · {screen}");
+        blockedPrompt = screen;
     }
 
     public void Pause(string reason)
@@ -60,7 +77,7 @@ internal sealed class Pilot(string directory, bool audit = false)
     public void Toggle()
     {
         if (Running) Pause("Paused by player");
-        else if (!pending || menuMove != null)
+        else
         {
             Wait("Checking decision");
             Running = true;
@@ -71,7 +88,7 @@ internal sealed class Pilot(string directory, bool audit = false)
     {
         Pause("Ready");
         Guide = null;
-        pending = false;
+        awaitingAction = false;
         menuMove = null;
         sent = null;
         history.Clear();
@@ -79,7 +96,12 @@ internal sealed class Pilot(string directory, bool audit = false)
 
     public void Completed(string description)
     {
-        pending = false;
+        awaitingAction = false;
+        Remember(description);
+    }
+
+    private void Remember(string description)
+    {
         menuMove = null;
         history.Add(description);
         if (history.Count > 4) history.RemoveAt(0);
@@ -88,28 +110,29 @@ internal sealed class Pilot(string directory, bool audit = false)
 
     public void CheckTimeout(long now)
     {
-        if (pending && now - sentAt > 15000)
+        if ((awaitingAction || menuMove != null) && now - sentAt > 15000)
         {
-            pending = false;
+            awaitingAction = false;
             menuMove = null;
-            Pause("Move unconfirmed · manual play required");
+            Pause(blockedPrompt == null ? "Move unconfirmed · manual play required"
+                : $"Move unconfirmed · {blockedPrompt} · manual play required");
         }
     }
 
     public void Tick(long now, object frame, Dictionary<string, Action> commands,
                      bool menu = false, ulong screen = 0, string? mechanical = null,
-                     bool handPrompt = false, RouteMap? map = null)
+                     bool combatPrompt = false, RouteMap? map = null)
     {
-        // A combat action can suspend until its own hand selection is answered.
-        // Keep all ordinary actions blocked while the executor is still busy.
-        if (!Running || (pending && menuMove == null && !(menu && handPrompt))) return;
+        // A suspended card or potion can require several picks and a confirmation.
+        // Only executor completion releases the parent, including after F8 resume.
+        if (!Running || (awaitingAction && !(menu && combatPrompt))) return;
         byte[] current = JsonSerializer.SerializeToUtf8Bytes(new { screen, frame }, Json);
         if (sent is not null)
         {
             if (current.AsSpan().SequenceEqual(sent)) return;
             // Noncombat buttons don't produce combat executor events. Wait for
             // a different actionable screen/offer before advancing the history.
-            if (menuMove != null) Completed(menuMove);
+            if (menuMove != null) Remember(menuMove);
             sent = null;
         }
         if (!current.AsSpan().SequenceEqual(last))
@@ -172,7 +195,7 @@ internal sealed class Pilot(string directory, bool audit = false)
         }
         sent = current;
         sentAt = now;
-        pending = true;
+        if (!menu) awaitingAction = true;
         menuMove = menu ? preview.Label : null;
         var plan = preview;
         Wait("Resolving move");

@@ -18,6 +18,15 @@ def offer(request):
 
 
 class AuditTests(TestCase):
+    def test_waiting_prompt_preserves_intervention_before_timeout(self):
+        waiting = dict(event="waiting_prompt", screen="NCombatPileCardSelectScreen")
+        row, = decisions([offer("a"), dict(event="preview", request="a", action_id="second"),
+                          dict(event="dispatch", request="a", action_id="second"), waiting,
+                          dict(event="pause", reason="Paused by player")])
+        self.assertEqual(row["waiting_prompts"], [waiting["screen"]])
+        self.assertEqual(row["dispatched_id"], "second")
+        self.assertEqual(row["pause"], "Paused by player")
+
     def test_skip_preview_is_not_a_dispatch_and_card_confirmation_is_separate(self):
         before = offer("a")
         after = offer("b")

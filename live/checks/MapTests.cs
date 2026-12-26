@@ -31,6 +31,7 @@ internal static class MapTests
             first.GetProperty("legal_actions")[0].GetProperty("action_id").GetString() != "choose_map:1:1" ||
             commands.Count != 2 || chosen != 0) throw new Exception("Invalid opening");
         CheckRoute(folder, first, points, commands, right, left, boss);
+        CheckLaterBoss();
         if (chosen != 0) throw new Exception("Overlay dispatched a cancelled action");
         commands["choose_map:3:1"]();
         if (chosen != 3 || Frame(1, 1).GetProperty("observation").GetProperty("visible")
@@ -45,6 +46,32 @@ internal static class MapTests
         controls[left] = () => chosen = 1;
         if (Frame(0, 2, right).ValueKind != JsonValueKind.Null || commands.Count != 0)
             throw new Exception("Unexpected map control was accepted");
+    }
+
+    private static void CheckLaterBoss()
+    {
+        var path = Enumerable.Range(1, 17).Select(row => new RouteCoord(3, row)).ToArray();
+        var points = path.Select((coord, i) => i == 16
+            ? new RoutePoint(coord, "Boss", [])
+            : new RoutePoint(coord, "Monster", [path[i + 1]])).ToArray();
+        JsonElement Route(int skip) => JsonSerializer.SerializeToElement(
+            path.Skip(skip).Select(c => new { col = c.Col, row = c.Row }));
+        foreach (var act in new[] { 1, 2 })
+        {
+            var map = new RouteMap(act, "BOSS", points, []);
+            var last = map with { Visited = path[..16] };
+            var guide = RouteGuide.Bind(map, "choose_map:3:1", Route(0));
+            if (guide == null || !guide.Remaining(last).SequenceEqual([path[^1]]) ||
+                RouteGuide.Bind(last, "choose_map:3:17", Route(16)) == null)
+                throw new Exception("Later act boss row 17 missing from route");
+            if (RouteGuide.Bind(map with { Act = 0 }, "choose_map:3:1", Route(0)) != null ||
+                RouteGuide.Bind(last with { Act = 0 }, "choose_map:3:17", Route(16)) != null ||
+                RouteGuide.Bind(last with { Points = [.. points, new(new(4, 17), "Boss", [])] },
+                    "choose_map:3:17", Route(16)) != null ||
+                RouteGuide.Bind(last with { Points = [.. points[..16], points[^1] with { PointType = "Elite" }] },
+                    "choose_map:3:17", Route(16)) != null)
+                throw new Exception("Invalid row 17 accepted");
+        }
     }
 
     private static void CheckRoute(string folder, JsonElement frame, RoutePoint[] points,

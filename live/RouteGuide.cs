@@ -19,8 +19,10 @@ internal sealed class RouteGuide
 
     public static RouteGuide? Bind(RouteMap map, string action, JsonElement? route)
     {
-        if (route is not { ValueKind: JsonValueKind.Array } items ||
-            items.GetArrayLength() is < 1 or > 16 || map.Visited.Length + items.GetArrayLength() > 16)
+        // Later acts can place their single boss one row beyond Act 1.
+        int rows = map.Act switch { 0 => 16, 1 or 2 => 17, _ => 0 };
+        if (route is not { ValueKind: JsonValueKind.Array } items || items.GetArrayLength() < 1 ||
+            items.GetArrayLength() > rows - map.Visited.Length || map.Points.Count(p => p.PointType == "Boss") != 1)
             return null;
         var points = map.Points.ToDictionary(p => p.Coord);
         var path = new List<RouteCoord>(map.Visited);
@@ -40,7 +42,7 @@ internal sealed class RouteGuide
             if (!points.TryGetValue(coord, out previous)) return null;
             path.Add(coord);
         }
-        return previous?.PointType == "Boss" ? new RouteGuide(map, path.ToArray()) : null;
+        return previous is { PointType: "Boss", Children.Length: 0 } ? new RouteGuide(map, path.ToArray()) : null;
     }
 
     public RouteCoord[] Remaining(RouteMap current)

@@ -26,7 +26,27 @@ def _combat(intent, reverse):
     return frame
 
 
+def _finish(hp, *, second=False, block=0):
+    frame = _combat("Attack", False)
+    combat = frame["observation"]["combat"]
+    combat["creatures"][1].update(hp=hp, block=block)
+    if second:
+        combat["energy"] = 2
+        hand = combat["piles"][0]["cards"]
+        hand.append(dict(hand[0], net_id=2, instance_id="hand-2"))
+        combat["playable_targets"].append([1])
+        frame["legal_actions"].append(dict(action_id="play:2:1", kind="play_card",
+                                           parameters=dict(card_id=2, instance_id="hand-2", target_id=1)))
+    return frame
+
+
 def _examples():
+    yield "strike_exact", _finish(6)
+    yield "strike_short", _finish(7)
+    yield "strike_blocked", _finish(6, block=1)
+    yield "two_strikes_exact", _finish(12, second=True)
+    yield "two_strikes_short", _finish(13, second=True)
+    yield "two_strikes_blocked", _finish(12, second=True, block=1)
     for reverse in (False, True):
         for intent, name in (("Attack", "attack12"), ("Buff", "buff"), ("Defend", "defend")):
             yield name + ("_reversed" if reverse else ""), _combat(intent, reverse)
@@ -53,7 +73,8 @@ def probe(actor):
                 actor_sha256=sha256(act_policy.pack(actor.model)).hexdigest(),
                 base_inventory=frames["attack12"]["observation"]["visible"],
                 scenarios={name: reward_probe._checked(actor, name, frame) for name, frame in frames.items()},
-                limitations=["Synthetic single decisions at one energy in combat. No gameplay or sampled moves.",
+                limitations=["Synthetic decisions. No gameplay or sampled moves.",
+                             "Strike probes compare opening actions. Two Strikes still require a second choice.",
                              "Rest scenarios vary current HP. Both actions are offered at each HP.",
                              "Picking a card first leaves the eventual gold decision unknown."])
 

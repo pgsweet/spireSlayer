@@ -125,7 +125,7 @@ static class PilotTests
         Tick(13900, 4);
         Check(calls == 4, "combat move pending");
         void Hand(long now, int prompt) => pilot.Tick(now, new { prompt }, commands,
-            menu: true, handPrompt: true);
+            menu: true, combatPrompt: true);
         Hand(14000, 1);
         Hand(14100, 1);
         Answer();
@@ -138,6 +138,13 @@ static class PilotTests
         Hand(15000, 2);
         Hand(15100, 2);
         Check(calls == 5 && pilot.History.Count == 2, "hand pick while combat move awaits completion");
+        Tick(15120, 3);
+        Tick(15140, 3);
+        Answer();
+        Tick(15160, 3);
+        Tick(15430, 3);
+        Check(calls == 5 && pilot.Next == "" && pilot.History.Count == 2,
+              "a nested choice cannot release the original combat action lock");
         pilot.Completed("Armaments");
         Check(pilot.History.Last() == "Armaments", "executor confirms original move");
 
@@ -158,5 +165,70 @@ static class PilotTests
         }
         Check(Records().Count(line => line.Contains("\"dispatch\"")) == dispatched,
               "failed callback was recorded as a dispatch");
+
+        pilot.NewRun();
+        pilot.Toggle();
+        calls = 0;
+        commands.Clear();
+        commands["use_potion:0:none"] = () => calls++;
+        Tick(17000);
+        Tick(17100);
+        Answer("use_potion:0:none");
+        Tick(17200);
+        Tick(17500);
+        int chosen = -1;
+        void PotionChoice(long now, ulong screen)
+        {
+            var picks = new Dictionary<string, Action>();
+            var choice = CardMenu.Choice("combat-2", [
+                new("SHRUG_IT_OFF", 0, false, () => chosen = 0),
+                new("IMPERVIOUS", 0, false, () => chosen = 1)
+            ], 1, 1, null, picks);
+            pilot.Tick(now, new { choice }, picks, menu: true, screen: screen, combatPrompt: true);
+        }
+        PotionChoice(17600, 2);
+        PotionChoice(17700, 2);
+        Answer("cards:0");
+        PotionChoice(17800, 2);
+        pilot.Toggle();
+        PotionChoice(18100, 2);
+        pilot.Toggle();
+        PotionChoice(18200, 3);
+        PotionChoice(18300, 3);
+        PotionChoice(18400, 3);
+        Check(chosen == -1 && pilot.Next == "", "F8 and new combat overlay reject stale preview");
+        Answer("cards:1");
+        PotionChoice(18500, 3);
+        PotionChoice(18800, 3);
+        PotionChoice(18900, 3);
+        Check(calls == 1 && chosen == 1 && !pilot.History.Any(), "nested generated skill pick");
+        int confirms = 0;
+        void Confirm(long now) => pilot.Tick(now, new { confirm = 3 },
+            new() { ["confirm"] = () => confirms++ }, menu: true, screen: 3,
+            mechanical: "Confirm card selection", combatPrompt: true);
+        Confirm(19000);
+        Confirm(19100);
+        Confirm(19400);
+        Confirm(19500);
+        Tick(19600);
+        Tick(19700);
+        Check(confirms == 1 && calls == 1 && pilot.History.Count == 1,
+              "nested confirmation keeps combat action pending");
+        pilot.Completed("Used potion 1");
+        Tick(19800, 6);
+        Tick(19900, 6);
+        Answer("use_potion:0:none");
+        Tick(20000, 6);
+        Tick(20300, 6);
+        Check(calls == 2 && pilot.History.Last() == "Used potion 1", "resume after executor completion");
+        pilot.WaitForPrompt(20400, "UnsupportedSelector");
+        pilot.WaitForPrompt(20800, "UnsupportedSelector");
+        Check(!Records().Any(line => line.Contains("waiting_prompt")), "short transitions are normal");
+        pilot.WaitForPrompt(21400, "UnsupportedSelector");
+        pilot.WaitForPrompt(22500, "UnsupportedSelector");
+        Check(Records().Count(line => line.Contains("waiting_prompt")) == 1, "one record per stalled selector");
+        pilot.CheckTimeout(35301);
+        Check(!pilot.Running && pilot.Status.Contains("UnsupportedSelector")
+              && Records().Last().Contains("UnsupportedSelector"), "blocked selector timeout diagnostic");
     }
 }

@@ -38,7 +38,17 @@ partially completed manual selections may need manual input. Unconfirmed
 actions time out and pause the pilot. The new controls have offline coverage
 only. No live end-to-end campaign has been verified yet.
 
-For standalone PPO play with Observer 0.6.0 or 0.7.0, run
+Observer 0.8.0 also handles generated card choices such as Skill Potion,
+simple combat grids and discard or exhaust pile selections. The same
+policy picks from the current offer, including an optional skip or finish
+when available. It checks the top screen, pending task, exact card copies
+and visible controls before dispatch. A changed offer, a covered or
+incomplete grid, or an unexpected manual selection stops the preview.
+The pilot waits for the original card or potion to finish before resuming
+turn actions. Route previews now include a single boss at row 17 in
+Acts 2 and 3. These paths have been checked with offline fixtures only.
+
+For standalone PPO play with Observer 0.6.0, 0.7.0 or 0.8.0, run
 ` .\.venv\Scripts\python.exe -B -m live.play --ppo ` from the repository root.
 Use `--ppo 500` to pin a specific retained update. Add `--plan-route` or
 `--audit` for the optional features below. Keep the companion running.
@@ -104,7 +114,7 @@ starting the game or running a simulator. See the
 
 Observer 0.7.0 supplies the displayed gold amount, upgrade counts on
 offered cards, and the next connected map symbols at rewards and rest
-sites. Question marks stay unknown. PPO v6 uses these fields when
+sites. Question marks stay unknown. PPO v6 and v7 use these fields when
 available. Observer 0.6.0 still works with PPO. The extra fields are
 unknown on that build and in older recordings. Earlier models ignore them.
 
@@ -155,7 +165,7 @@ disappear on game exit. Interrupted sessions may leave local observations.
 
 ### Optional decision log
 
-For a supervised test with 0.7.0, double-click
+For a supervised test with 0.8.0, double-click
 [PlayWithAudit.cmd](PlayWithAudit.cmd) or use the command below from the
 repository root. Both **start the game**. Use the separate test profile
 and the controls above. Omit `--plan-route` to audit per-room sampling.
@@ -182,6 +192,10 @@ Version 0.5.0 also records the remaining `route` as map coordinates.
 In the file, columns start at zero and rows start at one. A preview
 can be cancelled. A dispatch means the local handler returned, which
 can include recording a skip or opening a card picker. Confirmations
-appear under `navigation`. Inventory changes are measured at the next
+appear under `navigation`. Observer 0.8.0 logs a `waiting_prompt` once
+when a screen lacks usable controls for at least a second. The offline
+reader groups these screen names under `waiting_prompts` on the preceding
+decision. A wait may be an animation or a screen needing intervention.
+Inventory changes are measured at the next
 model request, can include other effects and never span a logged pause.
 Inspect the game separately to verify what actually happened.

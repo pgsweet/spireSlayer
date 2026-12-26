@@ -3,8 +3,29 @@ using SpireObserver;
 
 static class CardMenuTests
 {
+    private sealed record Copy(string Model);
+
     public static void Run()
     {
+        var task = new TaskCompletionSource();
+        var first = new Copy("STRIKE");
+        var second = new Copy("STRIKE");
+        var pile = new[] { first, second };
+        var prompt = new CardMenu.Prompt<Copy>(7, task.Task, pile);
+        var replacement = new TaskCompletionSource();
+        if (!prompt.IsCurrent(7, task.Task) || !prompt.Matches(pile) ||
+            prompt.IsCurrent(8, task.Task) || prompt.IsCurrent(7, replacement.Task) ||
+            prompt.ChoiceId == new CardMenu.Prompt<Copy>(7, replacement.Task, pile).ChoiceId ||
+            prompt.Matches([second, first]) || prompt.Matches([first]) ||
+            !CardMenu.SameCards(pile, [second, first]) || CardMenu.SameCards(pile, [first]) ||
+            CardMenu.SameCards(pile, [first, first]) || CardMenu.SameCards(pile, [first, new Copy("STRIKE")]))
+            throw new Exception("Combat selector failed exact task or grid identity checks");
+        pile[1] = new Copy("STRIKE");
+        if (prompt.Matches(pile)) throw new Exception("Changed pile inherited a preview");
+        task.SetResult();
+        if (prompt.IsCurrent(7, task.Task) || prompt.Matches([first, second]))
+            throw new Exception("Closed combat selector still actionable");
+
         int picked = -1;
         var cards = new CardMenu.Option[]
         {
@@ -60,20 +81,21 @@ static class CardMenuTests
             new("STRIKE_IRONCLAD", 0, false, () => picked = 0),
             new("STRIKE_IRONCLAD", 1, false, () => picked = 1)
         ], 1, 1, null, commands, CardMenu.Purpose.Upgrade);
-        var hand = new
+        object Frame(object? selection) => new
         {
             terminated = false, victory = false, build_menu = true, command_ids = commands.Keys.ToArray(),
             observation = new
             {
                 schema_version = 2, terminal = false, victory = false, visible,
                 run = new { act_index = 0, ascension = 0, gold = 99 },
-                decision = new { kind = "card_choice" }, outstanding_choice = choice
+                decision = new { kind = "card_choice" }, outstanding_choice = selection
             }
         };
+        var hand = Frame(choice);
         string path = Directory.CreateDirectory(Path.Combine(folder, Guid.NewGuid().ToString("N"))).FullName;
         var pilot = new Pilot(path, audit: true);
         pilot.Toggle();
-        void Tick(long now) => pilot.Tick(now, hand, commands, menu: true, handPrompt: true);
+        void Tick(long now) => pilot.Tick(now, hand, commands, menu: true, combatPrompt: true);
         Tick(0);
         Tick(100);
         var packet = JsonSerializer.Deserialize<JsonElement>(File.ReadAllBytes(Path.Combine(path, "request.json")));
@@ -84,5 +106,19 @@ static class CardMenuTests
         pilot.Pause("Fixture done");
         if (picked != 1) throw new Exception("Wrong copy selected");
         File.Copy(path + ".jsonl", Path.Combine(folder, "hand.jsonl"), true);
+
+        commands.Clear();
+        var skill = CardMenu.Choice("combat-12-4", [
+            new("IMPERVIOUS", 0, false, () => picked = 0),
+            new("SHRUG_IT_OFF", 0, false, () => picked = 1)
+        ], 1, 1, null, commands);
+        File.WriteAllBytes(Path.Combine(folder, "skill.json"), JsonSerializer.SerializeToUtf8Bytes(Frame(skill)));
+        commands.Clear();
+        var pile = CardMenu.Choice("combat-18-8", [
+            new("STRIKE_IRONCLAD", 0, true, null),
+            new("STRIKE_IRONCLAD", 1, false, () => picked = 1),
+            new("DEFEND_IRONCLAD", 0, false, () => picked = 2)
+        ], 1, 2, () => picked = -1, commands);
+        File.WriteAllBytes(Path.Combine(folder, "pile.json"), JsonSerializer.SerializeToUtf8Bytes(Frame(pile)));
     }
 }

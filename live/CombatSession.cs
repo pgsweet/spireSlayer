@@ -5,6 +5,7 @@ using MegaCrit.Sts2.Core.GameActions;
 using MegaCrit.Sts2.Core.Multiplayer.Game;
 using MegaCrit.Sts2.Core.Nodes;
 using MegaCrit.Sts2.Core.Nodes.Debug;
+using MegaCrit.Sts2.Core.Nodes.Rooms;
 using MegaCrit.Sts2.Core.Runs;
 using Environment = System.Environment;
 
@@ -66,6 +67,7 @@ internal sealed class CombatSession(SceneTree tree, string directory)
                 if (executor != null) executor.AfterActionExecuted -= Completed;
                 fight = state;
                 HandPilot.Reset();
+                CardPilot.Reset();
                 executor = null;
                 pilot.Wait("Changing rooms");
                 if (state != null)
@@ -94,11 +96,15 @@ internal sealed class CombatSession(SceneTree tree, string directory)
                     pilot.Wait("Waiting for game");
                 else if (state == null)
                     rooms.Tick(pilot, now, run);
+                else if (CardPilot.HasCombatOverlay)
+                    CardPilot.TickCombat(pilot, now, run, state);
                 else if (HandPilot.Confirm(run, state) is { } confirm)
                     pilot.Tick(now, new { confirm.Token }, new() { ["confirm"] = confirm.Execute },
-                        menu: true, mechanical: "Confirm hand selection", handPrompt: true);
+                        menu: true, mechanical: "Confirm hand selection", combatPrompt: true);
                 else if (HandPilot.Capture(run, state, out var picks) is { } choice)
-                    pilot.Tick(now, choice, picks, menu: true, handPrompt: true);
+                    pilot.Tick(now, choice, picks, menu: true, combatPrompt: true);
+                else if (NCombatRoom.Instance?.Ui?.Hand is { IsInCardSelection: true } hand)
+                    pilot.WaitForPrompt(now, $"NPlayerHand.{hand.CurrentMode}");
                 else if (CombatGate.BlockReason(state) is { } reason)
                     pilot.Wait(reason);
                 else

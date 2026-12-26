@@ -85,6 +85,32 @@ class ActMapTests(unittest.TestCase):
         self.assertEqual(cells[14, 6, 7], 1)
         self.assertEqual(cells[15, 0, 6], 1)
 
+    def test_later_act_seventeenth_row_is_only_a_single_forced_boss(self):
+        points = [point(6, r, "Monster", 6) for r in range(1, 16)]
+        points += [point(6, 16, "RestSite", 3), point(3, 17, "Boss")]
+        for index in (1, 2):
+            frame = frame_for(*([6] * 16), points=points)
+            frame["observation"]["run"]["act_index"] = index
+            vector, slots = encode_map(frame, act_index=index)
+            self.assertEqual(slots, (None,) * 3 + ("choose_map:3:17",) + (None,) * 3)
+            self.assertEqual(vector.shape, (16 * 7 * 16 + 7,))
+            cells = vector[:-7].reshape(16, 7, 16)
+            self.assertEqual(np.flatnonzero(cells[15, 6]).tolist(), [2, 10, 14, 15])
+            self.assertEqual(np.flatnonzero(vector[-7:]).tolist(), [3])
+            frame["legal_actions"][0]["parameters"]["point_type"] = "Monster"
+            with self.assertRaises(ValueError):
+                encode_map(frame, act_index=index)
+        # Reusing the same cached layout cannot broaden Act 1.
+        with self.assertRaises(ValueError):
+            encode_map(frame_for(points=points))
+        for invalid in ([*points, points[-1]], [*points, point(4, 17, "Boss")],
+                        [*points[:-1], point(3, 17, "Monster", 3), point(3, 18, "Boss")],
+                        [*points[:-2], point(6, 16, "Monster", 4), points[-1]]):
+            frame = frame_for(points=invalid)
+            frame["observation"]["run"].update(act_index=1, act_floor=1)
+            with self.assertRaises(ValueError):
+                encode_map(frame, act_index=1)
+
     def test_order_and_private_data_do_not_change_input_but_future_edges_do(self):
         frame = frame_for(0)
         vector, slots = encode_map(frame)

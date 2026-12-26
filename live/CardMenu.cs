@@ -5,6 +5,24 @@ internal static class CardMenu
     public enum Purpose { Unknown, Gain, Remove, Upgrade, Transform, Enchant }
     public sealed record Option(string Model, int Upgrades, bool Selected, Action? Pick);
 
+    // The same-looking replacement of a task or even one copy of a card must
+    // not inherit a previous preview. IDs are local bindings, never features.
+    public sealed class Prompt<T>(ulong screen, Task task, IReadOnlyList<T> cards) where T : class
+    {
+        public string ChoiceId => $"combat-{screen}-{task.Id}";
+        public IReadOnlyList<T> Cards { get; } = cards.ToArray();
+        public bool IsCurrent(ulong id, Task pending) => id == screen && pending == task && !task.IsCompleted;
+        public bool Matches(IReadOnlyList<T> offered) =>
+            !task.IsCompleted && Cards.SequenceEqual(offered, ReferenceEqualityComparer.Instance);
+    }
+
+    public static bool SameCards<T>(IReadOnlyList<T> cards, IEnumerable<T> displayed) where T : class
+    {
+        var remaining = new HashSet<T>(cards, ReferenceEqualityComparer.Instance);
+        return cards.Count > 0 && remaining.Count == cards.Count && displayed.All(remaining.Remove)
+            && remaining.Count == 0;
+    }
+
     // Command order mirrors act_prompts.card_picks/_selections: optional
     // finish first, followed by the remaining cards in original slot order.
     public static object? Choice(string choiceId, IReadOnlyList<Option> cards, int min, int max,

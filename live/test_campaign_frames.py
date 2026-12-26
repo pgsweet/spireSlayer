@@ -9,7 +9,7 @@ from uuid import uuid4
 
 import numpy as np
 
-from live.advisor import Champion, advise, decode
+from live.advisor import Champion, PPOActor, advise, decode
 from live.audit import decisions
 from live.play import answer
 from src.training import act_policy
@@ -74,6 +74,22 @@ class CampaignFrameTests(TestCase):
         self.assertEqual(commands, bindings)
         self.assertEqual(live.slots, native.slots)
         np.testing.assert_array_equal(live.vector, native.vector)
+
+    def test_v7_generated_and_pile_choices_bind_to_only_current_controls(self):
+        actor = PPOActor(9, 17, act_policy.CombatPolicy(5))
+        for name, expected in (("skill", ["cards:0", "cards:1"]),
+                               ("pile", ["cards:done", "cards:1", "cards:2"])):
+            with self.subTest(name=name):
+                frame = json.loads((self.folder / f"{name}.json").read_bytes())
+                self.assertEqual(frame["command_ids"], expected)
+                self.assertEqual(frame["observation"]["outstanding_choice"]["purpose"], "unknown")
+                rows = advise(actor, frame)
+                self.assertEqual({row["action_id"] for row in rows}, set(expected))
+                packet = dict(request=str(uuid4()), frame=frame)
+                reply = answer(packet, actor, np.random.default_rng(3))
+                self.assertIn(reply["action_id"], expected)
+                frame["command_ids"].pop()
+                self.assertIn("error", answer(packet, actor, np.random.default_rng(3)))
 
     def test_card_levels_reach_v6_without_changing_commands_or_older_models(self):
         packet = json.loads((self.folder / "hand.jsonl").read_bytes().splitlines()[0])
