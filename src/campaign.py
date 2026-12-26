@@ -21,16 +21,29 @@ def prepared(root):
         yield runtime
 
 
-def frozen_request(call, request):
+def _play_campaign(call, request, **options):
     from tests.check_act_pilot import play
 
     def campaign(*args, **kwargs):
-        return play(*args, **kwargs, campaign=True, limit=act_worker.CAMPAIGN_STEPS, track=True)
+        return play(*args, **kwargs, campaign=True, limit=act_worker.CAMPAIGN_STEPS, track=True, **options)
 
     return act_worker._trial(campaign, call, request, campaign=True)
 
 
+def frozen_request(call, request):
+    return _play_campaign(call, request)
+
+
 def training_request(call, request):
+    if len(request) == 7:
+        from src.training.reinforce import Gradient
+
+        _require(request[5] == act_worker.PRACTICE and request[3] == act_policy.MENU_VERSION,
+                 "Invalid campaign practice request")
+        gradient = Gradient()
+        result, digest = _play_campaign(call, [*request[:5], request[-1]], gradient=gradient)
+        case = training_case(result)
+        return case, digest, act_worker.pack_gradient(case, digest, gradient)
     result, digest = frozen_request(call, request)
     return training_case(result), digest
 

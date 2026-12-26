@@ -6,13 +6,17 @@ from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from hashlib import sha256
 from itertools import product
 import json
+from math import prod
 import os
 import re
+
+import numpy as np
 
 from src import benchmark_worker as bridge
 from src.training import act_map, act_policy as act, species
 from src.training.act_genetics import CAMPAIGN_WIDTHS
 from src.training.act_one import _require
+from src.training.reinforce import Gradient, SHAPE as GRADIENT_SHAPE
 from src.training.room_choices import _coord
 from src.training.storage import unique_fields
 from src.training.two_fights import _name, _number
@@ -33,6 +37,9 @@ CAMPAIGN_WORKERS = min(16, os.cpu_count() or 2)
 LANE_LIMIT = 64
 POLICY_BYTES = act.POLICY_BYTES
 ENCODED_SIZE = 4 * ((POLICY_BYTES + 2) // 3)
+PRACTICE = "practice-v1"
+GRADIENT_BYTES = prod(GRADIENT_SHAPE) * 8
+GRADIENT_CHARS = 4 * ((GRADIENT_BYTES + 2) // 3)
 
 
 class TrialFailure(RuntimeError):
@@ -116,14 +123,16 @@ def payload_version(data):
     return act.EMBEDDING_VERSION if len(data) == act.EMBEDDING_BYTES else act.VERSION
 
 
-def read_request(stream):
+def read_request(stream, *, allow_practice=False):
     """Bound both the metadata and the exact binary payload; no pickle or file paths."""
     line = stream.readline(512)
     if not line:
         return None
     _require(line.endswith(b"\n"), "Invalid Act header length")
     header = json.loads(line, object_pairs_hook=unique_fields)
-    _require(isinstance(header, list) and len(header) == 5, "Invalid Act header")
+    _require(isinstance(header, list) and (len(header) == 5 or
+             (allow_practice and len(header) == 6 and header[5] == PRACTICE
+              and header[3] == act.MENU_VERSION and header[0] in TRAINING_POOL)), "Invalid Act header")
     size = _payload_size(header[3])
     data = stream.read(size)
     _require(len(data) == size, "Truncated Act policy")
@@ -152,6 +161,34 @@ def _trial(play, call, request, *, holdout=False, campaign=False):
         model.freeze_embeddings()
     case = play(call, model, seed, draw, network=network)
     return [case, sha256(pack_policy(model)).hexdigest()]
+
+
+def _gradient_digest(case, weights, count, data):
+    # A result must travel with its exact draw, slot, outcome, trajectory and policy.
+    metadata = json.dumps([PRACTICE, case, weights, count], sort_keys=True, allow_nan=False).encode()
+    return sha256(metadata + data).hexdigest()
+
+
+def pack_gradient(case, weights, gradient):
+    gradient.validate()
+    count = gradient.decisions
+    _require(0 <= count <= case["steps"], "Invalid practice decision count")
+    data = gradient.values.astype("<f8", copy=False).tobytes()
+    return [count, base64.b64encode(data).decode("ascii"), _gradient_digest(case, weights, count, data)]
+
+
+def _unpack_gradient(case, weights, payload):
+    _require(isinstance(payload, list) and len(payload) == 3, "Invalid practice gradient")
+    count, encoded, digest = payload
+    _require(type(count) is int and 0 <= count <= case["steps"]
+             and isinstance(encoded, str) and len(encoded) == GRADIENT_CHARS, "Invalid practice payload")
+    data = base64.b64decode(encoded, validate=True)
+    _require(len(data) == GRADIENT_BYTES and digest == _gradient_digest(case, weights, count, data),
+             "Invalid practice gradient digest")
+    values = np.frombuffer(data, dtype="<f8").reshape(GRADIENT_SHAPE).astype(np.float64, copy=True)
+    gradient = Gradient(values=values, decisions=count)
+    gradient.validate()
+    return gradient
 
 
 def _model_id(value):
@@ -225,7 +262,17 @@ def run_population(runtime, population, draw, progress, cancelled, *, seeds=SEED
     return _run_trials(runtime, dict(enumerate(population)), draw, progress, cancelled, seeds)
 
 
-def _run_trials(runtime, models, draw, progress, cancelled, seeds):
+def run_practice(runtime, population, seed, draw, progress, cancelled):
+    """Collect outcome and readout evidence on one common training map. Weights stay frozen."""
+    _require(isinstance(runtime, _Lanes) and runtime.campaign and runtime.lanes
+             and isinstance(population, list) and len(population) in species.SIZES
+             and all(type(model) is act.MenuPolicy for model in population)
+             and seed in TRAINING_POOL and type(draw) is int and 0 <= draw < 2**32,
+             "Expected pooled campaign practice with v4 policies and one training map")
+    return _run_trials(runtime, dict(enumerate(population)), draw, progress, cancelled, (seed,), practice=True)
+
+
+def _run_trials(runtime, models, draw, progress, cancelled, seeds, *, practice=False):
     """Schedule validated slots and maps, preserving the original slot for single-model panels."""
     lanes = runtime if isinstance(runtime, _Lanes) else None
     if cancelled.is_set():
@@ -249,7 +296,10 @@ def _run_trials(runtime, models, draw, progress, cancelled, seeds):
         if cancelled.is_set():
             raise InterruptedError
         version, expected, payload = weights[network]
-        request = [seed, draw, network, version, expected, payload]
+        request = [seed, draw, network, version, expected]
+        if practice:
+            request.append(PRACTICE)
+        request.append(payload)
         try:
             if lanes:
                 reply = lanes.send(index, request)
@@ -262,7 +312,7 @@ def _run_trials(runtime, models, draw, progress, cancelled, seeds):
             if lanes and lanes.campaign:
                 lanes.recycle(index, exc)
             raise TrialFailure(seed, draw, network) from exc
-        _require(isinstance(reply, list) and len(reply) == 2 and reply[1] == expected,
+        _require(isinstance(reply, list) and len(reply) == (3 if practice else 2) and reply[1] == expected,
                  "Wrong Act weight digest returned by restricted worker")
         case = reply[0]
         _require(isinstance(case, dict) and ("acts" in case) == bool(lanes and lanes.campaign),
@@ -270,7 +320,7 @@ def _run_trials(runtime, models, draw, progress, cancelled, seeds):
         validate_case(case)
         _require((case["seed"], case["draw"], case["network"]) == (seed, draw, network),
                  "Wrong Act case returned by restricted worker")
-        return case
+        return (case, _unpack_gradient(case, expected, reply[2])) if practice else case
 
     # Interleave seeds to spread costly maps and reduce the tail of each batch.
     schedule = ((seed, slot) for slot, seed in product(models, seeds)) if lanes else product(seeds, models)
@@ -297,11 +347,11 @@ def _run_trials(runtime, models, draw, progress, cancelled, seeds):
                 index = pending.pop(future)
                 if not grouped or lanes.lanes[index]["count"] < LANE_LIMIT:
                     available.append(index)
-                case = future.result()
+                result = future.result()
                 if cancelled.is_set():
                     raise InterruptedError
-                cases.append(case)
-                progress(len(cases), total, case)
+                cases.append(result)
+                progress(len(cases), total, result[0] if practice else result)
             if not pending and not available and len(cases) < total:
                 # Unusually uneven trials can exhaust every lane mid-batch.
                 available = list(range(workers))

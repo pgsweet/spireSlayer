@@ -470,6 +470,25 @@ single output row. Selected cards remain visible. Combat, map destinations
 and Crystal Sphere cells retain spatial outputs. Skip and Done are
 ordinary legal choices. Identical offers receive equal probabilities.
 
+For individual practice, `Decision.sample` and `MenuPolicy._readout` share
+the exact hidden activations, legal probabilities and draw with inference.
+[reinforce.Gradient](src/training/reinforce.py) sums derivatives of the
+sampled log probabilities for nonforced decisions. The shared menu row
+has no bias term. Other actions use their spatial output rows. For a
+pair of complete games, `adapt` applies one step to a copy of the v4
+output weights and biases. The direction is the difference of the two
+gradients divided by max(1, its L2 norm), scaled by
+`0.05 * tanh((fitness_a - fitness_b) / 1000)` with fitness in tenths.
+Ties make no change. Embeddings and hidden layers evolve only.
+
+[act_worker.run_practice](src/act_worker.py) uses a sixth `practice-v1`
+header field only on pooled v4 campaign requests for training maps.
+The worker keeps weights frozen and appends a nonforced decision count,
+fixed-size little-endian float64 gradient encoded in base64 and digest
+binding the case, original weights digest, count and gradient. Normal
+requests keep their five-field headers and two-field replies. See
+`tests.test_reinforce` and `tests.test_practice_worker`.
+
 [card_purpose.py](src/training/card_purpose.py) normalizes the simulator's
 native selector or Observer 0.6.0's typed `outstanding_choice.purpose`.
 It only encodes gain, removal, upgrade, transformation, enchantment or

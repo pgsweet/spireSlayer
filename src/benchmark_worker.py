@@ -134,7 +134,7 @@ def _child(root, directory, scratch, *, act=False, pooled=False, campaign=False)
             from tests.check_act_pilot import play
             while True:
                 with waiting_for_parent():
-                    request = read_request(sys.stdin.buffer)
+                    request = read_request(sys.stdin.buffer, allow_practice=campaign)
                 if request is None:
                     return
                 result = (training_request(call, request) if campaign else
@@ -205,13 +205,19 @@ def _lane(root, directory, *, act=False, pooled=False, campaign=False):
         with subprocess.Popen(command, cwd=RUNS.parent, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                               env=env, creationflags=subprocess.CREATE_NO_WINDOW) as child:
             def execute(key):
+                limit = 65536
                 if pooled or campaign:
-                    child.stdin.write(json.dumps(key[:5]).encode() + b"\n")
-                    child.stdin.write(key[5])
+                    if len(key) != 6:
+                        from src.act_worker import GRADIENT_CHARS, PRACTICE
+                        if not (pooled and campaign and len(key) == 7 and key[5] == PRACTICE):
+                            raise ValueError("Invalid Act request extension")
+                        limit += GRADIENT_CHARS + 128  # Count, digest and JSON framing
+                    child.stdin.write(json.dumps(key[:-1]).encode() + b"\n")
+                    child.stdin.write(key[-1])
                 else:
                     child.stdin.write(json.dumps(key).encode() + b"\n")
                 child.stdin.flush()
-                line = child.stdout.readline(65536)
+                line = child.stdout.readline(limit)
                 if not line.endswith(b"\n"):
                     raise RuntimeError("Restricted worker closed before trial result")
                 return json.loads(line, object_pairs_hook=unique_fields)

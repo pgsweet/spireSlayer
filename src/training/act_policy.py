@@ -52,9 +52,13 @@ class MenuPolicy(EmbeddingPolicy):
     """Score every non-spatial menu option with the same inherited weights."""
 
     def probabilities(self, observation, legal_mask, *, prefix=None):
+        return self._readout(observation, legal_mask, prefix=prefix)[1]
+
+    def _readout(self, observation, legal_mask, *, prefix=None):
+        """Return the hidden vector (one per legal option for menus) and probabilities."""
         if not (isinstance(observation, np.ndarray) and observation.shape == (MENU_INPUTS,)
                 and observation[INPUTS] == 1):
-            return super().probabilities(observation, legal_mask, prefix=prefix)
+            return self._forward(observation, legal_mask, prefix=prefix)
         self._validate_input(observation, legal_mask)
         start = INPUTS - MAX_MENU * _OPTION
         rows = observation[start:INPUTS].reshape(MAX_MENU, _OPTION)
@@ -76,7 +80,7 @@ class MenuPolicy(EmbeddingPolicy):
             weights = np.exp(logits - logits.max())
             probs = np.zeros_like(self._b2)
             probs[legal_mask] = weights / np.sort(weights).sum()
-        return probs
+        return hidden, probs
 
 
 def version(model):
@@ -261,9 +265,11 @@ class Decision:
     def mask(self):
         return np.array([s is not None for s in self.slots])
 
-    def sample(self, model, rng):
+    def sample(self, model, rng, *, gradient=None):
         _require(self.embeddings is (model if isinstance(model, EmbeddingPolicy) else None),
                  "Decision was encoded with different embeddings")
+        if gradient is not None:
+            _require(isinstance(model, MenuPolicy), "Practice requires a v4 policy")
         if self.slots.count(None) == ACTIONS - 1:
             # Categorical sampling still consumes a draw for a forced action.
             rng.random()
@@ -274,8 +280,14 @@ class Decision:
             prefix = linked.INPUTS + _CONTEXT + _COMBAT
             if mask[MAP:MENU].any():
                 prefix += act_map.INPUTS
-        probs = model.probabilities(self.vector, mask, prefix=prefix)
-        return self.slots[rng.choice(ACTIONS, p=probs)]
+        if gradient is None:
+            probs = model.probabilities(self.vector, mask, prefix=prefix)
+        else:
+            hidden, probs = model._readout(self.vector, mask, prefix=prefix)
+        index = rng.choice(ACTIONS, p=probs)
+        if gradient is not None:
+            gradient.record(hidden, probs, mask, index)
+        return self.slots[index]
 
 
 def _menu_identity(embeddings, obs, action, params, identity):

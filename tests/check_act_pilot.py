@@ -51,7 +51,10 @@ def _terminal_inventory(frame, boss, won):
     return dict(hp=hp, max_hp=maximum, deck=deck, relics=relics)
 
 
-def play(call, model, seed, draw, *, verbose=False, limit=ACT_STEPS, network=None, campaign=False, track=False):
+def play(call, model, seed, draw, *, verbose=False, limit=ACT_STEPS, network=None, campaign=False, track=False,
+         gradient=None):
+    if gradient is not None:
+        _require(campaign and track and isinstance(model, MenuPolicy), "Invalid practice rollout")
     hello = call("hello")
     subset = "Ironclad A0 frozen campaign v1" if campaign else "Ironclad A0 Act 1 pilot v2"
     _require(hello["server"] == "sts2-native-sim-godot" and hello["protocol_version"] == 1
@@ -251,7 +254,8 @@ def play(call, model, seed, draw, *, verbose=False, limit=ACT_STEPS, network=Non
             decision = _encode_decision(frame, legal, act_index, campaign=campaign, model=model)
             if metrics is not None:
                 metrics.offer(obs, decision.slots, legal)
-            choice = decision.sample(model, rng)
+            choice = (decision.sample(model, rng) if gradient is None else
+                      decision.sample(model, rng, gradient=gradient))
         except ValueError as exc:
             exc.add_note(f"Act {act_index + 1}, step {i}, {kind}, after {choice}, legal={len(legal)}")
             if "event" in obs:
