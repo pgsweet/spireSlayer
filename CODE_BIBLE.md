@@ -374,7 +374,9 @@ the isolated patched host deliberately cannot serve run-mode requests.
 ### Act 1 pilot
 
 `tests/check_act_pilot.py` uses `build(act=True)` and a separate pinned
-`patches/divine-act.patch` on top of the linked build. One attempt per
+`patches/divine-act.patch` on top of the linked build. Only standalone
+Act 1 adds [presentation guards](patches/divine-act-speed.patch) for
+Hand of Greed, Rolling Boulder and card transforms. One attempt per
 restricted worker for CLI checks. The host appends the actual BossMapPoint (absent from
 GetAllMapPoints), exposes the public boss encounter and visible inventory,
 and rejects act advance. The upstream reset starts at the map; this host
@@ -418,9 +420,10 @@ Only the in-memory evaluation changes. The CLI can repeat the entire result;
 recorded draws must reproduce the full saved campaign result, or the Act 1
 trace digest for a legacy single-act champion.
 
-The campaign host applies [campaign support](patches/divine-campaign.patch)
-and [presentation guards](patches/divine-campaign-speed.patch) after the
-Act 1 patch, with its own build pins and handshake. At startup Harmony
+The campaign host applies [campaign support](patches/divine-campaign.patch),
+[presentation guards](patches/divine-campaign-speed.patch) and
+[encounter handling](patches/divine-campaign-encounters.patch) after the
+base Act 1 patch, with its own build pins and handshake. At startup Harmony
 selects the same scene-free branches at 14 direct TestMode reads in 12
 named methods. A changed getter signature or count fails startup.
 This replaces repeated stack inspection for those callers. The separate
@@ -437,7 +440,16 @@ intents. The pilot verifies the event and option before accepting
 entry. Other nested fights still fail. Scoped headless presentation guards cover
 Sandpit Power's scene positioning, Fabricator bot entry animations and
 the sound played by Crusher and Rocket before death. Keep native power
-application, removal and death behavior enabled. The campaign host
+application, removal and death behavior enabled. Soul Nexus skips only
+the missing creature-node lookup. A player revival without a prior death
+requires a witnessed transition from zero to positive HP. An automatic
+opening victory requires an independent initial roster and a verified
+defeat for every enemy. Lord's Parasol purchases keep native inventory
+identities and resume through nested prompts. Custom rewards suspend their
+parent while a child choice is active. Full potion belts exclude rejected
+pickups in both room and custom rewards, preserving all skips and slots.
+Trial's Double Down opens an Abandon Run confirmation. The host explicitly
+stops before that transition and the trial carries no score. The campaign host
 tracks each card draft by its reward index. Taking or skipping one
 closes only that draft. Check the resolved index and native selection
 state before taking any reward.
@@ -632,10 +644,13 @@ records and scored results. See `tests.test_hybrid` and the disposable
 
 The opt-in [PPO recorder](src/training/rollout.py) is a separate
 `ppo-rollout-v1` extension to restricted campaign trials. A single
-frozen v4 actor plays slot zero with a distinct draw per game.
+frozen V4 or V5 actor plays slot zero with a distinct draw per game.
 Only decisions with alternatives in the final action mask are recorded.
 The recorder freezes each projected observation as JSON bytes immediately
-and joins them with actions and rewards in the original v1 packet format.
+and joins them with actions and rewards. V5 alone appends a fourth field
+per decision, a boolean from the validated fight ledger or null outside
+combat. The actor header determines the expected row format. An unresolved
+fight prevents packing. No outcome field enters the observation.
 Credit increases in campaign fitness, including the terminal remainder,
 to the most recent such decision. Each compressed packet binds the case, actor
 digest and observations. The parent checks size bounds, action masks,
@@ -658,7 +673,7 @@ Expanded batches defer cold replacements while at least three quarters
 of the workers are warm and have enough combined trials left for the
 primary schedule. The 64-trial limit and per-slot reserves still apply.
 
-[PPO](src/training/ppo.py) uses the same v4 actor and a training-only
+[PPO](src/training/ppo.py) defaults to the V4 actor and a training-only
 scalar critic. [Minibatches](src/training/ppo_net.py) trace embedding
 lookups in the production encoder, then rebuild each lookup from current
 weights on every pass. The backward pass reuses the input buffer. Gather
@@ -679,10 +694,29 @@ averages the training minibatches. The fixed-size `ppo-v1` state stores
 the actor, critic, optimizer step and both Adam moments. See
 [math checks](tests/test_ppo_math.py) and [learner checks](tests/test_ppo.py).
 
+[V5](src/training/attention.py) uses 192 hidden units and four 16-wide
+attention heads over legal choices. State-to-action dot products contribute
+directly to the logits and weight the pooled action context. Each card and
+its target share one token. The state includes the visible hand, enemies,
+inventory, menu, already selected cards and up to ten potion slots. Card, enemy
+and ordinary offer positions have no learned weights. Map columns and
+Crystal Sphere cells retain their spatial identities. The same forward
+pass serves single decisions and ragged minibatches. Ordinary menu rows
+are packed contiguously from zero, even when masked. The attention pool
+uses this invariant to skip unused padding. The critic sees
+state and pooled choices. Three additional training outputs estimate
+fight survival, current act clear and campaign victory. Binary cross
+entropy has weight 0.1 with noncombat fight targets omitted. Only the
+actor is needed for inference. `ppo-v2` stores the expanded critic and
+optimizer. See [gradient and permutation tests](tests/test_attention.py)
+and [paired decision probes](live/ppo_probe.py).
+
 [PPOTraining](src/ppo_training.py) shares the dashboard job lock.
 `GET /api/benchmarks` exposes `ppo`. The simulator-only
 `POST /api/ppo-training` takes `run_id, update, fresh, updates`
-and optionally both booleans `extended, relic_bonus`. Only expanded
+and optionally both booleans `extended, relic_bonus`. Only fresh runs
+accept the optional boolean `attention`. Resume restores the architecture
+and rejects a model switch. Only expanded
 training offers the bonus. The original API preserves the current mode
 on resume. The `/cancel` suffix accepts just the current run ID and update.
 The only zero-update request completes a missing final assessment.
@@ -715,16 +749,27 @@ and reject unknown fingerprints or a reversal of the order in
 `CAMPAIGN_HOSTS`. A successful continuation updates the learner
 specification without changing the digests of historical batches. The
 worker build always requires the current source fingerprint.
-Expanded batches use schema 2 specifications and retain a per-batch plan.
-Only the current campaign host and its immediate predecessor
-(`PRE_FAST_CAMPAIGN`) support expanded plans. Match each batch and
-assessment to its recorded host, schedule and bonus setting.
+V4 uses schemas 1 and 2 for original and expanded schedules. V5 uses
+schemas 3 and 4 and binds the auxiliary loss weight. Expanded plans
+start at `PRE_FAST_CAMPAIGN`, extra reserves at `PRE_ENCOUNTERS_CAMPAIGN`.
+Match each batch and assessment to its recorded host, schedule and bonus
+setting. Pending panels finished after an Act 1 host upgrade record the
+evaluation hosts in the assessment while retaining the old batch digest.
 Every 100th expanded update stores the Act 1 panel and a separate frozen
 50-map campaign panel together in one transaction. Invalid trials have
 no outcome score. Neither panel may influence the training schedule.
 See [map tests](tests/test_ppo_maps.py), [credit tests](tests/test_ppo_credit.py),
 [job and API tests](tests/test_ppo_training.py), [dashboard tests](tests/ppo_view.test.cjs)
 and the [isolated pilot](tests/check_ppo.py).
+
+The separate [independent evaluation](src/ppo_evaluation.py) reads one
+frozen actor through `load_actor`. Only the `ppo-test-v1` campaign request
+accepts `SPIREY000` through `SPIREY199` on draws 73001 and 73002. A failed
+trial retires its worker and keeps the original map with a bounded reason.
+Require each map exactly once per draw. Report valid campaigns, invalid
+attempts, boss encounters and deaths separately. No replacement, scoring
+of partial games, dashboard write or optimizer step occurs. See
+[panel boundary tests](tests/test_ppo_evaluation.py).
 
 Graph `avg_fitness` and `max_fitness` in chronological order, in displayed
 points (divide by ten and by the map count). Both are derived from all completed network totals

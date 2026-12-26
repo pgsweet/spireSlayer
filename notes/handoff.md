@@ -6,13 +6,22 @@ PPO finished at **update 1500 of 1500**. The dashboard was idle, the
 game was closed and no assessment or retry was pending. The earlier
 nine-update continuation is complete. Read [AGENTS.md](../AGENTS.md)
 and recheck the dashboard before acting. Leave training stopped unless
-requested. The last code change on `main` was `fd4449f`.
+requested. The resumable learner is still V4. The [V5 attention
+experiment](../README.md#v5-attention) used only disposable checkpoints.
+After `ace900f`, the refreshed dashboard served the new controls and
+verified all three histories. The final regression run passed 577 Python
+tests and 54 JavaScript tests. The standalone Act 1 speed check passed
+at 71.13×. The 25-update paired V5 test took 19.4% longer than V4.
 
-If asked what to investigate next, start with the
-[training and holdout results](plan.md#ppo-training). The learner recorded
-97 training victories across 1500 updates, but no victories on the ten
-full-campaign panels. Check where runs end in Acts 2 and 3 and report
-invalid trials separately. No further training method has been chosen.
+Start with the [training and holdout results](plan.md#ppo-training).
+The saved learner recorded 97 training victories, none on the ten
+recurring campaign panels and two in 394 valid attempts on the separate
+200-map evaluation. Of those 394, 71 reached Act 3 and 28 reached its
+boss. Six unscored attempts hit Trial's Abandon Run prompt. Keep this
+set out of training and checkpoint selection. The next useful comparison
+is a longer, matched V4/V5 expanded run with multiple initializations.
+Use [paired probes](../live/ppo_probe.py) to track intent, rest and
+gold choices during training. No strategic overrides were added.
 
 For reported training bugs, the user wants a focused fix, a brief
 test and a short completion message. For speed work, prioritize seconds
@@ -30,13 +39,17 @@ saved on full updates and report measured percentage gains frequently.
   `runs/simulator-dashboard/ppo-training.sqlite3`. The recovery copy in
   `runs/ppo-baseline-1855907281086845-u500/` is from update 500.
   If the user requests more training, use **Simulator → PPO → Continue**
-  and enter the number of additional updates. **New run** starts over.
+  and enter the number of additional updates. For a requested V5 start,
+  choose **New run → V5 attention model** in PPO. The first successful
+  save changes which learner is resumable and available to Live Play.
+  Keep the V4 database recoverable before starting a different run.
 - Update 1492 previously exhausted its three reserve maps. The final
   attempt (`SPIREP239`, draw `4231494953`) hit an unsupported popup in
   Trial → Double Down. Commit `fd4449f` extended per-slot recovery to
   seven reserves. The saved update used the fourth round and recorded
-  40 completed games and six replacements. The native popup remains
-  unsupported. Never score an incomplete game or silently change its action.
+  40 completed games and six replacements. The host now identifies the
+  confirmation explicitly and stops before abandoning. Never score an
+  incomplete game or silently change its action.
 - See the [matched timings and bonus pilot](plan.md#ppo-training).
   The faster campaign host takes effect automatically when a job starts.
   The matched 12-update continuation took 58.452 s versus 81.637 s.
@@ -138,7 +151,7 @@ completed generation.
 ```powershell
 $s = Invoke-RestMethod http://127.0.0.1:8766/api/benchmarks
 $s.busy
-$s.ppo | Select-Object run_id,status,update,target,extended,relic_bonus,blocked,error
+$s.ppo | Select-Object run_id,status,update,target,attention,extended,relic_bonus,blocked,error
 $s.ppo.assessments | Select-Object -Last 1
 $s.ppo.campaign_assessments | Format-Table update,valid,invalid,clears,act3,victories
 $s.act | Select-Object status,generation,target,limit,error
@@ -168,12 +181,14 @@ The legal mask comes from verified simulator data, never screenshots.
   a separate 20-map qualification for the archive. V4 measures fights after
   optional rewards to schedule early maps. Keep holdouts out of calibration.
   Legacy runs retain their saved ranking and breeding rules.
-- [PPO](../src/ppo_training.py) trains one v4 learner on 40 complete games
-  per update. Original mode plays each of 20 maps twice. Expanded mode
+- [PPO](../src/ppo_training.py) trains one V4 or V5 learner on 40 complete
+  games per update. Original mode plays each of 20 maps twice. Expanded mode
   uses 40 distinct maps, with up to ten revisits from recent training
   and the rest from a 500-seed pool. Frozen evaluations run every 25
   updates for Act 1 and every 100 expanded updates for the full campaign.
-  Continue restores Adam and finishes any pending evaluation first.
+  Continue restores the model and Adam and finishes any pending evaluation
+  first. The optional independent 200-map evaluation is a separate CLI
+  check with no dashboard writes or replacement seeds.
 - [Worker](../src/act_worker.py): keep isolation, host pins, weight digests
   and 64-trial cap. Row 16 is the grid maximum. The boss can be on
   row 15 in Act 2 and row 14 in Act 3.
@@ -239,11 +254,12 @@ node --test tests/trial_progress.test.cjs
    the saved batch evidence. Compare later-act outcomes against frozen
    evaluations. A recorded training win alone cannot establish performance
    on unseen maps. Keep the holdouts out of training and model selection.
-2. Investigate remaining simulator errors from the first worker traceback:
-   event fights beyond Dense Vegetation, The Lantern Key and Battleworn Dummy,
-   ambiguous roster or hand, death or
-   revival evidence, concurrent prompts and exhausted action budgets.
-   Preserve rejected cases as errors. Never silently substitute maps.
+2. The remaining invalid cases on both replayed panels all involved
+   Trial → Double Down. A deliberate abandonment would need its own
+   terminal semantics. Do not treat it as death, force cancellation or
+   hide the native choice. For other errors, inspect the first worker
+   traceback. Keep unsupported event fights, ambiguous rosters or hands,
+   unverified revivals, concurrent prompts and exhausted budgets unscored.
 3. Measure learning on [Act 1 holdouts](../README.md#unseen-maps), separate
    from training. A previous 400-to-500 comparison did not show a clear
    gain. Compare multiple populations and report invalid attempts separately.

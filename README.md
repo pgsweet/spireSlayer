@@ -256,8 +256,8 @@ Turning expanded training off restores two games on each of the original
 20 maps and the original credit assignment.
 Proximal policy optimization (PPO) trains the whole network, including the
 learned card and relic representations. A value estimate helps assign
-credit to earlier decisions. The learner uses the same legal actions,
-observations and reported campaign fitness as v4. Expanded training
+credit to earlier decisions. Both models use the same campaign fitness
+and choose among verified legal actions. Expanded training
 credits noncombat choices across intervening fights. The optional relic
 experiment adds two points to the learning target for a confirmed
 skippable relic pickup. It defaults off and leaves reported fitness unchanged.
@@ -276,6 +276,47 @@ An interrupted assessment runs before the next batch. At the 2,500-update
 limit, **Run evaluation** can finish a missing final assessment.
 **New run** changes the resumable PPO run only after its first save.
 Earlier PPO runs stay on disk. Restarting the dashboard never starts training.
+
+#### V5 attention
+
+In **Simulator → PPO → New run**, select **V5 attention model** to start
+from scratch. Leave **Expanded training** on for the larger map pool and
+campaign assessments. Leave the optional relic bonus off for outcome-only
+training. **Continue** always restores the saved architecture, including
+the optimizer. Starting V5 changes which learner is resumable and available
+in Live Play on the first successful save. It does not convert V4 weights.
+
+V5 scores each legal card and target together, independent of their display
+slots. The same policy handles rooms, rewards and routing. Three training-only
+outputs predict fight survival, clearing the current act and winning the
+campaign. The recent update log shows their combined prediction loss.
+Measure play quality separately on frozen maps.
+
+Use these read-only commands with the dashboard idle. The first shows
+probabilities on paired synthetic inputs for enemy intents, full-health
+rests and gold offers. The second runs **400 restricted campaigns** on 200
+additional maps with two fixed action draws. It reports failures separately,
+never replaces a map and writes no scores to the training store. Both
+commands default to the current learner and accept `--run-id` and `--update`
+for an explicit saved selection.
+
+```powershell
+.\.venv\Scripts\python.exe -B -W error -m live.ppo_probe
+.\.venv\Scripts\python.exe -B -W error -m src.ppo_evaluation --isolated-simulator "D:\Steam\steamapps\common\Slay the Spire 2"
+```
+
+For a disposable speed comparison run the following command. Each arm uses
+the original paired training schedule from scratch with the same map and
+draw sequence. It stops if a retry breaks the pairing. The command checks
+checkpoint reload and fresh versus reused trajectories. The report includes
+the same paired decision probes for both final actors. It accepts 2–25
+updates and includes the Act 1 assessment at 25, timed separately from learning.
+
+```powershell
+.\.venv\Scripts\python.exe -B -W error -m tests.check_ppo --isolated-simulator "D:\Steam\steamapps\common\Slay the Spire 2" --run-id 7 --compare-attention --updates 25
+```
+
+#### Other PPO diagnostics
 
 For an isolated check with the dashboard idle, use the game folder from
 the simulator setup. The default exercises 25 updates and one evaluation.
@@ -449,11 +490,11 @@ verified runtime files read-only until its workers exit.
 .\.venv\Scripts\python.exe -B -W error -m tests.check_act_speed --isolated-simulator "D:\Steam\steamapps\common\Slay the Spire 2"
 ```
 
-The default 50x target applies to median warm **evaluation**, not overall
-training. A v1 16-thread Windows check measured 38.005 s fresh, 4.623 s
-first pooled batch and 0.776 s warm (48.97x, just below the target).
-Build and verification took 5.18 s separately. Median warm generation
-including breeding and persistence: 1.315 s. Longer paths and periodic
+The default 50× target applies to median warm **Act 1 evaluation**.
+The [matched Windows check](notes/plan.md#ppo-training) measured 45.288 s
+fresh, 4.705 s on the first pooled batch and 0.637 s warm (71.13×).
+Build and verification took 5.896 s separately. The median warm generation
+including breeding and persistence took 0.874 s. Longer paths and periodic
 host replacement add time. The check exits nonzero below its target.
 
 ## Act 1 pilot

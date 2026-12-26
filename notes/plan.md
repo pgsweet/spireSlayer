@@ -154,6 +154,89 @@ of reward choices against the earlier policy remains open.
 
 ### PPO training
 
+- [x] Add the optional [V5 attention policy](../README.md#v5-attention).
+  It has 192 hidden units, four attention heads and 541,504 actor
+  parameters versus 48 units and 496,583 parameters for V4. It jointly
+  trains fight survival, act clear and campaign victory predictions.
+  The action mask and strategy remain independent of the training targets.
+  In a disposable expanded test the dashboard job started V5, saved
+  40 games, restarted, resumed for 40 more games, completed accelerated
+  50-map Act 1 and campaign assessments with no invalid attempts and
+  reloaded the same optimizer and weights. No test weights were deployed.
+- [x] Compare [fresh learners](../tests/check_ppo.py) on run ID 7 with
+  the original paired schedule, no relic bonus and no retries. The first
+  V5 prototype used attention only for the pooled context. It averaged
+  floor 7.28 after 25 updates. The final model also uses the state and
+  action dot products in its score. The table shows the final comparison
+  with 1,000 training games per model and 50 valid frozen Act 1 games per
+  model on draw 71001. Each learner reloaded exactly. Four trajectories
+  per arm matched across warm, fresh and reused workers.
+
+  | Measure | V4 | V5 |
+  | --- | ---: | ---: |
+  | Build and verify, seconds | 6.044 | 6.147 |
+  | First full update, seconds | 5.985 | 6.948 |
+  | Median subsequent update, seconds | 1.426 | 1.656 |
+  | All 25 updates with saves, seconds | 45.085 | 53.838 |
+  | Training decisions | 85,045 | 82,546 |
+  | Mean floor on held-out maps | 8.82 | 10.56 |
+  | Act 1 bosses reached | 2 | 9 |
+  | Act 1 wins | 0 | 0 |
+
+  Training excludes setup and separate assessments. V5 took 19.4% longer
+  overall on this comparison. Avoiding copies of unused menu rows preserved
+  both actor digests across runs. V5 warm median dropped from 1.716 s,
+  while total training rose from 52.655 s. The final V5 training log loss
+  for the three predictions was 0.1182. This is one initialization on
+  recurring maps. Neither generalization nor prediction calibration has
+  been established.
+
+  The two **update 25** synthetic probes gave Defend probabilities of
+  24.3% (V4) and 38.4% (V5) against Attack 12, 30.9% and 14.8% against
+  Buff, and 30.7% and 35.9% against Defend. V5 preserved probabilities
+  under hand swaps. At full HP Heal remained likely at 65.2% and 84.5%.
+  The probability of taking a lone gold offer was 25.7% and 33.0%.
+  Continue to check these behaviors separately from floor progression.
+- [x] Reproduce all three reported behaviors in [offline probes](../live/ppo_probe.py)
+  of V4 update 1500. With Strike, Defend, End Turn and one energy, Defend
+  had 92.4% probability against Attack 12, 24.2% against Buff and 30.0%
+  against Defend. Reversing the cards changed those to 78.4%, 32.9% and
+  19.7%. Heal had 99.997% at 80/80 HP with Smith available. A lone gold
+  offer had 68.5% take probability. A card pick in a mixed offer leaves
+  gold unresolved. These are synthetic decisions, not play frequencies.
+- [x] Replay all 40 invalid attempts from the ten historical campaign
+  panels with their recorded actors, maps and draw 72001. After the
+  [encounter fixes](../patches/divine-campaign-encounters.patch) and
+  full-belt pickup check, 21 produced verified deaths twice each, including
+  three of six at update 1500. Ten previously valid `SPIREX000` controls
+  matched their complete stored cases. The remaining 19 reached Trial →
+  Double Down. The native confirmation abandons the run. These attempts
+  remain unscored. Historical reports were left intact.
+- [x] Run [independent evaluation](../src/ppo_evaluation.py) on V4 update
+  1500. Both draws had 197 valid, three invalid and one victory. 194 of
+  200 new maps completed on both draws. All six invalids reached the
+  Abandon Run confirmation. The two wins were against Glass and Test
+  Subject. The table counts attempts on both draws, excluding invalids.
+
+  | Act | Entered | Reached boss | Cleared |
+  | --- | ---: | ---: | ---: |
+  | 1 | 394 | 373 | 332 |
+  | 2 | 332 | 156 | 71 |
+  | 3 | 71 | 28 | 2 |
+
+- [x] Restore the standalone Act 1 speed gate with startup presentation
+  guards. The matched 600-trial check went from 46.20× to 71.60× with
+  identical traces and verified checkpoint reload. The optimized build
+  took 6.038 s, fresh processes 45.076 s, first pool 4.647 s, warm median
+  0.630 s and training with saves 0.866 s. The earlier medians were
+  0.985 s and 1.224 s. A final rerun with the room potion mask verified
+  all 600 trials and checkpoint reload at 71.13×. It measured 5.896 s
+  build, 45.288 s fresh, 4.705 s first pool, 0.637 s warm and 0.874 s
+  training with saves. These measure Act 1 only. Eight separate two-room
+  reuse traces matched and the host rejected a mid-trial reset. Three
+  200-cell batches matched all cases and openings in 8.465, 8.225 and
+  8.317 s after 6.551 s of preparation.
+
 - [x] Run `1855907281086845` completed update 1500 with expanded training
   and the optional relic bonus off. The dashboard recorded 97 campaign
   victories in training, starting at update 663. The final frozen Act 1
