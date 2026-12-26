@@ -129,7 +129,7 @@ def _child(root, directory, scratch, *, act=False, pooled=False, campaign=False)
                 print(json.dumps(frozen_request(call, request), allow_nan=False), flush=True)
             return
         if pooled:
-            from src.act_worker import HOLDOUTS, _trial as act_trial, read_request
+            from src.act_worker import HOLDOUTS, EvaluationFailure, _trial as act_trial, read_request
             from src.campaign import training_request
             from tests.check_act_pilot import play
             while True:
@@ -137,8 +137,14 @@ def _child(root, directory, scratch, *, act=False, pooled=False, campaign=False)
                     request = read_request(sys.stdin.buffer, allow_practice=campaign)
                 if request is None:
                     return
-                result = (training_request(call, request) if campaign else
-                          act_trial(play, call, request, holdout=request[0] in HOLDOUTS))
+                try:
+                    result = (training_request(call, request) if campaign else
+                              act_trial(play, call, request, holdout=request[0] in HOLDOUTS))
+                except EvaluationFailure as exc:
+                    # The trial has no verified terminal state. Report only its
+                    # bounded category and terminate this host without a reset.
+                    print(json.dumps([exc.case, request[4]], allow_nan=False), flush=True)
+                    raise
                 print(json.dumps(result, allow_nan=False), flush=True)
         if act:
             from src.act_worker import ENCODED_SIZE
@@ -208,11 +214,12 @@ def _lane(root, directory, *, act=False, pooled=False, campaign=False):
                 limit = 65536
                 if pooled or campaign:
                     if len(key) != 6:
-                        from src.act_worker import GRADIENT_CHARS, PPO_EVAL, PRACTICE
+                        from src.act_worker import GRADIENT_CHARS, PPO_EVAL, PPO_TEST, PRACTICE
                         from src.training import rollout
-                        if not (pooled and campaign and len(key) == 7 and key[5] in (PRACTICE, rollout.VERSION, PPO_EVAL)):
+                        if not (pooled and campaign and len(key) == 7
+                                and key[5] in (PRACTICE, rollout.VERSION, PPO_EVAL, PPO_TEST)):
                             raise ValueError("Invalid Act request extension")
-                        if key[5] != PPO_EVAL:
+                        if key[5] not in (PPO_EVAL, PPO_TEST):
                             limit += (GRADIENT_CHARS if key[5] == PRACTICE else rollout.MAX_CHARS) + 128
                     child.stdin.write(json.dumps(key[:-1]).encode() + b"\n")
                     child.stdin.write(key[-1])

@@ -14,7 +14,7 @@ from live.reward_probe import _combat
 from src import act_worker, holdout, ppo_checkpoint as store
 from src.dashboard import Runs
 from src.ppo_training import PPOTraining
-from src.training import act_policy, ppo
+from src.training import act_policy, ppo, rollout
 from tests import check_ppo, test_dashboard
 from tests.check_linked_build import (PRE_CRUSHER_CAMPAIGN, PRE_FAST_CAMPAIGN, PRE_LANTERN_CAMPAIGN,
                                       PRE_PPO_MAPS_CAMPAIGN, PRE_TEST_SUBJECT_CAMPAIGN)
@@ -37,7 +37,8 @@ class DashboardTests(TestCase):
         self.restart((Path("fake"),))
         initial = self.request("/api/benchmarks")[1]
         for change in (dict(extended=1, relic_bonus=False), dict(extended=True),
-                       dict(extended=False, relic_bonus=True), dict(relic_bonus=None, extended=None)):
+                       dict(extended=False, relic_bonus=True), dict(relic_bonus=None, extended=None),
+                       dict(attention=1), dict(attention=None), dict(fresh=False, attention=True)):
             self.assertEqual(self.post(json.dumps(params | change), path)[0], 400)
         self.assertEqual(initial["ppo"]["status"], "ready")
         self.assertEqual(initial["ppo"]["games_per_update"], 40)
@@ -55,11 +56,12 @@ class DashboardTests(TestCase):
 
         with patch.object(act_worker, "prepared", side_effect=block):
             try:
-                status, reply = self.post(json.dumps(params | dict(extended=True, relic_bonus=True)), path)
+                status, reply = self.post(json.dumps(params | dict(extended=True, relic_bonus=True, attention=True)), path)
                 self.assertEqual(status, 201)
                 self.assertTrue(ready.wait(4))
                 self.assertTrue(self.request("/api/benchmarks")[1]["busy"])
                 self.assertTrue(self.request("/api/benchmarks")[1]["ppo"]["relic_bonus"])
+                self.assertTrue(self.request("/api/benchmarks")[1]["ppo"]["attention"])
                 self.assertEqual(self.post(json.dumps(params), path)[0], 409)
                 self.assertEqual(self.post("{}", "/api/benchmarks")[0], 409)
                 campaign = dict(generation=0, run_id=0, fresh=True, generations=1)
@@ -97,6 +99,45 @@ class TrainingTests(TestCase):
 
     def load(self):
         return PPOTraining(Runs(self.directory), (None,))
+
+    def test_v5_only_on_new_run_preserves_model_on_resume_and_rejects_replacement(self):
+        def prepare(lanes, actor, schedule, report, cancelled, *, reserves, critic):
+            digest = sha256(act_policy.pack(actor)).hexdigest()
+            rows = rollouts(lanes, actor, schedule, report, cancelled)
+            results = []
+            for case, path in rows:
+                record = rollout.Recorder(outcomes=True)
+                for frame, key, _ in path:
+                    record.record(frame, key, 0)
+                record.fight_result(False)
+                results.append((case, ppo.prepare(case, digest, record.pack(case, digest), actor, critic)))
+            return results
+
+        self.collect.side_effect = prepare
+        with patch.object(act_worker, "prepared", return_value=nullcontext(1)):
+            run = self.job.request(0, 17, fresh=True, updates=1, extended=True, relic_bonus=False, attention=True)
+            self.job.runs.worker.join(10)
+            self.assertEqual(self.job.status, "completed")
+            restored = self.load()
+            self.assertTrue(restored.view()["attention"])
+            self.assertGreater(restored.history[0]["outcome_loss"], 0)
+            self.assertEqual(ppo.pack(restored.state), ppo.pack(self.job.state))
+            with self.assertRaisesRegex(ValueError, "model"):
+                restored.request(1, run, updates=1, attention=False)
+            self.assertEqual(restored.request(1, run, updates=1), run)
+            restored.runs.worker.join(10)
+            self.assertEqual(restored.status, "completed")
+        self.assertGreater(restored.state.step, self.job.state.step)
+        self.assertEqual(ppo.pack(self.load().state), ppo.pack(restored.state))
+        actor = restored.store.load_actor(run, 2)[2]
+        self.assertEqual(act_policy.version(actor), 5)
+        self.assertEqual(act_policy.pack(actor), act_policy.pack(restored.state.actor))
+        self.collect.side_effect = rollouts
+        restored.state = ppo.initialize(act_policy.policy(1, embeddings=True, shared_menu=True))
+        before = restored.store.path.read_bytes()
+        with self.assertRaisesRegex(ValueError, "change PPO model"):
+            restored._batch(None)
+        self.assertEqual(restored.store.path.read_bytes(), before)
 
     def test_expanded_schedule_is_distinct_reproducible_and_uses_only_training_results(self):
         history = []
@@ -272,7 +313,9 @@ class TrainingTests(TestCase):
 
         with closing(sqlite3.connect(self.job.store.path)) as db, db:
             state, current = db.execute("SELECT state,spec FROM learners").fetchone()
-            spec = store._json(dict(json.loads(current), campaign=spec_host or host))
+            pin = spec_host or host
+            spec = store._json(dict(json.loads(current), campaign=pin,
+                                    evaluation=store.ACT_PIN if pin == store.CAMPAIGN_PIN else store.PRE_FAST_ACT))
             raw, actor = db.execute("SELECT record,fingerprint FROM batches WHERE n=?", (n,)).fetchone()
             record = json.loads(raw)
             if host == PRE_LANTERN_CAMPAIGN:
@@ -343,6 +386,10 @@ class TrainingTests(TestCase):
         with closing(sqlite3.connect(path)) as db:
             self.assertEqual(db.execute("SELECT spec FROM learners").fetchone(), (original,))
             prior = db.execute("SELECT * FROM batches ORDER BY n").fetchall()
+            report = json.loads(db.execute("SELECT assessment FROM batches WHERE n=3").fetchone()[0])
+            self.assertEqual(report["evaluation"], store.ACT_PIN)
+            self.assertEqual(report["campaign_host"], store.CAMPAIGN_PIN)
+            self.assertEqual(report["rows"], dict(act1=rows, campaign=panel))
         resumed = self.load()
         self.assertEqual(resumed.assessments, loaded.assessments)
         self.assertEqual(resumed.assessments[0]["campaign"]["valid"], len(panel))

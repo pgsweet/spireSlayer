@@ -10,6 +10,8 @@ const ppoAssessmentDue = (t) => t.update > 0 && t.update % t.interval === 0 &&
 const ppoCampaignDue = (t) => t.history.at(-1)?.extended && t.update % t.campaign_interval === 0 &&
   t.campaign_assessments.at(-1)?.update !== t.update;
 const finalPpoAssessment = (t) => t.update === t.limit && (ppoAssessmentDue(t) || ppoCampaignDue(t));
+const ppoModel = (t) => t.attention === true ? "V5 attention" : "V4";
+const canChooseAttention = (t, fresh) => fresh && typeof t.extended === "boolean" && typeof t.attention === "boolean";
 
 function ppoBudget(t, start, target, extended) {
   const count = (interval) => Math.floor(target / interval) - Math.floor(start / interval);
@@ -188,7 +190,7 @@ const simulator = {
     if (ppo) {
       summary.textContent = fresh
         ? "Start one randomly initialized policy with learned card and relic embeddings and shared menu scoring."
-        : "Resume the saved policy and optimizer at update " + t.update + ".";
+        : `Resume the saved ${ppoModel(t)} policy and optimizer at update ${t.update}.`;
       if (replacing) summary.textContent += " After the first save, Continue opens this new run. Earlier runs stay on disk.";
     } else if (act && replacing)
       summary.textContent = "Start with a fresh population? The first save replaces your generation " + t.generation + " checkpoint.";
@@ -202,6 +204,10 @@ const simulator = {
     const settings = act && fresh && !!t.schedule;
     const ppoOptions = ppo && typeof t.extended === "boolean";
     show("#ppoSettings", ppoOptions);
+    const attention = ppo && canChooseAttention(t, fresh);
+    show("#ppoAttentionSetting", attention);
+    show("#ppoAttentionNote", attention);
+    $("#ppoAttention").checked = false;
     if (ppoOptions) {
       // Legacy checkpoints have no recorded preference. Offer the new schedule on continuation.
       $("#ppoExtended").checked = fresh || (t.history.at(-1)?.extended ?? true);
@@ -286,8 +292,12 @@ const simulator = {
   },
   trainingOptions() {
     const { training, fresh, kind } = this.launch;
-    if (kind === "ppo") return { fresh, kind, updates: $("#trainingGenerations").valueAsNumber,
-      ...ppoSettings(training, $("#ppoExtended").checked, $("#ppoRelicBonus").checked) };
+    if (kind === "ppo") {
+      const options = { fresh, kind, updates: $("#trainingGenerations").valueAsNumber,
+        ...ppoSettings(training, $("#ppoExtended").checked, $("#ppoRelicBonus").checked) };
+      if (canChooseAttention(training, fresh) && $("#ppoAttention").checked) options.attention = true;
+      return options;
+    }
     const options = { fresh, kind, generations: $("#trainingGenerations").valueAsNumber };
     if (kind === "act" && fresh && training.schedule) {
       options.population_size = Number($("#actSize").value);
@@ -308,7 +318,8 @@ const simulator = {
     if (!$("#problem").hidden) notice = "Disconnected. Waiting for an update.";
     else if (
       !t ||
-      (kind === "ppo" && (t.blocked || t.assessments.length !== training.assessments.length ||
+      (kind === "ppo" && (t.blocked || t.attention !== training.attention ||
+        t.assessments.length !== training.assessments.length ||
         t.campaign_assessments?.length !== training.campaign_assessments?.length)) ||
       t.run_id !== training.run_id ||
       (kind === "ppo" ? t.update !== training.update : t.generation !== training.generation) ||
@@ -1467,8 +1478,8 @@ const ppoView = {
     const schedule = t.extended ? "Expanded training with 500 new maps" : "Original training on 20 maps";
     const reward = t.relic_bonus ? "Experimental relic bonus on" : "Outcome rewards only";
     $("#ppoConfig").textContent = t.update || running
-      ? `${t.games_per_update} campaigns per update · ${schedule} · ${reward}. Choose PPO in Live Play to launch a saved update.`
-      : `One policy learns from ${t.games_per_update} campaigns per update. Live Play can launch a saved update.`;
+      ? `${ppoModel(t)} · ${t.games_per_update} campaigns per update · ${schedule} · ${reward}. Choose PPO in Live Play to launch a saved update.`
+      : `The default V4 policy learns from ${t.games_per_update} campaigns per update. Live Play can launch a saved update.`;
     // Saved rows are immutable. Keep the selected chart point during progress polls.
     const key = [t.run_id, t.update, t.assessments.length, t.campaign_assessments?.length, t.extended].join(":");
     if (this.historyKey === key) return;
@@ -1490,7 +1501,8 @@ const ppoView = {
         { id: "Mean", color: "accent", values: trailingMean(scores, 10) },
       ], (i) => "Update " + t.history[i].update);
     }
-    $("#ppoLearning").textContent = fmt(latest.decisions) + " decisions in update " + latest.update;
+    $("#ppoLearning").textContent = fmt(latest.decisions) + " decisions in update " + latest.update +
+      (Number.isFinite(latest.outcome_loss) ? " · Outcome log loss " + latest.outcome_loss.toFixed(4) : "");
     renderRows("#ppoHistory", t.history.slice(-25).reverse().map((h) => [
       h.update, h.fitness.toFixed(1), h.floor.toFixed(2), h.curriculum, h.pickups,
       h.relic_offered ? h.relic_skipped + " / " + h.relic_offered : null, h.relic_bonus ? "+2" : "Off",

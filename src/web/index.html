@@ -423,7 +423,8 @@
               <p>Map revisits count games scheduled for later-act practice. Free relics count confirmed pickups.
                 Skips include treasure and reward groups left behind, excluding shops.
                 Fitness excludes the experimental bonus. Entropy measures how varied the policy's choices are.
-                KL estimates how much the policy changed in one update.</p>
+                KL estimates how much the policy changed in one update.
+                V5 reports outcome log loss. Lower values mean more accurate predictions on training games.</p>
               <div class="generation-scroll" tabindex="0">
                 <table aria-label="Latest 25 training updates">
                   <thead><tr>
@@ -673,6 +674,9 @@
         <p id="trainingSummary"></p>
         <fieldset id="ppoSettings" hidden>
           <legend>PPO settings</legend>
+          <label id="ppoAttentionSetting" hidden><input type="checkbox" id="ppoAttention" aria-describedby="ppoAttentionNote" />V5 attention model</label>
+          <p id="ppoAttentionNote" hidden>Train a larger network from scratch. It uses attention and learns to predict
+            outcomes alongside its decisions. Leave unchecked to start a V4 run.</p>
           <label><input type="checkbox" id="ppoExtended" aria-describedby="ppoExtendedNote" />Expanded training</label>
           <p id="ppoExtendedNote">Draw from 500 new maps and revisit maps where the policy reached later acts.
             Earlier choices get credit for outcomes further ahead. Turn off to use the original 20 maps.</p>

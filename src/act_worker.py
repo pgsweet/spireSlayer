@@ -31,6 +31,11 @@ PPO_POOL = tuple(f"SPIREP{i:03d}" for i in range(500))
 PPO_RESERVES = 7
 PPO_HOLDOUTS = tuple(f"SPIREX{i:03d}" for i in range(50))
 PPO_EVAL = "ppo-eval-v1"
+# Frozen command-line panel only. Neither these seeds nor these draws belong
+# to the recurring dashboard assessments or any training schedule.
+PPO_TEST_MAPS = tuple(f"SPIREY{i:03d}" for i in range(200))
+PPO_TEST_DRAWS = (73001, 73002)
+PPO_TEST = "ppo-test-v1"
 _PPO_TRAINING = TRAINING_POOL + PPO_POOL
 
 
@@ -54,6 +59,22 @@ class TrialFailure(RuntimeError):
     def __init__(self, seed, draw, network):
         self.seed, self.draw, self.network = seed, draw, network
         super().__init__(f"network #{network:02d}, {seed}, draw {draw}")
+
+
+class EvaluationFailure(RuntimeError):
+    """Only bounded failure categories cross the restricted evaluation boundary."""
+
+    _KNOWN = ("abandon_run", "concurrent_prompts", "nested_event_combat", "unconfirmed_combat_result",
+              "death_revival", "action_budget", "popup", "ambiguous", "missing_intents", "terminal_inventory",
+              "unsupported", "timed_out")
+    REASONS = _KNOWN + ("native_error", "invalid_observation")
+
+    def __init__(self, seed, draw, error):
+        message = str(error).partition("\n")[0].lower().replace("death/revival", "death revival")
+        default = "native_error" if isinstance(error, RuntimeError) else "invalid_observation"
+        reason = next((k for k in self._KNOWN if k.replace("_", " ") in message), default)
+        self.case = dict(seed=seed, draw=draw, outcome="invalid", reason=reason)
+        super().__init__(f"{seed}, draw {draw}, {reason}")
 
 
 class _Lanes:
@@ -82,7 +103,7 @@ class _Lanes:
         if self.encoders is None:
             from .training.ppo import init_encoder
             context = multiprocessing.get_context("spawn")
-            self.buffer = context.RawArray("B", act.MENU_BYTES)
+            self.buffer = context.RawArray("B", len(payload))
             self.encoders = self.stack.enter_context(ProcessPoolExecutor(
                 max_workers=min(4, self.workers), mp_context=context,
                 initializer=init_encoder, initargs=(self.buffer,)))
@@ -132,25 +153,31 @@ def _read_lease(root):
 
 
 def _payload_size(version):
+    if type(version) is int and version == act.ATTENTION_VERSION:
+        from .training.attention import POLICY_BYTES as attention_size
+        return attention_size
     sizes = {act.VERSION: POLICY_BYTES, act.EMBEDDING_VERSION: act.EMBEDDING_BYTES, act.MENU_VERSION: act.MENU_BYTES}
     _require(type(version) is int and version in sizes, "Invalid Act version")
     return sizes[version]
 
 
 def payload_version(data):
+    if data.startswith(act._ATTENTION_HEADER):
+        return act.ATTENTION_VERSION
     if len(data) == act.MENU_BYTES:
         return act.MENU_VERSION
     return act.EMBEDDING_VERSION if len(data) == act.EMBEDDING_BYTES else act.VERSION
 
 
 def _valid_extension(header):
-    seed, _, network, version, _, mode = header
-    if version != act.MENU_VERSION:
+    seed, draw, network, version, _, mode = header
+    if version not in (act.MENU_VERSION, act.ATTENTION_VERSION):
         return False
     if mode == PRACTICE:
-        return seed in TRAINING_POOL
+        return seed in TRAINING_POOL and version == act.MENU_VERSION
     return type(network) is int and network == 0 and (
-        (mode == rollout.VERSION and seed in _PPO_TRAINING) or (mode == PPO_EVAL and seed in PPO_HOLDOUTS))
+        (mode == rollout.VERSION and seed in _PPO_TRAINING) or (mode == PPO_EVAL and seed in PPO_HOLDOUTS)
+        or (mode == PPO_TEST and seed in PPO_TEST_MAPS and type(draw) is int and draw in PPO_TEST_DRAWS))
 
 
 def read_request(stream, *, allow_practice=False):
@@ -172,19 +199,24 @@ pack_policy = act.pack
 unpack_policy = act.unpack
 
 
-def _seed_pool(holdout, ppo, ppo_eval):
+def _seed_pool(holdout, ppo, ppo_eval, independent=False):
     _require(sum((holdout, ppo, ppo_eval)) <= 1, "Conflicting map sets")
+    if independent:
+        _require(ppo_eval, "Independent panel requires frozen evaluation")
+        return PPO_TEST_MAPS
     if ppo or ppo_eval:
         return PPO_HOLDOUTS if ppo_eval else _PPO_TRAINING
     return HOLDOUTS if holdout else TRAINING_POOL
 
 
-def _trial(play, call, request, *, holdout=False, campaign=False, ppo=False, ppo_eval=False):
+def _trial(play, call, request, *, holdout=False, campaign=False, ppo=False, ppo_eval=False, independent=False):
     seed, draw, network, version, digest, payload = request
     limit = max(species.SIZES) if campaign or holdout else NETWORKS
     if ppo or ppo_eval:
-        _require(campaign and network == 0 and version == act.MENU_VERSION, "Invalid PPO request")
-    _require(seed in _seed_pool(holdout, ppo, ppo_eval) and type(draw) is int and 0 <= draw < 2**32
+        _require(campaign and network == 0 and version in (act.MENU_VERSION, act.ATTENTION_VERSION),
+                 "Invalid PPO request")
+    _require(seed in _seed_pool(holdout, ppo, ppo_eval, independent) and type(draw) is int and 0 <= draw < 2**32
+             and (not independent or draw in PPO_TEST_DRAWS)
              and type(network) is int and 0 <= network < limit, "Invalid Act request")
     size = _payload_size(version)
     if isinstance(payload, bytes):
@@ -197,7 +229,12 @@ def _trial(play, call, request, *, holdout=False, campaign=False, ppo=False, ppo
     model = unpack_policy(data)
     if isinstance(model, act.EmbeddingPolicy):
         model.freeze_embeddings()
-    case = play(call, model, seed, draw, network=network)
+    try:
+        case = play(call, model, seed, draw, network=network)
+    except (ValueError, RuntimeError) as exc:
+        if independent:
+            raise EvaluationFailure(seed, draw, exc) from exc
+        raise
     return [case, sha256(pack_policy(model)).hexdigest()]
 
 
@@ -234,17 +271,17 @@ def _model_id(value):
 
 
 def validate_case(case, *, legacy=False, holdout=False, stage_number=1, campaign_stage=False,
-                  ppo=False, ppo_eval=False):
+                  ppo=False, ppo_eval=False, independent=False):
     """Reject incomplete or contradictory results before publishing progress."""
     from .training.act_reward import validate_reward
 
-    seeds = _seed_pool(holdout, ppo, ppo_eval)
+    seeds = _seed_pool(holdout, ppo, ppo_eval, independent)
     if ppo or ppo_eval:
         _require(not legacy and isinstance(case, dict) and case.get("network") == 0
                  and (campaign_stage or "acts" in case), "Expected a PPO campaign")
     if not legacy and not holdout and isinstance(case, dict) and "acts" in case:
         from .campaign import validate_training
-        return validate_training(case, ppo=ppo, ppo_eval=ppo_eval)
+        return validate_training(case, ppo=ppo, ppo_eval=ppo_eval, independent=independent)
 
     fields = {"network", "seed", "draw", "opening", "outcome", "boss", "fights", "points", "steps",
               "route", "hp", "max_hp", "deck", "relics", "trace_sha256"}
@@ -253,6 +290,7 @@ def validate_case(case, *, legacy=False, holdout=False, stage_number=1, campaign
     _require(isinstance(case, dict) and case.keys() == fields, "Invalid Act case fields")
     limit = max(species.SIZES) if campaign_stage or holdout else NETWORKS
     _require(_number(case["network"]) < limit and case["seed"] in seeds
+             and (not independent or case["draw"] in PPO_TEST_DRAWS)
              and _number(case["draw"]) < 2**32 and _model_id(case["boss"]) and _model_id(case["opening"])
              and re.fullmatch("[0-9a-f]{64}", _name(case["trace_sha256"])), "Invalid Act case identity")
     route = case["route"]
@@ -319,7 +357,7 @@ def run_practice(runtime, population, seed, draw, progress, cancelled):
 def run_rollouts(runtime, model, schedule, progress, cancelled, *, reserves=(), critic=None):
     """Play independent draws using one frozen policy. Preserve schedule order for training."""
     _require(isinstance(runtime, _Lanes) and runtime.campaign and runtime.lanes
-             and type(model) is act.MenuPolicy and isinstance(schedule, (list, tuple))
+             and type(model) in (act.MenuPolicy, act.AttentionPolicy) and isinstance(schedule, (list, tuple))
              and 1 <= len(schedule) <= 100
              and all(isinstance(item, (list, tuple)) and len(item) == 2
                      and item[0] in _PPO_TRAINING and type(item[1]) is int and 0 <= item[1] < 2**32
@@ -340,18 +378,22 @@ def run_rollouts(runtime, model, schedule, progress, cancelled, *, reserves=(), 
     return sorted(rows, key=lambda row: order[row[0]["draw"]])
 
 
-def run_ppo_holdout(lanes, model, draw, progress, cancelled):
+def run_ppo_holdout(lanes, model, draw, progress, cancelled, *, independent=False):
     """Evaluate one frozen actor on every held-out campaign, without recording trajectories."""
     _require(isinstance(lanes, _Lanes) and lanes.campaign and lanes.lanes
-             and type(model) is act.MenuPolicy and type(draw) is int and 0 <= draw < 2**32,
+             and type(model) in (act.MenuPolicy, act.AttentionPolicy) and type(draw) is int and 0 <= draw < 2**32,
              "Invalid PPO evaluation")
-    rows = _run_trials(lanes, {0: model}, draw, progress, cancelled, PPO_HOLDOUTS, ppo_eval=True)
+    _require(type(independent) is bool and (not independent or draw in PPO_TEST_DRAWS),
+             "Invalid independent evaluation draw")
+    panel = PPO_TEST_MAPS if independent else PPO_HOLDOUTS
+    rows = _run_trials(lanes, {0: model}, draw, progress, cancelled, panel, ppo_eval=True, independent=independent)
     by_seed = {row["seed"]: row for row in rows}
-    return [by_seed[seed] for seed in PPO_HOLDOUTS]
+    _require(len(rows) == len(by_seed) == len(panel) and by_seed.keys() == set(panel), "Incomplete PPO panel")
+    return [by_seed[seed] for seed in panel]
 
 
 def _run_trials(runtime, models, draw, progress, cancelled, seeds, *, practice=False, rollouts=None,
-                ppo_eval=False, fallback=None, critic=None):
+                ppo_eval=False, independent=False, fallback=None, critic=None):
     """Schedule validated slots and maps, preserving the original slot for single-model panels."""
     lanes = runtime if isinstance(runtime, _Lanes) else None
     if cancelled.is_set():
@@ -375,7 +417,7 @@ def _run_trials(runtime, models, draw, progress, cancelled, seeds, *, practice=F
     if critic is not None:
         from .training.ppo import prepare_shared
         encoders = lanes.replay_pool(weights[0][2])
-    extension = PPO_EVAL if ppo_eval else None
+    extension = PPO_TEST if independent else PPO_EVAL if ppo_eval else None
     if evidence:
         extension = rollout.VERSION if rollouts else PRACTICE
 
@@ -398,15 +440,23 @@ def _run_trials(runtime, models, draw, progress, cancelled, seeds, *, practice=F
         except (RuntimeError, OSError) as exc:
             if lanes and lanes.campaign:
                 lanes.recycle(index, exc)
+            if independent:
+                return dict(seed=seed, draw=trial_draw, outcome="invalid", reason="worker_exchange")
             if ppo_eval:
                 return dict(seed=seed, outcome="invalid")
             raise TrialFailure(seed, trial_draw, network) from exc
         _require(isinstance(reply, list) and len(reply) == (3 if evidence else 2) and reply[1] == expected,
                  "Wrong Act weight digest returned by restricted worker")
         case = reply[0]
+        if independent and isinstance(case, dict) and case.get("outcome") == "invalid":
+            _require(case.keys() == {"seed", "draw", "outcome", "reason"} and case["seed"] == seed
+                     and type(case["draw"]) is int and case["draw"] == trial_draw
+                     and case["reason"] in EvaluationFailure.REASONS, "Invalid evaluation failure")
+            lanes.recycle(index, RuntimeError(case["reason"]))
+            return case
         _require(isinstance(case, dict) and ("acts" in case) == bool(lanes and lanes.campaign),
                  "Unexpected training horizon")
-        validate_case(case, ppo=bool(rollouts), ppo_eval=ppo_eval)
+        validate_case(case, ppo=bool(rollouts), ppo_eval=ppo_eval, independent=independent)
         _require((case["seed"], case["draw"], case["network"]) == (seed, trial_draw, network),
                  "Wrong Act case returned by restricted worker")
         if rollouts:

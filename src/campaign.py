@@ -21,13 +21,14 @@ def prepared(root):
         yield runtime
 
 
-def _play_campaign(call, request, *, ppo=False, ppo_eval=False, **options):
+def _play_campaign(call, request, *, ppo=False, ppo_eval=False, independent=False, **options):
     from tests.check_act_pilot import play
 
     def campaign(*args, **kwargs):
         return play(*args, **kwargs, campaign=True, limit=act_worker.CAMPAIGN_STEPS, track=True, **options)
 
-    return act_worker._trial(campaign, call, request, campaign=True, ppo=ppo, ppo_eval=ppo_eval)
+    return act_worker._trial(campaign, call, request, campaign=True, ppo=ppo, ppo_eval=ppo_eval,
+                             independent=independent)
 
 
 def frozen_request(call, request):
@@ -40,11 +41,11 @@ def training_request(call, request):
         from src.training.reinforce import Gradient
 
         trial = [*request[:5], request[-1]]
-        if request[5] == act_worker.PPO_EVAL:
-            result, digest = _play_campaign(call, trial, ppo_eval=True)
+        if request[5] in (act_worker.PPO_EVAL, act_worker.PPO_TEST):
+            result, digest = _play_campaign(call, trial, ppo_eval=True, independent=request[5] == act_worker.PPO_TEST)
             return training_case(result), digest
         if request[5] == rollout.VERSION:
-            recorder = rollout.Recorder()
+            recorder = rollout.Recorder(outcomes=request[3] == act_policy.ATTENTION_VERSION)
             result, digest = _play_campaign(call, trial, ppo=True, recorder=recorder)
             case = training_case(result)
             return case, digest, recorder.pack(case, digest)
@@ -71,7 +72,7 @@ def training_case(result):
                 damage_bonus=last["damage_bonus"])
 
 
-def validate_training(case, *, ppo=False, ppo_eval=False):
+def validate_training(case, *, ppo=False, ppo_eval=False, independent=False):
     fields = {"acts", "boss", "clears", "damage_bonus", "deck", "draw", "elites", "fights",
               "fitness", "hp", "max_hp", "network", "opening", "outcome", "points",
               "relics", "route", "seed", "steps", "trace_sha256"}
@@ -106,7 +107,8 @@ def validate_training(case, *, ppo=False, ppo_eval=False):
                      outcome="boss_clear" if a["cleared"] else "death", points=a["kills"],
                      elites=a["elites"], damage_bonus=a["damage_bonus"])
         stage["fitness"] = fitness(stage)
-        act_worker.validate_case(stage, stage_number=index, campaign_stage=True, ppo=ppo, ppo_eval=ppo_eval)
+        act_worker.validate_case(stage, stage_number=index, campaign_stage=True, ppo=ppo, ppo_eval=ppo_eval,
+                                 independent=independent)
         prior = a["steps"]
     _require(case == training_case(case), "Campaign totals do not match")
     if "metrics" in case:

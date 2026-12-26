@@ -1,4 +1,4 @@
-"""On-policy clipped PPO with a shared v4 encoder and a training-only value head."""
+"""Clipped PPO with a training-only critic and optional V5 outcome prediction."""
 
 from copy import deepcopy
 from dataclasses import dataclass

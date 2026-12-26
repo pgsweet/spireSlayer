@@ -8,12 +8,12 @@ from unittest.mock import patch
 
 from src import campaign as evaluator
 from src import act_training as training
-from src.training.act_policy import Decision, encode_act, policy
+from src.training.act_policy import MENU, AttentionPolicy, Decision, encode_act, policy
 from tests.check_act_pilot import BUILD, play
 from tests.test_act_map import frame_for, point
 from tests.test_act_policy import boss_trace, visible, with_neow
 from tests.test_linked_policy import combat_frame
-from tests.test_room_choices import action, menu
+from tests.test_room_choices import action, menu, rewards
 
 
 def campaign(loss=None, *, event_fight=False, lantern_act=None):
@@ -70,6 +70,62 @@ def campaign(loss=None, *, event_fight=False, lantern_act=None):
 
 
 class CampaignTests(unittest.TestCase):
+    def test_full_potion_belt_disables_only_room_pickup_and_preserves_slot_identity(self):
+        frame = visible(rewards())
+        obs = frame["observation"]
+        obs["room_rewards"]["rewards"][0].update(kind="potion", options=[dict(model_id="WEAK_POTION")])
+        take, skip, *_ = frame["legal_actions"]
+        take["parameters"].update(reward_kind="potion", model_id="WEAK_POTION")
+        skip["parameters"].update(reward_kind="PotionReward")
+        obs["visible"]["potions"] = ["A", "B", None]
+        open_slots = encode_act(frame, campaign=True).slots
+        self.assertEqual(open_slots[MENU:MENU + 2], (take["action_id"], skip["action_id"]))
+        obs["visible"]["potions"][2] = "C"
+        before = deepcopy(frame)
+        full_slots = open_slots[:MENU] + (None,) + open_slots[MENU + 1:]
+        self.assertEqual(encode_act(frame, campaign=True).slots, full_slots)
+        self.assertEqual(frame, before)
+        model = AttentionPolicy(12)
+        obs["visible"]["potions"].extend(["D", "E", None])
+        self.assertEqual(encode_act(frame, campaign=True, model=model).slots, open_slots)
+        obs["visible"]["potions"][-1] = "F"
+        self.assertEqual(encode_act(frame, campaign=True, model=model).slots, full_slots)
+        frame["legal_actions"].remove(take)
+        with self.assertRaises(ValueError):
+            encode_act(frame, campaign=True, model=model)
+
+    def test_first_turn_passive_victory_requires_opening_roster_and_confirmed_defeats(self):
+        frames = campaign(event_fight=True)
+        event, _, end = frames[3:6]
+        del frames[3:5]
+        for step, frame in enumerate(frames[4:], 4):
+            frame["transition"]["history_length"] = step
+        opening = [dict(combat_id=row["combat_id"], model_id=row["model_id"])
+                   for row in end["enemy_outcomes"]]
+        end["transition"] = dict(event["transition"], opening_enemies=opening)
+        combat = end["observation"]["combat"]
+        combat.update(phase="None", turn=1, creatures=combat["creatures"][:1])
+        result = self.attempt(frames)
+        self.assertEqual((result["acts"][0]["kills"], result["acts"][0]["fights"]), (4, 2))
+        self.assertEqual(self.calls[4:6], ["generate_room_rewards", "leave_room_rewards"])
+        for issue in ("missing", "duplicate", "altered", "escape", "turn", "extra"):
+            bad = deepcopy(frames)
+            evidence = bad[3]["transition"]["opening_enemies"]
+            if issue == "missing":
+                del bad[3]["transition"]["opening_enemies"]
+            elif issue == "duplicate":
+                evidence.append(evidence[0])
+            elif issue == "altered":
+                evidence[0]["model_id"] = "ANOTHER"
+            elif issue == "escape":
+                bad[3]["enemy_outcomes"][0]["outcome"] = "escaped"
+            elif issue == "turn":
+                bad[3]["observation"]["combat"]["turn"] = 2
+            else:
+                bad[4]["transition"]["opening_enemies"] = evidence
+            with self.subTest(issue=issue), self.assertRaises(ValueError):
+                self.attempt(bad)
+
     def test_battleworn_dummy_resumes_event_after_defeat_or_timeout(self):
         def fight(setting, *, expired=False, act=2):
             frames = campaign(lantern_act=act)

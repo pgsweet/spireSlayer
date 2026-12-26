@@ -2,7 +2,6 @@
 
 import hashlib
 from pathlib import Path
-import shutil
 import subprocess
 from tempfile import TemporaryDirectory
 from zipfile import ZipFile
@@ -12,9 +11,11 @@ from tests.check_divine_catalog import RUNS, VENDOR
 
 
 ROOT = RUNS.parent
-CAMPAIGN_PIN = "C4CC37272DA150C785B4B0482CD1FF864B31F5EAB29FA0DFA4315B6612F058A8"
-ACT_PIN = "3A1817F2C0A050D43B7C59F05C03FB274819DB3E936B58B7412D30E4506DA91C"
+CAMPAIGN_PIN = "0A705B00A58FABD58D8FFE888691A576D27DE2E7D9C8D6E70E1ACC6EFD84FCCA"
+ACT_PIN = "499E05603C53928EA4220A93F953DE46E8BFA5D014B7A374024C2482E6E6DD16"
+PRE_FAST_ACT = "3A1817F2C0A050D43B7C59F05C03FB274819DB3E936B58B7412D30E4506DA91C"
 # Historical metadata only. Never use these to accept a worker build.
+PRE_ENCOUNTERS_CAMPAIGN = "C4CC37272DA150C785B4B0482CD1FF864B31F5EAB29FA0DFA4315B6612F058A8"
 PRE_FAST_CAMPAIGN = "BDCCBDE40FF3EBBD9A8961E912B8EB214FD2B528CA10A8214AC5167942CA0DFE"
 PRE_PPO_MAPS_CAMPAIGN = "FC9CE7A7D4D0DBAC5E4012274EBC50DC03D78CEB6EA9F6D424D7158E4004EC1B"
 PRE_TEST_SUBJECT_CAMPAIGN = "94C81F7E5F4F831DB4F9368E6CBB6CF27FD8E4250893CD3D163EE4CFFF636B3D"
@@ -40,6 +41,8 @@ def verify_sources(directory, *, act=False, campaign=False):
     if campaign and not act:
         raise ValueError("Campaign requires the Act host")
     pins = dict(PINS)
+    if campaign:
+        pins["Core/DeathProbe.cs"] = "353AD84809454B3A92A5E0D380B7442D6C3C1CF8B83753BA8922A65E546D016B"
     if act:
         pins["Core/ReflectionTools.cs"] = "7131D2F480928E5D0C35C45ECC11E0CFE13D69B994980A8CCE60B6C8E8ADA8A5"
     for name, expected in pins.items():
@@ -65,15 +68,22 @@ def build(directory, *, act=False, campaign=False):
     for name in ("startup", "battle", "linked"):
         subprocess.run(["git", "apply", ROOT / "patches" / f"divine-{name}.patch"],
                        cwd=directory, check=True)
-    shutil.copyfile(ROOT / "tools/defeat-probe/DeathProbe.cs",
-                    directory / "src/Sts2.NativeSim.Core/DeathProbe.cs")
+    # Normalize Windows checkouts before applying the campaign-only probe patch.
+    probe = (ROOT / "tools/defeat-probe/DeathProbe.cs").read_bytes().replace(b"\r\n", b"\n")
+    (directory / "src/Sts2.NativeSim.Core/DeathProbe.cs").write_bytes(probe)
     verify_sources(directory)
     if act:
         subprocess.run(["git", "apply", ROOT / "patches/divine-act.patch"], cwd=directory, check=True)
-        verify_sources(directory, act=True)
+        core = directory / "src/Sts2.NativeSim.Core/PersistentNativeCombatEnvironment.cs"
+        if hashlib.sha256(core.read_bytes().replace(b"\r\n", b"\n")).hexdigest().upper() != PRE_FAST_ACT:
+            raise ValueError("Changed intermediate Act source")
+        if not campaign:
+            subprocess.run(["git", "apply", ROOT / "patches/divine-act-speed.patch"], cwd=directory, check=True)
+            verify_sources(directory, act=True)
     if campaign:
         subprocess.run(["git", "apply", ROOT / "patches/divine-campaign.patch"], cwd=directory, check=True)
         subprocess.run(["git", "apply", ROOT / "patches/divine-campaign-speed.patch"], cwd=directory, check=True)
+        subprocess.run(["git", "apply", ROOT / "patches/divine-campaign-encounters.patch"], cwd=directory, check=True)
         verify_sources(directory, act=act, campaign=True)
     project = "src/Sts2.NativeSim.GodotHost/Sts2.NativeSim.GodotHost.csproj"
     subprocess.run(["dotnet", "build", project, "-c", "Debug", "-m:1",

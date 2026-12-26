@@ -2,7 +2,9 @@
 
 import json
 from pathlib import Path
+import shutil
 import subprocess
+from tempfile import TemporaryDirectory
 
 from src.training.two_fights import check_two_fights
 from tests.test_two_fights import trace
@@ -13,6 +15,21 @@ def main():
     output = subprocess.check_output(
         ["dotnet", "run", "--project", str(project), "--", "--json"], text=True, timeout=90)
     outcomes = json.loads(output)
+    # Exercise the campaign-only probe patch on the same fake lifecycle.
+    with TemporaryDirectory() as tmp:
+        source = "src/Sts2.NativeSim.Core/DeathProbe.cs"
+        directory = Path(tmp)
+        (directory / source).parent.mkdir(parents=True)
+        for name in ("Program.cs", "DefeatProbe.csproj"):
+            shutil.copyfile(project / name, directory / name)
+        (directory / source).write_bytes((project / "DeathProbe.cs").read_bytes().replace(b"\r\n", b"\n"))
+        patch = project.parents[1] / "patches/divine-campaign-encounters.patch"
+        subprocess.run(["git", "apply", f"--include={source}", patch], cwd=directory, check=True)
+        campaign = subprocess.check_output(
+            ["dotnet", "run", "-p:DefineConstants=CAMPAIGN", "--", "--json"],
+            cwd=directory, text=True, timeout=90)
+        if json.loads(campaign) != outcomes:
+            raise AssertionError("Campaign probe changed the legacy enemy ledger")
     frames = trace(loss=True)
     player, *enemies = frames[-2]["observation"]["combat"]["creatures"]
     survivor = dict(enemies[0], combat_id=1, model_id="B")

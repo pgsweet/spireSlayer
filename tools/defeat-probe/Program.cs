@@ -138,6 +138,9 @@ using (var probe = new DeathProbe(summonState, trackSummons: true))
     summonState.Changed();
     Check(probe.TakeEnemySummons() is [ { combat_id: 2, model_id: "B" } ], "lost short-lived summon");
     Check(probe.TakeEnemySummons() is null, "repeated summon");
+#if CAMPAIGN
+    Check(probe.OpeningEnemies() is [ { combat_id: 1, model_id: "A" } ], "summon in opening roster");
+#endif
     Check(probe.Finish().SequenceEqual([
         new DeathProbe.Result(1, "A", "alive"),
         new DeathProbe.Result(2, "B", "defeated")
@@ -167,6 +170,36 @@ using (var probe = new DeathProbe(summonState, trackSummons: true))
 }
 
 var first = new Creature(1, "A");
+#if CAMPAIGN
+var initial = new Creature(7, "FOE");
+var instant = new State(initial);
+using (var probe = new DeathProbe(instant, trackSummons: true))
+{
+    initial.Die();
+    instant.Creatures.Remove(initial);
+    instant.Changed();
+    Check(probe.OpeningEnemies() is [ { combat_id: 7, model_id: "FOE" } ], "lost opening roster");
+    Check(probe.Finish() is [ { combat_id: 7, outcome: "defeated" } ], "lost opening defeat");
+}
+// A death-preventing effect restores HP and emits Revived without Died.
+foreach (var scenario in new[] { "saved", "enemy", "duplicate", "missing", "no damage" })
+{
+    var subject = new Creature(0, "IRONCLAD", scenario == "enemy" ? Side.Enemy : Side.Player);
+    using var probe = new DeathProbe(new State(first, subject), trackSummons: true);
+    if (scenario != "no damage")
+    {
+        subject.SetHp(0);
+        subject.SetHp(24);
+    }
+    if (scenario != "missing") subject.Revive();
+    if (scenario == "duplicate") subject.Revive();
+    if (scenario == "saved")
+        Check(probe.Finish().SequenceEqual([new DeathProbe.Result(1, "A", "alive")]), "saved player scored");
+    else
+        Reject(() => probe.Finish(), "death");
+    Check(!subject.Hooked, "HP hook leaked");
+}
+#endif
 var broken = new State(first, new MissingRevived(2, "B"));
 Reject(() => new DeathProbe(broken), "Revived");
 Check(!broken.Hooked && !broken.Creatures.Any(c => c.Hooked), "partial setup leaked");
@@ -206,7 +239,17 @@ class MissingRevived(uint id, string model, Side side = Side.Enemy)
 
 sealed class Creature(uint id, string model, Side side = Side.Enemy) : MissingRevived(id, model, side)
 {
+    public bool IsPlayer => Side == Side.Player && ModelId.Entry == "IRONCLAD";
+    public event Action<int,int>? CurrentHpChanged;
+    public int CurrentHp { get; private set; } = 80;
+    public void SetHp(int value)
+    {
+        var before = CurrentHp;
+        CurrentHp = value;
+        IsDead = value == 0;
+        CurrentHpChanged?.Invoke(before, value);
+    }
     public event Action<Creature>? Revived;
     public void Revive() { IsDead = false; Revived?.Invoke(this); }
-    public override bool Hooked => base.Hooked || Revived != null;
+    public override bool Hooked => base.Hooked || Revived != null || CurrentHpChanged != null;
 }

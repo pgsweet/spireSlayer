@@ -120,6 +120,22 @@ class ActMenuTests(unittest.TestCase):
                     (skip["action_id"], "choose_room_reward", "", 0),
                     (leave["action_id"], "leave_room_rewards", "", 0)))
 
+    def test_parasol_sold_slots_keep_known_identities_but_no_purchase_action(self):
+        frame = shop()
+        entries = frame["observation"]["shop"]["entries"]
+        for entry in entries:
+            entry.update(stocked=False, enough_gold=True)
+        with self.assertRaises(ValueError):
+            menu_options(frame)  # Stale purchase actions, including card removal.
+        del frame["legal_actions"][:-1]
+        self.assertEqual(menu_options(frame), (("leave_shop", "leave_shop", "", 0),))
+        for entry in entries[:-1]:
+            with self.subTest(kind=entry["kind"]):
+                model = entry.pop("model_id")
+                with self.assertRaises(ValueError):
+                    menu_options(frame)
+                entry["model_id"] = model
+
     def test_native_shop_omits_null_model_only_for_card_removal(self):
         frame = shop()
         entries = frame["observation"]["shop"]["entries"]

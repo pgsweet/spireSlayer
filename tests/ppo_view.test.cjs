@@ -81,6 +81,64 @@ function extendedRun(extra = {}) {
     campaign_assessments: [], ...extra };
 }
 
+test("V5 is opt-in for a fresh PPO run and hidden on older servers", async () => {
+  for (const [attention, select] of [[undefined, true], [false, false], [false, true], [true, true]]) {
+    const { $, requests, submit } = fixture({ extended: false, relic_bonus: false,
+      campaign_interval: 100, campaign_assessments: [], attention });
+    $("#startPpo").onclick();
+    assert.equal($("#ppoAttentionSetting").hidden, attention === undefined);
+    assert.equal($("#ppoAttentionNote").hidden, attention === undefined);
+    assert.equal($("#ppoAttention").checked, false);
+    $("#ppoAttention").checked = select;
+    await submit();
+    const options = { update: 0, run_id: 0, fresh: true, updates: 100, extended: true, relic_bonus: false };
+    if (attention !== undefined && select) options.attention = true;
+    assert.deepEqual(requests, [["POST", "/api/ppo-training", options]]);
+  }
+});
+
+test("A new PPO run resets the model choice and Continue keeps the saved architecture", async () => {
+  for (const attention of [false, true]) {
+    const { $, requests, submit } = fixture(extendedRun({ attention }));
+    assert.match($("#ppoConfig").textContent, attention ? /V5 attention/ : /V4/);
+    $("#newPpo").onclick();
+    assert.equal($("#ppoAttentionSetting").hidden, false);
+    assert.equal($("#ppoAttention").checked, false);
+    $("#ppoAttention").checked = true;
+    $("#trainingLaunch").close();
+    $("#startPpo").onclick();
+    assert.equal($("#ppoAttentionSetting").hidden, true);
+    assert.equal($("#ppoAttentionNote").hidden, true);
+    assert.match($("#trainingSummary").textContent, attention ? /V5 attention/ : /V4/);
+    $("#ppoAttention").checked = true;
+    await submit();
+    assert.deepEqual(requests[0][2], { update: 500, run_id: 9, fresh: false, updates: 100,
+      extended: true, relic_bonus: false });
+  }
+});
+
+test("A server change while choosing an attention model requires a fresh dialog", async () => {
+  const { $, simulator, requests, submit } = fixture(extendedRun({ attention: false }));
+  $("#newPpo").onclick();
+  $("#ppoAttention").checked = true;
+  simulator.data.ppo = extendedRun();
+  await submit();
+  assert.match($("#trainingNotice").textContent, /checkpoint changed/);
+  assert.equal(requests.length, 0);
+});
+
+test("PPO shows the latest outcome log loss including zero and omits missing values", () => {
+  for (const loss of [0, 0.12345, null, undefined]) {
+    const t = extendedRun({ attention: true });
+    t.history[0].outcome_loss = loss;
+    const { $ } = fixture(t);
+    const label = $("#ppoLearning").textContent;
+    assert.match(label, /6,000 decisions in update 500/);
+    if (loss == null) assert.doesNotMatch(label, /loss/);
+    else assert.ok(label.includes("Outcome log loss " + loss.toFixed(4)));
+  }
+});
+
 test("A legacy PPO checkpoint offers 1,000 more updates and budgets both future evaluations", async () => {
   const saved = extendedRun({ extended: false });
   delete saved.history[0].extended;
@@ -153,7 +211,7 @@ test("PPO restores settings and invalidates a launch if pending evaluation repor
 
 test("Campaign assessment uses the saved update, and stop omits PPO options", async () => {
   const { $, requests } = fixture(extendedRun({ status: "running", phase: "campaign_assessment",
-    update: 600, target: 800, done: 8, total: 50 }));
+    update: 600, target: 800, done: 8, total: 50, attention: true }));
   assert.match($("#ppoStage").textContent, /600 .*800.*Campaign evaluation/);
   assert.equal($("#ppoProgress").value, 8);
   assert.equal($("#ppoProgress").max, 50);
@@ -162,7 +220,7 @@ test("Campaign assessment uses the saved update, and stop omits PPO options", as
 });
 
 test("The last evaluations can resume with the saved settings and no new training", async () => {
-  const { $, requests } = fixture(extendedRun({ update: 2500, assessments: [] }));
+  const { $, requests } = fixture(extendedRun({ update: 2500, assessments: [], attention: true }));
   assert.equal($("#startPpo").disabled, false);
   assert.match($("#startPpo").innerHTML, /evaluation/);
   await $("#startPpo").onclick();

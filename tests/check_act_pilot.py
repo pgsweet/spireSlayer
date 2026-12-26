@@ -133,10 +133,15 @@ def play(call, model, seed, draw, *, verbose=False, limit=ACT_STEPS, network=Non
                 frame = call("run_step", dict(action_id=choice))
             except RuntimeError as exc:
                 exc.add_note(f"Act {act_index + 1}, step {i}, {kind}, action {choice}")
-                if "Unconfirmed combat result" in str(exc) and "combat" in obs:
+                if ("combat" in obs and ("Unconfirmed combat result" in str(exc)
+                                         or "Invalid death/revival sequence" in str(exc))):
                     enemies = [(c["combat_id"], c["model_id"], c["hp"], c.get("powers"))
                                for c in obs["combat"]["creatures"] if c["side"] == "Enemy"]
                     exc.add_note(f"Enemies before action: {enemies}")
+                if kind == "room_reward_choice" and choice in legal and "Reward not confirmed" in str(exc):
+                    params = legal[choice]["parameters"]
+                    exc.add_note(f"Reward {params.get('reward_kind')} {params.get('model_id')}, "
+                                 f"open potion slots {obs['visible']['potions'].count(None)}")
                 if kind == "combat_action" and choice in legal and legal[choice]["kind"] == "play_card":
                     params = legal[choice]["parameters"]
                     hand, = [p["cards"] for p in obs["combat"]["piles"] if p["name"] == "Hand"]
@@ -162,6 +167,13 @@ def play(call, model, seed, draw, *, verbose=False, limit=ACT_STEPS, network=Non
         if summons is not None:
             _require(campaign and "combat" in obs and isinstance(summons, list) and summons,
                      "Unexpected enemy summons")
+        initial = frame["transition"].get("opening_enemies")
+        if initial is not None:
+            _require(campaign and roster is None and action and action["kind"] == "choose_map"
+                     and action["parameters"]["point_type"] in ("Monster", "Unknown", "Elite")
+                     and "combat" in obs and obs["combat"]["phase"] == "None"
+                     and _number(obs["combat"]["turn"]) == 1 and isinstance(initial, list) and initial,
+                     "Unexpected opening roster")
         event_fight = False
         if i:
             previous = frames[i - 1]["observation"]
@@ -237,18 +249,24 @@ def play(call, model, seed, draw, *, verbose=False, limit=ACT_STEPS, network=Non
                     metrics.enter_fight()
                 fight_start = i
             visible = _enemy_roster(obs)
-            _require(visible or i != fight_start, "Missing initial enemies")
+            _require(visible or initial or i != fight_start, "Missing initial enemies")
             # The native probe observes live spawns even if they disappear within
-            # this action. Each still needs a matching, verified final outcome.
-            for summon in summons or ():
+            # this action. A passive win before the first decision also requires
+            # the independently captured starting roster.
+            evidence = initial + (summons or []) if initial else summons
+            for summon in evidence or ():
                 key = _number(summon["combat_id"])
                 _require(key not in roster and all(c["combat_id"] != key or c["side"] == "Enemy"
                          for c in obs["combat"]["creatures"]), "Reused summon ID")
                 roster[key] = _name(summon["model_id"])
             for key, name in visible.items():
-                _require(roster.setdefault(key, name) == name, "Reused combat ID")
+                _require((not initial or key in roster) and roster.setdefault(key, name) == name,
+                         "Reused combat ID")
             view, _ = _pilot_view(obs)
             won = None if obs.get("outstanding_choice") else _combat(view, legal, act_index=act_index)
+            if initial:
+                _require(won and all(row["outcome"] == "defeated" for row in frame["enemy_outcomes"]),
+                         "Unconfirmed opening victory")
             if won is not None:
                 previous_points = ledger.enemy_points
                 try:
@@ -268,6 +286,8 @@ def play(call, model, seed, draw, *, verbose=False, limit=ACT_STEPS, network=Non
                     _require(not won or confirmed_kill, "No confirmed boss-room defeat")
                     if metrics is not None:
                         metrics.record_boss(frames[boss_start:])
+                if recorder is not None:
+                    recorder.fight_result(won)
                 if not won:
                     return finish(False, damage_bonus(frames, fight_start))
                 if route[-1]["point_type"] == "Elite" and confirmed_kill:

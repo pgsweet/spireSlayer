@@ -1,0 +1,96 @@
+Act 1 only. Apply after divine-act.patch instead of the campaign patches.
+See divine-act.patch for upstream copyright and MIT license.
+
+diff --git a/src/Sts2.NativeSim.Core/PersistentNativeCombatEnvironment.cs b/src/Sts2.NativeSim.Core/PersistentNativeCombatEnvironment.cs
+--- a/src/Sts2.NativeSim.Core/PersistentNativeCombatEnvironment.cs
++++ b/src/Sts2.NativeSim.Core/PersistentNativeCombatEnvironment.cs
+@@ -2366,2 +2366,3 @@
+         P(T("MegaCrit.Sts2.Core.TestSupport.TestMode").GetProperty("IsOn", BindingFlags.Public | BindingFlags.Static)!.GetMethod!, nameof(EnableTransformPresentationGuard));
++        InstallPresentationBranches(ha, hmt, harmony, patch);
+         // Native combat completion normally persists the run and updates profile progress. A
+@@ -2538,10 +2539,2 @@
+         }
+-        // Hand of Greed reads the target's VFX position from an absent combat scene.
+-        // Only skip this lookup; native damage and fatal gold still run.
+-        if (_activeEnvironment?._runMode == true && IsPresentationCaller(
+-                "MegaCrit.Sts2.Core.Models.Cards.HandOfGreed+<OnPlay>"))
+-        {
+-            __result = false;
+-            return false;
+-        }
+         if (_activeEnvironment?._runMode == true) return true;
+@@ -2571,9 +2564,55 @@
+     }
+-    // Prefix -> patched TestMode getter -> game caller. Avoid scanning every stack frame.
+-    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+-    private static bool IsPresentationCaller(string name)
+-    {
+-        string? caller = new StackFrame(3).GetMethod()?.DeclaringType?.FullName;
+-        return caller?.StartsWith(name, StringComparison.Ordinal) == true ||
+-            caller?.StartsWith("MegaCrit.Sts2.Core.Commands.CardCmd+<Transform>", StringComparison.Ordinal) == true;
++    // Resolve just the Act 1 presentation branches once at startup.
++    private void InstallPresentationBranches(Assembly ha, Type hmt, object harmony, MethodInfo patch)
++    {
++        var code = ha.GetType("HarmonyLib.CodeInstruction", true)!;
++        var rewrite = typeof(PersistentNativeCombatEnvironment).GetMethod(
++            nameof(SelectPresentationBranches), BindingFlags.Static | BindingFlags.NonPublic)!.MakeGenericMethod(code);
++        var transpiler = Activator.CreateInstance(hmt, rewrite);
++        void Install(string name, string method = "MoveNext")
++        {
++            var target = T("MegaCrit.Sts2.Core." + name).GetMethod(method,
++                BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly)
++                ?? throw new MissingMethodException(name, method);
++            patch.Invoke(harmony, [target, null, null, transpiler, null]);
++        }
++
++        Install("Models.Powers.RollingBoulderPower+<AfterPlayerTurnStart>d__8");
++        Install("Models.Cards.HandOfGreed+<OnPlay>d__10");
++        Install("Commands.CardCmd+<Transform>d__13");
++    }
++
++    // Harmony is loaded from the verified runtime. Keep its types out of the
++    // compile-time dependencies and preserve instruction labels and blocks.
++    private static IEnumerable<TCode> SelectPresentationBranches<TCode>(
++        IEnumerable<TCode> instructions, MethodBase original)
++    {
++        var opcode = typeof(TCode).GetField("opcode")!;
++        var operand = typeof(TCode).GetField("operand")!;
++        int on = 0, off = 0;
++        foreach (var instruction in instructions)
++        {
++            if (operand.GetValue(instruction) is MethodInfo getter &&
++                getter.DeclaringType?.FullName == "MegaCrit.Sts2.Core.TestSupport.TestMode" &&
++                getter.Name is "get_IsOn" or "get_IsOff")
++            {
++                if (!Equals(opcode.GetValue(instruction), System.Reflection.Emit.OpCodes.Call) ||
++                    !getter.IsStatic || getter.ReturnType != typeof(bool) || getter.GetParameters().Length != 0)
++                    throw new InvalidOperationException($"Changed TestMode read in {original}");
++                bool enabled = getter.Name == "get_IsOn";
++                if (enabled) on++; else off++;
++                opcode.SetValue(instruction, enabled ? System.Reflection.Emit.OpCodes.Ldc_I4_1 :
++                                                       System.Reflection.Emit.OpCodes.Ldc_I4_0);
++                operand.SetValue(instruction, null);
++            }
++            yield return instruction;
++        }
++        var expected = original.DeclaringType!.Name switch
++        {
++            "<Transform>d__13" => (1, 1),
++            "<AfterPlayerTurnStart>d__8" => (1, 0),
++            _ => (0, 1)
++        };
++        if ((on, off) != expected)
++            throw new InvalidOperationException($"Changed presentation branches in {original.DeclaringType}");
+     }
+@@ -2582,11 +2621,2 @@
+     {
+-        // Rolling Boulder can deal damage directly instead of waiting for a VFX signal.
+-        // Leave target selection, damage and the next turn's amount to the native power.
+-        if (_activeEnvironment?._runMode == true &&
+-            IsPresentationCaller(
+-                "MegaCrit.Sts2.Core.Models.Powers.RollingBoulderPower+<AfterPlayerTurnStart>"))
+-        {
+-            __result = true;
+-            return false;
+-        }
+         if (_activeEnvironment?._runMode == true) return true;

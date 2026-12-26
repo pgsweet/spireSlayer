@@ -496,11 +496,12 @@ def _encode_decision(frame, legal, act_index, *, campaign=False, model=None, tra
                                                        len(choice.get("selected_ids", [])) / MAX_MENU)
         _require({s for s in slots if s is not None} == legal.keys() and np.isfinite(vector).all(),
                  "Incomplete policy menu")
-        if kind == "custom_reward_choice" and None not in obs["visible"]["potions"]:
+        if kind in ("custom_reward_choice", "room_reward_choice") and None not in obs["visible"]["potions"]:
             # The host enumerates every unclaimed potion even when pickup is a
             # no-op. Validate the complete offer first and preserve slot order.
             for i, (key, action, _, _) in enumerate(options):
-                if action == "choose_custom_reward" and legal[key]["parameters"]["reward_kind"] == "potion":
+                if (action in ("choose_custom_reward", "choose_room_reward")
+                        and legal[key]["parameters"]["reward_kind"] == "potion"):
                     slots[MENU + i] = None
             _require(any(s is not None for s in slots), "No available custom reward")
         return Decision(encoded, tuple(slots), extended, embeddings)

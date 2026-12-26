@@ -39,6 +39,7 @@ class PPOTraining:
 
     def _restore_options(self):
         row = self.history[-1] if self.history else {}
+        self.attention = self.state is not None and type(self.state.actor) is act_policy.AttentionPolicy
         self.extended = row.get("extended", False)
         self.relic_bonus = row.get("relic_bonus", False)
 
@@ -51,12 +52,16 @@ class PPOTraining:
                     interval=store.INTERVAL, games_per_update=store.GAMES, status=self.status,
                     phase=self.phase, done=self.done, total=self.total, retry=self.retry,
                     cancelling=self.status == "running" and self.cancelled.is_set(), blocked=self.blocked,
-                    extended=self.extended, relic_bonus=self.relic_bonus, campaign_interval=store.CAMPAIGN_INTERVAL,
+                    extended=self.extended, relic_bonus=self.relic_bonus, attention=self.attention,
+                    campaign_interval=store.CAMPAIGN_INTERVAL,
                     error=self.error, history=[{k: v for k, v in row.items() if k != "_late"} for row in self.history],
                     assessments=self.assessments,
                     campaign_assessments=[a["campaign"] for a in self.assessments if "campaign" in a])
 
-    def request(self, update, run_id, *, fresh=False, updates=None, stop=False, extended=None, relic_bonus=None):
+    def request(self, update, run_id, *, fresh=False, updates=None, stop=False, extended=None, relic_bonus=None,
+                attention=None):
+        _require(attention is None or (type(attention) is bool and fresh and not stop),
+                 "The model can only be selected on a new PPO run")
         _require(type(update) is int and 0 <= update <= store.LIMIT and type(run_id) is int
                  and 0 <= run_id < 2**52 and type(fresh) is bool and type(stop) is bool,
                  "Invalid PPO request")
@@ -91,6 +96,8 @@ class PPOTraining:
                 self.extended, self.relic_bonus = extended, relic_bonus
             elif fresh:
                 self._restore_options()
+            if fresh:
+                self.attention = attention is True
             self.target = self.update + updates
             self.status, self.error = "running", None
             self.cancelled.clear()
@@ -120,7 +127,10 @@ class PPOTraining:
         state = self.state
         if state is None:
             # Match slot zero in the 25-network comparison for a given run ID.
-            state = ppo.initialize(act_policy.policy(self.run_id * 25, embeddings=True, shared_menu=True))
+            seed = self.run_id * 25
+            actor = (act_policy.AttentionPolicy(seed) if self.attention
+                     else act_policy.policy(seed, embeddings=True, shared_menu=True))
+            state = ppo.initialize(actor)
 
         def report(done, total, case):
             with self.runs.lock:

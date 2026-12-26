@@ -1,0 +1,291 @@
+Campaign room and reward handling. Apply after divine-campaign-speed.patch.
+See divine-campaign.patch for upstream copyright and MIT license.
+
+diff --git a/src/Sts2.NativeSim.Core/DeathProbe.cs b/src/Sts2.NativeSim.Core/DeathProbe.cs
+index e3c50cc..af3140d 100644
+--- a/src/Sts2.NativeSim.Core/DeathProbe.cs
++++ b/src/Sts2.NativeSim.Core/DeathProbe.cs
+@@ -15,2 +15,4 @@ public sealed class DeathProbe : IDisposable
+         public bool Escaped;
++        public bool Summoned;
++        public bool Saved;
+     }
+@@ -49,5 +51,7 @@ public sealed class DeathProbe : IDisposable
+         if (!ids.Add(identity.Id)) throw new InvalidOperationException("duplicate combat ID");
+-        var member = new Member(identity);
++        var member = new Member(identity) { Summoned = summoned };
+         CheckLife(creature, member);
+         roster.Add(creature, member);
++        if (!summoned && identity.Side == "Player" && Read(creature, "IsPlayer") is true)
++            WatchPlayerHp(creature, member);
+         Hook(creature, "Died", () => Transition(creature, member, true));
+@@ -58,2 +62,33 @@ public sealed class DeathProbe : IDisposable
+
++    public Summon[] OpeningEnemies() => roster.Values
++        .Where(m => !m.Summoned && m.Initial.Side == "Enemy")
++        .OrderBy(m => m.Initial.Id)
++        .Select(m => new Summon(m.Initial.Id, m.Initial.Model)).ToArray();
++
++    // Creature.HealInternal emits Revived when HP rises from zero. If death
++    // was prevented, Kill emitted no Died. Require the actual player HP edges.
++    private void WatchPlayerHp(object player, Member member)
++    {
++        var info = player.GetType().GetEvent("CurrentHpChanged");
++        if (info?.EventHandlerType != typeof(Action<int, int>) ||
++            Read(player, "CurrentHp") is not int last || last <= 0)
++            throw new InvalidOperationException("Missing player HP evidence");
++        void Changed(int before, int after)
++        {
++            if (disposed || failure != null) return;
++            try
++            {
++                if (member.Saved || last != before || after < 0 || before == after ||
++                    Read(player, "CurrentHp") is not int current || current != after)
++                    throw new InvalidOperationException("Invalid player HP transition");
++                member.Saved = before == 0 && after > 0 && !member.Dead;
++                last = after;
++            }
++            catch (Exception ex) { failure = ex; }
++        }
++        Action<int, int> handler = Changed;
++        info.AddEventHandler(player, handler);
++        detach.Add(() => info.RemoveEventHandler(player, handler));
++    }
++
+     // A summon may die and leave the room before the next decision frame.
+@@ -120,3 +155,3 @@ public sealed class DeathProbe : IDisposable
+         if (Read(creature, "IsAlive") is not bool alive || Read(creature, "IsDead") is not bool dead ||
+-            alive == dead || (settled && dead != member.Dead))
++            alive == dead || (settled && (dead != member.Dead || member.Saved)))
+             throw new InvalidOperationException("Unconfirmed death or revival");
+@@ -127,3 +162,5 @@ public sealed class DeathProbe : IDisposable
+         if (member.Escaped) throw new InvalidOperationException("Life event after escape");
+-        if (member.Dead == dead) throw new InvalidOperationException("Invalid death/revival sequence");
++        if (member.Saved ? dead : member.Dead == dead)
++            throw new InvalidOperationException("Invalid death/revival sequence");
++        member.Saved = false;
+         member.Dead = dead;
+diff --git a/src/Sts2.NativeSim.Core/PersistentNativeCombatEnvironment.cs b/src/Sts2.NativeSim.Core/PersistentNativeCombatEnvironment.cs
+index 664b3e2..3b0eda9 100644
+--- a/src/Sts2.NativeSim.Core/PersistentNativeCombatEnvironment.cs
++++ b/src/Sts2.NativeSim.Core/PersistentNativeCombatEnvironment.cs
+@@ -203,3 +203,3 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
+             (request.Seed is not ("SPIRETEST1" or "SPIRETEST2") &&
+-             !System.Text.RegularExpressions.Regex.IsMatch(request.Seed, @"\ASPIRE(?:VAL[0-4][0-9]|TRAIN(?:0[0-35-8]|1[1-58-9]|2[135])|P[0-4][0-9]{2}|X0[0-4][0-9])\z")) ||
++             !System.Text.RegularExpressions.Regex.IsMatch(request.Seed, @"\ASPIRE(?:VAL[0-4][0-9]|TRAIN(?:0[0-35-8]|1[1-58-9]|2[135])|P[0-4][0-9]{2}|X0[0-4][0-9]|Y[01][0-9]{2})\z")) ||
+             request.Encounter != "first" || request.Enemies != null || request.RngCounters != null ||
+@@ -208,3 +208,4 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
+         Validate(request);
+-        if (_probe != null || _rewardCompletion != null || _pendingChoice != null)
++        if (_probe != null || _rewardCompletion != null || _pendingChoice != null ||
++            _pendingRewardsSet != null || _pendingRewardSelection != null)
+             throw new ProtocolException("invalid_state", "Pending native work");
+@@ -394,4 +395,6 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
+             }
++            var opening = action.Kind == "choose_map" && _runStage == "combat" && PlayerAlive() && !CombatContinues()
++                ? _probe?.OpeningEnemies() : null;
+             var result = Capture(new { kind = action.Kind, action_id = actionId, elapsed_ms = timer.Elapsed.TotalMilliseconds,
+-                history_length = _history.Count, enemy_summons = _probe?.TakeEnemySummons() });
++                history_length = _history.Count, enemy_summons = _probe?.TakeEnemySummons(), opening_enemies = opening });
+             if (_runStage == "combat" && (result.Terminated || !CombatContinues()))
+@@ -400,2 +403,4 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
+                 var outcomes = _probe.Finish();
++                if (opening != null && (opening.Length == 0 || outcomes.Any(o => o.outcome != "defeated")))
++                    throw new InvalidOperationException("Unconfirmed opening victory");
+                 if (_eventId == "BATTLEWORN_DUMMY" && !result.Terminated)
+@@ -1103,3 +1108,10 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
+             _runStage = "shop"; _merchantRoom = room;
+-            _merchantInventory = ReflectionTools.Invoke(room, "GetLocalInventory")!;
++            object inventory = ReflectionTools.Invoke(room, "GetLocalInventory")!;
++            if (_merchantInventory != null)
++            {
++                if (!ReferenceEquals(_merchantInventory, inventory) || _continuationTask == null)
++                    throw new InvalidOperationException("Unconfirmed Lord's Parasol inventory");
++                await WaitForDecisionOrCompletionAsync();
++            }
++            _merchantInventory = inventory;
+             foreach (object entry in MerchantEntries()) MerchantEntryIdentity(entry);
+@@ -1126,6 +1138,9 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
+         await (Task)ReflectionTools.Invoke(_manager!, "StartTurn", turn, null)!;
+-        if (ReflectionTools.Get(_pcs!, "TurnNumber") is not 1 ||
+-            ReflectionTools.Get(_pcs!, "Phase")?.ToString() != "Play" ||
+-            !PlayerAlive() || !Alive("Enemies"))
+-            throw new InvalidOperationException("Unconfirmed first player decision");
++        string? phase = ReflectionTools.Get(_pcs!, "Phase")?.ToString();
++        bool openingWin = _eventId == null && phase == "None" && !CombatContinues() &&
++            ReflectionTools.Get(room, "RoomType")?.ToString() is "Monster" or "Elite";
++        if (ReflectionTools.Get(_pcs!, "TurnNumber") is not 1 || !PlayerAlive() ||
++            !openingWin && (phase != "Play" || !Alive("Enemies")))
++            throw new InvalidOperationException($"Unconfirmed first player decision: turn {ReflectionTools.Get(_pcs!, "TurnNumber")}, " +
++                $"phase {ReflectionTools.Get(_pcs!, "Phase")}, player alive {PlayerAlive()}, enemies alive {Alive("Enemies")}");
+         _entered++;
+@@ -1524,2 +1539,6 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
+             throw new ProtocolException("invalid_action", $"Event option {optionIndex} is not selectable.");
++        // The native confirm button calls RunManager.Abandon. Neither confirming
++        // nor cancelling on behalf of the policy is a campaign transition.
++        if (_eventId == "TRIAL" && ReflectionTools.Get(option, "TextKey") is "TRIAL.pages.REJECT.options.DOUBLE_DOWN")
++            throw new ProtocolException("unsupported_choice", "Trial Double Down requires an Abandon Run confirmation");
+         object? roomBefore = _runMode ? ReflectionTools.Get(_run!, "CurrentRoom") : null;
+@@ -1965,3 +1984,4 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
+         if (current is { } identity) { _merchantEntryIdentities[entry] = identity; return identity; }
+-        if (_merchantEntryIdentities.TryGetValue(entry, out (string Kind, string? ModelId) prior)) return prior;
++        if (ReflectionTools.Get(entry, "IsStocked") is false && _merchantEntryIdentities.TryGetValue(entry, out var prior))
++            return prior;
+         throw new ProtocolException("unsupported_shop_entry", $"Native merchant entry '{type}' is not connected.");
+@@ -1969,2 +1989,38 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
+
++    // Lord's Parasol schedules PurchaseEverything without awaiting it on room
++    // entry. Remember each item's identity before consumption and resume the
++    // actual native task through any relic, potion or card removal prompts.
++    private static void BeginParasol(object __0)
++    {
++        var env = _activeEnvironment!;
++        if (!env._runMode || env._runStage != "map" || env._merchantInventory != null ||
++            env._continuationTask != null || env._pendingChoice != null || env._pendingRewardsSet != null ||
++            !ReferenceEquals(ReflectionTools.Get(__0, "Player"), env._player))
++            throw new InvalidOperationException("Unexpected Lord's Parasol purchase");
++        env._merchantInventory = __0;
++        foreach (object entry in env.MerchantEntries()) env.MerchantEntryIdentity(entry);
++        env._choiceBegun = new(TaskCreationOptions.RunContinuationsAsynchronously);
++        env._removalsBeforeParasol = env.RemovalCount();
++    }
++
++    private static void TrackParasol(Task __result)
++    {
++        var env = _activeEnvironment!;
++        env._continuationTask = env.FinishParasolAsync(__result);
++    }
++
++    private int _removalsBeforeParasol;
++    private int RemovalCount() => (int)ReflectionTools.Get(ReflectionTools.Get(_player!, "ExtraFields")!,
++        "CardShopRemovalsUsed")!;
++
++    private async Task FinishParasolAsync(Task purchase)
++    {
++        await purchase.ConfigureAwait(false);
++        int removed = RemovalCount() - _removalsBeforeParasol;
++        if (removed == 0) return;
++        if (removed != 1) throw new InvalidOperationException("Unconfirmed Lord's Parasol removal count");
++        // The normal NMerchantCardRemoval callback marks the slot used.
++        ReflectionTools.Invoke(ReflectionTools.Get(_merchantInventory!, "CardRemovalEntry")!, "SetUsed");
++    }
++
+     private object VisibleInventory() => new
+@@ -2151,10 +2207,9 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
+         _choiceBegun = new(TaskCreationOptions.RunContinuationsAsynchronously);
+-        Task selection = (Task)ReflectionTools.Invoke(synchronizer, "SelectLocalReward", reward)!;
+-        _pendingRewardSelection = new(top, reward, offer, childIndex >= 0);
+-        _continuationTask = selection;
+-        Task completed = await Task.WhenAny(selection, _choiceBegun.Task).ConfigureAwait(false);
+-        if (completed != selection) { await _choiceBegun.Task.ConfigureAwait(false); return; }
+-        await selection.ConfigureAwait(false);
+-        _continuationTask = null; _choiceBegun = null; _rewardSelectionIndex = null;
+-        await FinalizeCustomRewardSelectionAsync();
++        // Selecting a relic can open a card picker or another native reward set.
++        // Suspend the parent before invocation, even if the child opens synchronously.
++        _pendingRewardSelection = new(top, _pendingRewardsSet, offer, childIndex >= 0, _pendingRewardSelection);
++        _pendingRewardsSet = null;
++        _continuationTask = (Task)ReflectionTools.Invoke(synchronizer, "SelectLocalReward", reward)!;
++        await WaitForDecisionOrCompletionAsync();
++        if (_continuationTask == null) await FinalizeCustomRewardSelectionAsync();
+     }
+@@ -2164,3 +2219,6 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
+         PendingRewardSelection pending = _pendingRewardSelection ?? throw new ProtocolException("invalid_state", "No custom reward selection is pending.");
+-        _pendingRewardSelection = null;
++        if (_pendingChoice != null || _pendingRewardsSet != null || _continuationTask != null)
++            throw new ProtocolException("invalid_state", "Reward selection completed with an unresolved prompt");
++        _rewardSelectionIndex = null;
++        _pendingRewardSelection = pending.Parent;
+         object synchronizer = ReflectionTools.Get(ReflectionTools.GetStatic(T("MegaCrit.Sts2.Core.Runs.RunManager"), "Instance")!, "RewardsSetSynchronizer")!;
+@@ -2171,7 +2229,6 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
+         }
+-        bool complete = (bool)ReflectionTools.Get(_pendingRewardsSet!, "AllRewardsSuccessfullySelected")!;
++        bool complete = (bool)ReflectionTools.Get(pending.Set, "AllRewardsSuccessfullySelected")!;
+         if (complete)
+         {
+-            await pending.OfferTask.ConfigureAwait(false);
+-            _pendingRewardsSet = null; _continuationTask = null; _choiceBegun = null;
++            await ResumeRewardOfferAsync(pending.OfferTask);
+         }
+@@ -2179,2 +2236,3 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
+         {
++            _pendingRewardsSet = pending.Set;
+             _continuationTask = pending.OfferTask;
+@@ -2189,5 +2247,15 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
+         object synchronizer = ReflectionTools.Get(ReflectionTools.GetStatic(T("MegaCrit.Sts2.Core.Runs.RunManager"), "Instance")!, "RewardsSetSynchronizer")!;
++        _pendingRewardsSet = null;
++        _choiceBegun = new(TaskCreationOptions.RunContinuationsAsynchronously);
+         ReflectionTools.Invoke(synchronizer, "SkipLocalRewardsSet");
+-        await offer.ConfigureAwait(false);
+-        _pendingRewardsSet = null; _pendingRewardSelection = null; _continuationTask = null; _choiceBegun = null;
++        await ResumeRewardOfferAsync(offer);
++    }
++
++    private async Task ResumeRewardOfferAsync(Task offer)
++    {
++        _continuationTask = offer;
++        _choiceBegun ??= new(TaskCreationOptions.RunContinuationsAsynchronously);
++        await WaitForDecisionOrCompletionAsync();
++        if (_continuationTask == null && _pendingRewardSelection != null)
++            await FinalizeCustomRewardSelectionAsync();
+     }
+@@ -2564,5 +2632,9 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
+         // combat-outcome hooks; removing them would change the native death/reward path.
+-        // SoulNexus.AfterDeath is a state transition hook.
++        // Keep SoulNexus.AfterDeath's unsubscribe. Only its scene query is redirected.
+         // The Background property accessors on Crusher and Rocket return a presentation-only
+         // scene node that is never written to game state; those are safe to stub.
++        var purchase = T("MegaCrit.Sts2.Core.Models.Relics.LordsParasol").GetMethod("PurchaseEverything",
++            BindingFlags.NonPublic | BindingFlags.Instance)!;
++        P(purchase, nameof(BeginParasol));
++        Po(purchase, nameof(TrackParasol));
+         Type crusher = T("MegaCrit.Sts2.Core.Models.Monsters.Crusher");
+@@ -2602,2 +2674,3 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
+     private static bool SkipVoid() => false;
++    private static TNode? NoCreatureNode<TNode>(object? room, object creature) where TNode : class => null;
+     private static bool SkipObject(ref object? __result) { __result = null; return false; }
+@@ -2792,2 +2865,3 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
+         Install("Commands.CardCmd+<Transform>d__13");
++        Install("Models.Monsters.SoulNexus", "AfterDeath");
+     }
+@@ -2801,5 +2875,19 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
+         var operand = typeof(TCode).GetField("operand")!;
+-        int on = 0, off = 0;
++        int on = 0, off = 0, nodeReads = 0;
++        bool nexus = original.DeclaringType!.Name == "SoulNexus";
+         foreach (var instruction in instructions)
+         {
++            // Preserve the original null-node branch and every death callback.
++            // The campaign host has no NCombatRoom to receive the callvirt.
++            if (nexus && operand.GetValue(instruction) is MethodInfo lookup && lookup.Name == "GetCreatureNode")
++            {
++                if (!Equals(opcode.GetValue(instruction), System.Reflection.Emit.OpCodes.Callvirt) ||
++                    lookup.IsStatic || lookup.DeclaringType?.Name != "NCombatRoom" ||
++                    lookup.ReturnType.Name != "NCreature" || lookup.GetParameters() is not [{ ParameterType.Name: "Creature" }])
++                    throw new InvalidOperationException($"Changed creature node lookup in {original}");
++                nodeReads++;
++                opcode.SetValue(instruction, System.Reflection.Emit.OpCodes.Call);
++                operand.SetValue(instruction, typeof(PersistentNativeCombatEnvironment).GetMethod(
++                    nameof(NoCreatureNode), BindingFlags.Static | BindingFlags.NonPublic)!.MakeGenericMethod(lookup.ReturnType));
++            }
+             if (operand.GetValue(instruction) is MethodInfo getter &&
+@@ -2821,2 +2909,3 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
+         {
++            "SoulNexus" => (0, 0),
+             "<AfterRemoved>d__14" => (0, 2),
+@@ -2827,3 +2916,3 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
+         };
+-        if ((on, off) != expected)
++        if ((on, off) != expected || nodeReads != (nexus ? 1 : 0))
+             throw new InvalidOperationException($"Changed presentation branches in {original.DeclaringType}");
+@@ -2961,3 +3050,3 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
+         await WaitForDecisionOrCompletionAsync();
+-        if (_pendingRewardSelection is not null && _pendingChoice is null)
++        if (_pendingRewardSelection is not null && _continuationTask == null)
+         {
+@@ -3767,3 +3856,4 @@ public sealed class PersistentNativeCombatEnvironment : IDisposable
+         CombatSnapshot? CombatSnapshot = null);
+-    private sealed record PendingRewardSelection(object TopReward, object SelectedReward, Task OfferTask, bool IsLinked);
++    private sealed record PendingRewardSelection(object TopReward, object Set, Task OfferTask, bool IsLinked,
++                                                  PendingRewardSelection? Parent);
+     private sealed class PendingNativeChoice(

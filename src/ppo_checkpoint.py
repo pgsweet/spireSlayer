@@ -12,7 +12,7 @@ from .training import act_policy, ppo
 from .training.act_one import _require
 from .training.storage import unique_fields
 from tests.check_divine_catalog import BUILD
-from tests.check_linked_build import ACT_PIN, CAMPAIGN_PIN, PRE_FAST_CAMPAIGN
+from tests.check_linked_build import ACT_PIN, CAMPAIGN_PIN, PRE_ENCOUNTERS_CAMPAIGN, PRE_FAST_ACT, PRE_FAST_CAMPAIGN
 
 LIMIT = 2500
 REPEATS = 2
@@ -30,9 +30,10 @@ def _json(value):
     return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
 
 
-def _spec(campaign=CAMPAIGN_PIN, *, extended=False, relic_bonus=False, overflow=False):
+def _spec(campaign=CAMPAIGN_PIN, *, extended=False, relic_bonus=False, overflow=False, attention=False):
     spec = dict(schema=1, learning=ppo.VERSION, policy=act_policy.MENU_VERSION, build=BUILD,
-                campaign=campaign, evaluation=ACT_PIN, reward="campaign-progress-v1",
+                campaign=campaign, evaluation=ACT_PIN if campaign == CAMPAIGN_PIN else PRE_FAST_ACT,
+                reward="campaign-progress-v1",
                 maps=act_worker.TRAINING_POOL, repeats=REPEATS, retries=RETRIES,
                 interval=INTERVAL, holdouts=act_worker.HOLDOUTS, assessment_draw=measurements.DRAW)
     if extended:
@@ -42,18 +43,26 @@ def _spec(campaign=CAMPAIGN_PIN, *, extended=False, relic_bonus=False, overflow=
                     campaign_interval=CAMPAIGN_INTERVAL, campaign_draw=CAMPAIGN_DRAW)
         if overflow:
             spec["extra_reserves"] = act_worker.PPO_RESERVES - RETRIES
+    if attention:
+        spec.update(schema=4 if extended else 3, learning=ppo.ATTENTION_VERSION,
+                    policy=act_policy.ATTENTION_VERSION, outcome_weight=ppo.OUTCOME_WEIGHT)
     return _json(spec)
 
 
-def _specs():
+def _specs(attention=False):
     """Canonical checkpoint specs keyed by the recording host and training options."""
+    if attention:
+        return {(CAMPAIGN_PIN, expanded, bonus, overflow):
+                _spec(extended=expanded, relic_bonus=bonus, overflow=overflow, attention=True)
+                for expanded, bonus, overflow in ((False, False, False), (True, False, False),
+                                                   (True, True, False), (True, False, True), (True, True, True))}
     specs = {(host, False, False, False): _spec(host) for host in CAMPAIGN_HOSTS}
     # Earlier hosts did not support expanded maps or campaign assessments.
-    for host in (PRE_FAST_CAMPAIGN, CAMPAIGN_PIN):
+    for host in (PRE_FAST_CAMPAIGN, PRE_ENCOUNTERS_CAMPAIGN, CAMPAIGN_PIN):
         for bonus in (False, True):
             specs[host, True, bonus, False] = _spec(host, extended=True, relic_bonus=bonus)
-    for bonus in (False, True):
-        specs[CAMPAIGN_PIN, True, bonus, True] = _spec(extended=True, relic_bonus=bonus, overflow=True)
+            if host != PRE_FAST_CAMPAIGN:
+                specs[host, True, bonus, True] = _spec(host, extended=True, relic_bonus=bonus, overflow=True)
     return specs
 
 
@@ -61,7 +70,7 @@ def _saved_spec(db, run, n):
     """Validate the active learner under the write transaction before updating it."""
     row = db.execute("SELECT spec FROM learners WHERE run=? AND n=? AND id=(SELECT max(id) FROM learners)",
                      (run, n)).fetchone()
-    _require(row and row[0] in _specs().values(), "Stale PPO checkpoint")
+    _require(row and (row[0] in _specs().values() or row[0] in _specs(True).values()), "Stale PPO checkpoint")
     return row[0]
 
 
@@ -121,11 +130,13 @@ def validate_batch(run, n, retry, cases, *, history=None):
         return dict(curriculum=attempts[:width].count(0), replacements=sum(attempts))
 
 
-def summary(n, retry, cases, metrics, plan=None):
+def summary(n, retry, cases, metrics, plan=None, *, attention=False):
     """Results describe the frozen collector, before this update's optimizer step."""
     steps = sum(c["steps"] for c in cases)
-    _require(isinstance(metrics, dict) and set(metrics) == set(METRICS)
+    expected = set(METRICS) | ({"outcome_loss"} if attention else set())
+    _require(isinstance(metrics, dict) and set(metrics) == expected
              and all(type(x) in (int, float) and math.isfinite(x) for x in metrics.values())
+             and (not attention or metrics["outcome_loss"] >= 0)
              and type(metrics["decisions"]) is int and 0 < metrics["decisions"] <= steps,
              "Invalid PPO statistics")
     first = [c["acts"][0] for c in cases]
@@ -192,8 +203,9 @@ class Checkpoints:
                       plan=dict(extended=False))
         if extended:
             record["plan"] = dict(extended=True, relic_bonus=relic_bonus, pickups=pickups, **counts)
-        stats = summary(n, retry, cases, metrics, record.get("plan"))
-        spec = _spec(extended=extended, relic_bonus=relic_bonus, overflow=retry > RETRIES)
+        attention = type(state.actor) is act_policy.AttentionPolicy
+        stats = summary(n, retry, cases, metrics, record["plan"], attention=attention)
+        spec = _spec(extended=extended, relic_bonus=relic_bonus, overflow=retry > RETRIES, attention=attention)
         raw = _json(record)
         payload = ppo.pack(state)
         actor = act_policy.pack(state.actor)
@@ -211,6 +223,7 @@ class Checkpoints:
                 db.execute("INSERT INTO learners(n,spec,state,digest,run) VALUES (?,?,?,?,?)", data)
             else:
                 previous = _saved_spec(db, run, n - 1)
+                _require(previous in _specs(attention).values(), "Cannot change PPO model on resume")
                 changed = db.execute("UPDATE learners SET n=?, spec=?, state=?, digest=? WHERE run=? AND n=? AND spec=?",
                                      (*data, n - 1, previous))
                 _require(changed.rowcount == 1, "Stale PPO checkpoint")
@@ -220,12 +233,17 @@ class Checkpoints:
 
     def assess(self, run, n, fingerprint, rows):
         _require(n % INTERVAL == 0, "Unexpected PPO assessment")
-        raw = _json(rows)
         with closing(self._connect()) as db, db:
-            # A stopped evaluation can finish under the unchanged Act 1 host after an upgrade.
             db.execute("BEGIN IMMEDIATE")
             spec = _saved_spec(db, run, n)
-            stats = _assessment(n, rows, full=json.loads(spec)["schema"] == 2 and n % CAMPAIGN_INTERVAL == 0)
+            saved = json.loads(spec)
+            full = "campaign_interval" in saved and n % CAMPAIGN_INTERVAL == 0
+            stats = _assessment(n, rows, full=full)
+            # A pending panel can outlive an upgrade. Bind the actual evaluation
+            # hosts to the report without rewriting the original collector spec.
+            if saved["evaluation"] != ACT_PIN:
+                rows = dict(evaluation=ACT_PIN, campaign_host=CAMPAIGN_PIN if full else None, rows=rows)
+            raw = _json(rows)
             changed = db.execute("UPDATE batches SET assessment=?, assessment_digest=? "
                                  "WHERE run=? AND n=? AND fingerprint=? AND assessment IS NULL",
                                  (raw, _digest(run, n, spec, raw, fingerprint), run, n, fingerprint))
@@ -254,7 +272,7 @@ class Checkpoints:
                 # The same read transaction verified this blob against its original batch.
                 raw, = db.execute("SELECT actor FROM batches WHERE run=? AND n=?", (run, n)).fetchone()
                 actor = act_policy.unpack(raw)
-            _require(type(actor) is act_policy.MenuPolicy, "Unexpected PPO actor")
+            _require(type(actor) is type(state.actor), "Unexpected PPO actor")
             for weights in actor._parameters():
                 weights.flags.writeable = False
             return run, n, actor
@@ -269,7 +287,8 @@ class Checkpoints:
             _require(row is not None, "Missing PPO state")
             run, last, spec, payload, digest = row
             schedule(run, last, 0)
-            specs = _specs()
+            attention = type(payload) is bytes and payload.startswith(ppo._ATTENTION_TAG)
+            specs = _specs(attention)
             _require(spec in specs.values() and digest == _digest(run, last, spec, "", payload), "Invalid PPO state")
             state = ppo.unpack(payload)
             history, assessments = [], []
@@ -307,15 +326,22 @@ class Checkpoints:
                 counts = validate_batch(run, n, retry, cases, history=history if extended else None)
                 if extended:
                     _require(counts.items() <= plan.items(), "Mismatched PPO curriculum counts")
-                history.append(summary(n, retry, cases, record["metrics"], plan))
+                history.append(summary(n, retry, cases, record["metrics"], plan, attention=attention))
                 if n == last:
                     _require(batch_spec == spec and sha256(act_policy.pack(state.actor)).digest() == fingerprint,
                              "Changed PPO actor or host")
                 if report is not None:
                     _require(frozen is not None and check == _digest(run, n, batch_spec, report, fingerprint),
                              "Invalid PPO assessment")
-                    assessments.append(_assessment(n, json.loads(report, object_pairs_hook=unique_fields),
-                                                   full=extended and n % CAMPAIGN_INTERVAL == 0))
+                    full = extended and n % CAMPAIGN_INTERVAL == 0
+                    rows = json.loads(report, object_pairs_hook=unique_fields)
+                    if isinstance(rows, dict) and "evaluation" in rows:
+                        _require(rows.keys() == {"evaluation", "campaign_host", "rows"}
+                                 and CAMPAIGN_HOSTS[index] != CAMPAIGN_PIN and rows["evaluation"] == ACT_PIN
+                                 and rows["campaign_host"] == (CAMPAIGN_PIN if full else None),
+                                 "Invalid resumed assessment host")
+                        rows = rows["rows"]
+                    assessments.append(_assessment(n, rows, full=full))
                 else:
                     _require(check is None and (n == last or frozen is None), "Missing PPO assessment")
             _require(len(history) == last, "Incomplete PPO history")
