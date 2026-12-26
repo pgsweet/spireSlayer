@@ -10,10 +10,12 @@ from types import SimpleNamespace
 
 import numpy as np
 
-from . import act_policy as act, ppo_net
+from . import act_policy as act, attention, ppo_net
 from .act_one import _require
 
 VERSION = "ppo-v1"
+ATTENTION_VERSION = "ppo-v2"
+OUTCOME_WEIGHT = 0.1
 EPOCHS = 3
 MINIBATCH = 256
 LEARNING_RATE = 0.0001
@@ -32,6 +34,11 @@ _TAG = VERSION.encode().ljust(8, b"\0")
 _CRITIC = act._HIDDEN + 1
 _PARAMETERS = (act.MENU_BYTES - len(act._MENU_HEADER)) // 8 + _CRITIC
 STATE_BYTES = _HEADER.size + act.MENU_BYTES + 8 * (_CRITIC + 2 * _PARAMETERS) + 32
+_ATTENTION_TAG = ATTENTION_VERSION.encode().ljust(8, b"\0")
+_AUXILIARY = (attention.VALUE + 1, 4)  # value, fight survival, act clear, victory
+_AUX_SIZE = int(np.prod(_AUXILIARY))
+_V5_PARAMETERS = (attention.POLICY_BYTES - len(act._ATTENTION_HEADER)) // 8 + _AUX_SIZE
+ATTENTION_BYTES = _HEADER.size + attention.POLICY_BYTES + 8 * (_AUX_SIZE + 2 * _V5_PARAMETERS) + 32
 
 
 @dataclass
@@ -46,10 +53,12 @@ class State:
         return (*self.actor._parameters(), self.critic)
 
     def validate(self):
-        _require(type(self.actor) is act.MenuPolicy and
-                 self.actor._topology() == (act.MENU_INPUTS, act._HIDDEN, act.ACTIONS)
+        larger = type(self.actor) is act.AttentionPolicy
+        topology = (act.ATTENTION_INPUTS, attention.HIDDEN) if larger else (act.MENU_INPUTS, act._HIDDEN)
+        _require(type(self.actor) in (act.MenuPolicy, act.AttentionPolicy) and
+                 self.actor._topology() == (*topology, act.ACTIONS)
                  and type(self.step) is int and 0 <= self.step < 2**63
-                 and type(self.critic) is np.ndarray and self.critic.shape == (_CRITIC,),
+                 and type(self.critic) is np.ndarray and self.critic.shape == (_AUXILIARY if larger else (_CRITIC,)),
                  "Invalid PPO state")
         params = self.parameters()
         _require(len(params) == len(self.first) == len(self.second), "Invalid PPO optimizer size")
@@ -62,8 +71,8 @@ class State:
 
 def initialize(actor):
     """Start a fresh optimizer. Do not attach training state to the supplied policy."""
-    _require(type(actor) is act.MenuPolicy, "PPO requires a v4 policy")
-    critic = np.zeros(_CRITIC)
+    _require(type(actor) in (act.MenuPolicy, act.AttentionPolicy), "Expected a PPO policy")
+    critic = np.zeros(_AUXILIARY if type(actor) is act.AttentionPolicy else _CRITIC)
     params = (*actor._parameters(), critic)
     state = State(deepcopy(actor), critic, *(tuple(np.zeros_like(w) for w in params) for _ in range(2)))
     state.validate()
@@ -73,27 +82,31 @@ def initialize(actor):
 def pack(state):
     """Fixed-width, checksummed actor, critic and Adam moments in little-endian order."""
     state.validate()
-    data = b"".join([_HEADER.pack(_TAG, state.step), act.pack(state.actor),
+    tag = _ATTENTION_TAG if type(state.actor) is act.AttentionPolicy else _TAG
+    data = b"".join([_HEADER.pack(tag, state.step), act.pack(state.actor),
                      *(w.astype("<f8", copy=False).tobytes() for w in (state.critic, *state.first, *state.second))])
     return data + sha256(data).digest()
 
 
 def unpack(data):
-    _require(type(data) is bytes and len(data) == STATE_BYTES and data.startswith(_TAG)
+    larger = type(data) is bytes and data.startswith(_ATTENTION_TAG)
+    _require(type(data) is bytes and len(data) == (ATTENTION_BYTES if larger else STATE_BYTES)
+             and (larger or data.startswith(_TAG))
              and sha256(memoryview(data)[:-32]).digest() == data[-32:], "Invalid PPO checkpoint")
     _, step = _HEADER.unpack_from(data)
-    start = _HEADER.size + act.MENU_BYTES
+    start = _HEADER.size + (attention.POLICY_BYTES if larger else act.MENU_BYTES)
     actor = act.unpack(data[_HEADER.size:start])
-    values = np.frombuffer(data, "<f8", count=_CRITIC + 2 * _PARAMETERS, offset=start).astype(np.float64, copy=True)
-    critic = values[:_CRITIC]
+    size = _AUX_SIZE if larger else _CRITIC
+    count = _V5_PARAMETERS if larger else _PARAMETERS
+    values = np.frombuffer(data, "<f8", count=size + 2 * count, offset=start).astype(np.float64, copy=True)
+    critic = values[:size].reshape(_AUXILIARY if larger else (_CRITIC,))
     offsets = np.cumsum([w.size for w in actor._parameters()])
 
     def moments(block):
         return tuple(v.reshape(w.shape) for v, w in
                      zip(np.split(block, offsets), (*actor._parameters(), critic), strict=True))
 
-    state = State(actor, critic, moments(values[_CRITIC:_CRITIC + _PARAMETERS]),
-                  moments(values[_CRITIC + _PARAMETERS:]), step)
+    state = State(actor, critic, moments(values[size:size + count]), moments(values[size + count:]), step)
     state.validate()
     return state
 
@@ -146,6 +159,7 @@ class Prepared:
     rewards: list
     menus: list
     pickups: tuple
+    outcomes: list | None = None
 
     def __len__(self):
         return len(self.samples)
@@ -179,8 +193,10 @@ def prepare(case, fingerprint, packet, actor, critic):
     from . import rollout
     frozen = SimpleNamespace(actor=actor, critic=critic)
     samples = []
-    path = rollout.unpack(case, fingerprint, packet, frozen, samples=samples)
-    return Prepared(fingerprint, critic.copy(), samples, [row[2] for row in path], _menus(path), relic_pickups(path))
+    outcomes = [] if isinstance(actor, act.AttentionPolicy) else None
+    path = rollout.unpack(case, fingerprint, packet, frozen, samples=samples, outcomes=outcomes)
+    return Prepared(fingerprint, critic.copy(), samples, [row[2] for row in path], _menus(path),
+                    relic_pickups(path), outcomes)
 
 
 def _menus(path):
@@ -230,6 +246,16 @@ def _loss(batch, advantage, target):
     return metrics, dlogits, dvalue
 
 
+def _outcome_loss(logits, labels):
+    """Binary cross entropy on observed results only. Targets never enter the actor."""
+    mask = labels != -1
+    count = mask.sum()
+    error = np.logaddexp(0, logits) - labels * logits
+    loss = error[mask].sum() / count
+    probability = np.exp(-np.logaddexp(0, -logits))
+    return loss, (probability - labels) * mask * (OUTCOME_WEIGHT / count)
+
+
 def _adam(state, grads):
     norm = sqrt(sum((g * g).sum() for g in grads))
     _require(np.isfinite(norm), "Nonfinite PPO gradient")
@@ -262,8 +288,14 @@ def update(state, trajectories, seed, cancelled, *, extended=False, relic_bonus=
              "Expected on-policy PPO trajectories")
     rng = np.random.default_rng(seed)
     samples, advantages = [], []
+    larger = type(state.actor) is act.AttentionPolicy
+    labels = []
     fingerprint = None
     for path in trajectories:
+        if larger:
+            _require(isinstance(path, Prepared) and isinstance(path.outcomes, list)
+                     and len(path.outcomes) == len(path), "Missing PPO outcomes")
+            labels.extend(path.outcomes)
         if isinstance(path, Prepared):
             _check_cancel(cancelled)
             fingerprint = fingerprint or sha256(act.pack(state.actor)).hexdigest()
@@ -284,6 +316,11 @@ def update(state, trajectories, seed, cancelled, *, extended=False, relic_bonus=
             values.append(sample.value)
         advantages.extend(_advantages(path, values, extended=extended, relic_bonus=relic_bonus))
 
+    if larger:
+        labels = np.asarray(labels)
+        _require(labels.shape == (len(samples), 3) and labels.dtype.kind == "i"
+                 and np.isin(labels[:, 0], [-1, 0, 1]).all() and np.isin(labels[:, 1:], [0, 1]).all(),
+                 "Invalid PPO outcomes")
     adv = np.asarray(advantages)
     targets = adv + np.array([s.value for s in samples])
     std = adv.std()
@@ -291,20 +328,28 @@ def update(state, trajectories, seed, cancelled, *, extended=False, relic_bonus=
         adv = (adv - adv.mean()) / std
     result = deepcopy(state)
     totals = np.zeros(4)
+    auxiliary = 0.0
+    batch_type = attention.Batch if larger else ppo_net.Batch
     seen = 0
     for _ in range(EPOCHS):
         order = rng.permutation(len(samples))
         epoch_kl = 0.0
         for indices in np.array_split(order, (len(order) + MINIBATCH - 1) // MINIBATCH):
             _check_cancel(cancelled)
-            batch = ppo_net.Batch(result, [samples[i] for i in indices])
+            batch = batch_type(result, [samples[i] for i in indices])
             metrics, dlogits, dvalue = _loss(batch, adv[indices], targets[indices])
             if not seen:
                 _require(metrics[3] < 1e-8, "PPO rollout probability mismatch")
             totals += metrics * len(indices)
             epoch_kl += metrics[3] * len(indices)
             seen += len(indices)
-            _adam(result, batch.backward(dlogits, dvalue))
+            if larger:
+                loss, gradient = _outcome_loss(batch.outcomes, labels[indices])
+                auxiliary += loss * len(indices)
+                grads = batch.backward(dlogits, dvalue, gradient)
+            else:
+                grads = batch.backward(dlogits, dvalue)
+            _adam(result, grads)
         # Measure drift over a complete pass. A single unusual minibatch must
         # never keep the remaining trajectories from contributing a gradient.
         if epoch_kl / len(samples) > MAX_KL:
@@ -312,4 +357,6 @@ def update(state, trajectories, seed, cancelled, *, extended=False, relic_bonus=
     _check_cancel(cancelled)
     result.validate()
     report = dict(zip(("policy_loss", "value_loss", "entropy", "kl"), map(float, totals / seen), strict=True))
+    if larger:
+        report["outcome_loss"] = float(auxiliary / seen)
     return result, dict(report, decisions=len(samples))

@@ -19,6 +19,7 @@ from .two_fights import _name, _number
 VERSION = 2
 EMBEDDING_VERSION = act_embeddings.VERSION
 MENU_VERSION = 4
+ATTENTION_VERSION = 5
 KINDS = ROOM_KINDS + PROMPTS
 BITS = act_embeddings.WIDTH
 MAX_MENU = 128
@@ -46,6 +47,10 @@ _MENU_HEADER = b"ACT4MN\xf8\x7f"
 # Shared menu flag, native prompt purpose, minimum, maximum and number picked.
 MENU_INPUTS = INPUTS + 1 + len(PURPOSES) + 3
 MENU_BYTES = EMBEDDING_BYTES + 8 * _HIDDEN * (MENU_INPUTS - INPUTS)
+# V5 reserves additional belt capacity without moving a single legacy column or slot.
+EXTRA_POTIONS = 5
+ATTENTION_INPUTS = MENU_INPUTS + EXTRA_POTIONS * BITS
+_ATTENTION_HEADER = b"ACT5AT\xf8\x7f"
 
 
 class MenuPolicy(EmbeddingPolicy):
@@ -83,7 +88,41 @@ class MenuPolicy(EmbeddingPolicy):
         return hidden, probs
 
 
+class AttentionPolicy(MenuPolicy):
+    """PPO-only shared legal-action scorer. V4 remains the legacy learner."""
+
+    def __init__(self, seed):
+        from .attention import SHAPES
+        rng = np.random.default_rng(seed)
+        for name, shape in SHAPES.items():
+            scale = 1 if name == "_embeddings" else shape[0] ** -0.5
+            setattr(self, name, rng.normal(0, scale, shape) if name != "bias" else np.zeros(shape))
+
+    def _parameters(self):
+        from .attention import SHAPES
+        return tuple(getattr(self, name) for name in SHAPES)
+
+    def _topology(self):
+        from .attention import HIDDEN, SHAPES
+        for name, shape in SHAPES.items():
+            p = getattr(self, name)
+            _require(type(p) is np.ndarray and p.shape == shape and p.dtype == np.float64
+                     and np.isfinite(p).all(), "Invalid attention parameters")
+        return ATTENTION_INPUTS, HIDDEN, ACTIONS
+
+    def _readout(self, observation, legal_mask, *, prefix=None):
+        from .attention import Forward
+        _require(isinstance(observation, np.ndarray) and observation.shape == (ATTENTION_INPUTS,)
+                 and observation.dtype.kind in "iuf" and np.isfinite(observation).all()
+                 and isinstance(legal_mask, np.ndarray) and legal_mask.shape == (ACTIONS,)
+                 and legal_mask.dtype == np.bool_ and legal_mask.any(), "Invalid attention input")
+        result = Forward(self, observation[None, :], legal_mask[None, :])
+        return result.hidden[0], result.probs[0]
+
+
 def version(model):
+    if isinstance(model, AttentionPolicy):
+        return ATTENTION_VERSION
     if isinstance(model, MenuPolicy):
         return MENU_VERSION
     return EMBEDDING_VERSION if isinstance(model, EmbeddingPolicy) else VERSION
@@ -91,6 +130,9 @@ def version(model):
 
 def pack(model):
     """Preserve the legacy C-order float64 stream. Tag the extended layout."""
+    if type(model) is AttentionPolicy:
+        model._topology()
+        return _ATTENTION_HEADER + b"".join(p.astype("<f8", copy=False).tobytes() for p in model._parameters())
     inputs = MENU_INPUTS if isinstance(model, MenuPolicy) else INPUTS
     _require(type(model) in (NeuralPolicy, EmbeddingPolicy, MenuPolicy)
              and model._topology() == (inputs, _HIDDEN, ACTIONS)
@@ -103,6 +145,17 @@ def pack(model):
 
 def unpack(data):
     _require(type(data) is bytes, "Invalid Act weight payload")
+    if data.startswith(_ATTENTION_HEADER):
+        from .attention import POLICY_BYTES as size, SHAPES
+        _require(len(data) == size, "Invalid attention payload")
+        model = AttentionPolicy.__new__(AttentionPolicy)
+        offset = len(_ATTENTION_HEADER)
+        for name, shape in SHAPES.items():
+            values = np.frombuffer(data, "<f8", int(np.prod(shape)), offset)
+            setattr(model, name, values.astype(np.float64, copy=True).reshape(shape))
+            offset += values.nbytes
+        model._topology()
+        return model
     if len(data) == POLICY_BYTES:
         return NeuralPolicy.from_flat(np.frombuffer(data, "<f8"), INPUTS, _HIDDEN, ACTIONS)
     if len(data) == MENU_BYTES and data.startswith(_MENU_HEADER):
@@ -150,9 +203,10 @@ def _inventory(cards, items):
     return deck / 10, upgrades / 10, relics / 5
 
 
-def _context(state, embeddings=None, *, out=None):
+def _context(state, embeddings=None, *, out=None, extra=None):
     hp, maximum = _number(state["current_hp"]), _number(state["max_hp"])
-    _require(0 < hp <= maximum and state["deck"] and len(state["potions"]) <= MAX_POTIONS,
+    limit = MAX_POTIONS + (EXTRA_POTIONS if extra is not None else 0)
+    _require(0 < hp <= maximum and state["deck"] and len(state["potions"]) <= limit,
              "Invalid visible inventory")
     # Validate before caching: True and 1 otherwise produce equal tuple keys.
     cards = tuple((c["model_id"], _number(c["upgrades"])) for c in state["deck"])
@@ -167,8 +221,20 @@ def _context(state, embeddings=None, *, out=None):
     # Caller passes a slice of the fresh, zero-filled observation.
     for i, item in enumerate(state["potions"]):
         if item is not None:
-            rows[4 + i] = _identity(item)
+            if i < MAX_POTIONS:
+                rows[4 + i] = _identity(item)
+            else:
+                extra.reshape(-1, BITS)[i - MAX_POTIONS] = _identity(item)
     return out
+
+
+def potion_slot(i, offset):
+    if i >= MAX_POTIONS:
+        # Menu actions are mutually exclusive with combat, including sixth-enemy overflow.
+        return MENU + MAX_CARDS + MAX_POTIONS + (i - MAX_POTIONS) * (POTION_STRIDE + 1) + offset
+    if offset == POTION_STRIDE:
+        return MENU + MAX_CARDS + i
+    return POTION + i * POTION_STRIDE + offset
 
 
 def _potions(obs, slots, creatures):
@@ -185,8 +251,7 @@ def _potions(obs, slots, creatures):
             target = params["target_id"]
             _require(target is None or _number(target) in targets, "Unsupported potion target")
             offset = 1 if target is None else targets[target]
-        index = (POTION + i * POTION_STRIDE + offset if offset < POTION_STRIDE
-                 else MENU + MAX_CARDS + i)
+        index = potion_slot(i, offset)
         _require(slots[index] is None, "Ambiguous potion action")
         slots[index] = action["action_id"]
 
@@ -292,7 +357,7 @@ class Decision:
         _require(self.embeddings is (model if isinstance(model, EmbeddingPolicy) else None),
                  "Decision was encoded with different embeddings")
         if gradient is not None:
-            _require(isinstance(model, MenuPolicy), "Practice requires a v4 policy")
+            _require(type(model) is MenuPolicy, "Practice requires a v4 policy")
         if self.forced:
             # Categorical sampling still consumes a draw for a forced action.
             rng.random()
@@ -351,12 +416,14 @@ def _encode_decision(frame, legal, act_index, *, campaign=False, model=None, tra
             legal = _decision(frame, allow_prompt=True, act_index=act_index)
         _require(legal and not obs["terminal"], "Expected a live decision")
         shared = isinstance(model, MenuPolicy)
-        encoded = np.zeros(MENU_INPUTS if shared else INPUTS, dtype=np.float32)
+        attention = isinstance(model, AttentionPolicy)
+        encoded = np.zeros(ATTENTION_INPUTS if attention else MENU_INPUTS if shared else INPUTS, dtype=np.float32)
         vector = encoded[:INPUTS]
         slots = [None] * ACTIONS
         offset = linked.INPUTS
         embeddings = model if isinstance(model, EmbeddingPolicy) else None
-        _context(obs["visible"], embeddings if trace is None else trace, out=vector[offset:offset + _CONTEXT])
+        _context(obs["visible"], embeddings if trace is None else trace, out=vector[offset:offset + _CONTEXT],
+                 extra=encoded[MENU_INPUTS:] if attention else None)
         offset += _CONTEXT
         kind = obs["decision"]["kind"]
         extended = False
@@ -424,8 +491,9 @@ def _encode_decision(frame, legal, act_index, *, campaign=False, model=None, tra
                 choice = obs["outstanding_choice"]
                 purpose = card_purpose(choice, in_combat=obs.get("combat") is not None)
                 encoded[INPUTS + 1 + PURPOSES.index(purpose)] = 1
-                encoded[-3:] = (choice["min_select"] / MAX_MENU, choice["max_select"] / MAX_MENU,
-                                len(choice.get("selected_ids", [])) / MAX_MENU)
+                encoded[MENU_INPUTS - 3:MENU_INPUTS] = (choice["min_select"] / MAX_MENU,
+                                                       choice["max_select"] / MAX_MENU,
+                                                       len(choice.get("selected_ids", [])) / MAX_MENU)
         _require({s for s in slots if s is not None} == legal.keys() and np.isfinite(vector).all(),
                  "Incomplete policy menu")
         if kind == "custom_reward_choice" and None not in obs["visible"]["potions"]:

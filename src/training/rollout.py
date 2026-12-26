@@ -53,8 +53,10 @@ def _digest(case, weights, raw):
 class Recorder:
     """Attach each increase in cumulative fitness to the last decision with alternatives."""
 
-    def __init__(self):
+    def __init__(self, *, outcomes=False):
         self.rows = []
+        self.outcomes = outcomes
+        self._fight = []
         self._prior_acts = 0
         self._credited = 0
 
@@ -62,7 +64,19 @@ class Recorder:
         # Encoding now freezes nested state before the host advances, without
         # retaining a second tree of inventory, legal options and combat data.
         obs = _observation(frame["observation"], act)
-        self.rows.append([_JSON.encode(obs).encode("ascii"), action, 0])
+        row = [_JSON.encode(obs).encode("ascii"), action, 0]
+        if self.outcomes:
+            row.append(None)
+            if "combat" in obs:
+                self._fight.append(row)
+        self.rows.append(row)
+
+    def fight_result(self, won):
+        """Only called after the fight ledger and native terminal evidence agree."""
+        _require(type(won) is bool, "Missing fight result")
+        for row in self._fight:
+            row[3] = won
+        self._fight.clear()
 
     def _credit(self, total):
         _require(total >= self._credited, "PPO campaign progress decreased")
@@ -81,13 +95,15 @@ class Recorder:
 
     def pack(self, case, weights):
         # On a loss the final fight's verified kills and damage have not yet been credited.
-        _require(0 < len(self.rows) <= case["steps"], "Missing PPO decisions")
+        _require(0 < len(self.rows) <= case["steps"] and not self._fight, "Missing PPO decisions or fight result")
         self._credit(case["fitness"])
         # Only the reward was pending. Join the original v1 JSON arrays in one
         # allocation, leaving all escaping and number formatting to the encoder.
         parts = [b"["]
-        for i, (obs, action, reward) in enumerate(self.rows):
-            tail = f",{_JSON.encode(action)},{_JSON.encode(reward)}]"
+        for i, row in enumerate(self.rows):
+            obs, action, reward = row[:3]
+            outcome = "," + _JSON.encode(row[3]) if self.outcomes else ""
+            tail = f",{_JSON.encode(action)},{_JSON.encode(reward)}{outcome}]"
             parts.extend((b",[" if i else b"[", obs, tail.encode("ascii")))
         parts.append(b"]")
         raw = b"".join(parts)
@@ -97,7 +113,7 @@ class Recorder:
         return [len(raw), base64.b64encode(compressed).decode("ascii"), _digest(case, weights, raw)]
 
 
-def unpack(case, weights, packet, model, *, samples=None):
+def unpack(case, weights, packet, model, *, samples=None, outcomes=None):
     """Check bounded decompression, trial identity, all legal masks and the exact reward sum."""
     _require(isinstance(packet, list) and len(packet) == 3, "Invalid PPO packet")
     size, body, checksum = packet
@@ -116,17 +132,32 @@ def unpack(case, weights, packet, model, *, samples=None):
     _require(isinstance(rows, list) and 0 < len(rows) <= case["steps"], "Invalid PPO decision count")
     if samples is not None:
         from . import ppo_net
+    larger = isinstance(model if samples is None else model.actor, act_policy.AttentionPolicy)
     result = []
     previous = 0
+    lost = False
     for row in rows:
-        _require(isinstance(row, list) and len(row) == 3, "Invalid PPO step")
-        obs, action, reward = row
+        _require(isinstance(row, list) and len(row) == (4 if larger else 3), "Invalid PPO step")
+        obs, action, reward = row[:3]
         _require(isinstance(obs, dict) and isinstance(obs.get("run"), dict)
                  and isinstance(obs.get("decision"), dict) and isinstance(action, str)
                  and type(reward) is int and reward >= 0, "Invalid PPO evidence")
         index = obs["run"].get("act_index")
         _require(type(index) is int and previous <= index < len(case["acts"]), "Invalid PPO act")
         previous = index
+        if larger:
+            fight = row[3]
+            cleared = case["acts"][index]["cleared"]
+            _require(type(cleared) is bool and case["outcome"] in ("victory", "death")
+                     and (type(fight) is bool if "combat" in obs else fight is None)
+                     and (not lost or fight is False), "Invalid fight evidence")
+            if fight is False:
+                _require(not cleared and index == len(case["acts"]) - 1 and case["outcome"] == "death",
+                         "Fight loss contradicts campaign")
+                lost = True
+            if outcomes is not None:
+                # -1 excludes noncombat choices from the fight head only.
+                outcomes.append((-1 if fight is None else int(fight), int(cleared), int(case["outcome"] == "victory")))
         frame = dict(observation=obs, terminated=False, victory=False,
                      legal_actions=obs["decision"].get("legal_actions"))
         if samples is None:

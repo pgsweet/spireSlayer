@@ -1,0 +1,224 @@
+"""V5 shared legal-action attention. The collector and PPO use the same forward pass."""
+
+from math import prod
+
+import numpy as np
+
+from . import act_policy as act, act_embeddings as emb, act_map, linked_policy as linked
+from .act_one import _require
+
+HIDDEN = 192
+HEADS, WIDTH = 4, 16
+KEY = HEADS * WIDTH
+VALUE = HIDDEN + KEY
+BITS = emb.WIDTH
+_COMBAT = linked.INPUTS + act._CONTEXT
+_HAND = _COMBAT + (act.MAX_ENEMIES + 1) * 3 * BITS
+_CARDS = linked.HEADER + act.MAX_ENEMIES * linked.ENEMY_WIDTH
+_MAP = _COMBAT + act._COMBAT
+_MENU = _MAP + act_map.INPUTS
+_POTIONS = linked.INPUTS + 4 + 4 * BITS
+_CARD = BITS + 1 + linked.CARD_WIDTH
+_FOE = linked.ENEMY_WIDTH + 3 * BITS
+# Option identity first in all token types, then properties, then the actual target.
+_ITEM = max(_CARD, act._OPTION)
+_TOKEN = _ITEM + _FOE
+_BASE = np.r_[0:linked.HEADER, linked.INPUTS:_POTIONS, _COMBAT:_COMBAT + 3 * BITS,
+              act.INPUTS:act.MENU_INPUTS]
+_GLOBAL = len(_BASE) + BITS + _CARD + _FOE + 2 * act._OPTION
+_SPATIAL = act_map.INPUTS + act.MAX_MENU + 2
+_COMBAT_MODE, _MAP_MODE, _MENU_MODE, _SPHERE_MODE = range(4)
+_PLAY, _END, _DISCARD, _DRINK, _SELF, _TARGET, _OFFER, _COLUMN = range(8)
+_CELL = _COLUMN + act_map.ACTIONS
+
+# Ordered weight layout is part of the binary actor and optimizer format.
+SHAPES = dict(context=(_GLOBAL, HIDDEN), spatial=(_SPATIAL, HIDDEN), bias=(HIDDEN,),
+              token=(_TOKEN, KEY), kind=(_CELL + act.MAX_MENU, KEY), query=(HIDDEN, KEY),
+              state=(HIDDEN, KEY), mix=(KEY, KEY), score=(KEY,), _embeddings=emb._SHAPE)
+POLICY_BYTES = len(act._ATTENTION_HEADER) + 8 * sum(map(prod, SHAPES.values()))
+
+
+def _layout():
+    """Compile slot-to-observation gathers. No hand or enemy index is a learned feature."""
+    # Column 1 is the legacy two-room reward flag, always zero in campaign observations.
+    columns = np.full((4, act.ACTIONS, _TOKEN), 1, dtype=np.intp)
+    kinds = np.full((4, act.ACTIONS), -1, dtype=np.intp)
+    cards, enemies = [], []
+    for i in range(act.MAX_ENEMIES + 1):
+        if i == act.MAX_ENEMIES:
+            # The sixth living enemy uses otherwise idle menu columns in combat.
+            enemies.append(np.arange(_MENU, _MENU + _FOE))
+        else:
+            start = _COMBAT + (i + 1) * 3 * BITS
+            stats = linked.HEADER + i * linked.ENEMY_WIDTH
+            enemies.append(np.r_[start:start + 3 * BITS, stats:stats + linked.ENEMY_WIDTH])
+    for i in range(act.MAX_CARDS):
+        start = _HAND + i * (BITS + 1)
+        stats = _CARDS + i * linked.CARD_WIDTH
+        cards.append(np.r_[start:start + BITS + 1, stats:stats + linked.CARD_WIDTH])
+        for target in range(len(enemies) + 1):
+            slot = i * linked.STRIDE + target if target < linked.STRIDE else act.MENU + i
+            kinds[_COMBAT_MODE, slot] = _PLAY
+            columns[_COMBAT_MODE, slot, :_CARD] = cards[-1]
+            if target:
+                columns[_COMBAT_MODE, slot, _ITEM:] = enemies[target - 1]
+    kinds[_COMBAT_MODE, linked.END_TURN] = _END
+    for i in range(act.MAX_POTIONS + act.EXTRA_POTIONS):
+        start = _POTIONS + i * BITS if i < act.MAX_POTIONS else act.MENU_INPUTS + (i - act.MAX_POTIONS) * BITS
+        for offset in range(act.POTION_STRIDE + 1):
+            slot = act.potion_slot(i, offset)
+            kinds[_COMBAT_MODE, slot] = _DISCARD + min(offset, 3)
+            columns[_COMBAT_MODE, slot, :BITS] = np.arange(start, start + BITS)
+            if offset >= 3:
+                columns[_COMBAT_MODE, slot, _ITEM:] = enemies[offset - 3]
+    kinds[_MAP_MODE, act.MAP:act.MENU] = _COLUMN + np.arange(act_map.ACTIONS)
+    for i in range(act.MAX_MENU):
+        start = _MENU + i * act._OPTION
+        kinds[_MENU_MODE, act.MENU + i] = _OFFER
+        kinds[_SPHERE_MODE, act.MENU + i] = _CELL + i
+        columns[_MENU_MODE:, act.MENU + i, :act._OPTION] = np.r_[
+            start + len(act.KINDS):start + act._OPTION, start:start + len(act.KINDS)]
+    return columns, kinds, np.stack(cards), np.stack(enemies)
+
+
+_COLUMNS, _KINDS, _HAND_COLS, _ENEMY_COLS = _layout()
+
+
+class Forward:
+    """One query per head from the current state attends over ragged legal choices."""
+
+    def __init__(self, model, x, mask):
+        self.model = model
+        self.legal = np.nonzero(mask)
+        owner, slot = self.legal
+        self.starts = np.r_[0, np.flatnonzero(np.diff(owner)) + 1]
+        modes = np.where(x[:, 0], _COMBAT_MODE,
+                         np.where(x[:, act.INPUTS], _MENU_MODE,
+                                  np.where(mask[:, act.MAP:act.MENU].any(axis=1), _MAP_MODE, _SPHERE_MODE)))
+        self.kinds = _KINDS[modes[owner], slot]
+        _require((self.kinds >= 0).all() and not x[:, 1].any() and len(self.starts) == len(x),
+                 "Unexpected attention action")
+        self.cols = _COLUMNS[modes[owner], slot]
+        self.tokens = x[owner[:, None], self.cols]
+        g = self.inputs = np.zeros((len(x), _GLOBAL))
+        g[:, :len(_BASE)] = x[:, _BASE]
+        bottles = g[:, len(_BASE):len(_BASE) + BITS]
+        bottles[:] = x[:, _POTIONS:_COMBAT].reshape(len(x), -1, BITS).sum(axis=1)
+        bottles += x[:, act.MENU_INPUTS:].reshape(len(x), -1, BITS).sum(axis=1)
+        c = self.combat = np.flatnonzero(modes == _COMBAT_MODE)
+        if c.size:
+            start = len(_BASE) + BITS
+            g[c, start:start + _CARD] = x[c[:, None, None], _HAND_COLS].sum(axis=1, dtype=float) / 5
+            start += _CARD
+            g[c, start:start + _FOE] = x[c[:, None, None], _ENEMY_COLS].sum(axis=1, dtype=float) / 3
+        m = self.menus = np.flatnonzero(modes == _MENU_MODE)
+        if m.size:
+            options = x[m, _MENU:act.INPUTS].reshape(len(m), -1, act._OPTION)
+            self.counts = options.any(axis=2).sum(axis=1)
+            _require((self.counts > 0).all(), "Missing visible choices")
+            g[m, -2 * act._OPTION:-act._OPTION] = options.sum(axis=1, dtype=float) / self.counts[:, None]
+            # Keep the identities of already selected cards distinct from the rest.
+            self.selected = options[:, :, -1] * options[:, :, act.KINDS.index("choose_cards")]
+            g[m, -act._OPTION:] = np.einsum("ij,ijk->ik", self.selected, options, dtype=float)
+        base = g @ model.context + model.bias
+        self.spatial = []
+        for mode in (_MAP_MODE, _SPHERE_MODE):
+            ids = np.flatnonzero(modes == mode)
+            if not ids.size:
+                continue
+            if mode == _MAP_MODE:
+                features, region = x[ids, _MAP:_MENU], slice(0, act_map.INPUTS)
+            else:
+                board = x[ids, _MENU:act.INPUTS].reshape(len(ids), -1, act._OPTION)
+                features = np.column_stack((board[:, :, -1], board[:, 0, -3:-1]))
+                region = slice(act_map.INPUTS, None)
+            self.spatial.append((ids, features, region))
+            base[ids] += features @ model.spatial[region]
+        h = self.h = np.tanh(base)
+        self.keys = np.tanh(self.tokens @ model.token + model.kind[self.kinds])
+        self.q = (h @ model.query) / np.sqrt(WIDTH)
+        dots = (self.keys * self.q[owner]).reshape(-1, HEADS, WIDTH).sum(axis=2)
+        weights = np.exp(dots - np.maximum.reduceat(dots, self.starts, axis=0)[owner])
+        self.alpha = weights / self.reduce(weights)[owner]
+        self.pool = self.reduce(self.weighted(self.keys))
+        self.hidden = np.concatenate((h, self.pool), axis=1)
+        self.choices = np.tanh(self.keys + (h @ model.state + self.pool @ model.mix)[owner])
+        logits = self.choices @ model.score
+        scores = np.exp(logits - np.maximum.reduceat(logits, self.starts)[owner])
+        self.probs = np.zeros(mask.shape)
+        self.probs[self.legal] = scores / self.reduce(scores)[owner]
+        _require(np.isfinite(self.probs).all(), "Nonfinite attention logits")
+
+    def reduce(self, rows):
+        return np.add.reduceat(rows, self.starts, axis=0)
+
+    def weighted(self, rows):
+        return (rows.reshape(-1, HEADS, WIDTH) * self.alpha[:, :, None]).reshape(-1, KEY)
+
+
+class Batch(Forward):
+    """Differentiate through the candidate scores, normalized attention and shared embeddings."""
+
+    def __init__(self, state, samples):
+        from .ppo_net import _Table
+        self.critic = state.critic
+        self.mask = np.stack([s.mask for s in samples])
+        self.actions = np.arange(len(samples)), np.array([s.action for s in samples])
+        self.old = np.zeros(self.mask.shape)
+        self.old[self.mask] = np.concatenate([s.old for s in samples])
+        x = self.scratch = np.zeros((len(samples), act.ATTENTION_INPUTS))
+        for i, sample in enumerate(samples):
+            x[i, sample.cols] = sample.values
+        self.table = _Table(samples)
+        self.table.insert(x, state.actor._embeddings)
+        super().__init__(state.actor, x, self.mask)
+        predictions = self.hidden @ self.critic[:-1] + self.critic[-1]
+        self.values, self.outcomes = predictions[:, 0], predictions[:, 1:]
+
+    def backward(self, dlogits, dvalue, doutcomes):
+        model = self.model
+        owner = self.legal[0]
+        dv = np.column_stack((dvalue, doutcomes))
+        critic = np.vstack((self.hidden.T @ dv, dv.sum(axis=0)))
+        dh = dv @ self.critic[:-1].T
+        logits = dlogits[self.legal]
+        dscore = logits @ self.choices
+        dz = logits[:, None] * model.score * (1 - self.choices ** 2)
+        shared = self.reduce(dz)
+        dstate = self.h.T @ shared
+        dmix = self.pool.T @ shared
+        dp = dh[:, HIDDEN:] + shared @ model.mix.T
+        # Softmax derivative for each head, including the value path through the same keys.
+        diff = (self.keys - self.pool[owner]) * dp[owner]
+        ddot = self.alpha * diff.reshape(-1, HEADS, WIDTH).sum(axis=2)
+        scalar = np.repeat(ddot, WIDTH, axis=1)
+        dq = self.reduce(scalar * self.keys) / np.sqrt(WIDTH)
+        dquery = self.h.T @ dq
+        dk = (dz + self.weighted(dp[owner]) + scalar * self.q[owner]) * (1 - self.keys ** 2)
+        dkind = np.zeros_like(model.kind)
+        np.add.at(dkind, self.kinds, dk)
+        dtoken = self.tokens.T @ dk
+        dh = dh[:, :HIDDEN] + shared @ model.state.T + dq @ model.query.T
+        base = dh * (1 - self.h ** 2)
+        spatial = np.zeros_like(model.spatial)
+        for ids, features, region in self.spatial:
+            spatial[region] = features.T @ base[ids]
+        context = self.inputs.T @ base
+        table = self._embedding_gradient(base @ model.context.T, dk @ model.token[:BITS].T)
+        return context, spatial, base.sum(axis=0), dtoken, dkind, dquery, dstate, dmix, dscore, table, critic
+
+    def _embedding_gradient(self, g, item):
+        # Only inventory, hand and offer identity columns refer to trainable embeddings.
+        dx = self.scratch
+        dx[self.table.locations] = 0
+        dx[:, _BASE] = g[:, :len(_BASE)]
+        if self.combat.size:
+            start = len(_BASE) + BITS
+            dx[self.combat[:, None, None], _HAND_COLS[:, :BITS]] = g[self.combat, None, start:start + BITS] / 5
+        if self.menus.size:
+            m = self.menus
+            options = dx[:, _MENU:act.INPUTS].reshape(len(dx), -1, act._OPTION)
+            options[m] = (g[m, None, -2 * act._OPTION:-act._OPTION] / self.counts[:, None, None]
+                          + self.selected[:, :, None] * g[m, None, -act._OPTION:])
+        np.add.at(dx, (self.legal[0][:, None], self.cols[:, :BITS]), item)
+        return self.table.gradient(dx, self.model._embeddings)

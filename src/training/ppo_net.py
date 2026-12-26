@@ -95,7 +95,8 @@ def encode(state, frame, action):
     _require(old[slot] > 0, "Impossible PPO sample")
     if hidden.ndim == 2:
         hidden = hidden.mean(axis=0)
-    value = float(hidden @ state.critic[:-1] + state.critic[-1])
+    critic = state.critic[:, 0] if isinstance(state.actor, act.AttentionPolicy) else state.critic
+    value = float(hidden @ critic[:-1] + critic[-1])
     # An entire deck can contribute to one span. Clear it only once but
     # retain every contribution in order for the embedding gradient.
     for col in {r[0] for r in trace.refs}:
