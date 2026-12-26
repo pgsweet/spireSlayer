@@ -1492,9 +1492,10 @@ const ppoView = {
     }
     $("#ppoLearning").textContent = fmt(latest.decisions) + " decisions in update " + latest.update;
     renderRows("#ppoHistory", t.history.slice(-25).reverse().map((h) => [
-      h.update, h.fitness.toFixed(1), h.floor.toFixed(2), h.curriculum, h.pickups, h.relic_bonus ? "+2" : "Off",
+      h.update, h.fitness.toFixed(1), h.floor.toFixed(2), h.curriculum, h.pickups,
+      h.relic_offered ? h.relic_skipped + " / " + h.relic_offered : null, h.relic_bonus ? "+2" : "Off",
       fmt(h.decisions), fmt(h.steps),
-      h.entropy.toFixed(3), h.kl.toFixed(4), h.policy_loss.toFixed(4), h.value_loss.toFixed(4), h.retries,
+      h.entropy.toFixed(3), h.kl.toFixed(4), h.policy_loss.toFixed(4), h.value_loss.toFixed(4), h.replacements ?? h.retries,
     ]));
     const result = t.assessments.at(-1);
     show("#ppoScores", !!result);

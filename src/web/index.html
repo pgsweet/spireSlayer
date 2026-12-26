@@ -421,13 +421,14 @@
             <details>
               <summary>Recent updates <span id="ppoLearning"></span></summary>
               <p>Map revisits count games scheduled for later-act practice. Free relics count confirmed pickups.
+                Skips include treasure and reward groups left behind, excluding shops.
                 Fitness excludes the experimental bonus. Entropy measures how varied the policy's choices are.
                 KL estimates how much the policy changed in one update.</p>
               <div class="generation-scroll" tabindex="0">
                 <table aria-label="Latest 25 training updates">
                   <thead><tr>
                     <th>Update</th><th>Fitness</th><th>Act 1 floor</th><th>Map revisits</th><th>Free relics taken</th>
-                    <th>Relic bonus</th><th>Decisions</th><th>Steps</th>
+                    <th>Skipped / offered</th><th>Relic bonus</th><th>Decisions</th><th>Steps</th>
                     <th>Entropy</th><th>KL</th><th>Policy loss</th><th>Value loss</th><th>Retries</th>
                   </tr></thead>
                   <tbody id="ppoHistory"></tbody>

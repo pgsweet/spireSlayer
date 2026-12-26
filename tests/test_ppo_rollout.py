@@ -12,7 +12,7 @@ from unittest.mock import Mock, patch
 import numpy as np
 
 from src import act_worker as worker, benchmark_worker as bridge, campaign
-from src.training import act_policy as act, act_reward, rollout
+from src.training import act_policy as act, act_reward, ppo, rollout
 from tests.check_act_pilot import BUILD
 from tests.test_act_map import frame_for
 from tests.test_act_policy import card_prompt, visible
@@ -59,6 +59,38 @@ class RolloutTests(TestCase):
         with self.assertRaises(InterruptedError):
             worker.run_rollouts(lanes, self.model, [(seed, draw)], self.fail, stopped)
         launch.assert_not_called()
+
+    def test_prepared_replay_matches_raw_update_and_refuses_stale_critic_or_actor(self):
+        record = rollout.Recorder()
+        for frame in (visible(combat_frame()), visible(frame_for()), visible(rewards()), card_prompt()):
+            record.record(frame, frame["legal_actions"][0]["action_id"], 0)
+        case = dict(steps=4, fitness=360, acts=[{}])
+        packet = record.pack(case, self.header[4])
+        state = ppo.initialize(self.model)
+        state.critic[:] = np.linspace(-0.5, 0.5, len(state.critic))
+        raw = rollout.unpack(case, self.header[4], packet, self.model)
+        actor = ppo._frozen(self.weights, self.header[4])
+        ready = ppo.prepare(case, self.header[4], packet, actor, state.critic)
+        for extended, bonus in ((False, False), (True, False), (True, True)):
+            def learn(path):
+                return ppo.update(state, [path], 51, Event(), extended=extended, relic_bonus=bonus)
+            a, x = learn(raw)
+            b, y = learn(ready)
+            self.assertEqual(x, y)
+            self.assertEqual(ppo.pack(a), ppo.pack(b))
+        state.critic[0] += 1
+        with self.assertRaisesRegex(ValueError, "Stale"):
+            learn(ready)
+        state.critic[:] = ready.critic
+        state.actor._b1[0] += 1
+        with self.assertRaisesRegex(ValueError, "Stale"):
+            learn(ready)
+        with self.assertRaises(ValueError):
+            ppo._frozen(self.weights, "0" * 64)
+        bad = rollout.Recorder()
+        bad.record(card_prompt(), "not-offered", 0)
+        with self.assertRaises(ValueError):
+            ppo.prepare(case, self.header[4], bad.pack(case, self.header[4]), actor, state.critic)
 
     def test_forced_rewards_flow_to_previous_choice_and_total_exactly(self):
         record = rollout.Recorder()
@@ -218,6 +250,11 @@ class RolloutTests(TestCase):
         self.assertEqual(completed, [(1, 2, draw + 1), (2, 2, draw)])
         self.assertEqual([(case["seed"], case["draw"]) for case, path in rows], schedule)
         self.assertTrue(all(len(path) == 1 for case, path in rows))
+        state = ppo.initialize(self.model)
+        prepared = worker.run_rollouts(lanes, self.model, schedule, progress, Event(), critic=state.critic)
+        self.assertEqual([case for case, _ in rows], [case for case, _ in prepared])
+        old, new = [ppo.update(state, [p for _, p in result], 78, Event())[0] for result in (rows, prepared)]
+        self.assertEqual(ppo.pack(old), ppo.pack(new))
         other = campaign_case(seed, draw + 1, 0, track=True)
         self.enterContext(patch.object(lanes, "send", return_value=[other, self.header[4], self.packet(other)]))
         progress = Mock()

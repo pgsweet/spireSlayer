@@ -76,7 +76,7 @@ function extendedRun(extra = {}) {
   return { update, run_id: 9, status: "completed", extended: true, relic_bonus: false, campaign_interval: 100,
     history: [{ update, fitness: 200, games: 40, floor: 12, bosses: 33, clears: 28, act3: 3, victories: 1,
       decisions: 6000, steps: 9000, retries: 0, entropy: 0.6, kl: 0.001, policy_loss: -0.02, value_loss: 0.1,
-      extended: true, relic_bonus: false, pickups: 80, curriculum: 8 }],
+      extended: true, relic_bonus: false, pickups: 80, curriculum: 8, relic_offered: 97, relic_skipped: 5 }],
     assessments: [{ update, valid: 50, invalid: 0, wins: 35, bosses: 45, floor: 15, kills: 18 }],
     campaign_assessments: [], ...extra };
 }
@@ -85,6 +85,7 @@ test("A legacy PPO checkpoint offers 1,000 more updates and budgets both future 
   const saved = extendedRun({ extended: false });
   delete saved.history[0].extended;
   const { $, requests, submit } = fixture(saved);
+  assert.equal($("#ppoHistory").children[0].children[5].textContent, "5 / 97");
   $("#startPpo").onclick();
   assert.equal($("#ppoSettings").hidden, false);
   assert.equal($("#ppoExtended").checked, true);

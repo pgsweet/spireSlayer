@@ -2,11 +2,12 @@
 
 import base64
 from contextlib import ExitStack, contextmanager
-from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, ThreadPoolExecutor, wait
 from hashlib import sha256
 from itertools import product
 import json
 from math import prod
+import multiprocessing
 import os
 import re
 
@@ -63,6 +64,7 @@ class _Lanes:
         self.workers = workers
         self.lanes = []
         self.stack = ExitStack()
+        self.encoders = None
 
     def recycle(self, index, error=None):
         lane = self.lanes[index]
@@ -72,6 +74,19 @@ class _Lanes:
         else:
             lane["stack"].__exit__(type(error), error, error.__traceback__)
         lane["count"] = 0
+
+    def replay_pool(self, payload):
+        # One frozen actor per batch. The next batch cannot start until every
+        # encoder returns. No game worker receives this local shared buffer.
+        if self.encoders is None:
+            from .training.ppo import init_encoder
+            context = multiprocessing.get_context("spawn")
+            self.buffer = context.RawArray("B", act.MENU_BYTES)
+            self.encoders = self.stack.enter_context(ProcessPoolExecutor(
+                max_workers=min(4, self.workers), mp_context=context,
+                initializer=init_encoder, initargs=(self.buffer,)))
+        memoryview(self.buffer).cast("B")[:] = payload
+        return self.encoders
 
     def send(self, index, request):
         # One task per lane at a time, even when trials finish out of order.
@@ -300,7 +315,7 @@ def run_practice(runtime, population, seed, draw, progress, cancelled):
     return _run_trials(runtime, dict(enumerate(population)), draw, progress, cancelled, (seed,), practice=True)
 
 
-def run_rollouts(runtime, model, schedule, progress, cancelled, *, reserves=()):
+def run_rollouts(runtime, model, schedule, progress, cancelled, *, reserves=(), critic=None):
     """Play independent draws using one frozen policy. Preserve schedule order for training."""
     _require(isinstance(runtime, _Lanes) and runtime.campaign and runtime.lanes
              and type(model) is act.MenuPolicy and isinstance(schedule, (list, tuple))
@@ -317,7 +332,10 @@ def run_rollouts(runtime, model, schedule, progress, cancelled, *, reserves=()):
     _require(len(order) == len(pairs) * (1 + len(reserves)), "Duplicate PPO draw")
     fallback = {draw: batch[i] for prev, batch in zip((pairs, *reserves), reserves)
                 for i, (_, draw) in enumerate(prev)}
-    rows = _run_trials(runtime, {0: model}, None, progress, cancelled, (), rollouts=pairs, fallback=fallback)
+    rows = _run_trials(runtime, {0: model}, None, progress, cancelled, (), rollouts=pairs, fallback=fallback,
+                       critic=critic)
+    if critic is not None:
+        rows = [(case, pending.result()) for case, pending in rows]
     return sorted(rows, key=lambda row: order[row[0]["draw"]])
 
 
@@ -332,7 +350,7 @@ def run_ppo_holdout(lanes, model, draw, progress, cancelled):
 
 
 def _run_trials(runtime, models, draw, progress, cancelled, seeds, *, practice=False, rollouts=None,
-                ppo_eval=False, fallback=None):
+                ppo_eval=False, fallback=None, critic=None):
     """Schedule validated slots and maps, preserving the original slot for single-model panels."""
     lanes = runtime if isinstance(runtime, _Lanes) else None
     if cancelled.is_set():
@@ -353,6 +371,9 @@ def _run_trials(runtime, models, draw, progress, cancelled, seeds, *, practice=F
         weights = {slot: snapshot(model) for slot, model in models.items()}
 
     evidence = bool(rollouts or practice)
+    if critic is not None:
+        from .training.ppo import prepare_shared
+        encoders = lanes.replay_pool(weights[0][2])
     extension = PPO_EVAL if ppo_eval else None
     if evidence:
         extension = rollout.VERSION if rollouts else PRACTICE
@@ -378,11 +399,6 @@ def _run_trials(runtime, models, draw, progress, cancelled, seeds, *, practice=F
                 lanes.recycle(index, exc)
             if ppo_eval:
                 return dict(seed=seed, outcome="invalid")
-            if fallback and trial_draw in fallback:
-                # Only native exchange failures can consume a preassigned spare.
-                # A malformed reply or invalid trajectory still stops the update.
-                new_seed, new_draw = fallback[trial_draw]
-                return execute(index, new_seed, network, new_draw)
             raise TrialFailure(seed, trial_draw, network) from exc
         _require(isinstance(reply, list) and len(reply) == (3 if evidence else 2) and reply[1] == expected,
                  "Wrong Act weight digest returned by restricted worker")
@@ -393,6 +409,8 @@ def _run_trials(runtime, models, draw, progress, cancelled, seeds, *, practice=F
         _require((case["seed"], case["draw"], case["network"]) == (seed, trial_draw, network),
                  "Wrong Act case returned by restricted worker")
         if rollouts:
+            if critic is not None:
+                return case, encoders.submit(prepare_shared, case, expected, reply[2], critic)
             return case, rollout.unpack(case, expected, reply[2], models[network])
         return (case, _unpack_gradient(case, expected, reply[2])) if practice else case
 
@@ -412,19 +430,30 @@ def _run_trials(runtime, models, draw, progress, cancelled, seeds, *, practice=F
             for future in [pool.submit(lanes.recycle, i) for i in range(workers)]:
                 future.result()
         pending = {}
+        retries = []
         available = list(range(workers))
         while len(cases) < total:
             if cancelled.is_set():
                 raise InterruptedError
             while available and len(cases) + len(pending) < total:
                 index = available.pop()
-                pending[pool.submit(execute, index, *next(schedule))] = index
+                args = retries.pop() if retries else next(schedule)
+                pending[pool.submit(execute, index, *args)] = index
             done, _ = wait(pending, return_when=FIRST_COMPLETED)
             for future in done:
                 index = pending.pop(future)
+                try:
+                    result = future.result()
+                except TrialFailure as failure:
+                    if not fallback or failure.draw not in fallback:
+                        raise
+                    # Park this failed process until the next batch. Put its
+                    # preassigned spare on the next warm lane to finish.
+                    seed, new_draw = fallback[failure.draw]
+                    retries.append((seed, failure.network, new_draw))
+                    continue
                 if not grouped or lanes.lanes[index]["count"] < LANE_LIMIT:
                     available.append(index)
-                result = future.result()
                 if cancelled.is_set():
                     raise InterruptedError
                 cases.append(result)

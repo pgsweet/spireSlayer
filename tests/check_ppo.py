@@ -85,7 +85,9 @@ def compare_bonus(root, run, directory, updates):
                 _require(ppo.pack(job.state) == ppo.pack(job.store.load()[1]), "Comparison learner changed on load")
                 rows = act_worker.run_ppo_holdout(lanes, job.state.actor, store.CAMPAIGN_DRAW,
                                                     lambda *_: None, Event())
-                report[name] = dict(seconds=times, pickups=sum(r["pickups"] for r in job.history[start:]),
+                totals = {k: sum(r[k] for r in job.history[start:])
+                          for k in ("pickups", "relic_offered", "relic_skipped", "replacements")}
+                report[name] = dict(seconds=times, **totals,
                                     panel=store.campaign_summary(job.update, rows))
         return dict(start=start, updates=updates, games_per_arm=updates * store.GAMES, arms=report)
 

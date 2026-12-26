@@ -114,7 +114,11 @@ def summary(n, retry, cases, metrics, plan=None):
              "Invalid PPO statistics")
     first = [c["acts"][0] for c in cases]
     late = {i: sorted({c["seed"] for c in cases if len(c["acts"]) >= i}) for i in (2, 3)}
-    return dict(update=n, games=len(cases), steps=steps, retries=retry, _late=late,
+    # Track skippable groups separately from confirmed bonus-eligible pickups.
+    offers = {}
+    if all("metrics" in c for c in cases):
+        offers = {k: sum(c["metrics"][k] for c in cases) for k in ("relic_offered", "relic_skipped")}
+    return dict(update=n, games=len(cases), steps=steps, retries=retry, _late=late, **offers,
                 fitness=sum(c["fitness"] for c in cases) / (10 * len(cases)),
                 floor=sum(len(a["route"]) for a in first) / len(cases),
                 bosses=sum(a["route"][-1]["point_type"] == "Boss" for a in first),

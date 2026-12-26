@@ -154,6 +154,24 @@ of reward choices against the earlier policy remains open.
 
 ### PPO training
 
+- [x] Compare five identical expanded updates (501–505, 200 complete
+  campaigns each arm) from disposable copies of the archived update 500.
+  Before and after parallel replay and the minibatch changes, builds took
+  6.043 and 5.945 s. The first full update took 13.943 and 9.632 s.
+  Median warm update time including learning and saves fell from 9.687 to
+  6.317 s. Five updates took 54.019 and 35.129 s excluding build and reload.
+  All five packed learner hashes matched. Four cold and warm trajectories
+  matched exactly. Both schedules needed three replacement games for
+  unsupported native prompts or errors. The separate Act 1 benchmark
+  built in 5.954 s and took 45.382 s fresh, 4.849 s for the first pool,
+  0.898 s median warm (50.55×), 1.184 s median including breeding and saves.
+- [x] Compare the two-point bonus on disposable branches starting at 500.
+  Over three updates each, outcomes alone recorded 274 confirmed pickups
+  and the bonus recorded 264. On the 50-map campaign panel, outcomes alone
+  reached Act 3 four times (49 valid, 30 Act 1 wins), the bonus zero
+  (46 valid, 23 Act 1 wins). Neither cleared Act 3. These counts include
+  different opportunities and too few updates to establish a benefit.
+  Keep the optional bonus off by default.
 - [x] Resume from update 500 on disposable copies, sample 500 new seeds,
   revisit later-act training maps and credit noncombat decisions across
   fights. Checkpoint the optional two-point confirmed relic bonus per

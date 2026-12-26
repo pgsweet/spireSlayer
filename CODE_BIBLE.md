@@ -636,6 +636,15 @@ act order and exact reward totals before returning trials in schedule
 order. Ordinary, hybrid and frozen evaluations omit this packet.
 See [rollout regressions](tests/test_ppo_rollout.py).
 
+For training, each campaign pool owns up to four local encoder processes.
+They share a single snapshot of the batch weights and verify its hash before
+use. Restricted simulator workers still return only bounded JSON evidence.
+The encoder validates each complete trajectory and builds the sparse PPO
+samples in one pass while the next campaigns run. The learner checks actor
+and critic identity, joins in schedule order and rejects incomplete evidence.
+Frozen replay tools can still request decoded frames. A failed native trial
+parks its lane so another ready worker can handle that slot's reserved map.
+
 [PPO](src/training/ppo.py) uses the same v4 actor and a training-only
 scalar critic. [Minibatches](src/training/ppo_net.py) trace embedding
 lookups in the production encoder, then rebuild each lookup from current

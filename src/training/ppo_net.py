@@ -1,6 +1,7 @@
 """Batched differentiation of the existing v4 campaign policy and a scalar value head."""
 
 from dataclasses import dataclass
+from functools import cached_property, lru_cache
 
 import numpy as np
 
@@ -12,6 +13,11 @@ _START = act.INPUTS - act.MAX_MENU * act._OPTION
 _CANDIDATE = slice(_START, _START + act._OPTION)
 _POOL = slice(_START + act._OPTION, _START + 2 * act._OPTION)
 _WIDTH = np.arange(emb.WIDTH)
+
+
+@lru_cache(maxsize=2048)
+def _table_rows(kind, name):
+    return kind * emb._SHAPE[1] + emb._indices(name)
 
 
 class _Lookups:
@@ -52,6 +58,15 @@ class Sample:
     old: np.ndarray
     value: float
 
+    @cached_property
+    def lookups(self):
+        # Only indices and coefficients survive a shuffle. Values change every step.
+        groups = {}
+        targets = [groups.setdefault(col, len(groups)) for col, _, _, _ in self.refs]
+        indices = [_table_rows(kind, name) for _, kind, name, _ in self.refs]
+        weights = [weight for _, _, _, weight in self.refs]
+        return np.array(list(groups)), np.array(targets), np.array(indices), np.array(weights)
+
 
 def encode(state, frame, action):
     trace = _Lookups(state.actor)
@@ -82,33 +97,32 @@ class _Table:
     """Scatter repeated contributions into features and gather their adjoints."""
 
     def __init__(self, samples):
-        groups = {}
-        indices, coefficients, targets, kinds = [], [], [], []
-        for i, sample in enumerate(samples):
-            for col, kind, name, weight in sample.refs:
-                targets.append(groups.setdefault((i, col), len(groups)))
-                indices.append(emb._indices(name))
-                kinds.append(kind)
-                coefficients.append(weight)
-        self.target = np.array(targets)
-        self.indices = np.array(kinds)[:, None], np.array(indices)
-        self.weights = np.array(coefficients)[:, None]
-        owner, start = np.array(list(groups)).T
-        self.locations = owner[:, None], start[:, None] + _WIDTH
-        self.count = len(groups)
+        starts, targets, indices, coefficients = zip(*(s.lookups for s in samples))
+        counts = np.array(list(map(len, starts)))
+        offsets = counts.cumsum() - counts
+        owner = np.repeat(np.arange(len(samples)), counts)
+        self.locations = owner[:, None], np.concatenate(starts)[:, None] + _WIDTH
+        self.target = np.concatenate(targets) + np.repeat(offsets, list(map(len, targets)))
+        self.indices = np.concatenate(indices).ravel()
+        self.weights = np.concatenate(coefficients)[:, None]
 
     def insert(self, x, weights):
-        rows = weights[self.indices].reshape(-1, emb.WIDTH)
-        features = np.zeros((self.count, emb.WIDTH))
-        np.add.at(features, self.target, rows * self.weights)
+        table = weights.reshape(-1, weights.shape[-1])
+        rows = np.take(table, self.indices, axis=0).reshape(-1, emb.WIDTH)
+        rows *= self.weights
+        # Accumulate repeated destinations in reference order, one bin per scalar.
+        targets = self.target[:, None] * emb.WIDTH + _WIDTH
+        features = np.bincount(targets.ravel(), rows.ravel()).reshape(-1, emb.WIDTH)
         # The production encoder rounds every feature to float32 before projection.
         x[self.locations] = features.astype(np.float32)
 
     def gradient(self, dx, weights):
         rows = dx[self.locations][self.target] * self.weights
-        grad = np.zeros_like(weights)
-        np.add.at(grad, self.indices, rows.reshape(-1, emb._BLOCKS, weights.shape[-1]))
-        return grad
+        width = weights.shape[-1]
+        channels = rows.reshape(-1, width).T.copy()
+        grad = np.array([np.bincount(self.indices, channel, minlength=weights.size // width)
+                         for channel in channels])
+        return grad.T.reshape(weights.shape).copy()
 
 
 class Batch:
@@ -124,11 +138,14 @@ class Batch:
         # Both passes gather or scatter complete columns for dense products.
         x = self.scratch = np.zeros((len(samples), act.MENU_INPUTS), order="F")
         used = np.zeros(act.MENU_INPUTS, dtype=bool)
+        last = _START
         for i, s in enumerate(samples):
             x[i, s.cols] = s.values
             cols = s.cols
             if x[i, act.INPUTS]:
                 # Shared menus replace their raw option columns with the pool.
+                # Each visible option has a nonzero kind flag, even if masked.
+                last = max(last, cols[cols.searchsorted(act.INPUTS) - 1])
                 cols = cols[(cols < _START) | (cols >= act.INPUTS)]
             used[cols] = True
         self.table = _Table(samples)
@@ -136,7 +153,9 @@ class Batch:
         self.shared = shared = np.flatnonzero(x[:, act.INPUTS])
         if shared.size:
             # Spatial rows, including Crystal Sphere, retain their original encoding.
-            options = x[shared, _START:act.INPUTS].reshape(len(shared), act.MAX_MENU, act._OPTION)
+            width = (last - _START) // act._OPTION + 1
+            self.offer = slice(_START, _START + width * act._OPTION)
+            options = x[shared, self.offer].reshape(len(shared), width, act._OPTION)
             active = options.any(axis=2)
             self.visible = active.sum(axis=1)
             owner, slot = np.nonzero(self.mask[shared, act.MENU:])
@@ -144,7 +163,7 @@ class Batch:
             self.candidates = options[owner, slot]
             self.starts = np.flatnonzero(np.r_[True, np.diff(owner) != 0])
             self.counts = np.bincount(owner)
-            x[shared, _START:act.INPUTS] = 0
+            x[shared, self.offer] = 0
             x[shared, _POOL] = options.sum(axis=1) / self.visible[:, None]
             used[_POOL] |= x[shared, _POOL].any(axis=0)
         # Omit zero padding from dense products. Keep trainable zero inputs in the
@@ -192,7 +211,7 @@ class Batch:
             # Every visible option contributes to the mean, including masked picks.
             dw1[:, _CANDIDATE] += choice.T @ self.candidates
             pool = dz[self.shared] @ model._w1[:, _POOL] / self.visible[:, None]
-            options = dx[:, _START:act.INPUTS].reshape(len(dz), act.MAX_MENU, act._OPTION)
+            options = dx[:, self.offer].reshape(len(dz), -1, act._OPTION)
             options[self.shared] = pool[:, None, :]
             options[owners, self.legal[1] - act.MENU] += choice @ model._w1[:, _CANDIDATE]
         return dw1, dz.sum(axis=0), dw2, db2, self.table.gradient(dx, model._embeddings), dc

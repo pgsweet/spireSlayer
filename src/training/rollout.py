@@ -1,7 +1,6 @@
 """Transient PPO evidence from a validated, frozen campaign. No simulator state restores."""
 
 import base64
-from copy import deepcopy
 from hashlib import sha256
 import json
 import zlib
@@ -47,6 +46,16 @@ def _digest(case, weights, raw):
     return sha256(metadata + raw).hexdigest()
 
 
+def _snapshot(value):
+    # Native observations are decoded JSON trees. Only lists and dictionaries
+    # need independent storage, and there are no object graphs to memoize.
+    if type(value) is dict:
+        return {k: _snapshot(v) for k, v in value.items()}
+    if type(value) is list:
+        return [_snapshot(v) for v in value]
+    return value
+
+
 class Recorder:
     """Attach each increase in cumulative fitness to the last decision with alternatives."""
 
@@ -57,7 +66,7 @@ class Recorder:
 
     def record(self, frame, action, act):
         # Freeze nested inventory, legal options and combat state before the host advances.
-        self.rows.append([deepcopy(_observation(frame["observation"], act)), action, 0])
+        self.rows.append([_snapshot(_observation(frame["observation"], act)), action, 0])
 
     def _credit(self, total):
         _require(total >= self._credited, "PPO campaign progress decreased")
@@ -85,7 +94,7 @@ class Recorder:
         return [len(raw), base64.b64encode(compressed).decode("ascii"), _digest(case, weights, raw)]
 
 
-def unpack(case, weights, packet, model):
+def unpack(case, weights, packet, model, *, samples=None):
     """Check bounded decompression, trial identity, all legal masks and the exact reward sum."""
     _require(isinstance(packet, list) and len(packet) == 3, "Invalid PPO packet")
     size, body, checksum = packet
@@ -115,8 +124,14 @@ def unpack(case, weights, packet, model):
         previous = index
         frame = dict(observation=obs, terminated=False, victory=False,
                      legal_actions=obs["decision"].get("legal_actions"))
-        decision = act_policy.encode_act(frame, act_index=index, campaign=True, model=model)
-        _require(action in decision.slots and decision.mask.sum() > 1, "Invalid PPO action")
+        if samples is None:
+            decision = act_policy.encode_act(frame, act_index=index, campaign=True, model=model)
+            _require(action in decision.slots and decision.mask.sum() > 1, "Invalid PPO action")
+        else:
+            # This encoder validates the same observation and nonforced legal
+            # action while tracing the embedding references needed by PPO.
+            from . import ppo_net
+            samples.append(ppo_net.encode(model, frame, action))
         _require(obs == _observation(obs, index), "Unexpected data in PPO observation")
         result.append((frame, action, reward))
     _require(sum(r for _, _, r in result) == case["fitness"], "Mismatch in PPO rewards")

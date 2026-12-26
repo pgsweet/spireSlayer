@@ -76,7 +76,7 @@ class DashboardTests(TestCase):
         self.assertFalse((self.directory / "ppo-training.sqlite3").exists())
 
 
-def rollouts(lanes, actor, schedule, report, cancelled, *, reserves=()):
+def rollouts(lanes, actor, schedule, report, cancelled, *, reserves=(), critic=None):
     rows = []
     for i, (seed, draw) in enumerate(schedule):
         case = campaign_case(seed, draw, 0, track=True)
@@ -117,7 +117,8 @@ class TrainingTests(TestCase):
 
     def test_expanded_batch_only_replaces_failed_slots_and_validates_spares(self):
         self.job.extended = True
-        def replace(lanes, actor, schedule, report, cancelled, *, reserves):
+        def replace(lanes, actor, schedule, report, cancelled, *, reserves, critic):
+            self.assertEqual(critic.shape, (49,))
             self.assertEqual(len({s for batch in [schedule, *reserves] for s, _ in batch}), 160)
             chosen = schedule.copy()
             chosen[4] = reserves[1][4]
@@ -367,10 +368,10 @@ class TrainingTests(TestCase):
                 check_ppo.replay(None, 17, self.directory, [store.schedule(17, 2, 0)[0][1]])
 
     def test_retry_discard_and_resume_optimizer_exactly(self):
-        def retry(*args):
+        def retry(*args, **kwargs):
             if self.collect.call_count == 1:
                 raise act_worker.TrialFailure(*args[2][0], 0)
-            return rollouts(*args)
+            return rollouts(*args, **kwargs)
 
         self.collect.side_effect = retry
         with self.assertLogs("src.ppo_training", "WARNING"):
@@ -415,8 +416,8 @@ class TrainingTests(TestCase):
                 self.job._batch(None)
         self.assertEqual(ppo.pack(self.job.state), before)
 
-        def cancel(*args):
-            rows = rollouts(*args)
+        def cancel(*args, **kwargs):
+            rows = rollouts(*args, **kwargs)
             self.job.cancelled.set()
             return rows
 

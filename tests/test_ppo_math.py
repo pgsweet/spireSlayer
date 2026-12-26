@@ -46,6 +46,33 @@ class MathTests(TestCase):
             p = actor.probabilities(decision.vector, decision.mask)
             np.testing.assert_allclose(updated.probs[i], p, atol=1e-14, rtol=0)
 
+    def test_embedding_bins_match_ordered_scatter_after_shuffle_and_weight_change(self):
+        # Include a repeated inventory and the same sample twice in one minibatch.
+        samples = [self.samples[0], *reversed(self.samples)]
+        weights = self.rng.normal(size=self.state.actor._embeddings.shape)
+        actual = np.zeros((len(samples), act.MENU_INPUTS), dtype=np.float32)
+        expected = np.zeros_like(actual, dtype=np.float64)
+        dx = self.rng.normal(size=actual.shape)
+        grad = np.zeros_like(weights)
+        for i, sample in enumerate(samples):
+            for col, kind, name, coefficient in sample.refs:
+                idx = ppo_net.emb._indices(name)
+                span = slice(col, col + act.BITS)
+                expected[i, span] += weights[kind, idx].ravel() * coefficient
+                grad[kind, idx] += (dx[i, span] * coefficient).reshape(len(idx), -1)
+        table = ppo_net._Table(samples)
+        table.insert(actual, weights)
+        np.testing.assert_array_equal(actual, expected.astype(np.float32))
+        np.testing.assert_array_equal(table.gradient(dx, weights), grad)
+
+    def test_trailing_masked_option_still_changes_the_pooled_offer(self):
+        frame = card_prompt(7, lo=2, hi=3, selected=("6",))
+        sample = ppo_net.encode(self.state, frame, "choose_cards:q:pick:0")
+        batch = ppo_net.Batch(self.state, [sample])
+        self.assertFalse(batch.mask[0, act.MENU + 7])
+        self.assertEqual(batch.visible.tolist(), [8])
+        np.testing.assert_allclose(batch.probs, batch.old, atol=1e-14, rtol=0)
+
     def test_sparse_columns_and_gradients_survive_scratch_reuse(self):
         # Exercise both pooled menus and ordinary rows with zero-valued trainable lookups.
         self.state.actor._embeddings.fill(0)

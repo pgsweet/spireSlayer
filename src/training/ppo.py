@@ -2,9 +2,11 @@
 
 from copy import deepcopy
 from dataclasses import dataclass
+from functools import lru_cache
 from hashlib import sha256
 from math import sqrt
 from struct import Struct
+from types import SimpleNamespace
 
 import numpy as np
 
@@ -135,18 +137,69 @@ def relic_pickups(path):
     return tuple(picked)
 
 
+@dataclass
+class Prepared:
+    """Compact replay from a trusted local encoder. Never accepted from a game host."""
+    actor_hash: str
+    critic: np.ndarray
+    samples: list
+    rewards: list
+    menus: list
+    pickups: tuple
+
+    def __len__(self):
+        return len(self.samples)
+
+
+def init_encoder(buffer):
+    """Child process initializer. Cache only this pool's latest verified actor."""
+    global _actor_buffer
+    _actor_buffer = buffer
+    _shared_actor.cache_clear()
+
+
+@lru_cache(maxsize=1)
+def _shared_actor(fingerprint):
+    return _frozen(bytes(_actor_buffer), fingerprint)
+
+
+def _frozen(payload, fingerprint):
+    _require(sha256(payload).hexdigest() == fingerprint, "Changed replay policy")
+    actor = act.unpack(payload)
+    actor.freeze_embeddings()
+    return actor
+
+
+def prepare_shared(case, fingerprint, packet, critic):
+    return prepare(case, fingerprint, packet, _shared_actor(fingerprint), critic)
+
+
+def prepare(case, fingerprint, packet, actor, critic):
+    """Verify a worker packet and encode it once, in parallel with later simulations."""
+    from . import rollout
+    frozen = SimpleNamespace(actor=actor, critic=critic)
+    samples = []
+    path = rollout.unpack(case, fingerprint, packet, frozen, samples=samples)
+    return Prepared(fingerprint, critic.copy(), samples, [row[2] for row in path], _menus(path), relic_pickups(path))
+
+
+def _menus(path):
+    return [i for i, (frame, _, _) in enumerate(path) if frame["observation"].get("combat") is None]
+
+
 def _advantages(path, values, *, extended, relic_bonus):
     """Keep the raw trial rewards intact, including for the outcome-only control."""
-    rewards = [row[2] for row in path]
+    ready = isinstance(path, Prepared)
+    rewards = path.rewards.copy() if ready else [row[2] for row in path]
     if relic_bonus:
-        for i in relic_pickups(path):
+        for i in (path.pickups if ready else relic_pickups(path)):
             rewards[i] += RELIC_BONUS
     advantages = _gae(rewards, values)
     if extended:
         # For noncombat choices, use one lambda decay per such choice. Accumulate
         # intervening combat rewards undiscounted and bootstrap at the next menu.
         # Combat choices (including nested prompts) retain per-decision GAE.
-        menus = [i for i, (frame, _, _) in enumerate(path) if frame["observation"].get("combat") is None]
+        menus = path.menus if ready else _menus(path)
         if menus:
             totals = [sum(rewards[i:j]) for i, j in zip(menus, menus[1:] + [len(path)], strict=True)]
             advantages[menus] = _gae(totals, [values[i] for i in menus])
@@ -209,7 +262,17 @@ def update(state, trajectories, seed, cancelled, *, extended=False, relic_bonus=
              "Expected on-policy PPO trajectories")
     rng = np.random.default_rng(seed)
     samples, advantages = [], []
+    fingerprint = None
     for path in trajectories:
+        if isinstance(path, Prepared):
+            _check_cancel(cancelled)
+            fingerprint = fingerprint or sha256(act.pack(state.actor)).hexdigest()
+            _require(path.actor_hash == fingerprint and np.array_equal(path.critic, state.critic)
+                     and len(path) == len(path.rewards) > 0, "Stale PPO replay")
+            samples.extend(path.samples)
+            advantages.extend(_advantages(path, [s.value for s in path.samples],
+                                           extended=extended, relic_bonus=relic_bonus))
+            continue
         _require(isinstance(path, (tuple, list)) and path, "Empty PPO trajectory")
         values = []
         for row in path:

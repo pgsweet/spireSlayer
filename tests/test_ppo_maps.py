@@ -86,6 +86,8 @@ class MapTests(TestCase):
         with patch.object(rollout, "unpack", return_value=[]):
             rows = worker.run_rollouts(self.lanes, self.model, pairs, lambda *_: None, Event(), reserves=reserves)
         self.assertEqual(self.send.call_count, 3)
+        used = {request[0]: index for (index, request), _ in self.send.call_args_list}
+        self.assertNotEqual(used[s[0]], used[s[2]])
         self.assertEqual([(c["seed"], c["draw"]) for c, _ in rows], [(s[2], 3), (s[1], 2)])
         self.send.reset_mock()
         self.send.side_effect = RuntimeError("Unavailable")

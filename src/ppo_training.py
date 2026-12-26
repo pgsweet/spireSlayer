@@ -134,14 +134,12 @@ class PPOTraining:
                 self.phase, self.done, self.total, self.retry = "rollout", 0, store.GAMES, retry
             try:
                 schedule = store.schedule(self.run_id, n, retry, history=curriculum)
+                reserves = ([store.schedule(self.run_id, n, i, history=curriculum)
+                             for i in range(1, store.RETRIES + 1)] if self.extended else ())
+                rows = act_worker.run_rollouts(lanes, state.actor, schedule, report, self.cancelled,
+                                               reserves=reserves, critic=state.critic)
                 if self.extended:
-                    reserves = [store.schedule(self.run_id, n, i, history=curriculum)
-                                for i in range(1, store.RETRIES + 1)]
-                    rows = act_worker.run_rollouts(lanes, state.actor, schedule, report, self.cancelled,
-                                                   reserves=reserves)
                     retry = max(((case["draw"] - schedule[0][1]) // store.GAMES for case, _ in rows), default=0)
-                else:
-                    rows = act_worker.run_rollouts(lanes, state.actor, schedule, report, self.cancelled)
                 break
             except act_worker.TrialFailure as exc:
                 if self.extended or retry == store.RETRIES:
@@ -151,16 +149,18 @@ class PPOTraining:
         self._check_stop()
         cases = [case for case, _ in rows]
         store.validate_batch(self.run_id, n, retry, cases, history=curriculum)
-        trajectories = []
+        trajectories, pickups = [], 0
         for case, trajectory in rows:
-            _require(0 < len(trajectory) <= case["steps"]
-                     and sum(reward for _, _, reward in trajectory) == case["fitness"],
+            ready = isinstance(trajectory, ppo.Prepared)
+            rewards = trajectory.rewards if ready else [row[2] for row in trajectory]
+            _require(0 < len(trajectory) <= case["steps"] and sum(rewards) == case["fitness"],
                      "PPO reward evidence did not match campaign")
+            if self.extended:
+                pickups += len(trajectory.pickups if ready else ppo.relic_pickups(trajectory))
             trajectories.append(trajectory)
         with self.runs.lock:
             self._check_stop()
             self.phase = "learning"
-        pickups = sum(len(ppo.relic_pickups(path)) for path in trajectories) if self.extended else 0
         learned, stats = ppo.update(state, trajectories, [self.run_id, n], self.cancelled,
                                     extended=self.extended, relic_bonus=self.relic_bonus)
         _require(stats["decisions"] == sum(map(len, trajectories)) and learned.step > state.step,
