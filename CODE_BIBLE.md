@@ -33,8 +33,9 @@ legal mask and command labels. It compares snapshots up to the next
 request or pause. The log never supplies input. Test with live.test_audit
 and the compiled duplicate-card fixture in live.test_campaign_frames.
 
-With `live.play --plan-route`, [RoutePlanner](live/routes.py) belongs
-to one frozen companion session. It validates the real map through
+Dashboard Live Play enables [RoutePlanner](live/routes.py) for both
+PPO and Campaign, as does standalone `live.play --plan-route`. Each
+planner belongs to one frozen session. It validates the real map through
 live.advisor.decode, then encodes projected map choices one row at a
 time through the same act_policy encoder and sampler. Only map history,
 floor and legal destinations advance. A private draw per row keeps

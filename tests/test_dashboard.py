@@ -86,7 +86,7 @@ class DashboardTests(unittest.TestCase):
         opened = self.enterContext(patch.object(play, "game_open", return_value=False))
         launch = self.enterContext(patch.object(play, "launch_selected", return_value=("folder", "model", "game")))
         release = Event()
-        monitor = self.enterContext(patch.object(play, "monitor", side_effect=lambda *a: release.wait(5)))
+        monitor = self.enterContext(patch.object(play, "monitor", side_effect=lambda *a, **kw: release.wait(5)))
         self.addCleanup(release.set)
         host = f"pc.example.ts.net:{self.server.server_port}"
         self.server.phone = ("pc.example.ts.net", "owner")
@@ -109,7 +109,7 @@ class DashboardTests(unittest.TestCase):
         release.set()
         b.pilot.join(5)
         launch.assert_called_once_with(47, 11, 35)
-        monitor.assert_called_once_with("folder", "model", "game")
+        monitor.assert_called_once_with("folder", "model", "game", plan_route=True)
 
     def test_live_play_ppo_requires_current_or_assessed_update_and_local_idle_dashboard(self):
         from live import play
@@ -125,7 +125,7 @@ class DashboardTests(unittest.TestCase):
         launch = self.enterContext(patch.object(play, "launch_ppo", return_value=("folder", "actor", "game")))
         campaign = self.enterContext(patch.object(play, "launch_selected"))
         release = Event()
-        monitor = self.enterContext(patch.object(play, "monitor", side_effect=lambda *a: release.wait(5)))
+        monitor = self.enterContext(patch.object(play, "monitor", side_effect=lambda *a, **kw: release.wait(5)))
         self.addCleanup(release.set)
         self.assertEqual(self.post(valid, path)[0], 409)
         b.ppo.run_id, b.ppo.state = 57, object()
@@ -155,7 +155,7 @@ class DashboardTests(unittest.TestCase):
         release.set()
         b.pilot.join(5)
         launch.assert_called_once_with(57, 27)
-        monitor.assert_called_once_with("folder", "actor", "game")
+        monitor.assert_called_once_with("folder", "actor", "game", plan_route=True)
         self.assertEqual(self.post(older, path), (202, {"started": True}))
         b.pilot.join(5)
         launch.assert_called_with(57, 25)

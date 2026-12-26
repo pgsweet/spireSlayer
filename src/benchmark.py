@@ -158,7 +158,7 @@ class Benchmarks:
             session = launch(*selection)
             with self.runs.lock:
                 self.launching = False
-            play.monitor(*session)
+            play.monitor(*session, plan_route=True)
         except Exception:
             LOG.exception("Live Play failed for selection %s", selection)
             with self.runs.lock:

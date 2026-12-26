@@ -56,7 +56,8 @@ writes are disabled in this process.
 [PlayWithAudit.cmd](PlayWithAudit.cmd) turns on route planning and local
 logging. To plan without logging, launch with
 ` .\.venv\Scripts\python.exe -B -m live.play --plan-route `.
-The standard Play.cmd and dashboard keep their original per-room sampling.
+Dashboard launches plan and draw the route for both PPO and Campaign
+without enabling decision logging. Play.cmd still samples one room at a time.
 
 With **Observer 0.5.0** the plan appears directly on the map. Gold marks
 the next room and its connecting line. Turquoise follows the remaining

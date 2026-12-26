@@ -69,6 +69,11 @@ class LaunchTests(TestCase):
         packet = dict(request=str(uuid4()), frame=visible(frame_for()))
         reply = play.answer(packet, selected, np.random.default_rng(7))
         self.assertIn(reply["action_id"], ("choose_map:0:1", "choose_map:2:1"))
+        planned = play.answer(packet, selected, np.random.default_rng(7),
+                              planner=play.RoutePlanner(selected, seed=7))
+        first = planned["route"][0]
+        self.assertEqual(planned["action_id"], f"choose_map:{first['col']}:{first['row']}")
+        self.assertEqual(planned["route"][-1], dict(col=6, row=4))
         game.poll.return_value = 0
         play.monitor(folder, selected, game)
 
