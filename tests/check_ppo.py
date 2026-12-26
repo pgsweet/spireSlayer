@@ -37,7 +37,8 @@ def replay(root, run, directory, draws, *, extended=None):
     n = len(history) + 1
     if extended is None:
         extended = history[-1].get("extended", False)
-    seeds = {draw: seed for retry in range(store.RETRIES + 1)
+    retries = act_worker.PPO_RESERVES if extended else store.RETRIES
+    seeds = {draw: seed for retry in range(retries + 1)
              for seed, draw in store.schedule(run, n, retry, history=history if extended else None)}
     _require(all(d in seeds for d in draws), "Draw outside next PPO update")
     pairs = [(seeds[d], d) for d in draws]

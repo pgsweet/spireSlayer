@@ -250,7 +250,7 @@ continuation from an older checkpoint offers 1,000 additional updates.
 come from a pool of 500 new seeds. Up to ten revisit training maps
 where the learner reached later acts in the last 25 updates, including
 up to five slots reserved for Act 3 practice. All campaigns start at Neow.
-If a native worker fails, only that slot retries on up to three reserved
+If a native worker fails, only that slot retries on up to seven reserved
 maps. The policy stays fixed until 40 complete campaigns pass validation.
 Turning expanded training off restores two games on each of the original
 20 maps and the original credit assignment.

@@ -13,8 +13,10 @@ test and a short completion message. Leave unrelated work for later.
   [Dashboard](http://127.0.0.1:8766/#simulator) on the PC, or the existing
   private [Tailscale route](../README.md#phone-access) on the phone. No
   live game window required. Never send live input or change the game save.
-- PPO run `1855907281086845` reached **500 updates** with 20 Act 1
-  assessments before the expanded schedule. The verified recovery copy
+- PPO run `1855907281086845` reached **1491 updates** with 59 Act 1
+  assessments. Update 1492 exhausted the original three reserves. A
+  disposable copy completed it on the fourth reserve. Nine more updates
+  reach the existing target of 1500. The earlier update 500 recovery copy
   is under `runs/ppo-baseline-1855907281086845-u500/`. The requested
   continuation targets update 1500 with expanded training and outcome
   rewards only. Check the dashboard before acting. The user controls

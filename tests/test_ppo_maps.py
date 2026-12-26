@@ -101,6 +101,21 @@ class MapTests(TestCase):
             worker.run_rollouts(self.lanes, self.model, pairs[:1], self.fail, Event(), reserves=[reserves[0][:1]])
         self.assertEqual(self.send.call_count, 1)
 
+    def test_failed_slot_can_use_fourth_reserve_and_exhaustion_still_stops(self):
+        seeds = worker.PPO_POOL
+        schedule = [(seeds[0], 1)]
+        reserves = [[(seeds[i], i + 1)] for i in range(1, worker.PPO_RESERVES + 1)]
+        self.send.side_effect = [RuntimeError("unsupported event") for _ in range(4)] + [
+            [campaign_case(seeds[4], 5, 0), self.digest, "trajectory"]]
+        with patch.object(rollout, "unpack", return_value=[]):
+            rows = worker.run_rollouts(self.lanes, self.model, schedule, lambda *_: None, Event(), reserves=reserves)
+        self.assertEqual([case["seed"] for case, _ in rows], [seeds[4]])
+        self.send.reset_mock()
+        self.send.side_effect = RuntimeError("unsupported event")
+        with self.assertRaises(worker.TrialFailure):
+            worker.run_rollouts(self.lanes, self.model, schedule, self.fail, Event(), reserves=reserves)
+        self.assertEqual(self.send.call_count, 1 + worker.PPO_RESERVES)
+
     def test_expanded_batches_defer_cold_workers_until_the_warm_pool_shrinks(self):
         lanes = self.enterContext(worker._Lanes(("root", "build", "pin"), 4, campaign=True))
         pairs = list(zip(worker.PPO_POOL[:4], range(4)))

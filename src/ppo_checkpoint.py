@@ -17,7 +17,7 @@ from tests.check_linked_build import ACT_PIN, CAMPAIGN_PIN, PRE_FAST_CAMPAIGN
 LIMIT = 2500
 REPEATS = 2
 GAMES = REPEATS * len(act_worker.TRAINING_POOL)
-RETRIES = 3
+RETRIES = 3  # Original draw stride and whole-batch retry limit. Bound to existing checkpoints.
 INTERVAL = measurements.INTERVAL
 CAMPAIGN_INTERVAL = 100
 CAMPAIGN_DRAW = 72001
@@ -30,7 +30,7 @@ def _json(value):
     return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
 
 
-def _spec(campaign=CAMPAIGN_PIN, *, extended=False, relic_bonus=False):
+def _spec(campaign=CAMPAIGN_PIN, *, extended=False, relic_bonus=False, overflow=False):
     spec = dict(schema=1, learning=ppo.VERSION, policy=act_policy.MENU_VERSION, build=BUILD,
                 campaign=campaign, evaluation=ACT_PIN, reward="campaign-progress-v1",
                 maps=act_worker.TRAINING_POOL, repeats=REPEATS, retries=RETRIES,
@@ -40,16 +40,20 @@ def _spec(campaign=CAMPAIGN_PIN, *, extended=False, relic_bonus=False):
                     schedule="late-acts-v1", games=GAMES, repeats=1, pool=act_worker.PPO_POOL,
                     window=WINDOW, revisits=REVISITS, campaign_holdouts=act_worker.PPO_HOLDOUTS,
                     campaign_interval=CAMPAIGN_INTERVAL, campaign_draw=CAMPAIGN_DRAW)
+        if overflow:
+            spec["extra_reserves"] = act_worker.PPO_RESERVES - RETRIES
     return _json(spec)
 
 
 def _specs():
     """Canonical checkpoint specs keyed by the recording host and training options."""
-    specs = {(host, False, False): _spec(host) for host in CAMPAIGN_HOSTS}
+    specs = {(host, False, False, False): _spec(host) for host in CAMPAIGN_HOSTS}
     # Earlier hosts did not support expanded maps or campaign assessments.
     for host in (PRE_FAST_CAMPAIGN, CAMPAIGN_PIN):
         for bonus in (False, True):
-            specs[host, True, bonus] = _spec(host, extended=True, relic_bonus=bonus)
+            specs[host, True, bonus, False] = _spec(host, extended=True, relic_bonus=bonus)
+    for bonus in (False, True):
+        specs[CAMPAIGN_PIN, True, bonus, True] = _spec(extended=True, relic_bonus=bonus, overflow=True)
     return specs
 
 
@@ -81,12 +85,19 @@ def _maps(run, n, retry, history):
 
 
 def schedule(run, n, retry, *, history=None):
-    """A new action stream for every map, repeat and whole-batch retry."""
+    """A distinct action stream per slot and attempt, preserving all historical draws."""
+    limit = RETRIES if history is None else act_worker.PPO_RESERVES
     _require(type(run) is int and 0 < run < 2**52 and type(n) is int and 1 <= n <= LIMIT
-             and type(retry) is int and 0 <= retry <= RETRIES, "Invalid PPO schedule")
-    offset = ((n - 1) * (1 + RETRIES) + retry) * GAMES
-    # Keep the training draw stream separate from the fixed Act 1 evaluation.
-    start = 1_000_000 + run % (2**32 - 1_000_000 - LIMIT * (1 + RETRIES) * GAMES)
+             and type(retry) is int and 0 <= retry <= limit, "Invalid PPO schedule")
+    if retry <= RETRIES:
+        offset = ((n - 1) * (1 + RETRIES) + retry) * GAMES
+        start = 1_000_000 + run % (2**32 - 1_000_000 - LIMIT * (1 + RETRIES) * GAMES)
+    else:
+        # Extra per-slot attempts fit between the frozen evaluation draws
+        # (71001 and 72001) and the original training range.
+        extra = act_worker.PPO_RESERVES - RETRIES
+        offset = ((n - 1) * extra + retry - RETRIES - 1) * GAMES
+        start = 100_000 + run % (900_000 - LIMIT * extra * GAMES)
     seeds = act_worker.TRAINING_POOL * REPEATS if history is None else _maps(run, n, retry, history)[0]
     return [(seed, start + offset + i) for i, seed in enumerate(seeds)]
 
@@ -182,7 +193,7 @@ class Checkpoints:
         if extended:
             record["plan"] = dict(extended=True, relic_bonus=relic_bonus, pickups=pickups, **counts)
         stats = summary(n, retry, cases, metrics, record.get("plan"))
-        spec = _spec(extended=extended, relic_bonus=relic_bonus)
+        spec = _spec(extended=extended, relic_bonus=relic_bonus, overflow=retry > RETRIES)
         raw = _json(record)
         payload = ppo.pack(state)
         actor = act_policy.pack(state.actor)
@@ -283,13 +294,16 @@ class Checkpoints:
                              and type(plan["curriculum"]) is type(plan["replacements"]) is int,
                              "Invalid expanded PPO plan")
                 extended = plan is not None and plan["extended"]
-                batch_spec = specs.get((CAMPAIGN_HOSTS[index], extended, extended and plan["relic_bonus"]))
+                retry = record["retries"]
+                _require(type(retry) is int, "Invalid PPO retry count")
+                batch_spec = specs.get((CAMPAIGN_HOSTS[index], extended, extended and plan["relic_bonus"],
+                                        retry > RETRIES))
                 _require(batch_spec is not None, "Invalid expanded PPO host")
                 _require(n == len(history) + 1 and checksum == _digest(run, n, batch_spec, raw, fingerprint)
                          and (frozen is not None) == (n % INTERVAL == 0)
                          and (frozen is None or sha256(frozen).digest() == fingerprint),
                          "Invalid PPO history")
-                cases, retry = record["cases"], record["retries"]
+                cases = record["cases"]
                 counts = validate_batch(run, n, retry, cases, history=history if extended else None)
                 if extended:
                     _require(counts.items() <= plan.items(), "Mismatched PPO curriculum counts")

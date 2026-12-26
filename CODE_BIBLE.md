@@ -690,8 +690,11 @@ Original mode collects two independent draws per map with whole-batch retries.
 Expanded mode samples 40 distinct seeds. The deterministic schedule uses
 only the previous 25 training summaries for up to ten later-act revisits.
 After a native exchange fails, a recycled worker can retry the failed
-slot on up to three distinct preassigned maps. The final draw identifies
-the retry depth. Recompute each slot, retry count and revisit count on load.
+slot on up to seven distinct preassigned maps. Preserve the original three
+reserves and their draws. The four additional rounds use draws in
+[100000, 1000000), separate from the evaluation panels and prior training
+streams. Only batches that use an extra round bind `extra_reserves` into
+the specification. Recompute each slot, retry depth and revisit count on load.
 Expanded GAE discounts its trace once per noncombat decision across
 fights. The optional bonus credits only inventory-confirmed free choices
 in training targets. The campaign ledger and reported fitness stay unchanged.

@@ -135,11 +135,12 @@ class PPOTraining:
             try:
                 schedule = store.schedule(self.run_id, n, retry, history=curriculum)
                 reserves = ([store.schedule(self.run_id, n, i, history=curriculum)
-                             for i in range(1, store.RETRIES + 1)] if self.extended else ())
+                             for i in range(1, act_worker.PPO_RESERVES + 1)] if self.extended else ())
                 rows = act_worker.run_rollouts(lanes, state.actor, schedule, report, self.cancelled,
                                                reserves=reserves, critic=state.critic)
                 if self.extended:
-                    retry = max(((case["draw"] - schedule[0][1]) // store.GAMES for case, _ in rows), default=0)
+                    depth = {draw: i for i, batch in enumerate([schedule, *reserves]) for _, draw in batch}
+                    retry = max((depth[case["draw"]] for case, _ in rows), default=0)
                 break
             except act_worker.TrialFailure as exc:
                 if self.extended or retry == store.RETRIES:

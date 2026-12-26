@@ -120,7 +120,9 @@ class TrainingTests(TestCase):
         self.job.extended = True
         def replace(lanes, actor, schedule, report, cancelled, *, reserves, critic):
             self.assertEqual(critic.shape, (49,))
-            self.assertEqual(len({s for batch in [schedule, *reserves] for s, _ in batch}), 160)
+            batches = [schedule, *reserves]
+            self.assertEqual(len({s for batch in batches[:4] for s, _ in batch}), 160)
+            self.assertEqual(len({s for batch in batches for s, _ in batch}), 320)
             chosen = schedule.copy()
             chosen[4] = reserves[1][4]
             chosen[15] = reserves[0][15]
@@ -140,6 +142,44 @@ class TrainingTests(TestCase):
         cases[0] = campaign_case(s, draw, 0)
         with self.assertRaisesRegex(ValueError, "Mismatched"):
             store.validate_batch(17, 1, 1, cases, history=[])
+
+    def test_expanded_batch_recovers_after_three_failed_reserves_and_reloads(self):
+        self.job.extended = True
+        self.job._batch(None)
+
+        def replace(lanes, actor, schedule, report, cancelled, *, reserves, critic):
+            self.assertGreaterEqual(len(reserves), 4)
+            chosen = schedule.copy()
+            chosen[20] = reserves[3][20]
+            chosen[1] = reserves[0][1]
+            return rollouts(lanes, actor, chosen, report, cancelled)
+
+        self.collect.side_effect = replace
+        self.job._batch(None)
+        restored = self.load()
+        self.assertEqual(restored.history, self.job.history)
+        self.assertEqual(restored.history[-1]["retries"], 4)
+        self.assertEqual(restored.history[-1]["replacements"], 5)
+        self.assertEqual(ppo.pack(restored.state), ppo.pack(self.job.state))
+
+    def test_extra_reserves_are_disjoint_and_expanded_only(self):
+        seen = set()
+        for n in (1, 2, store.LIMIT):
+            history = [dict(_late={2: [], 3: []})] * (n - 1)
+            for i in range(act_worker.PPO_RESERVES + 1):
+                batch = store.schedule(2**52 - 1, n, i, history=history)
+                draws = {draw for _, draw in batch}
+                self.assertEqual(len(draws), store.GAMES)
+                self.assertTrue(seen.isdisjoint(draws))
+                seen.update(draws)
+                if i <= store.RETRIES:
+                    self.assertEqual(draws, {d for _, d in store.schedule(2**52 - 1, n, i)})
+                else:
+                    self.assertTrue(all(100_000 <= d < 1_000_000 for d in draws))
+        with self.assertRaises(ValueError):
+            store.schedule(17, 1, 4)
+        with self.assertRaises(ValueError):
+            store.schedule(17, 1, act_worker.PPO_RESERVES + 1, history=[])
 
     def test_bonus_comparison_preserves_origin_and_matches_first_rollouts(self):
         self.job._batch(None)

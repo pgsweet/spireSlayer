@@ -28,6 +28,7 @@ TRAINING_POOL = SEEDS + tuple(f"SPIRETRAIN{i:02d}" for i in (
     0, 1, 2, 3, 5, 6, 7, 8, 11, 12, 13, 14, 15, 18, 19, 21, 23, 25,
 ))
 PPO_POOL = tuple(f"SPIREP{i:03d}" for i in range(500))
+PPO_RESERVES = 7
 PPO_HOLDOUTS = tuple(f"SPIREX{i:03d}" for i in range(50))
 PPO_EVAL = "ppo-eval-v1"
 _PPO_TRAINING = TRAINING_POOL + PPO_POOL
@@ -325,7 +326,7 @@ def run_rollouts(runtime, model, schedule, progress, cancelled, *, reserves=(), 
                      for item in schedule)
              and len({draw for _, draw in schedule}) == len(schedule), "Invalid PPO rollout schedule")
     pairs = tuple((seed, draw) for seed, draw in schedule)
-    _require(len(reserves) <= 3 and all(len(batch) == len(pairs) and
+    _require(len(reserves) <= PPO_RESERVES and all(len(batch) == len(pairs) and
              all(seed in PPO_POOL and type(draw) is int and 0 <= draw < 2**32 for seed, draw in batch)
              for batch in reserves), "Invalid PPO reserve schedule")
     order = {draw: i for batch in (pairs, *reserves) for i, (_, draw) in enumerate(batch)}
