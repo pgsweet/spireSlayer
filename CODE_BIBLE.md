@@ -33,6 +33,16 @@ legal mask and command labels. It compares snapshots up to the next
 request or pause. The log never supplies input. Test with live.test_audit
 and the compiled duplicate-card fixture in live.test_campaign_frames.
 
+With `live.play --plan-route`, [RoutePlanner](live/routes.py) belongs
+to one frozen companion session. It validates the real map through
+live.advisor.decode, then encodes projected map choices one row at a
+time through the same act_policy encoder and sampler. Only map history,
+floor and legal destinations advance. A private draw per row keeps
+replanning stable after inventory changes. Bind the next coordinate
+against each newly validated menu. All later coordinates are display
+data only. No changes to simulator sampling or stored weights.
+Test with live.test_routes, live.test_launch and tests.test_act_map.
+
 [live.reward_probe](live/reward_probe.py) calls the frozen advisor on
 synthetic reward, choice and combat frames. It checks the command set
 and probability mass, then groups all six orders of the same three-card

@@ -6,9 +6,13 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import Mock, patch
+from uuid import uuid4
 
 from live import play
 from live.advisor import Champion
+from src.training import act_policy
+from tests.test_act_map import frame_for
+from tests.test_act_policy import visible
 
 
 class LaunchTests(TestCase):
@@ -46,7 +50,7 @@ class LaunchTests(TestCase):
         game.poll.return_value = 0
         with patch.object(play, "service") as service:
             play.monitor(folder, champion, game)
-            service.assert_called_once_with(folder, champion, game)
+            service.assert_called_once_with(folder, champion, game, planner=None)
         self.assertFalse(folder.exists())
 
     def test_audit_requires_support_and_explicit_opt_in(self):
@@ -60,6 +64,32 @@ class LaunchTests(TestCase):
         play.monitor(folder, self.load.return_value, game)
         self.assertEqual(json.loads(folder.with_suffix(".jsonl").read_bytes()),
                          dict(event="session", run_id=11, generation=417, network=35, version="0.4.0"))
+
+    def test_planned_audit_launcher_only_replies_with_one_current_command(self):
+        self.manifest.write_text('{"version":"0.4.0"}')
+        self.load.return_value = Champion(11, 417, 35, act_policy.policy(2, embeddings=True))
+        packet = dict(request=str(uuid4()), frame=visible(frame_for()))
+        replies = []
+
+        def game_poll():
+            folder = self.root / "SpireSlayer/observer" / self.start.call_args.kwargs["env"]["SPIRE_PILOT"]
+            request = folder / "request.json"
+            if not request.exists():
+                request.write_text(json.dumps(packet))
+                return None
+            if not replies:
+                replies.append(json.loads((folder / "reply.json").read_bytes()))
+            return 0
+
+        self.start.return_value.poll.side_effect = game_poll
+        with patch.object(play.time, "sleep"):
+            play.launch(417, audit=True, plan_route=True)
+        reply, = replies
+        self.assertEqual(set(reply), {"request", "action_id", "label"})
+        self.assertEqual(reply["request"], packet["request"])
+        col = int(reply["label"].split("\nPath  ")[1].split()[0]) - 1
+        self.assertIn(col, (0, 2))
+        self.assertEqual(reply["action_id"], f"choose_map:{col}:1")
 
     def test_changed_or_invalid_selection_never_launches(self):
         for selection in ((12, 417, 35), (11, 418, 35), (11, 417, 36),

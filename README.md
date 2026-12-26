@@ -16,7 +16,8 @@ The standalone `live\Play.cmd` also defaults to the best species champion.
 Start a Standard Ascension 0 run and press F8 at the opening. F8 pauses
 or resumes the run. F7 and F9 adjust the move preview delay.
 For a supervised test, [PlayWithAudit.cmd](live/PlayWithAudit.cmd)
-starts the game and keeps a private [decision log](live/README.md#optional-decision-log).
+starts the game, [plans each act](live/README.md#plan-a-route-before-combat)
+and keeps a private [decision log](live/README.md#optional-decision-log).
 
 The [campaign](#three-act-training) trains Ironclad on Standard, Ascension 0,
 from Neow through death or the Act 3 boss. The isolated simulator supplies

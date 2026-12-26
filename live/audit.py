@@ -71,6 +71,9 @@ def decisions(entries):
         if event == "preview" and current["preview_id"] is None:
             current["preview_id"] = key
             current["preview"] = labels[key]
+            if current["prompt"] == "map_choice" and "label" in entry:
+                # Keep the exact HUD text separate from the validated single move.
+                current["map_preview"] = entry["label"]
         elif event == "dispatch" and key == current["preview_id"] and current["dispatched_id"] is None:
             current["dispatched_id"] = key
             current["dispatched"] = labels[key]

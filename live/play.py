@@ -13,21 +13,31 @@ from uuid import UUID, uuid4
 import numpy as np
 
 from live.advisor import choose, load_champion
+from live.routes import RoutePlanner
 
 ROOT = Path(__file__).resolve().parents[1]
 GAME = Path(r"D:\Steam\steamapps\common\Slay the Spire 2")
 ASSEMBLY = "3fb1fa1bf0249087b706a5d0f062a60579e2f5b08df4ee477ddd6f2607f654d5"
 
 
-def answer(packet, champion, rng):
+def answer(packet, champion, rng, *, planner=None):
     token = str(UUID(packet["request"]))
     try:
-        return dict(request=token, **choose(champion, packet["frame"], rng))
+        frame = packet["frame"]
+        if planner is not None:
+            if planner.champion is not champion:
+                raise ValueError("Route planner has a different champion")
+            obs = frame["observation"]
+            if obs["decision"]["kind"] == "map_choice":
+                return dict(request=token, **planner.choose(frame))
+            if isinstance(obs.get("event"), dict) and obs["event"].get("model_id") == "NEOW":
+                planner.reset()
+        return dict(request=token, **choose(champion, frame, rng))
     except (KeyError, ValueError, TypeError) as error:
         return dict(request=token, error=str(error)[:256] or "Unsupported frame")
 
 
-def service(folder, champion, game):
+def service(folder, champion, game, *, planner=None):
     rng = np.random.default_rng()
     request = folder / "request.json"
     tmp = folder / "reply.tmp"
@@ -39,12 +49,15 @@ def service(folder, champion, game):
             if stamp == previous:
                 continue
             packet = json.loads(request.read_bytes())
-            reply = answer(packet, champion, rng)
+            reply = answer(packet, champion, rng, planner=planner)
             tmp.write_text(json.dumps(reply, allow_nan=False), encoding="utf-8")
             tmp.replace(folder / "reply.json")
             previous = stamp
             if __name__ == "__main__" and sys.stdout is not None:
                 print(reply.get("label") or reply["error"], flush=True)
+                if (planner and "action_id" in reply
+                        and packet["frame"]["observation"]["decision"]["kind"] == "map_choice"):
+                    print(" → ".join(f"{s.room} ({s.col + 1})" for s in planner.steps), flush=True)
         except FileNotFoundError:
             continue
 
@@ -102,10 +115,10 @@ def _start(generation, selection=None, *, audit=False):
     return folder, champion, game
 
 
-def monitor(folder, champion, game):
+def monitor(folder, champion, game, *, plan_route=False):
     """Serve the frozen parent for the life of this game process."""
     try:
-        service(folder, champion, game)
+        service(folder, champion, game, planner=RoutePlanner(champion) if plan_route else None)
     finally:
         if game.poll() is not None:
             for name in ("request.json", "reply.tmp", "reply.json", "request.json.tmp"):
@@ -113,13 +126,13 @@ def monitor(folder, champion, game):
             folder.rmdir()
 
 
-def launch(generation=None, *, audit=False):
+def launch(generation=None, *, audit=False, plan_route=False):
     folder, champion, game = _start(generation, audit=audit)
     if audit:
         print(f"Decision audit at {folder.with_suffix('.jsonl')}", flush=True)
     print(f"Frozen generation {champion.generation}, network {champion.network}. "
           "F8 starts or pauses the run. F7 faster, F9 slower.", flush=True)
-    monitor(folder, champion, game)
+    monitor(folder, champion, game, plan_route=plan_route)
 
 
 if __name__ == "__main__":
@@ -127,8 +140,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--generation", type=int)
     parser.add_argument("--audit", action="store_true", help="Keep a local record of offers and dispatched actions")
+    parser.add_argument("--plan-route", action="store_true", help="Plan a route to the boss before entering rooms")
     try:
         args = parser.parse_args()
-        launch(args.generation, audit=args.audit)
+        launch(args.generation, audit=args.audit, plan_route=args.plan_route)
     except (ValueError, OSError, sqlite3.Error) as exc:
         parser.error(str(exc))

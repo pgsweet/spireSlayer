@@ -69,6 +69,32 @@ Let a human launch the game and start runs. No multiplayer or background play.
 
 ## Campaign playtest follow-up
 
+**First 0.4.0 audit.** Run `1005279504291770`, generation 472, model #19.
+There were 76 previews and 75 dispatches. A player pause cancelled
+one map preview. The final event was Room Full of Cheese, Search on
+floor 7. No subsequent observation confirmed the outcome.
+
+- [x] All four reward rooms offered gold. Floor 2 explicitly skipped it.
+  Floors 4, 5 and 6 proceeded with gold available. No gold gain appeared
+  in subsequent observations. The model saw card offers in all four rooms.
+  Perfected Strike, Unrelenting and Cinder appeared in the next deck
+  observations. Floor 6 left the card offer untouched.
+- [x] All 13 End Turn moves were forced at zero energy. The model used
+  Mazaleth's Gift and discarded Attack Potion. This one session cannot
+  establish a general rate. No treasure, in-combat hand selection or
+  Hefty Tablet prompt occurred.
+- [x] [Provisional path planning](../live/README.md#plan-a-route-before-combat)
+  uses the same policy on the visible map through the boss. Offline replay
+  of seven recorded map requests checked six actual map moves and a
+  cancelled preview. With planner seed 1 the opening projection reached
+  Vantom's row 16, matching the first four actual destinations and
+  diverging on row 5. This projection held inventory fixed and simulated
+  no fights. The recorded game used per-room sampling. All 69 non-map
+  replies matched the original sampler on identical offline draws.
+- [ ] Verify the planned path preview and revisions after rooms during
+  a supervised playtest. Test route quality separately before any
+  change to training.
+
 These are player observations. Check the offers the model received, its
 chosen actions and what the game actually applied before assigning a cause.
 
@@ -99,9 +125,7 @@ had 21.7% and 22.2% probability respectively. These are individual
 synthetic menus. Actual play frequencies and the reasons for earlier
 missed rewards remain open.
 
-- [ ] Investigate skipped gold. The player sees no reason to leave free gold behind.
-- [ ] Card rewards sometimes appear to go unexamined. Check whether the
-  model saw the card options before deciding to leave the room.
+- [ ] Measure skipped gold and untouched card offers across independent runs.
 - [ ] Some reward sequences end early. With Hefty Tablet, the pilot took
   the Injury but left the rare card behind. Trace both steps.
 - [ ] In chest rooms, the pilot leaves without taking the relic.

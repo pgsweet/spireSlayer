@@ -15,10 +15,12 @@ stopped unless requested.
   Spire Observer 0.4.0 is installed with 0.3.0 backed up under
   `runs/SpireObserver-0.3.0-20261225-185938`. The restarted dashboard
   loaded the same run, 20 assessments and two-room generation 20.
-  Treasure and hand prompts passed offline checks. The next live check
-  needs a human to start a separate test profile with the
-  [optional decision log](../live/README.md#optional-decision-log).
-  Do not launch or control the game for checks.
+  The [first 0.4.0 audit](plan.md#campaign-playtest-follow-up) verified
+  gold and card offers. Treasure and hand prompts retain offline coverage.
+  The [audited launcher](../live/README.md#plan-a-route-before-combat)
+  now enables provisional act routes. Tested on all seven saved map
+  requests, awaiting supervised in-game verification. No mod reinstall
+  needed. Do not launch or control the game for checks.
 - [Offline reward probes](plan.md#campaign-playtest-follow-up) found
   strong position sensitivity across all ten retained champions.
   [Curriculum pilot](plan.md#curriculum-pilot) run 7 used all 2,600

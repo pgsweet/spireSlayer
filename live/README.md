@@ -44,6 +44,32 @@ interpreter with `-m live.play --generation 417` from the repository root. The c
 samples the policy's legal move probabilities. Training and checkpoint
 writes are disabled in this process.
 
+## Plan a route before combat
+
+[PlayWithAudit.cmd](PlayWithAudit.cmd) turns on route planning and local
+logging. To plan without logging, launch with
+` .\.venv\Scripts\python.exe -B -m live.play --plan-route `.
+The standard Play.cmd and dashboard keep their original per-room sampling.
+This is a Python companion feature and works with Observer 0.4.0.
+
+The first map after each Ancient triggers a route through the boss before
+the first room is entered. The map preview shows the next move and a
+second line of planned columns, numbered 1–7 from left to right. The first
+number is the next room. The companion console also lists room names.
+Starting midway through an act plans from the current location.
+
+The frozen network makes every choice. It projects the visible paths with
+current HP, deck, gold, relics and potions held constant. Unknown rooms
+stay unknown. When the map returns, unchanged state keeps the remaining
+plan. Inventory or HP changes trigger a new projection using the same
+random draws at each remaining row. A changed map or different path
+starts a new plan. The pilot checks the actual controls before every
+move. No future clicks are queued.
+
+This gives a preview and a consistent route. It cannot predict fight
+results or compare the survival chances of alternative paths. Planning
+uses its own random stream and does not change training or checkpoints.
+
 ## Inspect a frozen model offline
 
 From the repository root, run
@@ -64,7 +90,7 @@ the installed game directory. The build only reads the local assemblies.
 
 ```powershell
 dotnet build live/SpireObserver.csproj -c Release
-.\.venv\Scripts\python.exe -B -W error -m unittest live.test_observer live.test_advisor live.test_campaign_frames live.test_launch live.test_audit live.test_reward_probe -v
+.\.venv\Scripts\python.exe -B -W error -m unittest live.test_observer live.test_advisor live.test_campaign_frames live.test_launch live.test_audit live.test_reward_probe live.test_routes -v
 ```
 
 With the game closed, install SpireObserver.dll and SpireObserver.json
@@ -95,10 +121,11 @@ disappear on game exit. Interrupted sessions may leave local observations.
 For a supervised test with 0.4.0, double-click
 [PlayWithAudit.cmd](PlayWithAudit.cmd) or use the command below from the
 repository root. Both **start the game**. Use the separate test profile
-and the controls above. Dashboard launches leave logging off.
+and the controls above. Omit `--plan-route` to audit per-room sampling.
+Dashboard launches leave logging off.
 
 ```powershell
-.\.venv\Scripts\python.exe -B -m live.play --audit
+.\.venv\Scripts\python.exe -B -m live.play --audit --plan-route
 ```
 
 The launcher prints a local JSONL path under
@@ -112,7 +139,8 @@ substitute the printed path below.
 .\.venv\Scripts\python.exe -B -m live.audit "C:\path\to\session.jsonl"
 ```
 
-Compare `offers`, `preview`, `dispatched` and `next_change`. A preview
+Compare `offers`, `preview`, `dispatched` and `next_change`. For maps,
+`map_preview` preserves the displayed label including any planned columns. A preview
 can be cancelled. A dispatch means the local handler returned, which
 can include recording a skip or opening a card picker. Confirmations
 appear under `navigation`. Inventory changes are measured at the next
