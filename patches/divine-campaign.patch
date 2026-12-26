@@ -55,20 +55,79 @@ diff --git a/src/Sts2.NativeSim.Core/PersistentNativeCombatEnvironment.cs b/src/
              "choose_map" => _runStage == "map",
 +            "advance_act" => _runStage == "act_transition" && ReflectionTools.Get(_run!, "CurrentActIndex") is 0 or 1,
              "play_card" or "end_turn" or "use_potion" or "discard_potion" => _probe != null,
-@@ -394,8 +395,10 @@
+@@ -384,3 +385,3 @@
+             // Direct PlayCardAction execution bypasses the normal queue's result check.
+-            if (_runStage == "combat" && (!PlayerAlive() || !Alive("Enemies")))
++            if (_runStage == "combat" && (!PlayerAlive() || !CombatContinues()))
+             {
+@@ -393,9 +394,20 @@
+             }
 -            var result = Capture(new { kind = action.Kind, action_id = actionId, elapsed_ms = timer.Elapsed.TotalMilliseconds, history_length = _history.Count });
+-            if (_runStage == "combat" && (result.Terminated || !Alive("Enemies")))
 +            var result = Capture(new { kind = action.Kind, action_id = actionId, elapsed_ms = timer.Elapsed.TotalMilliseconds,
 +                history_length = _history.Count, enemy_summons = _probe?.TakeEnemySummons() });
-             if (_runStage == "combat" && (result.Terminated || !Alive("Enemies")))
++            if (_runStage == "combat" && (result.Terminated || !CombatContinues()))
              {
                  if (_probe == null) throw new InvalidOperationException("Missing combat evidence");
-                 result = result with { EnemyOutcomes = _probe.Finish() };
+-                result = result with { EnemyOutcomes = _probe.Finish() };
++                var outcomes = _probe.Finish();
++                if (_eventId == "BATTLEWORN_DUMMY" && !result.Terminated)
++                {
++                    object room = ReflectionTools.Get(_run!, "CurrentRoom")!;
++                    object encounter = ReflectionTools.Get(room, "Encounter")!;
++                    if (ReflectionTools.Get(encounter, "RanOutOfTime") is not bool timedOut ||
++                        outcomes.Length != 1 || outcomes[0].outcome != (timedOut ? "escaped" : "defeated"))
++                        throw new InvalidOperationException("Unconfirmed Battleworn Dummy result");
++                }
++                result = result with { EnemyOutcomes = outcomes };
                  _probe = null;
 -                _finished = result.Terminated || IsActEndingBoss(ReflectionTools.Get(_run!, "CurrentRoom")!);
 +                _finished = result.Terminated || (ReflectionTools.Get(_run!, "CurrentActIndex") is 2 &&
 +                    IsActEndingBoss(ReflectionTools.Get(_run!, "CurrentRoom")!));
              }
-@@ -1390,2 +1393,80 @@
+@@ -758,3 +770,3 @@
+         // the turn; headlessly, finish that same shipped combat-manager path here.
+-        if (PlayerAlive() && Alive("Enemies") && Convert.ToBoolean(ReflectionTools.Invoke(_manager!, "IsPlayerReadyToEndTurn", _player!)))
++        if (PlayerAlive() && CombatContinues() && Convert.ToBoolean(ReflectionTools.Invoke(_manager!, "IsPlayerReadyToEndTurn", _player!)))
+             await EndTurnAsync().ConfigureAwait(false);
+@@ -777,3 +789,3 @@
+         // The normal turn loop starts both the enemy and the following player turn.
+-        for (int i = 0; i < 2 && PlayerAlive() && Alive("Enemies"); i++)
++        for (int i = 0; i < 2 && PlayerAlive() && CombatContinues(); i++)
+         {
+@@ -785,3 +797,3 @@
+         string phase = ReflectionTools.Get(_pcs!, "Phase")!.ToString()!;
+-        if (phase != "Play" && PlayerAlive() && Alive("Enemies") && _pendingChoice is null)
++        if (phase != "Play" && PlayerAlive() && CombatContinues() && _pendingChoice is null)
+         {
+@@ -865,2 +877,3 @@
+         bool playerAlive = PlayerAlive(), enemyAlive = Alive("Enemies"), terminal = !playerAlive || (!_runMode && !enemyAlive);
++        bool reviving = !enemyAlive && TestSubjectReviving();
+         object? choiceState = _pendingChoice?.Snapshot();
+@@ -876,4 +889,5 @@
+         };
+-        if (playerAlive && enemyAlive && _pendingChoice == null)
+-            combatObservation["playable_targets"] = PlayableTargets();
++        if (reviving) combatObservation["reviving"] = true;
++        if (playerAlive && (enemyAlive || reviving) && _pendingChoice == null)
++            combatObservation["playable_targets"] = PlayableTargets(reviving);
+         if (_reset!.CaptureOrbs || ReflectionTools.Get(_pcs!, "OrbQueue") is not null)
+@@ -910,3 +924,3 @@
+         // score projection. The hashed observation and legal actions are unchanged.
+-        if (playerAlive && enemyAlive)
++        if (playerAlive && (enemyAlive || reviving))
+         {
+@@ -968,3 +982,3 @@
+         if (_runMode && _runStage == "shop") return BuildShopActions();
+-        if (_runMode && _runStage == "combat" && PlayerAlive() && !Alive("Enemies"))
++        if (_runMode && _runStage == "combat" && PlayerAlive() && !CombatContinues())
+             return [new("generate_room_rewards", "generate_room_rewards", new Dictionary<string, object?>())];
+@@ -975,3 +989,3 @@
+         if (_pendingChoice is not null) return BuildChoiceActions(_pendingChoice);
+-        if (_pcs is null || ReflectionTools.Get(_pcs, "Phase")!.ToString() != "Play" || !PlayerAlive() || !Alive("Enemies")) return [];
++        if (_pcs is null || ReflectionTools.Get(_pcs, "Phase")!.ToString() != "Play" || !PlayerAlive() || !CombatContinues()) return [];
+         object db = ReflectionTools.GetStatic(T("MegaCrit.Sts2.Core.GameActions.Multiplayer.NetCombatCardDb"), "Instance")!; List<LegalAction> result = []; HashSet<string> targeted = new(StringComparer.Ordinal) { "AnyEnemy", "AnyAlly" };
+@@ -1390,2 +1404,80 @@
 
 +    // Pause the original event at its screen boundary. The native minigame owns
 +    // the grid, tool effects, currency, curse, reward offer and continuation.
@@ -149,11 +208,11 @@ diff --git a/src/Sts2.NativeSim.Core/PersistentNativeCombatEnvironment.cs b/src/
 +    }
 +
      private IReadOnlyList<LegalAction> BuildEventActions()
-@@ -1394,2 +1475,3 @@
+@@ -1394,2 +1486,3 @@
          if (_pendingChoice is not null) return BuildChoiceActions(_pendingChoice);
 +        if (_sphere != null) return SphereActions();
          if (_event is null) return [];
-@@ -1423,2 +1505,7 @@
+@@ -1423,2 +1516,7 @@
          if (_event is null) throw new ProtocolException("invalid_action", "No native event is active.");
 +        if (_sphere != null)
 +        {
@@ -161,28 +220,38 @@ diff --git a/src/Sts2.NativeSim.Core/PersistentNativeCombatEnvironment.cs b/src/
 +            return;
 +        }
          object? option = ReflectionTools.Enumerate(ReflectionTools.Get(_event, "CurrentOptions")).ElementAtOrDefault(optionIndex);
-@@ -1438,2 +1525,3 @@
+@@ -1438,2 +1536,3 @@
          finally { _eventPresentationScope = false; _scopedScheduledTask = null; }
 +        if (_sphere != null) return;
          if (completesVictoryRoom)
-@@ -1456,5 +1544,5 @@
+@@ -1455,6 +1554,6 @@
+         }
 -        if (_pendingChoice is null) await BindEventCombatIfEnteredAsync();
-+        if (_pendingChoice is null) await BindEventCombatIfEnteredAsync(option);
-     }
-
+-    }
+-
 -    private async Task BindEventCombatIfEnteredAsync()
++        if (_pendingChoice is null) await BindEventCombatIfEnteredAsync(option);
++    }
++
 +    private async Task BindEventCombatIfEnteredAsync(object option)
      {
-@@ -1469,4 +1557,7 @@
+@@ -1469,3 +1568,14 @@
          if (room is null || ReflectionTools.Get(room, "RoomType")?.ToString() is not ("Monster" or "Elite" or "Boss")) return;
 -        if (_eventId != "DENSE_VEGETATION" || ReflectionTools.Get(room, "RoomType")?.ToString() != "Monster" ||
 +        bool lanternFight = _eventId == "THE_LANTERN_KEY" && ReflectionTools.Get(_run!, "CurrentActIndex") is 1 &&
 +            ReflectionTools.Get(option, "TextKey") is "THE_LANTERN_KEY.pages.KEEP_THE_KEY.options.FIGHT";
-+        if ((!lanternFight && _eventId != "DENSE_VEGETATION") ||
++        bool dummyFight = _eventId == "BATTLEWORN_DUMMY" && ReflectionTools.Get(_run!, "CurrentActIndex") is 2 &&
++            ReflectionTools.Get(room, "ShouldResumeParentEventAfterCombat") is true &&
++            ReflectionTools.Get(room, "Encounter") is { } encounter &&
++            ReflectionTools.Get(encounter, "ShouldGiveRewards") is false &&
++            ((ReflectionTools.Get(option, "TextKey"), encounter.GetType().Name) is
++                ("BATTLEWORN_DUMMY.pages.INITIAL.options.SETTING_1", "BattlewornDummyEventV1Encounter") or
++                ("BATTLEWORN_DUMMY.pages.INITIAL.options.SETTING_2", "BattlewornDummyEventV2Encounter") or
++                ("BATTLEWORN_DUMMY.pages.INITIAL.options.SETTING_3", "BattlewornDummyEventV3Encounter"));
++        if ((!dummyFight && !lanternFight && _eventId != "DENSE_VEGETATION") ||
 +            ReflectionTools.Get(room, "RoomType")?.ToString() != "Monster" ||
              ReflectionTools.Get(_run!, "CurrentRoomCount") is not 2)
-             throw new ProtocolException("unsupported_room", "Nested event combat");
-@@ -1489,2 +1580,9 @@
+@@ -1489,2 +1599,9 @@
          bool finished = (bool)ReflectionTools.Get(_event, "IsFinished")!;
 +        object prompt = new { model_id = _eventId, options, finished };
 +        if (_sphere != null)
@@ -192,17 +261,37 @@ diff --git a/src/Sts2.NativeSim.Core/PersistentNativeCombatEnvironment.cs b/src/
 +                sphere = new { hidden = board.Hidden, remaining = board.Remaining, tool = _sphereTool ?? "Select" } };
 +        }
          object observation = new
-@@ -1501,3 +1599,3 @@
+@@ -1501,3 +1618,3 @@
              },
 -            @event = new { model_id = _eventId, options, finished },
 +            @event = prompt,
              visible = VisibleInventory(),
-@@ -1514,3 +1612,2 @@
+@@ -1514,4 +1631,23 @@
      {
 -        _cardResolved = false;
          object room = ReflectionTools.Get(_run!, "CurrentRoom") ?? throw new ProtocolException("invalid_state", "No current room can generate rewards.");
-@@ -1565,4 +1662,8 @@
-         object reward = rewards[rewardIndex];
++        if (_eventId == "BATTLEWORN_DUMMY")
++        {
++            // This event resolves its own timeout, upgrades and optional custom rewards.
++            // Await the local event's continuation instead of a fire-and-forget UI resume.
++            if (_event == null || ReflectionTools.Get(_run!, "CurrentRoomCount") is not 2 ||
++                ReflectionTools.Get(room, "ShouldResumeParentEventAfterCombat") is not true)
++                throw new InvalidOperationException("Unexpected Battleworn Dummy combat");
++            object runManager = ReflectionTools.GetStatic(T("MegaCrit.Sts2.Core.Runs.RunManager"), "Instance")!;
++            await (Task)ReflectionTools.Invoke(runManager, "ExitCurrentRoom")!;
++            object? parent = ReflectionTools.Get(_run!, "CurrentRoom");
++            if (ReflectionTools.Get(_run!, "CurrentRoomCount") is not 1 || parent == null ||
++                !ReferenceEquals(ReflectionTools.Get(parent, "LocalMutableEvent"), _event))
++                throw new InvalidOperationException("Unexpected Battleworn Dummy parent");
++            _cardInstanceIds.Clear();
++            _eventMode = true; _runStage = "event";
++            await StartTransitionAsync(() => (Task)ReflectionTools.Invoke(_event!, "Resume", room)!);
++            if (ReflectionTools.Get(_event!, "IsFinished") is not true)
++                throw new InvalidOperationException("Battleworn Dummy did not finish");
++            return;
++        }
+         object generated = ReflectionTools.InvokeStatic(T("MegaCrit.Sts2.Core.Commands.RewardsCmd"), "GenerateForRoomEnd", _player!, room)!;
+@@ -1566,3 +1702,7 @@
          bool card = reward.GetType().Name == "CardReward";
 -        if (card && (_cardResolved || (optionIndex < 0 && ReflectionTools.Get(reward, "CanSkip") is not true)))
 +        // A room can offer several independent card drafts. The resolved index set
@@ -211,25 +300,25 @@ diff --git a/src/Sts2.NativeSim.Core/PersistentNativeCombatEnvironment.cs b/src/
 +            throw new InvalidOperationException("Reward already taken");
 +        if (card && optionIndex < 0 && ReflectionTools.Get(reward, "CanSkip") is not true)
              throw new InvalidOperationException("Unsupported card reward");
-@@ -1582,3 +1683,2 @@
+@@ -1582,3 +1722,2 @@
          _resolvedRoomRewards.Add(rewardIndex);
 -        if (card) _cardResolved = true;
      }
-@@ -1587,3 +1687,3 @@
+@@ -1587,3 +1726,3 @@
      {
 -        bool nested = _eventId == "DENSE_VEGETATION";
 +        bool nested = _eventId is "DENSE_VEGETATION" or "THE_LANTERN_KEY";
          if (_roomRewardsSet == null || _rewardCompletion == null ||
-@@ -1591,2 +1691,3 @@
+@@ -1591,2 +1730,3 @@
              throw new InvalidOperationException("Not in one normal reward room");
 +        bool boss = IsActEndingBoss(ReflectionTools.Get(_run!, "CurrentRoom")!);
          object runManager = ReflectionTools.GetStatic(T("MegaCrit.Sts2.Core.Runs.RunManager"), "Instance")!;
-@@ -1608,3 +1709,3 @@
+@@ -1608,3 +1748,3 @@
          _cardInstanceIds.Clear();
 -        _runStage = "map";
 +        _runStage = boss ? "act_transition" : "map";
      }
-@@ -1636,4 +1737,16 @@
+@@ -1636,4 +1776,16 @@
              if (ReflectionTools.Invoke(runManager, "SetActInternal", priorAct + 1) is Task setAct) await setAct.ConfigureAwait(false);
 +            if (actCount != 3 || !Equals(ReflectionTools.Get(_run!, "CurrentActIndex"), priorAct + 1))
 +                throw new InvalidOperationException("Unexpected act sequence");
@@ -247,20 +336,64 @@ diff --git a/src/Sts2.NativeSim.Core/PersistentNativeCombatEnvironment.cs b/src/
 -            _runStage = "map";
 +            _runStage = "event";
              return;
-@@ -2312,2 +2425,4 @@
+@@ -1849,3 +2001,3 @@
+         // creature in the auxiliary scoring payload for a live combat decision.
+-        if (inCombat && PlayerAlive() && Alive("Enemies"))
++        if (inCombat && PlayerAlive() && CombatContinues())
+             return new {
+@@ -2111,3 +2263,3 @@
+     // null = unplayable; [] = untargeted; otherwise list valid enemy IDs.
+-    private object?[] PlayableTargets()
++    private object?[] PlayableTargets(bool reviving)
+     {
+@@ -2120,4 +2272,6 @@
+                 return Array.Empty<uint>();
+-            return enemies.Where(e => ReflectionTools.Invoke(card!, "IsValidTarget", e) is true)
+-                          .Select(e => (uint)ReflectionTools.Get(e!, "CombatId")!).ToArray();
++            var targets = enemies.Where(e => ReflectionTools.Invoke(card!, "IsValidTarget", e) is true)
++                                 .Select(e => (uint)ReflectionTools.Get(e!, "CombatId")!).ToArray();
++            // A targeted card with no target is unavailable, never an untargeted play.
++            return reviving && targets.Length == 0 ? null : targets;
+         }).ToArray();
+@@ -2215,2 +2369,26 @@
+         return counters;
++    }
++
++    // Test Subject stays in the same fight at zero HP until its native RespawnMove.
++    // Preserve the real target list, turn sequence and death probe across forms.
++    private bool CombatContinues() => Alive("Enemies") || TestSubjectReviving();
++
++    private bool TestSubjectReviving()
++    {
++        if (!_runMode || _runStage != "combat" || _probe is null || _combat is null || !PlayerAlive() ||
++            ReflectionTools.Get(_run!, "CurrentActIndex") is not 2 ||
++            !IsActEndingBoss(ReflectionTools.Get(_run!, "CurrentRoom")!) ||
++            Entry(ReflectionTools.Get(ReflectionTools.Get(_run!, "Act")!, "BossEncounter")!) != "TEST_SUBJECT_BOSS" ||
++            ReflectionTools.Get(_manager!, "IsInProgress") is not true ||
++            ReflectionTools.Get(_manager!, "IsEnding") is not false)
++            return false;
++        var enemies = ReflectionTools.Enumerate(ReflectionTools.Get(_combat, "Enemies"));
++        if (enemies.Count != 1 || enemies[0] is not { } enemy ||
++            ReflectionTools.Get(enemy, "CurrentHp") is not 0 || ReflectionTools.Get(enemy, "IsDead") is not true ||
++            ReflectionTools.Get(enemy, "Monster")?.GetType().FullName != "MegaCrit.Sts2.Core.Models.Monsters.TestSubject")
++            return false;
++        var power = ReflectionTools.Enumerate(ReflectionTools.Get(enemy, "Powers"))
++            .SingleOrDefault(p => p?.GetType().FullName == "MegaCrit.Sts2.Core.Models.Powers.AdaptablePower");
++        return power != null && ReferenceEquals(ReflectionTools.Get(power, "Owner"), enemy) &&
++            ReflectionTools.Get(power, "IsReviving") is true;
+     }
+@@ -2312,2 +2490,4 @@
          P(T("MegaCrit.Sts2.Core.Commands.RelicSelectCmd").GetMethod("FromChooseARelicScreen", BindingFlags.Public | BindingFlags.Static)!, nameof(CaptureRelicChoice));
 +        P(T("MegaCrit.Sts2.Core.Nodes.Events.Custom.CrystalSphere.NCrystalSphereScreen")
 +            .GetMethod("ShowScreen", BindingFlags.Public | BindingFlags.Static)!, nameof(CaptureSphere));
          P(T("MegaCrit.Sts2.Core.Nodes.Screens.NRewardsScreen").GetMethod("ShowScreen", BindingFlags.Public | BindingFlags.Static)!, nameof(CaptureRewardsScreen));
-@@ -2349,3 +2464,6 @@
-         P(audioManager.GetProperty("Instance", BindingFlags.Public | BindingFlags.Static)!.GetMethod!, nameof(ReturnGameOverPresentationObject));
+@@ -2350,2 +2530,5 @@
          P(audioManager.GetMethod("PlayMusic", BindingFlags.Public | BindingFlags.Instance)!, nameof(SkipVoid));
 +        // The two Kaiser Crab arms play a death sound even without a scene.
 +        P(audioManager.GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
 +            .Single(m => m.Name == "PlayOneShot" && m.ReturnType == typeof(void) && m.GetParameters().Length == 2), nameof(SkipVoid));
          Type debugAudio = T("MegaCrit.Sts2.Core.Audio.Debug.NDebugAudioManager");
-@@ -2517,4 +2635,12 @@
-     private static bool ReturnGameOverPresentationObject(MethodBase __originalMethod, ref object? __result)
+@@ -2518,3 +2701,11 @@
      {
 -        if (!IsGameOverPresentationCall()) return true;
 +        if (!IsGameOverPresentationCall())
@@ -273,7 +406,7 @@ diff --git a/src/Sts2.NativeSim.Core/PersistentNativeCombatEnvironment.cs b/src/
 +                    "MegaCrit.Sts2.Core.Models.Monsters.Rocket")) return true;
 +        }
          __result = RuntimeHelpers.GetUninitializedObject(((MethodInfo)__originalMethod).ReturnType);
-@@ -2524,3 +2650,11 @@
+@@ -2524,3 +2715,11 @@
      {
 -        if (!_eventPresentationScope) return true;
 +        // Amalgamator resumes after the card picker, outside the initial event scope.
@@ -286,7 +419,7 @@ diff --git a/src/Sts2.NativeSim.Core/PersistentNativeCombatEnvironment.cs b/src/
 +                    "MegaCrit.Sts2.Core.Models.Events.Amalgamator") return true;
 +        }
          __result = RuntimeHelpers.GetUninitializedObject(((MethodInfo)__originalMethod).ReturnType);
-@@ -2575,3 +2709,21 @@
+@@ -2575,3 +2774,21 @@
      {
 -        string? caller = new StackFrame(3).GetMethod()?.DeclaringType?.FullName;
 +        var method = new StackFrame(3).GetMethod();

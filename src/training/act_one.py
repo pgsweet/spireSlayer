@@ -103,19 +103,27 @@ def _pilot_view(obs):
     return dict(obs, combat=dict(combat, creatures=rows)), owner
 
 
-def _combat(obs, actions):
+def _combat(obs, actions, *, act_index=0):
     creatures = obs["combat"]["creatures"]
     players = [c for c in creatures if c["side"] == "Player"]
     _require(len(players) == 1 and players[0]["model_id"] == "IRONCLAD", "Unexpected combat owner")
     player = players[0]
     _check_status(creatures)
     enemy_alive = any(c["alive"] for c in creatures if c["side"] == "Enemy")
+    reviving = "reviving" in obs["combat"]
+    if reviving:
+        enemies = [c for c in creatures if c["side"] == "Enemy"]
+        _require(obs["combat"]["reviving"] is True and act_index == 2 and player["alive"]
+                 and obs["visible"]["boss"] == "TEST_SUBJECT_BOSS" and not enemy_alive
+                 and len(enemies) == 1 and enemies[0]["model_id"] == "TEST_SUBJECT"
+                 and any(p["model_id"] == "ADAPTABLE_POWER" for p in enemies[0]["powers"]),
+                 "Invalid Test Subject revival")
     kind = obs["decision"]["kind"]
     if not player["alive"]:
         _require(obs["terminal"] and kind == "terminal" and not actions, "Unconfirmed defeat")
         return False
     _require(not obs["terminal"] and kind == "combat_action", "Not active run-mode combat")
-    if enemy_alive:
+    if enemy_alive or reviving:
         _require(actions and all(a["kind"] in ("play_card", "use_potion", "discard_potion", "end_turn")
                                  for a in actions.values()), "Unsupported boss decision")
         return None
@@ -160,7 +168,7 @@ def boss_result(frames: list[dict], *, validate_prompt=None, act_index=0) -> boo
                          "Unexpected boss prompt")
                 validate_prompt(frame)
                 continue
-            outcome = _combat(_pilot_view(obs)[0], legal)
+            outcome = _combat(_pilot_view(obs)[0], legal, act_index=act_index)
             if outcome is not None:
                 _require(i == len(frames) - 1 and i > 1, "Unexpected boss result boundary")
                 return outcome

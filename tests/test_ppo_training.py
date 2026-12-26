@@ -16,7 +16,7 @@ from src.dashboard import Runs
 from src.ppo_training import PPOTraining
 from src.training import act_policy, ppo
 from tests import check_ppo, test_dashboard
-from tests.check_linked_build import PRE_CRUSHER_CAMPAIGN, PRE_LANTERN_CAMPAIGN
+from tests.check_linked_build import PRE_CRUSHER_CAMPAIGN, PRE_LANTERN_CAMPAIGN, PRE_TEST_SUBJECT_CAMPAIGN
 from tests.test_act_speed import campaign_case
 
 
@@ -142,14 +142,22 @@ class TrainingTests(TestCase):
         self.assertEqual(ppo.pack(restored.state), ppo.pack(resumed.state))
 
     def test_mixed_host_history_finishes_assessment_and_continues_with_current_host(self):
-        self.enterContext(patch.object(store, "INTERVAL", 2))
-        self._historical_batch(PRE_LANTERN_CAMPAIGN)
-        original = self._historical_batch(PRE_CRUSHER_CAMPAIGN)
+        self._continue_mixed_history((PRE_LANTERN_CAMPAIGN, PRE_CRUSHER_CAMPAIGN))
+
+    def test_pre_test_subject_history_upgrades_without_rewriting_older_batches(self):
+        self._continue_mixed_history((PRE_LANTERN_CAMPAIGN, PRE_CRUSHER_CAMPAIGN, PRE_TEST_SUBJECT_CAMPAIGN))
+
+    def _continue_mixed_history(self, hosts):
+        last = len(hosts)
+        self.enterContext(patch.object(store, "INTERVAL", last))
+        for host in hosts[:-1]:
+            self._historical_batch(host)
+        original = self._historical_batch(hosts[-1])
         loaded = self.load()
         self.assertFalse(loaded.blocked)
         self.assertEqual(loaded.history, self.job.history)
         self.assertEqual(ppo.pack(loaded.state), ppo.pack(self.job.state))
-        rows = [dict(generation=2, seed=s, outcome="invalid") for s in act_worker.HOLDOUTS]
+        rows = [dict(generation=last, seed=s, outcome="invalid") for s in act_worker.HOLDOUTS]
         with patch.object(holdout, "compare", return_value=rows):
             loaded._assess(None)
         with closing(sqlite3.connect(self.job.store.path)) as db:
@@ -157,9 +165,9 @@ class TrainingTests(TestCase):
             prior = db.execute("SELECT * FROM batches ORDER BY n").fetchall()
         loaded._batch(None)
         with closing(sqlite3.connect(self.job.store.path)) as db:
-            self.assertEqual(db.execute("SELECT * FROM batches WHERE n<=2 ORDER BY n").fetchall(), prior)
+            self.assertEqual(db.execute("SELECT * FROM batches WHERE n<=? ORDER BY n", (last,)).fetchall(), prior)
             self.assertEqual(db.execute("SELECT spec FROM learners").fetchone(), (store._spec(),))
-            raw, = db.execute("SELECT record FROM batches WHERE n=3").fetchone()
+            raw, = db.execute("SELECT record FROM batches WHERE n=?", (last + 1,)).fetchone()
             self.assertEqual(json.loads(raw)["campaign"], store.CAMPAIGN_PIN)
         resumed = self.load()
         self.assertEqual(resumed.history, loaded.history)
@@ -171,6 +179,13 @@ class TrainingTests(TestCase):
         self._historical_batch(PRE_CRUSHER_CAMPAIGN)
         with self.assertLogs("src.ppo_training", "ERROR"):
             self.assertTrue(self.load().blocked)
+
+    def test_downgrade_within_historical_batches_rejected_after_new_host_upgrade(self):
+        self._historical_batch(PRE_TEST_SUBJECT_CAMPAIGN)
+        self._historical_batch(PRE_CRUSHER_CAMPAIGN)
+        self.job._batch(None)
+        with self.assertRaisesRegex(ValueError, "campaign host went backwards"):
+            self.job.store.load()
 
     def test_unknown_host_cannot_resume_even_if_all_checksums_match(self):
         self._historical_batch("a" * 64)

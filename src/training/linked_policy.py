@@ -53,9 +53,9 @@ def combat_slots(frame, *, potions=False, act_index=0):
     return _combat_slots(frame["observation"], _decision(frame, act_index=act_index), potions)
 
 
-def _combat_slots(obs, legal, potions, *, sixth_enemy=False):
+def _combat_slots(obs, legal, potions, *, sixth_enemy=False, act_index=0):
     combat = obs["combat"]
-    _require(_combat(obs, legal) is None and combat["phase"] == "Play", "Not a player decision")
+    _require(_combat(obs, legal, act_index=act_index) is None and combat["phase"] == "Play", "Not a player decision")
     roster = _enemy_roster(obs)
     enemies = [c for c in combat["creatures"] if c["combat_id"] in roster and c["alive"]]
     rows = {c["combat_id"]: i + 1 for i, c in enumerate(enemies)}

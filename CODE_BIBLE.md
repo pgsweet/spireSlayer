@@ -423,8 +423,12 @@ mode, Dense Vegetation and Act 2's The Lantern Key can start combat on
 the existing Unknown node. The Lantern Key requires the exact Fight
 option on the Keep the Key page. The host checks the two-room stack,
 tracks defeats and closes the matching parent event after native rewards.
-The pilot verifies the event and option before accepting entry. Other
-nested fights still fail. Scoped headless presentation guards cover
+Act 3's Battleworn Dummy uses the same node but resumes the parent
+event after combat. Match the selected setting to its native encounter,
+check the final defeat or timed escape, and let the event issue any
+custom rewards. Only the timed dummy's Nothing move can have empty
+intents. The pilot verifies the event and option before accepting
+entry. Other nested fights still fail. Scoped headless presentation guards cover
 Sandpit Power's scene positioning, Fabricator bot entry animations and
 the sound played by Crusher and Rocket before death. Keep native power
 application, removal and death behavior enabled. The campaign host
@@ -440,6 +444,15 @@ This covers summons that die between decisions. A spawn alone earns
 nothing. The same final defeat, escape and survival checks apply to
 every member of the roster. See [campaign tests](tests/test_campaign.py)
 and the [offline event check](tests/check_defeat_probe.py).
+
+For Test Subject, the native host checks the Act 3 boss, combat manager
+and Adaptable Power's revival flag before continuing at zero enemy HP.
+The optional `combat.reviving` flag survives PPO replay to validate the
+action menu. The dead body has no target slot. Keep the same fight and
+probe until the final outcome. No intermediate kill is scored.
+The map validator checks the actual graph. The stored summary accepts
+boss rows 16 in Act 1, 15–16 in Act 2 and 14–16 in Act 3. Each boss
+must still be the final consecutive step of its route.
 
 Checkpoints with compatible earlier campaign pins load unchanged and acquire the
 new pin on the next successful generation save. In campaign

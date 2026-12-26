@@ -191,11 +191,12 @@ def _potions(obs, slots, creatures):
         slots[index] = action["action_id"]
 
 
-def _combat_features(frame, prefix, extra, slots, legal, overflow, campaign, embeddings, trace=None):
+def _combat_features(frame, prefix, extra, slots, legal, overflow, campaign, embeddings, trace, act_index):
     obs, player = _pilot_view(frame["observation"])
     _require(obs.get("outstanding_choice") is None and obs.get("outstanding_rewards") is None,
              "Unexpected combat prompt")
-    hand, enemies, plays = linked._combat_slots(obs, legal, potions=True, sixth_enemy=campaign)
+    hand, enemies, plays = linked._combat_slots(obs, legal, potions=True, sixth_enemy=campaign,
+                                                act_index=act_index if campaign else 0)
     extended = len(enemies) > MAX_ENEMIES
     if extended:
         # Menu inputs and outputs are idle during combat. Use the first menu
@@ -225,7 +226,12 @@ def _combat_features(frame, prefix, extra, slots, legal, overflow, campaign, emb
             prefix[6:6 + linked.STATS] = stats
             continue
         intents = c["next_move"]["intents"]
-        _require(intents, "Missing intents")
+        # Battleworn Dummy's timed encounter has a real, empty native move.
+        if not intents:
+            _require(campaign and act_index == 2 and intents == []
+                     and c["model_id"] in ("BATTLE_FRIEND_V1", "BATTLE_FRIEND_V2", "BATTLE_FRIEND_V3")
+                     and c["next_move"].get("id") == "NOTHING_MOVE"
+                     and amounts.get("BATTLEWORN_DUMMY_TIME_LIMIT_POWER", 0) > 0, "Missing intents")
         types = set()
         damage = repeats = 0
         for intent in intents:
@@ -347,7 +353,7 @@ def _encode_decision(frame, legal, act_index, *, campaign=False, model=None, tra
         extended = False
         if kind == "combat_action":
             extended = _combat_features(frame, vector[:linked.INPUTS], vector[offset:offset + _COMBAT],
-                                        slots, legal, vector[-MAX_MENU * _OPTION:], campaign, embeddings, trace)
+                                        slots, legal, vector[-MAX_MENU * _OPTION:], campaign, embeddings, trace, act_index)
         elif kind == "map_choice":
             _require(obs["map"]["boss"] == obs["visible"]["boss"], "Conflicting boss")
             values, choices = act_map.encode_map(frame, act_index=act_index)

@@ -268,8 +268,32 @@ uses the saved actor on a read-only snapshot of that checkpoint.
   matched all 200 cases on each of three batches (16.51–16.77×).
 - [ ] The Act 1 warm evaluation speedups of 44.79× and 46.37× missed
   the unchanged 50× target. These ratios do not measure PPO training.
-- [ ] Investigate the older unconfirmed combat result at update 162 on
-  SPIRETRAIN18 if it recurs. No pre-update actor is available for that draw.
+- [x] The unconfirmed combat result recurred on SPIRETRAIN18 at
+  update 271. See below for the verified cause of the later failure.
+  The earlier draw at update 162 was not replayed.
+
+### PPO update 271
+
+Run `1855907281086845` saved update 270. The first attempt at update
+271 stopped during Test Subject's revival. On the retry the parent
+validator rejected the Queen's route. Neither partial batch was scored.
+
+- [x] Replay SPIRETRAIN18 draw 4231299488 and SPIRETRAIN25 draw
+  4231299532. The first policy continued through the boss's downed
+  phase, including a Stomp play. The second cleared Vantom on row 16
+  and Kaiser Crab on row 15, then entered Act 3 at Tanx and reached
+  Queen on row 14. Both Act 3 boss fights ended in verified deaths,
+  at steps 649 and 677 respectively. The two games took 5.293 s cold
+  and 1.943 s reused with identical decisions and results.
+- [x] Reconstruct updates 203–222 from a backup and compare every
+  actor fingerprint to the saved history. All 20 matched. Replay
+  SPIRETRAIN15 draw 4231291807 at update 223. The first Battleworn
+  Dummy setting led to a Whirlwind kill, a Cure All potion and the
+  next map choice. Cold and reused workers agreed through death at
+  step 655. Offline tests cover all three settings and timeouts.
+- [x] An isolated copy saved updates 271–275 with zero retries in
+  200 training games. The assessment at 275 completed and reloaded
+  with 49 valid games and one excluded Act 1 Wriggler roster mismatch.
 
 ### Hybrid training experiment
 
@@ -371,8 +395,9 @@ common trials before breeding. Keep evaluation seeds separate.
    full-act training.
 
    [Campaign training](../README.md#act-1-training) now supports continuous
-   trials to death or Act 3 victory. Native evidence through Act 2; synthetic
-   victory checks only for Act 3. Fresh runs use two shared maps per generation
+   trials to death or Act 3 victory. [Native evidence](#ppo-update-271)
+   now reaches the Act 3 boss. Final victory has synthetic coverage only.
+   Fresh runs use two shared maps per generation
    from a shuffled 20-map pool. Verify progress on separate holdout maps;
    training scores alone do not establish improved play.
 
@@ -501,9 +526,8 @@ common trials before breeding. Keep evaluation seeds separate.
    trials, not a generalization estimate.
    The separate generation 102 copy above repeated its SPIRETEST2 clear,
    chose Pael's Eye in Act 2 and died on row 3 there (296 steps total).
-   The repeated evaluation matched exactly. Act 3 entry and final victory
-   have synthetic coverage only. Next: verify more transitions with native
-   traces and retain unsupported decisions as errors, never losses.
+   The repeated evaluation matched exactly. Later [PPO replays](#ppo-update-271)
+   verified Act 3 entry. Keep unsupported decisions separate from losses.
 5. **Evaluate.** Report starts, valid clears, enemy defeats, deaths, invalid trials with
    reasons, boss encounters and time per run. Compare untrained and evolved
    policies on held-out seeds. If all policies tie, investigate scenario
@@ -840,7 +864,8 @@ infer the long-term value of Silver Crucible from this experiment.
 | [x] Link two simulated fights | Verified on two fixed normal-room routes, not live play or general path selection. |
 | [x] Defeat the Act 1 boss in the simulator | Vantom, SPIRETEST2, generation 102. Later holdout clears recorded separately. No live play. |
 | [x] Reach the Act 2 boss | Kaiser Crab, SPIRETRAIN02, generation 515, network 02. Death on row 15. |
-| [ ] Confirm Act 3 entry and victory natively | Synthetic transitions only. Verify the Act 2 clear, next Ancient and final boss evidence. |
+| [x] Confirm Act 3 entry and boss fights natively | [Update 271](#ppo-update-271) reached Test Subject and Queen on row 14. |
+| [ ] Verify an Act 3 victory natively | Final victory has synthetic coverage only. |
 | [ ] Finish a run | From the first in-run decision, reach victory or defeat without manual decisions. Record the result separately from completion. |
 | [ ] Beat the game | Record a verified victory with no manual decisions, the game build, settings, policy version and trace. Then measure repeatability. |
 

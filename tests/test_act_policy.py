@@ -38,6 +38,44 @@ def card_prompt(n=10, lo=0, hi=3, selected=()):
 
 
 class PolicyTests(unittest.TestCase):
+    def test_test_subject_revival_keeps_the_turn_but_has_no_enemy_target(self):
+        from src.training import rollout
+        frame = visible(combat_frame())
+        obs = frame["observation"]
+        obs["run"]["act_index"] = 2
+        obs["visible"]["boss"] = "TEST_SUBJECT_BOSS"
+        combat = obs["combat"]
+        combat.update(reviving=True, playable_targets=[None, [], None])
+        combat["creatures"].pop()
+        enemy = combat["creatures"][1]
+        enemy.update(model_id="TEST_SUBJECT", hp=0, alive=False,
+                     powers=[dict(model_id="ADAPTABLE_POWER", amount=1)])
+        frame["legal_actions"][:] = frame["legal_actions"][1::2]
+        compact = dict(frame, observation=rollout._observation(obs, 2))
+        for sample in (frame, compact):
+            decision = act.encode_act(sample, act_index=2, campaign=True)
+            self.assertEqual(set(filter(None, decision.slots)), {"block", "end"})
+        for issue in ("missing", "type", "power", "target", "alive", "boss", "act"):
+            bad = deepcopy(frame)
+            view = bad["observation"]
+            battle = view["combat"]
+            if issue == "missing":
+                del battle["reviving"]
+            elif issue == "type":
+                battle["reviving"] = 1
+            elif issue == "power":
+                battle["creatures"][1]["powers"].clear()
+            elif issue == "target":
+                battle["playable_targets"][0] = [8]
+            elif issue == "alive":
+                battle["creatures"][1].update(alive=True, hp=3)
+            elif issue == "boss":
+                view["visible"]["boss"] = "QUEEN_BOSS"
+            else:
+                view["run"]["act_index"] = 1
+            with self.subTest(issue=issue), self.assertRaises(ValueError):
+                act.encode_act(bad, act_index=view["run"]["act_index"], campaign=True)
+
     def test_campaign_sixth_enemy_preserves_existing_slots_and_features(self):
         frame = visible(combat_frame())
         obs = frame["observation"]

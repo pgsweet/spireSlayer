@@ -4,19 +4,22 @@ Snapshot after the v4 hybrid run and [PPO pilot](plan.md#ppo-training).
 Read [AGENTS.md](../AGENTS.md) before changing anything. Leave training
 stopped unless requested.
 
+For reported training bugs, the user wants a focused fix, a brief
+test and a short completion message. Leave unrelated work for later.
+
 ## Resume safely
 
 - Windows, Python 3.13, project `.venv`. Run commands from the repo root.
   [Dashboard](http://127.0.0.1:8766/#simulator) on the PC, or the existing
   private [Tailscale route](../README.md#phone-access) on the phone. No
   live game window required. Never send live input or change the game save.
-- PPO run `1855907281086845` stopped before update **203** of 500.
-  See [the replay results](plan.md#ppo-update-203) and the
+- PPO run `1855907281086845` stopped before update **271** of 500.
+  See [the replay results](plan.md#ppo-update-271) and the
   [read-only replay command](../README.md#ppo-training). The saved
-  learner stays at update 202 with eight assessments. To target 500,
-  use **PPO > Continue** and add 298 updates after confirming the
+  learner stays at update 270 with ten assessments. To target 500,
+  use **PPO > Continue** and add 230 updates after confirming the
   current count. A verified local backup is under
-  `runs/crusher-1855907281086845-u202/`.
+  `runs/route-1855907281086845-u270/`.
 - Campaign run `2635103826830033` stopped after **330 generations**.
   Preserve the 50-network adaptive hybrid population, 13 assessments
   and generation 306 qualification leader. Two-room generation 20 is
@@ -136,7 +139,8 @@ The legal mask comes from verified simulator data, never screenshots.
   panel after the checkpoint commits. Continue restores Adam and resumes
   a missing assessment before collecting new training data.
 - [Worker](../src/act_worker.py): keep isolation, host pins, weight digests
-  and 64-trial cap. Row 16 is the grid maximum, not a universal boss row.
+  and 64-trial cap. Row 16 is the grid maximum. The boss can be on
+  row 15 in Act 2 and row 14 in Act 3.
   Generation 515 failed before saving because Act 2 ended on row 15.
   Fixed in `6638e33`; no manual retry or database repair is pending.
   See [contracts and migrations](../CODE_BIBLE.md#campaign-training).
@@ -195,10 +199,11 @@ node --test tests/trial_progress.test.cjs
 
 ## Open work
 
-1. Verify an Act 2 clear and Act 3 entry, Ancient, map and boss on native
-   traces. Synthetic victory tests are not proof that the policy can win.
+1. Verify an Act 3 victory on a native trace. [Update 271](plan.md#ppo-update-271)
+   reached two different Act 3 bosses and lost both fights.
 2. Investigate remaining simulator errors from the first worker traceback:
-   event fights beyond Dense Vegetation and The Lantern Key, ambiguous roster/hand, death or
+   event fights beyond Dense Vegetation, The Lantern Key and Battleworn Dummy,
+   ambiguous roster or hand, death or
    revival evidence, concurrent prompts and exhausted action budgets.
    Preserve rejected cases as errors. Never silently substitute maps.
 3. Measure learning on [Act 1 holdouts](../README.md#unseen-maps), separate

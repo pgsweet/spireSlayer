@@ -36,6 +36,11 @@ def _event_fight(previous, action, route, *, campaign, act_index):
     event, key = previous["event"]["model_id"], action["parameters"]["text_key"]
     if event == "DENSE_VEGETATION":
         return key == "DENSE_VEGETATION.pages.REST.options.FIGHT"
+    if event == "BATTLEWORN_DUMMY":
+        return campaign and act_index == 2 and key in (
+            "BATTLEWORN_DUMMY.pages.INITIAL.options.SETTING_1",
+            "BATTLEWORN_DUMMY.pages.INITIAL.options.SETTING_2",
+            "BATTLEWORN_DUMMY.pages.INITIAL.options.SETTING_3")
     return (campaign and act_index == 1 and event == "THE_LANTERN_KEY"
             and key == "THE_LANTERN_KEY.pages.KEEP_THE_KEY.options.FIGHT")
 
@@ -128,6 +133,10 @@ def play(call, model, seed, draw, *, verbose=False, limit=ACT_STEPS, network=Non
                 frame = call("run_step", dict(action_id=choice))
             except RuntimeError as exc:
                 exc.add_note(f"Act {act_index + 1}, step {i}, {kind}, action {choice}")
+                if "Unconfirmed combat result" in str(exc) and "combat" in obs:
+                    enemies = [(c["combat_id"], c["model_id"], c["hp"], c.get("powers"))
+                               for c in obs["combat"]["creatures"] if c["side"] == "Enemy"]
+                    exc.add_note(f"Enemies before action: {enemies}")
                 if kind == "combat_action" and choice in legal and legal[choice]["kind"] == "play_card":
                     params = legal[choice]["parameters"]
                     hand, = [p["cards"] for p in obs["combat"]["piles"] if p["name"] == "Hand"]
@@ -239,7 +248,7 @@ def play(call, model, seed, draw, *, verbose=False, limit=ACT_STEPS, network=Non
             for key, name in visible.items():
                 _require(roster.setdefault(key, name) == name, "Reused combat ID")
             view, _ = _pilot_view(obs)
-            won = None if obs.get("outstanding_choice") else _combat(view, legal)
+            won = None if obs.get("outstanding_choice") else _combat(view, legal, act_index=act_index)
             if won is not None:
                 previous_points = ledger.enemy_points
                 try:
@@ -295,6 +304,10 @@ def play(call, model, seed, draw, *, verbose=False, limit=ACT_STEPS, network=Non
             exc.add_note(f"Act {act_index + 1}, step {i}, {kind}, after {choice}, legal={len(legal)}")
             if "event" in obs:
                 exc.add_note(f"Event: {obs['event']['model_id']}")
+            if kind == "combat_action" and str(exc) == "Missing intents":
+                for c in obs["combat"]["creatures"]:
+                    if c["side"] == "Enemy" and c["alive"] and not c["next_move"]["intents"]:
+                        exc.add_note(f"Missing intent for {c['model_id']}: {c['next_move']}, {c['powers']}")
             raise
         selected = legal[choice]
         if (not i or advancing) and kind == "event_choice":

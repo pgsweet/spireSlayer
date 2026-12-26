@@ -15,7 +15,7 @@ from src.dashboard import Runs
 from src.frozen_champion import load_champion
 from src.training.act_reward import fitness
 from tests import test_dashboard
-from tests.check_linked_build import PRE_CRUSHER_CAMPAIGN, PRE_LANTERN_CAMPAIGN
+from tests.check_linked_build import PRE_CRUSHER_CAMPAIGN, PRE_LANTERN_CAMPAIGN, PRE_TEST_SUBJECT_CAMPAIGN
 from tests.test_act_worker import result
 
 
@@ -52,7 +52,8 @@ class RankingTests(TestCase):
                    dict(species_size=50, selective=True, archive=True),
                    dict(species_size=50, selective=True, archive=True, exposure=()),
                    dict(species_size=50, selective=True, archive=True, exposure=tuple(range(20)), hybrid=True))
-        for host, options in product((PRE_LANTERN_CAMPAIGN, PRE_CRUSHER_CAMPAIGN), layouts):
+        prior_hosts = (PRE_LANTERN_CAMPAIGN, PRE_CRUSHER_CAMPAIGN, PRE_TEST_SUBJECT_CAMPAIGN)
+        for host, options in product(prior_hosts, layouts):
             with self.subTest(host=host, options=options):
                 current = training.campaign_spec(True, True, **options)
                 prior = dict(current, host=host)

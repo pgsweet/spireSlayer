@@ -1,6 +1,7 @@
 """Synthetic transitions for frozen evaluation. No game or saved run needed."""
 
 from contextlib import nullcontext
+from copy import deepcopy
 from hashlib import sha256
 import unittest
 from unittest.mock import patch
@@ -69,6 +70,75 @@ def campaign(loss=None, *, event_fight=False, lantern_act=None):
 
 
 class CampaignTests(unittest.TestCase):
+    def test_battleworn_dummy_resumes_event_after_defeat_or_timeout(self):
+        def fight(setting, *, expired=False, act=2):
+            frames = campaign(lantern_act=act)
+            i = next(i for i, f in enumerate(frames)
+                     if f["observation"].get("event", {}).get("model_id") == "THE_LANTERN_KEY")
+            event, battle, end, resume, path = frames[i:i + 5]
+            prompt = event["observation"]["event"]
+            prompt["model_id"] = "BATTLEWORN_DUMMY"
+            key = f"BATTLEWORN_DUMMY.pages.INITIAL.options.SETTING_{setting}"
+            choice = event["legal_actions"][0]
+            choice["parameters"]["text_key"] = prompt["options"][0]["text_key"] = key
+            choice["action_id"] = battle["transition"]["action_id"] = "choose_event:0:" + key
+            foes = battle["observation"]["combat"]["creatures"]
+            foes.pop()
+            model = f"BATTLE_FRIEND_V{setting}"
+            foes[1].update(model_id=model, next_move=dict(id="NOTHING_MOVE", intents=[]),
+                           powers=[dict(model_id="BATTLEWORN_DUMMY_TIME_LIMIT_POWER", amount=3)])
+            end["enemy_outcomes"] = [dict(combat_id=foes[1]["combat_id"], model_id=model,
+                                          outcome="escaped" if expired else "defeated")]
+            resume["legal_actions"][:] = [action("leave_event", "leave_event")]
+            obs = resume["observation"]
+            del obs["room_rewards"]
+            obs["event"] = dict(model_id="BATTLEWORN_DUMMY", finished=True, options=[])
+            obs["decision"]["kind"] = "event_complete"
+            path["transition"].update(kind="leave_event", action_id="leave_event")
+            return frames
+
+        for setting in (1, 2, 3):
+            for expired in (True, False):
+                last = self.attempt(fight(setting, expired=expired))["acts"][2]
+                self.assertEqual((last["fights"], last["kills"]), (2, 2 if expired else 3))
+                self.assertEqual(self.calls[-4:], ["generate_room_rewards", "leave_event", "choose_map:3:2", "end"])
+        for invalid in (fight(4), fight(1, act=1)):
+            with self.assertRaisesRegex(ValueError, "Unexpected combat entry"):
+                self.attempt(invalid)
+        for change in (dict(powers=[]), dict(next_move=dict(id="OTHER", intents=[]))):
+            frames = fight(1)
+            battle = next(f for f in frames if "combat" in f["observation"]
+                          and f["scoring_features"]["act_index"] == 2)
+            battle["observation"]["combat"]["creatures"][1].update(change)
+            with self.assertRaisesRegex(ValueError, "Missing intents"):
+                self.attempt(frames)
+
+    def test_test_subject_downed_phase_is_not_a_kill_or_act_clear(self):
+        frames = campaign(loss=2)
+        entry, end = frames[-2:]
+        for frame in frames[-3:]:
+            obs = frame["observation"]
+            obs["visible"]["boss"] = "TEST_SUBJECT_BOSS"
+            if "map" in obs:
+                obs["map"]["boss"] = "TEST_SUBJECT_BOSS"
+            else:
+                creatures = obs["combat"]["creatures"]
+                creatures.pop()
+                creatures[1].update(model_id="TEST_SUBJECT", powers=[dict(model_id="ADAPTABLE_POWER", amount=1)])
+        end["enemy_outcomes"] = [dict(combat_id=8, model_id="TEST_SUBJECT", outcome="alive")]
+        down = deepcopy(entry)
+        down["transition"] = end["transition"].copy()
+        down["observation"]["combat"]["creatures"][1].update(hp=0, alive=False)
+        down["observation"]["combat"]["reviving"] = True
+        end["transition"]["history_length"] += 1
+        frames.insert(-1, down)
+        result = self.attempt(frames)
+        self.assertEqual((result["outcome"], result["acts"][-1]["kills"]), ("death", 0))
+        self.assertEqual(self.calls[-2:], ["end", "end"])
+        down["enemy_outcomes"] = [dict(combat_id=8, model_id="TEST_SUBJECT", outcome="defeated")]
+        with self.assertRaisesRegex(ValueError, "Premature outcome"):
+            self.attempt(frames)
+
     def attempt(self, frames):
         steps = iter(frames)
         self.calls = []
@@ -239,6 +309,13 @@ class CampaignTests(unittest.TestCase):
             stages[index] = dict(stages[index], route=route)
             return evaluator.training_case(dict(case, acts=stages))
         evaluator.validate_training(shortened(1, short))
+        # Update 271 reached Queen on row 14 after Vantom (16) and Kaiser Crab (15).
+        third = [*short[:-2], dict(short[-1], row=14)]
+        evaluator.validate_training(shortened(2, third))
+        with self.assertRaises(ValueError):
+            evaluator.validate_training(shortened(2, [*third[:-2], dict(third[-1], row=13)]))
+        with self.assertRaises(ValueError):
+            evaluator.validate_training(shortened(2, [*third, short[-1]]))
         with self.assertRaises(ValueError):
             evaluator.validate_training(shortened(0, short))
         with self.assertRaises(ValueError):

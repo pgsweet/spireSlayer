@@ -221,18 +221,19 @@ def validate_case(case, *, legacy=False, holdout=False, stage_number=1, campaign
              and len(route) <= steps
              and 1 <= _number(case["fights"]) <= len(route), "Invalid Act route")
     # The pilot checks the boss against the native graph before reporting it.
-    # Later acts can end one row before the input grid's maximum height.
+    # The input grid is a maximum. Acts 2 and 3 can end on rows 15 and 14.
     boss_row = act_map._ROWS
-    if (stage_number in (2, 3) and len(route) == boss_row - 1
+    if (stage_number in (2, 3) and boss_row - (stage_number - 1) <= len(route) < boss_row
             and isinstance(route[-1], dict) and route[-1].get("point_type") == "Boss"):
-        boss_row -= 1
+        boss_row = len(route)
     for i, node in enumerate(route, 1):
         _require(isinstance(node, dict) and node.keys() == {"row", "col", "point_type"},
                  "Invalid route node")
         col, row = _coord(node)
         kind = node["point_type"]
         _require(row == i and 0 <= col < act_map.ACTIONS and kind in act_map._ROOMS
-                 and (kind == "Boss") == (row == boss_row), "Invalid route step")
+                 and (kind == "Boss") == (row == boss_row),
+                 f"Invalid route step on {case['seed']}, draw {case['draw']}, act {stage_number}, step {i}")
         if i > 1 and kind != "Boss":
             _require(abs(col - route[i - 2]["col"]) <= 1, "Disconnected route step")
     points = _number(case["points"])

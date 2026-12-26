@@ -36,6 +36,8 @@ def _observation(obs, act):
         if decision["kind"] == "combat_action":
             fields = ("creatures", "phase", "turn", "energy", "max_energy", "playable_targets")
             current["combat"] = {k: combat[k] for k in fields}
+            if "reviving" in combat:
+                current["combat"]["reviving"] = combat["reviving"]
             current["combat"]["piles"] = [p for p in combat["piles"] if p["name"] == "Hand"]
     return current
 
