@@ -20,14 +20,15 @@ or resumes the run. F7 and F9 adjust the move preview delay.
 For a supervised test, [PlayWithAudit.cmd](live/PlayWithAudit.cmd)
 starts the game, [plans each act](live/README.md#plan-a-route-before-combat)
 and keeps a private [decision log](live/README.md#optional-decision-log).
-With Spire Observer 0.6.0, the map highlights the next room in gold and
+With Spire Observer 0.6.0 or 0.7.0, the map highlights the next room in gold and
 the rest of the planned route in turquoise. F8 pauses for inspection.
 The mod also reports the purpose of supported card pickers to v4 champions.
 
 The [campaign](#three-act-training) trains Ironclad on Standard, Ascension 0,
 from Neow through death or the Act 3 boss. The isolated simulator supplies
 legal actions. The policy learns from outcomes, not the screenshot reader.
-Native trials have reached the Act 2 boss. Act 3 is tested synthetically only.
+Restricted native trials have cleared all three acts. See the
+[training and evaluation results](notes/plan.md#ppo-training).
 
 ## Setup on Windows
 
@@ -246,8 +247,8 @@ updates newest first and keeps the selected weights fixed during play.
 
 Use **Continue** to keep the saved policy and optimizer. The first
 continuation from an older checkpoint offers 1,000 additional updates.
-**Expanded training** draws 40 distinct maps per update. At least 30
-come from a pool of 500 new seeds. Up to ten revisit training maps
+**Expanded training** draws 40 distinct maps per update. V4 and V5 draw
+at least 30 from a pool of 500 new seeds. Up to ten revisit training maps
 where the learner reached later acts in the last 25 updates, including
 up to five slots reserved for Act 3 practice. All campaigns start at Neow.
 If a native worker fails, only that slot retries on up to seven reserved
@@ -256,7 +257,7 @@ Turning expanded training off restores two games on each of the original
 20 maps and the original credit assignment.
 Proximal policy optimization (PPO) trains the whole network, including the
 learned card and relic representations. A value estimate helps assign
-credit to earlier decisions. Both models use the same campaign fitness
+credit to earlier decisions. All versions use the same campaign fitness
 and choose among verified legal actions. Expanded training
 credits noncombat choices across intervening fights. The optional relic
 experiment adds two points to the learning target for a confirmed
@@ -277,13 +278,52 @@ limit, **Run evaluation** can finish a missing final assessment.
 **New run** changes the resumable PPO run only after its first save.
 Earlier PPO runs stay on disk. Restarting the dashboard never starts training.
 
+#### V6 attention
+
+To continue a V5 learner, choose **Simulator → PPO → Continue → Upgrade to V6**.
+Keep **Expanded training** on and the relic bonus off for the later-act
+schedule and outcome-only learning. Enter the number of additional updates.
+Leave the upgrade unchecked to keep V5. To start V6 from scratch, select
+**New run → V6 attention model**.
+
+The upgrade copies V5's weights, value estimates, optimizer step and Adam
+history. New weights start at zero so the initial decisions stay the same.
+The first successful save makes V6 the resumable model for this run. Earlier
+assessed V5 actors remain available for evaluation and Live Play. To keep a
+resumable V5 optimizer, retain a separate copy of the idle PPO database.
+
+V6 sees the act, visible gold amounts, card upgrades and the next connected
+rooms at rewards and rest sites. It can learn how cards interact with owned
+relics. Unknown rooms remain unknown. For these extra offer and route fields
+in Live Play, use [Observer 0.7.0](live/README.md#visible-decision-context).
+With 0.6.0 the policy treats missing details as unknown.
+
+Four more training outputs estimate HP after the next fight, whether the
+policy reaches the next boss, whether it completes five more floors and
+how much of the campaign remains to be completed before the run ends.
+The predictions share the policy's network. They never change the rewards
+or legal choices. Compare outcome loss within the same version.
+
+Expanded V6 reserves up to 16 of the same 40 games for later-act practice,
+initially eight per act. It favors maps with repeated boss or elite deaths
+in the last 25 updates. Each game starts at Neow. At least 24 maps are
+drawn uniformly from the remaining pool. Held-out maps stay separate.
+
+For a timing check, replace the run ID below with the active V5 run ID.
+This uses two disposable copies and each version's own expanded schedule.
+The comparison checks saved weights and cold versus reused worker traces.
+
+```powershell
+.\.venv\Scripts\python.exe -B -W error -m tests.check_ppo --isolated-simulator "D:\Steam\steamapps\common\Slay the Spire 2" --run-id 3322684396578780 --compare-context runs/simulator-dashboard --updates 5
+```
+
 #### V5 attention
 
 In **Simulator → PPO → New run**, select **V5 attention model** to start
 from scratch. Leave **Expanded training** on for the larger map pool and
 campaign assessments. Leave the optional relic bonus off for outcome-only
-training. **Continue** always restores the saved architecture, including
-the optimizer. Starting V5 changes which learner is resumable and available
+training. **Continue** restores the saved model and optimizer unless you
+select the V6 upgrade. Starting V5 changes which learner is resumable and available
 in Live Play on the first successful save. It does not convert V4 weights.
 
 V5 scores each legal card and target together, independent of their display
@@ -491,10 +531,10 @@ verified runtime files read-only until its workers exit.
 ```
 
 The default 50× target applies to median warm **Act 1 evaluation**.
-The [matched Windows check](notes/plan.md#ppo-training) measured 45.288 s
-fresh, 4.705 s on the first pooled batch and 0.637 s warm (71.13×).
-Build and verification took 5.896 s separately. The median warm generation
-including breeding and persistence took 0.874 s. Longer paths and periodic
+The [matched Windows check](notes/plan.md#ppo-training) measured 45.103 s
+fresh, 4.621 s on the first pooled batch and 0.634 s warm (71.19×).
+Build and verification took 6.079 s separately. The median warm generation
+including breeding and persistence took 0.872 s. Longer paths and periodic
 host replacement add time. The check exits nonzero below its target.
 
 ## Act 1 pilot

@@ -644,10 +644,10 @@ records and scored results. See `tests.test_hybrid` and the disposable
 
 The opt-in [PPO recorder](src/training/rollout.py) is a separate
 `ppo-rollout-v1` extension to restricted campaign trials. A single
-frozen V4 or V5 actor plays slot zero with a distinct draw per game.
+frozen V4, V5 or V6 actor plays slot zero with a distinct draw per game.
 Only decisions with alternatives in the final action mask are recorded.
 The recorder freezes each projected observation as JSON bytes immediately
-and joins them with actions and rewards. V5 alone appends a fourth field
+and joins them with actions and rewards. V5 and V6 append a fourth field
 per decision, a boolean from the validated fight ledger or null outside
 combat. The actor header determines the expected row format. An unresolved
 fight prevents packing. No outcome field enters the observation.
@@ -656,7 +656,17 @@ to the most recent such decision. Each compressed packet binds the case, actor
 digest and observations. The parent checks size bounds, action masks,
 act order and exact reward totals before returning trials in schedule
 order. Ordinary, hybrid and frozen evaluations omit this packet.
-See [rollout regressions](tests/test_ppo_rollout.py).
+V6 wraps the rows with a list of verified fight boundaries. Each holds
+the decision count, act index, map depth, HP and max HP. Forced fights
+can share a decision count. [FutureTargets](src/training/future_targets.py)
+checks the route, terminal evidence and decision order. It predicts HP
+fraction at the next combat end (including the current fight), reaching a
+subsequent boss, completing the next five map nodes and later completed
+nodes divided by 48. The Ancient and fatal node do not count as completed
+nodes. A missing future fight, an already reached final boss or an early
+victory within a five-node window censors only the corresponding label.
+See [rollout regressions](tests/test_ppo_rollout.py) and
+[boundary tests](tests/test_long_credit.py).
 
 For training, each campaign pool owns up to four local encoder processes.
 They share a single snapshot of the batch weights and verify its hash before
@@ -711,18 +721,38 @@ actor is needed for inference. `ppo-v2` stores the expanded critic and
 optimizer. See [gradient and permutation tests](tests/test_attention.py)
 and [paired decision probes](live/ppo_probe.py).
 
+V6 keeps the same attention width. [Visible context](src/training/decision_context.py)
+adds the act, a histogram of immediately connected room symbols with a
+presence bit, two 64-bin counts of visible card and upgrade pairs, and
+per-offer gold and upgrade values with presence bits. Bundle levels sum.
+The [host patch](patches/divine-visible-context.patch) adds optional
+projection fields while preserving schema-3 engine hashes. Unknown map
+symbols stay unresolved. Two additional projections combine this input
+with learned deck × relic, candidate × relic and candidate × upgrade
+products. Their gradients flow to the shared tables. The seven auxiliary
+predictions use mean cross entropy over observed labels, including fractional
+HP and progress targets, at the existing total weight of 0.1. Each update
+reuses a cleared dense minibatch buffer. See [V6 tests](tests/test_context_policy.py).
+
 [PPOTraining](src/ppo_training.py) shares the dashboard job lock.
 `GET /api/benchmarks` exposes `ppo`. The simulator-only
 `POST /api/ppo-training` takes `run_id, update, fresh, updates`
 and optionally both booleans `extended, relic_bonus`. Only fresh runs
-accept the optional boolean `attention`. Resume restores the architecture
-and rejects a model switch. Only expanded
+accept the optional boolean `attention`. The optional `context: true`
+starts V6 on a fresh run or explicitly upgrades V5 on continuation.
+Omitting both flags preserves the saved model. Only expanded
 training offers the bonus. The original API preserves the current mode
 on resume. The `/cancel` suffix accepts just the current run ID and update.
 The only zero-update request completes a missing final assessment.
 Original mode collects two independent draws per map with whole-batch retries.
 Expanded mode samples 40 distinct seeds. The deterministic schedule uses
-only the previous 25 training summaries for up to ten later-act revisits.
+only the previous 25 training summaries for up to ten V4/V5 later-act revisits.
+[V6 practice](src/training/practice_maps.py) allocates up to eight slots
+each to Act 3 and Act 2, assigning maps by deepest act reached. Unused slots
+transfer between acts. Two or more boss or elite losses in that act take
+priority within each group. Ties and the uniform remainder use separate
+deterministic shuffles. Reconstruct practice history for all prior batches
+from completed training cases and omit it from the dashboard payload.
 After a native exchange fails, a recycled worker can retry the failed
 slot on up to seven distinct preassigned maps. Preserve the original three
 reserves and their draws. The four additional rounds use draws in
@@ -750,7 +780,13 @@ and reject unknown fingerprints or a reversal of the order in
 specification without changing the digests of historical batches. The
 worker build always requires the current source fingerprint.
 V4 uses schemas 1 and 2 for original and expanded schedules. V5 uses
-schemas 3 and 4 and binds the auxiliary loss weight. Expanded plans
+schemas 3 and 4 and binds the auxiliary loss weight. V6 uses schemas 5
+and 6, a `policy=6` marker per new batch and the `ppo-v3` learner.
+The upgrade copies the V5 actor, critic columns and both Adam moments
+and zeroes the added projections, columns and moments. It preserves
+the optimizer step. The first V6 save commits the transition atomically.
+Readers verify the historical V5 prefix and reject model reversals.
+Earlier assessed V5 actors remain readable. Expanded plans
 start at `PRE_FAST_CAMPAIGN`, extra reserves at `PRE_ENCOUNTERS_CAMPAIGN`.
 Match each batch and assessment to its recorded host, schedule and bonus
 setting. Pending panels finished after an Act 1 host upgrade record the
@@ -900,7 +936,8 @@ The server checks for an open game and a busy simulator, then starts a
 companion thread. The launcher rechecks the selection and game build.
 `src.ppo_checkpoint.Checkpoints.load_actor` verifies the active run in
 one read-only transaction and freezes the requested weights. PPO requires
-Observer 0.6.0. Its audit session uses `update` in place of the Campaign
+Observer 0.6.0 or 0.7.0. Only 0.7.0 projects the new V6 offer details and
+next room types. Its audit session uses `update` in place of the Campaign
 generation and network. No launch from forwarded traffic.
 Check tests.test_ppo_training, tests.test_champion_archive, tests.test_dashboard, live.test_launch
 and tests/live_play.test.cjs.

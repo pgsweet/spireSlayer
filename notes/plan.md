@@ -154,6 +154,62 @@ of reward choices against the earlier policy remains open.
 
 ### PPO training
 
+- [x] Evaluate V5 update 500 on 200 independent maps with two fixed
+  draws. Of 396 valid campaigns, 325 cleared Act 1, 57 cleared Act 2,
+  nine reached the Act 3 boss and one won. Two Trial abandonment prompts
+  and two invalid map layouts remained unscored. This panel stays outside
+  the practice schedule.
+- [x] Add [V6 attention](../README.md#v6-attention) with 578,688 actor
+  parameters, visible act and offer details, next connected map symbols,
+  upgrade counts and learned card and relic interactions. Observer 0.7.0
+  and both simulator hosts built successfully. Actual simulator rewards
+  contained gold amounts, card upgrades and next rooms. Observer projection
+  tests were offline. No live play was performed.
+- [x] Predict HP after the next fight, reaching the next boss, finishing
+  five subsequent floors and remaining completed campaign progress. The
+  four training targets use verified outcomes and do not enter the actor.
+  Expanded practice now reserves up to 16 of 40 starts for recent later-act
+  maps with priority for repeated boss and elite deaths. Every trial still
+  starts at Neow.
+- [x] Verify the optional upgrade on copies of V5 update 500. The initial
+  V6 actor reproduced all 50 saved Act 1 and 50 saved campaign cases.
+  The dashboard training job resumed to 501, saved 40 games with one
+  replacement and reloaded the same learner and history. Failed saves
+  leave the previous learner intact. Earlier assessed V5 weights remain
+  selectable. The original run stayed at update 500.
+- [x] Time [five disposable expanded updates](../tests/check_ppo.py)
+  per arm, starting at update 500 with no relic bonus. These are the final
+  measurements. Both arms reloaded exactly and replayed four complete
+  trajectories on fresh and reused workers.
+
+  | Measure | V5 | V6 |
+  | --- | ---: | ---: |
+  | Build and verification, seconds | 6.006 | 6.696 |
+  | First full update, seconds | 12.856 | 13.161 |
+  | Median subsequent update, seconds | 6.217 | 8.314 |
+  | Five updates including learning and saves, seconds | 37.354 | 47.139 |
+  | Completed campaigns | 200 | 200 |
+  | Decisions | 60,562 | 64,048 |
+  | Later-act revisits completed | 50 | 76 |
+  | Invalid attempts replaced | 2 | 6 |
+  | Act 3 reached | 37 | 46 |
+  | Victories | 0 | 0 |
+
+  The two versions have distinct practice schedules. V6 took 26.2% longer
+  overall. Three V6 replacements followed invalid map points and three
+  followed incomplete enemy records involving Living Shield and Turret
+  Operator. Both checks still reject those cases. A first pass before
+  reusing the training buffer took 37.382 and 44.712 seconds respectively
+  with the same counts. Buffer reuse improved an isolated 12,320-decision
+  optimizer test with byte-identical results. A full-session speedup and
+  a win-rate improvement remain unproven.
+- [x] Repeat the matched Act 1 gate with the new host. Build and verification
+  took 6.079 s, fresh processes 45.103 s, the first pooled batch 4.621 s,
+  median warm evaluation 0.634 s (71.19×) and warm training including saves
+  0.872 s. The two-room benchmark matched all 200 cases in each of three
+  batches at 16.37×, 17.28× and 17.10×. Cold start including preparation
+  took 14.981 s. Eight reuse trials matched fresh traces and a mid-trial
+  reset was rejected.
 - [x] Add the optional [V5 attention policy](../README.md#v5-attention).
   It has 192 hidden units, four attention heads and 541,504 actor
   parameters versus 48 units and 496,583 parameters for V4. It jointly

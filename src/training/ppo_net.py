@@ -13,7 +13,7 @@ _START = act.INPUTS - act.MAX_MENU * act._OPTION
 _CANDIDATE = slice(_START, _START + act._OPTION)
 _POOL = slice(_START + act._OPTION, _START + 2 * act._OPTION)
 _WIDTH = np.arange(emb.WIDTH)
-_COLUMN_DTYPE = np.min_scalar_type(act.MENU_INPUTS)
+_COLUMN_DTYPE = np.min_scalar_type(act.CONTEXT_INPUTS)
 
 
 @lru_cache(maxsize=2048)

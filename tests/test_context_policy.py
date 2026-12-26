@@ -124,6 +124,22 @@ class ContextPolicyTests(TestCase):
         with self.assertRaises(ValueError):
             act.unpack(act.pack(self.actor)[:-1])
 
+    def test_minibatches_clear_prior_inputs_and_gradients_on_workspace_reuse(self):
+        for model in (self.actor, act.AttentionPolicy(4)):
+            state = ppo.initialize(model)
+            fs = frames() + [offer()]
+            samples = [ppo_net.encode(state, f, f["legal_actions"][0]["action_id"]) for f in fs]
+            workspace = np.full((len(fs), model.inputs), np.nan)
+            for rows in (samples, samples[-2:], samples[::-1]):
+                fresh = attention.Batch(state, rows)
+                reused = attention.Batch(state, rows, workspace=workspace)
+                self.assertTrue(np.shares_memory(reused.scratch, workspace))
+                np.testing.assert_array_equal(fresh.probs, reused.probs)
+                np.testing.assert_array_equal(fresh.hidden, reused.hidden)
+                args = [np.ones_like(a) for a in (fresh.probs, fresh.values, fresh.outcomes)]
+                for a, b in zip(fresh.backward(*args), reused.backward(*args), strict=True):
+                    np.testing.assert_array_equal(a, b)
+
     def test_joint_forward_and_auxiliary_gradient(self):
         state = ppo.initialize(self.actor)
         rng = np.random.default_rng(1234)

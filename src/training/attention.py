@@ -183,18 +183,25 @@ class Forward:
         """Pair each identity with its upgrade level and the learned relic inventory."""
         self.deck = self.inputs[:, _DECK:_DECK + BITS]
         self.relics = self.inputs[:, _RELICS:_RELICS + BITS]
-        self.inventory = np.column_stack((x[:, act.ATTENTION_INPUTS:_OFFER_DATA], self.deck * self.relics))
-        meta = np.zeros((len(slot), act.context.DETAIL))
+        self.inventory = np.empty((len(x), act.context.SHARED + BITS))
+        self.inventory[:, :act.context.SHARED] = x[:, act.ATTENTION_INPUTS:_OFFER_DATA]
+        np.multiply(self.deck, self.relics, out=self.inventory[:, -BITS:])
+        self.interaction = np.empty((len(slot), act.context.DETAIL + 2 * BITS))
+        meta = self.interaction[:, :act.context.DETAIL]
+        meta.fill(0)
         if self.menus.size:
             offers = self.kinds == _OFFER
             rows = x[:, _OFFER_DATA:].reshape(len(x), act.MAX_MENU, act.context.DETAIL)
             meta[offers] = rows[owner[offers], slot[offers] - act.MENU]
-        play = self.kinds == _PLAY
-        meta[play, 2] = self.tokens[play, _CARD - 2]
-        meta[play, 3] = 1
+        if self.combat.size:
+            play = self.kinds == _PLAY
+            meta[play, 2] = self.tokens[play, _CARD - 2]
+            meta[play, 3] = 1
         self.level = meta[:, 2:3]
         identity = self.tokens[:, :BITS]
-        self.interaction = np.column_stack((meta, identity * self.level, identity * self.relics[owner]))
+        np.multiply(identity, self.level, out=self.interaction[:, -2 * BITS:-BITS])
+        held = self.relics if len(x) == 1 else self.relics[owner]
+        np.multiply(identity, held, out=self.interaction[:, -BITS:])
 
     def reduce(self, rows):
         return np.add.reduceat(rows, self.starts, axis=0)
@@ -206,14 +213,17 @@ class Forward:
 class Batch(Forward):
     """Differentiate through the candidate scores, normalized attention and shared embeddings."""
 
-    def __init__(self, state, samples):
+    def __init__(self, state, samples, *, workspace=None):
         from .ppo_net import _Table
         self.critic = state.critic
         self.mask = np.stack([s.mask for s in samples])
         self.actions = np.arange(len(samples)), np.array([s.action for s in samples])
         self.old = np.zeros(self.mask.shape)
         self.old[self.mask] = np.concatenate([s.old for s in samples])
-        x = self.scratch = np.zeros((len(samples), state.actor.inputs))
+        if workspace is None:
+            workspace = np.empty((len(samples), state.actor.inputs))
+        x = self.scratch = workspace[:len(samples)]
+        x.fill(0)
         for i, sample in enumerate(samples):
             x[i, sample.cols] = sample.values
         self.table = _Table(samples)

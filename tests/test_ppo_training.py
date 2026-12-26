@@ -29,6 +29,16 @@ class DashboardTests(TestCase):
     post = test_dashboard.DashboardTests.post
     wait_for_worker = test_dashboard.DashboardTests.wait_for_worker
 
+    def test_context_flag_is_explicit_and_does_not_change_plain_attention_requests(self):
+        self.restart((Path("fake"),))
+        params = dict(update=0, run_id=0, fresh=True, updates=1)
+        with patch.object(PPOTraining, "request", return_value=17) as request:
+            for settings in (dict(attention=True), dict(context=True), dict(fresh=False, context=True)):
+                args = params | settings
+                self.assertEqual(self.post(json.dumps(args), "/api/ppo-training")[0], 201)
+                request.assert_called_once_with(**args, stop=False)
+                request.reset_mock()
+
     def test_only_simulator_has_ppo_and_uses_the_shared_job_slot(self):
         path = "/api/ppo-training"
         params = dict(update=0, run_id=0, fresh=True, updates=1)

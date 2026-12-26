@@ -369,14 +369,18 @@ def update(state, trajectories, seed, cancelled, *, extended=False, relic_bonus=
     result = deepcopy(state)
     totals = np.zeros(4)
     auxiliary = 0.0
-    batch_type = attention.Batch if larger else ppo_net.Batch
+    # Forward and backward finish before the next minibatch. Reuse the large
+    # dense observation buffer across passes within this update only.
+    workspace = np.empty((min(MINIBATCH, len(samples)), state.actor.inputs)) if larger else None
     seen = 0
     for _ in range(EPOCHS):
         order = rng.permutation(len(samples))
         epoch_kl = 0.0
         for indices in np.array_split(order, (len(order) + MINIBATCH - 1) // MINIBATCH):
             _check_cancel(cancelled)
-            batch = batch_type(result, [samples[i] for i in indices])
+            selected = [samples[i] for i in indices]
+            batch = (attention.Batch(result, selected, workspace=workspace) if larger
+                     else ppo_net.Batch(result, selected))
             metrics, dlogits, dvalue = _loss(batch, adv[indices], targets[indices])
             if not seen:
                 _require(metrics[3] < 1e-8, "PPO rollout probability mismatch")
