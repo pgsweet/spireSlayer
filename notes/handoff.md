@@ -12,15 +12,17 @@ stopped unless requested.
   live game window required. Never send live input or change the game save.
 - Run `1005279504291770` completed **500 generations**. Generation 472,
   model #19 led qualification. The supported game assembly is back.
-  Spire Observer 0.4.0 is installed with 0.3.0 backed up under
-  `runs/SpireObserver-0.3.0-20261225-185938`. The restarted dashboard
+  Spire Observer 0.5.0 is installed with 0.4.0 backed up under
+  `runs/SpireObserver-0.4.0-20261225-192438`. The restarted dashboard
   loaded the same run, 20 assessments and two-room generation 20.
   The [first 0.4.0 audit](plan.md#campaign-playtest-follow-up) verified
   gold and card offers. Treasure and hand prompts retain offline coverage.
   The [audited launcher](../live/README.md#plan-a-route-before-combat)
-  now enables provisional act routes. Tested on all seven saved map
-  requests, awaiting supervised in-game verification. No mod reinstall
-  needed. Do not launch or control the game for checks.
+  enables provisional act routes with an independent map overlay.
+  All seven saved map requests passed Python-to-C# replay. A standalone
+  Godot scene verified scrolling, scaling and input isolation. Actual
+  map alignment and contrast still need supervised in-game verification.
+  Do not launch or control the game for checks.
 - [Offline reward probes](plan.md#campaign-playtest-follow-up) found
   strong position sensitivity across all ten retained champions.
   [Curriculum pilot](plan.md#curriculum-pilot) run 7 used all 2,600
