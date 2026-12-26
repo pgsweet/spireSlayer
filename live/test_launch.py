@@ -65,6 +65,13 @@ class LaunchTests(TestCase):
         self.assertEqual(json.loads(folder.with_suffix(".jsonl").read_bytes()),
                          dict(event="session", run_id=11, generation=417, network=35, version="0.4.0"))
 
+    def test_card_purpose_release_is_accepted_by_launcher(self):
+        self.manifest.write_text('{"version":"0.6.0"}')
+        folder, champion, game = play._start(417, audit=True)
+        game.poll.return_value = 0
+        play.monitor(folder, champion, game)
+        self.assertEqual(json.loads(folder.with_suffix(".jsonl").read_bytes())["version"], "0.6.0")
+
     def test_planned_audit_launcher_only_replies_with_one_current_command(self):
         self.manifest.write_text('{"version":"0.5.0"}')
         self.load.return_value = Champion(11, 417, 35, act_policy.policy(2, embeddings=True))

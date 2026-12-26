@@ -103,9 +103,7 @@ class NeuralPolicy:
         child._topology()
         return child
 
-    def _forward(
-        self, observation: np.ndarray, legal_mask: np.ndarray, *, prefix=None
-    ) -> tuple[np.ndarray, np.ndarray]:
+    def _validate_input(self, observation, legal_mask):
         if (
             not isinstance(observation, np.ndarray)
             or observation.shape != (self._w1.shape[1],)
@@ -121,6 +119,10 @@ class NeuralPolicy:
         ):
             raise ValueError("Expected a boolean vector with at least one legal action")
 
+    def _forward(
+        self, observation: np.ndarray, legal_mask: np.ndarray, *, prefix=None
+    ) -> tuple[np.ndarray, np.ndarray]:
+        self._validate_input(observation, legal_mask)
         matrix = self._w1
         if prefix is not None:
             # Leave a full SIMD block boundary before the omitted zero tail.

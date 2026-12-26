@@ -92,6 +92,14 @@ the denominator. This reads the checkpoint without sampling moves,
 starting the game or running a simulator. See the
 [measured example](../notes/plan.md#campaign-playtest-follow-up).
 
+## Card selection context
+
+Observer 0.6.0 adds the card picker's operation to supported prompts. A
+v4 champion can distinguish gaining, removing, upgrading, transforming
+and enchanting cards where the game identifies the operation. Ambiguous
+prompts and older recordings use unknown. The launcher still accepts
+0.5.0 and earlier supported builds. Older champions ignore this field.
+
 ## Install and check
 
 Build from the repository root with .NET 9 and STS2_GAME_ROOT pointing to

@@ -2,12 +2,14 @@ namespace SpireObserver;
 
 internal static class CardMenu
 {
+    public enum Purpose { Unknown, Gain, Remove, Upgrade, Transform, Enchant }
     public sealed record Option(string Model, bool Selected, Action? Pick);
 
     // Command order mirrors act_prompts.card_picks/_selections: optional
     // finish first, followed by the remaining cards in original slot order.
     public static object? Choice(string choiceId, IReadOnlyList<Option> cards, int min, int max,
-                                 Action? done, Dictionary<string, Action> commands)
+                                 Action? done, Dictionary<string, Action> commands,
+                                 Purpose purpose = Purpose.Unknown)
     {
         max = Math.Min(max, cards.Count);
         int count = cards.Count(c => c.Selected);
@@ -27,6 +29,7 @@ internal static class CardMenu
         var choice = new Dictionary<string, object>
         {
             ["choice_id"] = choiceId, ["kind"] = "choose_cards",
+            ["purpose"] = purpose.ToString().ToLowerInvariant(),
             ["min_select"] = min, ["max_select"] = max, ["options"] = options
         };
         if (max > 1) choice.Add("selected_ids", selected);

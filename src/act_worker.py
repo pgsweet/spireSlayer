@@ -105,11 +105,14 @@ def _read_lease(root):
 
 
 def _payload_size(version):
-    _require(type(version) is int and version in (act.VERSION, act.EMBEDDING_VERSION), "Invalid Act version")
-    return act.EMBEDDING_BYTES if version == act.EMBEDDING_VERSION else POLICY_BYTES
+    sizes = {act.VERSION: POLICY_BYTES, act.EMBEDDING_VERSION: act.EMBEDDING_BYTES, act.MENU_VERSION: act.MENU_BYTES}
+    _require(type(version) is int and version in sizes, "Invalid Act version")
+    return sizes[version]
 
 
 def payload_version(data):
+    if len(data) == act.MENU_BYTES:
+        return act.MENU_VERSION
     return act.EMBEDDING_VERSION if len(data) == act.EMBEDDING_BYTES else act.VERSION
 
 

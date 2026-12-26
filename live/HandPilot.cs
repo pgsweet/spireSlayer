@@ -103,7 +103,10 @@ internal static class HandPilot
             if (!Ready(button)) return null;
             done = button.ForceClick;
         }
-        var choice = CardMenu.Choice($"hand-{prompt!.Id}", options, prefs.MinSelect, prefs.MaxSelect, done, commands);
+        var purpose = hand.CurrentMode == NPlayerHand.Mode.UpgradeSelect
+            ? CardMenu.Purpose.Upgrade : CardMenu.Purpose.Unknown;
+        var choice = CardMenu.Choice($"hand-{prompt!.Id}", options, prefs.MinSelect, prefs.MaxSelect,
+            done, commands, purpose);
         return choice == null ? null : Menu(run, "card_choice", "outstanding_choice", choice, commands);
     }
 }

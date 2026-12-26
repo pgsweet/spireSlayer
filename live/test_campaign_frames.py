@@ -59,6 +59,22 @@ class CampaignFrameTests(TestCase):
         self.assertEqual(reply["action_id"], hand["dispatched_id"])
         self.assertEqual(reply["label"], hand["dispatched"])
 
+    def test_compiled_upgrade_picker_matches_simulator_selector(self):
+        packet = json.loads((self.folder / "hand.jsonl").read_bytes().splitlines()[0])
+        frame = packet["frame"]
+        choice = frame["observation"]["outstanding_choice"]
+        self.assertEqual(choice["purpose"], "upgrade")
+        model = act_policy.policy(2, embeddings=True, shared_menu=True)
+        live, _, commands = decode(frame, model=model)
+        del choice["purpose"]
+        legacy, _, _ = decode(frame, model=model)
+        self.assertFalse(np.array_equal(live.vector, legacy.vector))
+        choice["provenance"] = "MegaCrit.Sts2.Core.Commands.CardSelectCmd+<FromHandForUpgrade>d__30.MoveNext"
+        native, _, bindings = decode(frame, model=model)
+        self.assertEqual(commands, bindings)
+        self.assertEqual(live.slots, native.slots)
+        np.testing.assert_array_equal(live.vector, native.vector)
+
     def test_compiled_map_preview_is_visible_before_dispatch_and_pause_cancels_move(self):
         entries = [json.loads(line) for line in (self.folder / "map.jsonl").read_bytes().splitlines()]
         row, = decisions(entries)

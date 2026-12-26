@@ -1,5 +1,6 @@
 using Godot;
 using MegaCrit.Sts2.Core.CardSelection;
+using MegaCrit.Sts2.Core.Entities.Cards;
 using MegaCrit.Sts2.Core.Models;
 using MegaCrit.Sts2.Core.Nodes.Cards;
 using MegaCrit.Sts2.Core.Nodes.Cards.Holders;
@@ -140,9 +141,24 @@ internal static class CardPilot
                     throw new InvalidOperationException("Card selection was declined");
             }));
         }
-        var choice = CardMenu.Choice($"live-{id}", options, min, max, done, commands);
+        var choice = CardMenu.Choice($"live-{id}", options, min, max, done, commands, Operation(screen));
         return choice is null ? null : Menu(run, "card_choice", "outstanding_choice", choice, commands);
     }
+
+    // RoomPilot only captures outside combat. For generic deck and simple
+    // grids use the native prompt key or creation results, never card names.
+    private static CardMenu.Purpose Operation(Control screen) => screen switch
+    {
+        NChooseACardSelectionScreen => CardMenu.Purpose.Gain,
+        NDeckUpgradeSelectScreen => CardMenu.Purpose.Upgrade,
+        NDeckTransformSelectScreen => CardMenu.Purpose.Transform,
+        NDeckEnchantSelectScreen => CardMenu.Purpose.Enchant,
+        NDeckCardSelectScreen when Read<CardSelectorPrefs>(screen, "_prefs").Prompt
+            is { LocTable: "card_selection", LocEntryKey: "TO_REMOVE" } => CardMenu.Purpose.Remove,
+        NSimpleCardSelectScreen when ReadNullable<List<CardCreationResult>>(screen, "_cardResults") != null
+            => CardMenu.Purpose.Gain,
+        _ => CardMenu.Purpose.Unknown
+    };
 
     private static object? Relics(RunState run, NChooseARelicSelection screen, Dictionary<string, Action> commands)
     {

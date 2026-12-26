@@ -15,7 +15,8 @@ static class CardMenuTests
         var commands = new Dictionary<string, Action>();
         void Done() => picked = 9;
         var single = JsonSerializer.SerializeToElement(CardMenu.Choice("a", cards, 0, 1, Done, commands));
-        if (single.TryGetProperty("selected_ids", out _) || picked != -1 ||
+        if (single.GetProperty("purpose").GetString() != "unknown" ||
+            single.TryGetProperty("selected_ids", out _) || picked != -1 ||
             !commands.Keys.SequenceEqual(["cards:done", "cards:0", "cards:1", "cards:2"]))
             throw new Exception("Skip or single-card action order changed");
         commands["cards:1"]();
@@ -23,8 +24,10 @@ static class CardMenuTests
 
         commands.Clear();
         cards[1] = cards[1] with { Selected = true, Pick = null };
-        var multi = JsonSerializer.SerializeToElement(CardMenu.Choice("b", cards, 1, 2, Done, commands));
-        if (multi.GetProperty("selected_ids")[0].GetString() != "card-1" ||
+        var multi = JsonSerializer.SerializeToElement(CardMenu.Choice("b", cards, 1, 2, Done, commands,
+            CardMenu.Purpose.Remove));
+        if (multi.GetProperty("purpose").GetString() != "remove" ||
+            multi.GetProperty("selected_ids")[0].GetString() != "card-1" ||
             !commands.Keys.SequenceEqual(["cards:done", "cards:0", "cards:2"]))
             throw new Exception("Multi-card selection lost its original slots");
         commands["cards:done"]();
@@ -50,7 +53,7 @@ static class CardMenuTests
         var choice = CardMenu.Choice("hand-1", [
             new("STRIKE_IRONCLAD", false, () => picked = 0),
             new("STRIKE_IRONCLAD", false, () => picked = 1)
-        ], 1, 1, null, commands);
+        ], 1, 1, null, commands, CardMenu.Purpose.Upgrade);
         var hand = new
         {
             terminated = false, victory = false, build_menu = true, command_ids = commands.Keys.ToArray(),

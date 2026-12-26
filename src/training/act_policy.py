@@ -11,12 +11,14 @@ from .act_embeddings import CARD, RELIC, EmbeddingPolicy
 from .act_menus import KINDS as ROOM_KINDS, SPHERE_TOOLS, menu_options
 from .act_prompts import KINDS as PROMPTS, card_picks, follow_up
 from .act_one import _decision, _pilot_view, _require
+from .card_purpose import PURPOSES, card_purpose
 from .observations import MAX_CARDS, MAX_ENEMIES
 from .policy import NeuralPolicy
 from .two_fights import _name, _number
 
 VERSION = 2
 EMBEDDING_VERSION = act_embeddings.VERSION
+MENU_VERSION = 4
 KINDS = ROOM_KINDS + PROMPTS
 BITS = act_embeddings.WIDTH
 MAX_MENU = 128
@@ -40,19 +42,57 @@ _HIDDEN = 48
 _HEADER = b"ACT3EM\xf8\x7f"
 POLICY_BYTES = 8 * ((INPUTS + 1) * _HIDDEN + (_HIDDEN + 1) * ACTIONS)
 EMBEDDING_BYTES = len(_HEADER) + POLICY_BYTES + 8 * act_embeddings.PARAMETERS
+_MENU_HEADER = b"ACT4MN\xf8\x7f"
+# Shared menu flag, native prompt purpose, minimum, maximum and number picked.
+MENU_INPUTS = INPUTS + 1 + len(PURPOSES) + 3
+MENU_BYTES = EMBEDDING_BYTES + 8 * _HIDDEN * (MENU_INPUTS - INPUTS)
+
+
+class MenuPolicy(EmbeddingPolicy):
+    """Score every non-spatial menu option with the same inherited weights."""
+
+    def probabilities(self, observation, legal_mask, *, prefix=None):
+        if not (isinstance(observation, np.ndarray) and observation.shape == (MENU_INPUTS,)
+                and observation[INPUTS] == 1):
+            return super().probabilities(observation, legal_mask, prefix=prefix)
+        self._validate_input(observation, legal_mask)
+        start = INPUTS - MAX_MENU * _OPTION
+        rows = observation[start:INPUTS].reshape(MAX_MENU, _OPTION)
+        active = rows.any(axis=1)
+        allowed = legal_mask[MENU:]
+        _require(not legal_mask[:MENU].any() and active[allowed].all(), "Invalid shared menu mask")
+        # Two input blocks represent a candidate and the mean visible offer.
+        # Picked cards still contribute to the offer but cannot be picked again.
+        # One output row scores all candidates. No native slot number is a feature.
+        candidate, pool = np.split(self._w1[:, start:start + 2 * _OPTION], 2, axis=1)
+        inventory = slice(linked.INPUTS, linked.INPUTS + _CONTEXT)
+        with np.errstate(over="ignore", invalid="ignore", under="ignore"):
+            common = (self._b1 + self._w1[:, inventory] @ observation[inventory]
+                      + self._w1[:, INPUTS:] @ observation[INPUTS:]
+                      + pool @ rows[active].mean(axis=0, dtype=np.float64))
+            hidden = np.tanh(rows[allowed] @ candidate.T + common)
+            logits = hidden @ self._w2[MENU]
+            _require(np.isfinite(logits).all(), "Nonfinite menu logits")
+            weights = np.exp(logits - logits.max())
+            probs = np.zeros_like(self._b2)
+            probs[legal_mask] = weights / np.sort(weights).sum()
+        return probs
 
 
 def version(model):
+    if isinstance(model, MenuPolicy):
+        return MENU_VERSION
     return EMBEDDING_VERSION if isinstance(model, EmbeddingPolicy) else VERSION
 
 
 def pack(model):
     """Preserve the legacy C-order float64 stream. Tag the extended layout."""
-    _require(type(model) in (NeuralPolicy, EmbeddingPolicy)
-             and model._topology() == (INPUTS, _HIDDEN, ACTIONS)
+    inputs = MENU_INPUTS if isinstance(model, MenuPolicy) else INPUTS
+    _require(type(model) in (NeuralPolicy, EmbeddingPolicy, MenuPolicy)
+             and model._topology() == (inputs, _HIDDEN, ACTIONS)
              and all(type(p) is np.ndarray and p.dtype == np.float64 for p in model._parameters()),
              "Expected a finite float64 Act policy with 48 hidden units")
-    header = _HEADER if isinstance(model, EmbeddingPolicy) else b""
+    header = {NeuralPolicy: b"", EmbeddingPolicy: _HEADER, MenuPolicy: _MENU_HEADER}[type(model)]
     parts = [memoryview(p.astype("<f8", order="C", copy=False)) for p in model._parameters()]
     return b"".join([header, *parts])
 
@@ -61,15 +101,19 @@ def unpack(data):
     _require(type(data) is bytes, "Invalid Act weight payload")
     if len(data) == POLICY_BYTES:
         return NeuralPolicy.from_flat(np.frombuffer(data, "<f8"), INPUTS, _HIDDEN, ACTIONS)
+    if len(data) == MENU_BYTES and data.startswith(_MENU_HEADER):
+        values = np.frombuffer(data, "<f8", offset=len(_MENU_HEADER))
+        return MenuPolicy.from_flat(values, MENU_INPUTS, _HIDDEN, ACTIONS)
     _require(len(data) == EMBEDDING_BYTES and data.startswith(_HEADER), "Invalid Act weight size or header")
     values = np.frombuffer(data, "<f8", offset=len(_HEADER))
     return EmbeddingPolicy.from_flat(values, INPUTS, _HIDDEN, ACTIONS)
 
 
-def policy(seed, parent=None, *, embeddings=False):
-    _require(type(embeddings) is bool, "Expected an embedding flag")
-    network = EmbeddingPolicy if embeddings else NeuralPolicy
-    model = network(INPUTS, ACTIONS, seed=seed, hidden_size=_HIDDEN)
+def policy(seed, parent=None, *, embeddings=False, shared_menu=False):
+    _require(type(embeddings) is bool and type(shared_menu) is bool and (not shared_menu or embeddings),
+             "Shared menu scoring requires embeddings")
+    network = MenuPolicy if shared_menu else EmbeddingPolicy if embeddings else NeuralPolicy
+    model = network(MENU_INPUTS if shared_menu else INPUTS, ACTIONS, seed=seed, hidden_size=_HIDDEN)
     if parent is not None:
         _require(parent._topology() == (linked.INPUTS, 32, linked.ACTIONS), "Incompatible source policy")
         model._w1[:32] = 0
@@ -271,7 +315,9 @@ def _encode_decision(frame, legal, act_index, *, campaign=False, model=None):
         if legal is None:
             legal = _decision(frame, allow_prompt=True, act_index=act_index)
         _require(legal and not obs["terminal"], "Expected a live decision")
-        vector = np.zeros(INPUTS, dtype=np.float32)
+        shared = isinstance(model, MenuPolicy)
+        encoded = np.zeros(MENU_INPUTS if shared else INPUTS, dtype=np.float32)
+        vector = encoded[:INPUTS]
         slots = [None] * ACTIONS
         offset = linked.INPUTS
         embeddings = model if isinstance(model, EmbeddingPolicy) else None
@@ -308,8 +354,11 @@ def _encode_decision(frame, legal, act_index, *, campaign=False, model=None):
             rows = vector[-MAX_MENU * _OPTION:].reshape(MAX_MENU, _OPTION)
             rows[:len(picks), KINDS.index("choose_cards")] = 1
             # Reuse menu metadata for counts and selection state; no IDs enter the vector.
-            rows[0, -3:] = (choice["min_select"] / MAX_MENU, choice["max_select"] / MAX_MENU,
-                            len(choice["selected_ids"]) / MAX_MENU)
+            if shared:
+                rows[0, -2] = 1  # Done
+            else:
+                rows[0, -3:] = (choice["min_select"] / MAX_MENU, choice["max_select"] / MAX_MENU,
+                                len(choice["selected_ids"]) / MAX_MENU)
             for i, item in enumerate(choice["options"], 1):
                 name = _name(item["model_id"])
                 rows[i, len(KINDS):-3] = _identity(name) if embeddings is None else embeddings.embedding(CARD, name)
@@ -325,7 +374,21 @@ def _encode_decision(frame, legal, act_index, *, campaign=False, model=None):
                 rows[i, KINDS.index(action)] = 1
                 if identity:
                     rows[i, len(KINDS):-3] = _menu_identity(embeddings, obs, action, params, identity)
+                elif shared and "reward_kind" in params:
+                    # Gold has no model ID. Skips identify the type of group they resolve.
+                    rows[i, len(KINDS):-3] = _identity(params["reward_kind"])
                 rows[i, -3:] = cost / 100, params.get("option_index") == -1, params.get("is_proceed", False)
+                if shared and params.get("option_ids") == []:
+                    rows[i, -2] = 1
+        if shared and kind not in ("map_choice", "combat_action") and not (
+                kind == "event_choice" and "sphere" in obs["event"]):
+            encoded[INPUTS] = 1
+            if kind == "card_choice":
+                choice = obs["outstanding_choice"]
+                purpose = card_purpose(choice, in_combat=obs.get("combat") is not None)
+                encoded[INPUTS + 1 + PURPOSES.index(purpose)] = 1
+                encoded[-3:] = (choice["min_select"] / MAX_MENU, choice["max_select"] / MAX_MENU,
+                                len(choice.get("selected_ids", [])) / MAX_MENU)
         _require({s for s in slots if s is not None} == legal.keys() and np.isfinite(vector).all(),
                  "Incomplete policy menu")
         if kind == "custom_reward_choice" and None not in obs["visible"]["potions"]:
@@ -335,6 +398,6 @@ def _encode_decision(frame, legal, act_index, *, campaign=False, model=None):
                 if action == "choose_custom_reward" and legal[key]["parameters"]["reward_kind"] == "potion":
                     slots[MENU + i] = None
             _require(any(s is not None for s in slots), "No available custom reward")
-        return Decision(vector, tuple(slots), extended, embeddings)
+        return Decision(encoded, tuple(slots), extended, embeddings)
     except (KeyError, AttributeError, TypeError, IndexError, OverflowError) as exc:
         raise ValueError("Unsupported Act 1 input") from exc

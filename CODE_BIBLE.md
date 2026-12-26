@@ -461,6 +461,22 @@ the exact byte count for the requested version, validates the digest and
 returns the post-trial digest. See `tests.test_act_embeddings` and
 `tests.test_adaptive_campaign`.
 
+Policy v4 adds a shared scorer for non-spatial menus to
+[act_policy.py](src/training/act_policy.py). Its tagged payload adds ten
+input columns to v3 for routing, purpose and selection counts. Keep the
+original slots for legality and dispatch. Every candidate uses the same
+projection, the visible menu mean, the same inventory context and a
+single output row. Selected cards remain visible. Combat, map destinations
+and Crystal Sphere cells retain spatial outputs. Skip and Done are
+ordinary legal choices. Identical offers receive equal probabilities.
+
+[card_purpose.py](src/training/card_purpose.py) normalizes the simulator's
+native selector or Observer 0.6.0's typed `outstanding_choice.purpose`.
+It only encodes gain, removal, upgrade, transformation, enchantment or
+unknown. A missing operation stays unknown. Never encode the source
+stack, event-specific rules or action IDs. See `tests.test_menu_policy`,
+`tests.test_card_purpose` and `live.test_campaign_frames`.
+
 The historical act API trains through Act 3. `generation_seeds` preserves
 `seed_pair` for fixed runs and the first 100 adaptive generations. The
 [schedule](README.md#three-act-training) then widens to 3, 5 and 10 for new runs, or 5, 10 and 20 for older runs.
