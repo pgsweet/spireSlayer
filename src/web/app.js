@@ -459,6 +459,8 @@ async function refresh() {
       return refresh();
     }
     simulator.data = benchmark;
+    const ppoRunning = benchmark?.ppo?.status === "running";
+    if (first && ppoRunning) simulator.mode = "ppo";
     show('[data-page="simulator"]', !!benchmark);
     show('[data-page="live"]', !!benchmark?.act?.live_play);
     if (detail?.id !== current?.id) pinnedGen = null;
@@ -470,8 +472,8 @@ async function refresh() {
     $("#new").disabled = active || !!benchmark?.busy;
     $("#new").title = $("#new").disabled ? "Run in progress" : "";
     $("#connection").textContent =
-      benchmark?.act?.assessing ? "Assessing"
-      : active || benchmark?.training?.status === "running" || benchmark?.act?.status === "running"
+      benchmark?.act?.assessing || (ppoRunning && benchmark.ppo.phase === "assessment") ? "Assessing"
+      : active || ppoRunning || benchmark?.training?.status === "running" || benchmark?.act?.status === "running"
         ? "Training"
         : benchmark?.busy ? "Simulating" : "Connected";
     $("#connection").className = "online";
@@ -487,6 +489,8 @@ async function refresh() {
     $("#startBench").disabled = true;
     $("#startTraining").disabled = true;
     $("#startAct").disabled = true;
+    $("#startPpo").disabled = true;
+    $("#newPpo").disabled = true;
     $("#testChampion").disabled = true;
     $("#newAct").disabled = true;
     $("#liveLaunch").disabled = true;

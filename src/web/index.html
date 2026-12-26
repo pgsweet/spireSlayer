@@ -42,6 +42,7 @@
         </div>
         <div id="simMode" role="group" aria-label="Simulator mode" hidden>
           <button id="actMode" aria-pressed="true" aria-controls="actTraining">Campaign</button>
+          <button id="ppoMode" aria-pressed="false" aria-controls="ppoTraining" hidden>PPO</button>
           <button id="twoFightMode" aria-pressed="false" aria-controls="twoFights">Two fights</button>
         </div>
         <div class="actions">
@@ -348,6 +349,73 @@
             </div>
           </section>
         </section>
+        <section id="ppoTraining" aria-labelledby="ppoTitle" hidden>
+          <div class="row sim-heading">
+            <div class="sim-title">
+              <h2 id="ppoTitle">PPO training</h2>
+              <span id="ppoStatus" role="status"></span>
+            </div>
+            <div class="actions">
+              <button class="primary" id="newPpo" aria-haspopup="dialog" hidden disabled>
+                <i data-icon="plus"></i>New run
+              </button>
+              <button class="primary" id="startPpo" disabled>Start training</button>
+            </div>
+          </div>
+          <p id="ppoError" role="alert" hidden></p>
+          <p id="ppoRequestError" role="alert" hidden></p>
+          <div class="row training-stage">
+            <strong id="ppoStage"></strong>
+            <span id="ppoCount"></span>
+          </div>
+          <progress id="ppoProgress" aria-labelledby="ppoStage ppoCount" hidden></progress>
+          <p id="ppoConfig"></p>
+          <div id="ppoResults" hidden>
+            <dl id="ppoStats" aria-label="Latest training update"></dl>
+            <section id="ppoTrends" aria-labelledby="ppoFitnessTitle" hidden>
+              <h3 id="ppoFitnessTitle">Training fitness per game</h3>
+              <div class="fitness-legend">
+                <strong id="ppoRange"></strong>
+                <span style="--tone:var(--sky)">Score <b id="ppoScore"></b></span>
+                <span style="--tone:var(--accent)">10-update mean <b id="ppoMean"></b></span>
+              </div>
+              <div class="species-axes">
+                <div class="species-scale" id="ppoScale" aria-hidden="true"></div>
+                <div id="ppoPlot" role="slider" tabindex="0" aria-label="Training fitness by update" aria-describedby="ppoHelp">
+                  <svg id="ppoLines" viewBox="0 0 1000 200" preserveAspectRatio="none" aria-hidden="true"></svg>
+                  <div id="ppoCursor"></div>
+                </div>
+              </div>
+              <div id="ppoTicks" aria-hidden="true"></div>
+              <p id="ppoHelp">Hover, tap or use the arrow keys. The mean covers up to 10 updates ending at the selected point.</p>
+            </section>
+            <details open>
+              <summary>Act 1 evaluation <span id="ppoEvaluation"></span></summary>
+              <p id="ppoEvaluationNote"></p>
+              <div id="ppoScores" class="generation-scroll" tabindex="0" hidden>
+                <table aria-label="Frozen Act 1 evaluations">
+                  <thead><tr>
+                    <th>Update</th><th>Wins</th><th>Boss reached</th><th>Mean floor</th><th>Mean kills</th><th>Invalid</th>
+                  </tr></thead>
+                  <tbody id="ppoAssessments"></tbody>
+                </table>
+              </div>
+            </details>
+            <details>
+              <summary>Recent updates <span id="ppoLearning"></span></summary>
+              <p>Entropy measures how varied the policy's choices are. KL estimates how much the policy changed in one update.</p>
+              <div class="generation-scroll" tabindex="0">
+                <table aria-label="Latest 25 training updates">
+                  <thead><tr>
+                    <th>Update</th><th>Fitness</th><th>Act 1 floor</th><th>Decisions</th><th>Steps</th>
+                    <th>Entropy</th><th>KL</th><th>Policy loss</th><th>Value loss</th><th>Retries</th>
+                  </tr></thead>
+                  <tbody id="ppoHistory"></tbody>
+                </table>
+              </div>
+            </details>
+          </div>
+        </section>
         <div id="twoFights" hidden>
           <section id="nativeTraining" aria-labelledby="trainingTitle" hidden>
             <div class="row sim-heading">
@@ -608,7 +676,7 @@
             the difference in outcomes, then freezes for scoring on other maps. Ties leave weights
             unchanged. Requires the reward curriculum.</p>
         </fieldset>
-        <label for="trainingGenerations">Generations <span id="trainingRange"></span></label>
+        <label for="trainingGenerations"><span id="trainingUnit">Generations</span> <span id="trainingRange"></span></label>
         <input id="trainingGenerations" type="number" min="1" step="1" required autofocus />
         <div id="continuationOptions" class="row" hidden>
           <button type="button" id="add400">400 generations</button>

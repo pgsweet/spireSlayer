@@ -12,30 +12,36 @@
   gap: 10px;
 }
 #nativeTraining,
+#ppoTraining,
 #actTraining {
   padding: 20px 0 24px;
   margin-bottom: 20px;
   border-block: 1px solid var(--line);
 }
 #newTraining,
+#newPpo,
 #newAct {
   background: var(--panel);
   color: var(--text);
   border: 1px solid var(--line);
 }
 #newTraining:hover:not(:disabled),
+#newPpo:hover:not(:disabled),
 #newAct:hover:not(:disabled) {
   background: var(--hover);
 }
 #nativeTraining .actions,
+#ppoTraining .actions,
 #actTraining .actions {
   flex-wrap: wrap;
 }
 #nativeTraining button,
+#ppoTraining .actions button,
 #actTraining .actions button {
   white-space: nowrap;
 }
 #startTraining,
+#startPpo,
 #startAct {
   min-width: 155px;
 }
@@ -89,29 +95,35 @@
   font-size: 13px;
   margin-bottom: 0;
 }
-#actTraining details {
+:is(#actTraining, #ppoTraining) details {
   margin-block: 16px;
 }
-#actTraining summary {
+:is(#actTraining, #ppoTraining) summary {
   cursor: pointer;
   font-weight: 600;
   padding-block: 10px;
 }
-#actTraining summary span {
+:is(#actTraining, #ppoTraining) summary span {
   color: var(--sky);
   font-weight: 500;
   font-size: 13px;
   margin-left: 6px;
 }
-#actTraining details p, #actConfig {
+:is(#actTraining, #ppoTraining) details p, #actConfig, #ppoConfig {
   font-size: 12px;
   color: var(--sub);
   margin: 6px 0;
 }
-#actTraining details :is(th,td) {
+#ppoConfig {
+  margin-block: 10px 18px;
+}
+#ppoTraining table {
+  font-variant-numeric: tabular-nums;
+}
+:is(#actTraining, #ppoTraining) details :is(th,td) {
   padding: 8px;
 }
-#actTraining details th {
+:is(#actTraining, #ppoTraining) details th {
   position: sticky;
   top: 0;
   background: var(--panel);
@@ -220,6 +232,7 @@
   color: var(--accent);
 }
 #trainingCount,
+#ppoCount,
 #actCount,
 .training-results p {
   color: var(--sub);
@@ -336,6 +349,7 @@
   font-size: 12px;
 }
 #trainingProgress,
+#ppoProgress,
 #actProgress,
 #completion {
   width: 100%;
@@ -347,11 +361,13 @@
   accent-color: var(--accent);
 }
 #trainingProgress::-webkit-progress-bar,
+#ppoProgress::-webkit-progress-bar,
 #actProgress::-webkit-progress-bar,
 #completion::-webkit-progress-bar {
   background: var(--line);
 }
 #trainingProgress::-webkit-progress-value,
+#ppoProgress::-webkit-progress-value,
 #actProgress::-webkit-progress-value,
 #completion::-webkit-progress-value {
   background: var(--accent);
@@ -495,6 +511,7 @@
   color: var(--text);
 }
 #startTraining.stop,
+#startPpo.stop,
 #startAct.stop,
 #startBench.stop {
   color: var(--red);
@@ -617,12 +634,12 @@
   color: var(--tone);
   font-weight: 650;
 }
-#fitnessPlot {
+#fitnessPlot, #ppoPlot {
   height: clamp(170px, 22vw, 245px);
   background: linear-gradient(var(--grid) 1px, transparent 1px) 0 0 / 100% 25%;
   border-bottom: 1px solid var(--grid);
 }
-#fitnessLines {
+#fitnessLines, #ppoLines {
   width: 100%;
   height: 100%;
   display: block;
@@ -631,18 +648,18 @@
   stroke-width: 2;
   stroke-linejoin: round;
 }
-#fitnessCursor {
+#fitnessCursor, #ppoCursor {
   background: var(--sub);
   opacity: .65;
 }
 #bossDecks {
   overflow-wrap: anywhere;
 }
-#actSpecies, #populationTrends {
+#actSpecies, #populationTrends, #ppoTrends {
   padding-block: 14px 18px;
   border-bottom: 1px solid var(--line);
 }
-#actSpecies h3, #populationTrends h3 {
+#actSpecies h3, #populationTrends h3, #ppoTrends h3 {
   margin: 0;
   font-size: 15px;
 }
@@ -668,7 +685,7 @@
   grid-template-columns: 30px 1fr;
 }
 .species-scale,
-#speciesTicks, #fitnessTicks {
+#speciesTicks, #fitnessTicks, #ppoTicks {
   display: flex;
   justify-content: space-between;
   font-size: 12px;
@@ -677,7 +694,7 @@
 .species-scale {
   flex-direction: column;
 }
-#speciesPlot, #fitnessPlot {
+#speciesPlot, #fitnessPlot, #ppoPlot {
   position: relative;
   cursor: crosshair;
   touch-action: pan-y;
@@ -685,7 +702,7 @@
 #speciesPlot {
   height: 264px;
 }
-#speciesPlot:focus-visible, #fitnessPlot:focus-visible {
+:is(#speciesPlot, #fitnessPlot, #ppoPlot):focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 4px;
 }
@@ -695,7 +712,7 @@
   display: block;
   border-radius: 5px;
 }
-#speciesCursor, #fitnessCursor {
+#speciesCursor, #fitnessCursor, #ppoCursor {
   position: absolute;
   inset-block: 0;
   width: 2px;
@@ -706,10 +723,10 @@
   background: white;
   box-shadow: 0 0 0 1px #12141a66;
 }
-#speciesTicks, #fitnessTicks {
+#speciesTicks, #fitnessTicks, #ppoTicks {
   margin: 6px 0 0 30px;
 }
-#speciesHelp, #fitnessHelp, #fitnessPeaks {
+#speciesHelp, #fitnessHelp, #fitnessPeaks, #ppoHelp {
   margin: 8px 0 0;
   font-size: 12px;
   color: var(--sub);
@@ -853,7 +870,7 @@
 #actTraining table :is(th, td):nth-child(-n+7) {
   white-space: nowrap;
 }
-:is(#actStats, #decisionStats) {
+:is(#actStats, #decisionStats, #ppoStats) {
   display: flex;
   flex-wrap: wrap;
   gap: 10px 20px;
@@ -862,15 +879,16 @@
   padding-block: 12px;
   border-block: 1px solid var(--line);
 }
-:is(#actStats, #decisionStats) dt {
+:is(#actStats, #decisionStats, #ppoStats) dt {
   font-size: 12px;
   color: var(--sub);
 }
-:is(#actStats, #decisionStats) dd {
+:is(#actStats, #decisionStats, #ppoStats) dd {
   font-weight: 600;
   margin: 2px 0 0;
 }
 #actStats div:first-child dd,
+#ppoStats div:first-child dd,
 #actInventory .act-score {
   color: var(--accent);
 }
@@ -940,7 +958,7 @@
   gap: 8px;
   margin-top: 14px;
 }
-#actTraining {
+:is(#actTraining, #ppoTraining) {
   overflow-wrap: anywhere;
 }
 #actInventory strong {
@@ -997,7 +1015,10 @@
   #simMode {
     margin-top: 14px;
   }
-  :is(#actStats, #decisionStats) {
+  #simMode button {
+    padding: 9px 12px;
+  }
+  :is(#actStats, #decisionStats, #ppoStats) {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(135px, 1fr));
     column-gap: 12px;
@@ -1096,8 +1117,17 @@
 }
 @media (max-width: 440px) {
   #nativeTraining button,
+  #ppoTraining .actions button,
   #actTraining .actions button {
     flex: 1 0 auto;
+  }
+  #ppoScores th {
+    white-space: normal;
+    overflow-wrap: normal;
+    vertical-align: bottom;
+  }
+  #ppoScores :is(td, th) {
+    padding-inline: 4px;
   }
   .training-results :is(td, th) {
     padding-inline: 3px;

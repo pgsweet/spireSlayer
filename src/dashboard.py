@@ -340,11 +340,13 @@ class Handler(BaseHTTPRequestHandler):
         bench = re.fullmatch(r"/api/benchmarks(?:/([1-9][0-9]{0,9})/cancel)?", self.path)
         training = self.path in ("/api/training", "/api/training/cancel")
         act = self.path in ("/api/act-training", "/api/act-training/cancel")
+        ppo = self.path in ("/api/ppo-training", "/api/ppo-training/cancel")
         evaluation = self.path == "/api/campaign"
         play = self.path == "/api/live/play"
         if play and "X-Forwarded-Host" in self.headers:
             return self._error(403)
-        if self.path != "/api/runs" and not ((bench or training or act or evaluation or play) and self.server.benchmarks):
+        if self.path != "/api/runs" and not ((bench or training or act or ppo or evaluation or play)
+                                             and self.server.benchmarks):
             return self._error(404)
         if (len(self.headers.get_all("Content-Type", [])) != 1
                 or self.headers.get_content_type() != "application/json"):
@@ -372,6 +374,12 @@ class Handler(BaseHTTPRequestHandler):
                 if not isinstance(args, dict) or set(args) != {"run_id", "generation", "fresh_draw"}:
                     return self._error(400)
                 number = self.server.benchmarks.test_champion(**args)
+            elif ppo:
+                stop = self.path.endswith("/cancel")
+                expected = {"update", "run_id"} if stop else {"update", "run_id", "fresh", "updates"}
+                if not isinstance(args, dict) or set(args) != expected:
+                    return self._error(400)
+                number = self.server.benchmarks.ppo.request(**args, stop=stop)
             elif act:
                 stop = self.path.endswith("/cancel")
                 expected = {"generation", "run_id"} if stop else {"generation", "run_id", "fresh", "generations"}
@@ -446,6 +454,7 @@ class DashboardServer(ThreadingHTTPServer):
                     self.benchmarks.cancelled.set()
                     self.benchmarks.training.cancelled.set()
                     self.benchmarks.act.cancelled.set()
+                    self.benchmarks.ppo.cancelled.set()
             if self.benchmarks and self.runs.worker:
                 self.runs.worker.join()
         if self.owner:

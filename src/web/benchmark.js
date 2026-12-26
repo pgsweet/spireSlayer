@@ -4,6 +4,9 @@
 // The baseline is a checkpoint even if generation one never finished.
 const hasCheckpoint = (t) => t.before != null || t.generation > 0;
 const holdoutDue = (t) => t.validated_generation < t.generation;
+const ppoAssessmentDue = (t) => t.update > 0 && t.update % t.interval === 0 &&
+  t.assessments.at(-1)?.update !== t.update;
+const finalPpoAssessment = (t) => t.update === t.limit && ppoAssessmentDue(t);
 const itemName = (id) => id.replace(/_IRONCLAD$/, "").replace(/^NEOWS_/, "NEOW'S_")
   .toLowerCase().split("_").filter(Boolean).map(title).join(" ") || id;
 // A nonlinear scale keeps the two-room milestones distinct on the full Act 1 ramp.
@@ -130,6 +133,8 @@ const simulator = {
     $("#testChampion").disabled = true;
     $("#startAct").disabled = true;
     $("#newAct").disabled = true;
+    $("#startPpo").disabled = true;
+    $("#newPpo").disabled = true;
     $("#startTraining").disabled = true;
     $("#newTraining").disabled = true;
     $("#startBench").disabled = true;
@@ -141,6 +146,7 @@ const simulator = {
     refresh();
   },
   url() {
+    if (this.mode === "ppo") return "/api/benchmarks";
     if (this.mode === "act" && this.data?.act)
       return "/api/benchmarks" + (actView.generation ? "?act_generation=" + actView.generation : "");
     return "/api/benchmarks" + (this.selected ? "/" + this.selected : "") +
@@ -149,14 +155,24 @@ const simulator = {
   openLaunch(fresh, kind = "training") {
     const t = this.data[kind];
     const act = kind === "act";
-    const replacing = fresh && (act ? t.run_id !== 0 : hasCheckpoint(t));
-    const max = fresh ? t.limit : t.limit - t.generation;
+    const ppo = kind === "ppo";
+    const replacing = fresh && (ppo ? t.update > 0 : act ? t.run_id !== 0 : hasCheckpoint(t));
+    const start = fresh ? 0 : ppo ? t.update : t.generation;
+    const max = t.limit - start;
     this.launch = { training: t, fresh, kind };
-    $("#trainingLaunchTitle").textContent = act
+    $("#trainingUnit").textContent = ppo ? "Updates" : "Generations";
+    $("#trainingLaunchTitle").textContent = ppo
+      ? fresh ? "New PPO run" : "Continue PPO training"
+      : act
       ? fresh ? "New campaign" : "Continue campaign"
       : fresh ? "New simulator run" : "Continue training";
     const summary = $("#trainingSummary");
-    if (act && replacing)
+    if (ppo) {
+      summary.textContent = fresh
+        ? "Start one randomly initialized policy with learned card and relic embeddings and shared menu scoring."
+        : "Resume the saved policy and optimizer at update " + t.update + ".";
+      if (replacing) summary.textContent += " After the first save, Continue opens this new run. Earlier runs stay on disk.";
+    } else if (act && replacing)
       summary.textContent = "Start with a fresh population? The first save replaces your generation " + t.generation + " checkpoint.";
     else if (replacing)
       summary.textContent =
@@ -188,11 +204,24 @@ const simulator = {
     $("#trainingRange").textContent = "(1 to " + max + ")";
     const input = $("#trainingGenerations");
     input.max = max;
-    input.value = Math.min(settings ? 500 : 5, max);
-    show("#continuationOptions", act);
-    show("#add400", !settings);
+    input.value = Math.min(ppo ? 100 : settings ? 500 : 5, max);
+    show("#continuationOptions", act || ppo);
+    show("#add400", act && !settings);
     $("#add400").disabled = max < 400;
     input.oninput = () => {
+      const target = start + input.valueAsNumber;
+      $("#trainingTarget").textContent = input.validity.valid ? "Target: " + target : "";
+      const preview = (ppo || (act && t.schedule)) && input.validity.valid;
+      show("#trainingPreview", preview);
+      if (ppo) {
+        if (preview) {
+          const pending = !fresh && ppoAssessmentDue(t);
+          const checks = Math.floor(target / t.interval) - Math.floor(start / t.interval) + Number(pending);
+          $("#trainingPreview").textContent = `${fmt(input.valueAsNumber * t.games_per_update)} training games · ` +
+            `${fmt(checks * 50)} evaluation games. Every ${t.interval} updates, the frozen policy plays 50 unseen Act 1 maps.`;
+        }
+        return;
+      }
       const options = settings ? this.trainingOptions() : t;
       const adaptive = options.adaptive;
       const schedule = fresh ? t.fresh_schedule ?? t.schedule : t.schedule;
@@ -204,11 +233,6 @@ const simulator = {
             `${count} maps in generations ${i ? schedule[i - 1][0] + 1 : 1}–${end}`).join(", ") + "."
           : "2 maps per generation. Every network plays the same two maps, which rotate each generation.";
       }
-      const start = fresh ? 0 : t.generation;
-      const target = start + input.valueAsNumber;
-      $("#trainingTarget").textContent = input.validity.valid ? "Target: " + target : "";
-      const preview = act && t.schedule && input.validity.valid;
-      show("#trainingPreview", preview);
       if (!preview) return;
       const size = campaignSize(options);
       const trials = campaignTrials(schedule, size, adaptive, start, target);
@@ -237,6 +261,7 @@ const simulator = {
   },
   trainingOptions() {
     const { training, fresh, kind } = this.launch;
+    if (kind === "ppo") return { fresh, kind, updates: $("#trainingGenerations").valueAsNumber };
     const options = { fresh, kind, generations: $("#trainingGenerations").valueAsNumber };
     if (kind === "act" && fresh && training.schedule) {
       options.population_size = Number($("#actSize").value);
@@ -257,8 +282,9 @@ const simulator = {
     if (!$("#problem").hidden) notice = "Disconnected. Waiting for an update.";
     else if (
       !t ||
+      (kind === "ppo" && (t.blocked || t.assessments.length !== training.assessments.length)) ||
       t.run_id !== training.run_id ||
-      t.generation !== training.generation ||
+      (kind === "ppo" ? t.update !== training.update : t.generation !== training.generation) ||
       (kind === "training" && (hasCheckpoint(t) !== hasCheckpoint(training) || (!fresh && holdoutDue(t))))
     )
       notice = "The checkpoint changed. Close this dialog and review the current run.";
@@ -372,15 +398,20 @@ const simulator = {
     this.matrix({ ...this.data.config, draws: d.draws }, d.cases, true);
   },
   render() {
+    if (this.mode === "ppo" && !this.data.ppo) this.mode = "act";
     const act = this.mode === "act" && !!this.data.act;
+    const ppo = this.mode === "ppo";
     show("#actTraining", act);
-    show("#twoFights", !act);
+    show("#ppoMode", !!this.data.ppo);
+    show("#ppoTraining", ppo);
+    show("#twoFights", !act && !ppo);
     $("#actMode").ariaPressed = String(act);
-    $("#twoFightMode").ariaPressed = String(!act);
+    $("#ppoMode").ariaPressed = String(ppo);
+    $("#twoFightMode").ariaPressed = String(!act && !ppo);
     this.updateLaunch();
-    if (act) {
+    if (act || ppo) {
       $("#context").innerHTML = icon("cpu") + "Ironclad &middot; A0 &middot; Neow to Act 3";
-      return actView.render(this.data.act);
+      return ppo ? ppoView.render(this.data.ppo) : actView.render(this.data.act);
     }
     const { config: c, run, active, ids, busy, cancelling } = this.data;
     this.renderTraining(this.data.training);
@@ -684,44 +715,54 @@ function populationTrends(rows) {
   const width = Number(window.value) || 10;
   window.onchange = () => populationTrends(rows);
   // Each generation gets equal weight, even when the map count increases.
-  const lines = series.map(([id, color, score]) => {
-    let sum = 0;
-    const values = rows.map((row, i) => {
-      sum += score(row);
-      if (i >= width) sum -= score(rows[i - width]);
-      return sum / Math.min(i + 1, width);
-    });
-    return { id, color, values };
+  const lines = series.map(([id, color, score]) => ({
+    id, color, values: trailingMean(rows.map(score), width).map((value) => value / 10),
+  }));
+  fitnessPlot("#fitness", rows.map((h) => h.generation), lines, (index) => {
+    const start = Math.max(0, index - width + 1);
+    return start === index ? "Gen " + rows[index].generation
+      : `Gen ${rows[start].generation}–${rows[index].generation}`;
   });
-  const last = rows.length - 1;
+}
+
+function trailingMean(values, width) {
+  let sum = 0;
+  return values.map((value, i) => {
+    sum += value;
+    if (i >= width) sum -= values[i - width];
+    return sum / Math.min(i + 1, width);
+  });
+}
+
+// Both charts use displayed points, with campaign tenths converted by the caller.
+function fitnessPlot(prefix, ticks, lines, labelAt) {
+  const last = ticks.length - 1;
   const peak = Math.max(1, ...lines.map(({ values }) => Math.max(...values)));
-  const step = Math.ceil(peak / 400) * 10;
-  $("#fitnessScale").replaceChildren(...[4, 3, 2, 1, 0].map((n) => actNode("span", n * step)));
-  $("#fitnessLines").innerHTML = lines.map(({ id, color, values }) => {
+  const step = Math.ceil(peak / 40) * 10;
+  $(prefix + "Scale").replaceChildren(...[4, 3, 2, 1, 0].map((n) => actNode("span", n * step)));
+  $(prefix + "Lines").innerHTML = lines.map(({ id, color, values }) => {
     const points = values.map((value, i) =>
-      (1000 * i / last).toFixed(2) + "," + (200 - 200 * value / (40 * step)).toFixed(2));
+      (1000 * i / last).toFixed(2) + "," + (200 - 200 * value / (4 * step)).toFixed(2));
     const dash = id === "Qualified" ? ' stroke-dasharray="6 4"' : "";
     return `<polyline stroke="var(--${color})"${dash} vector-effect="non-scaling-stroke" points="${points.join(" ")}"/>`;
   }).join("");
-  $("#fitnessTicks").replaceChildren(...Array.from({ length: Math.min(rows.length, 5) }, (_, i) =>
-    actNode("span", rows[Math.round(i * last / Math.min(last, 4))].generation)));
-  const plot = $("#fitnessPlot");
-  plot.setAttribute("aria-valuemin", rows[0].generation);
-  plot.setAttribute("aria-valuemax", rows[last].generation);
+  $(prefix + "Ticks").replaceChildren(...Array.from({ length: Math.min(ticks.length, 5) }, (_, i) =>
+    actNode("span", ticks[Math.round(i * last / Math.min(last, 4))])));
+  const plot = $(prefix + "Plot");
+  plot.setAttribute("aria-valuemin", ticks[0]);
+  plot.setAttribute("aria-valuemax", ticks[last]);
   let index;
   function inspect(i) {
     index = Math.max(0, Math.min(last, i));
-    const start = Math.max(0, index - width + 1);
-    const label = start === index ? "Gen " + rows[index].generation
-      : `Gen ${rows[start].generation}–${rows[index].generation}`;
-    $("#fitnessRange").textContent = label;
-    $("#fitnessCursor").style.left = 100 * index / last + "%";
+    const label = labelAt(index);
+    $(prefix + "Range").textContent = label;
+    $(prefix + "Cursor").style.left = 100 * index / last + "%";
     const summary = lines.map(({ id, values }) => {
-      const value = fitnessLabel(values[index]);
-      $("#fitness" + id).textContent = value;
+      const value = values[index].toFixed(1);
+      $(prefix + id).textContent = value;
       return id + " " + value;
     });
-    plot.setAttribute("aria-valuenow", rows[index].generation);
+    plot.setAttribute("aria-valuenow", ticks[index]);
     plot.setAttribute("aria-valuetext", label + ", " + summary.join(", "));
   }
   plot.onpointermove = plot.onpointerdown = (e) => {
@@ -1264,6 +1305,97 @@ function actInventory(trial) {
   for (const id of relics) entry(id, 0, 1);
 }
 
+function trainingControls(id, t, saved, limit, retryEvaluation = false) {
+  const running = t.status === "running";
+  const stopping = running && t.cancelling;
+  const status = stopping ? "stopping" : t.status;
+  const badge = $("#" + id.toLowerCase() + "Status");
+  if (badge.dataset.status !== status) {
+    badge.dataset.status = status;
+    badge.replaceChildren(actNode("span", title(status), "status " + status));
+  }
+  const locked = simulator.locked || !!t.blocked;
+  show("#new" + id, !running && saved);
+  $("#new" + id).disabled = locked || simulator.data.busy || running;
+  const start = $("#start" + id);
+  start.disabled = locked || (running ? stopping : simulator.data.busy || (limit && !retryEvaluation));
+  start.classList.toggle("stop", running);
+  if (running || limit) start.removeAttribute("aria-haspopup");
+  else start.setAttribute("aria-haspopup", "dialog");
+  if (running) start.innerHTML = icon("square") + (stopping ? "Stopping" : "Stop");
+  else if (retryEvaluation) start.innerHTML = icon("play") + "Run evaluation";
+  else if (limit) start.textContent = "Limit reached";
+  else start.innerHTML = icon("play") + (saved ? "Continue" : "Start training");
+  const error = "#" + id.toLowerCase() + "Error";
+  $(error).textContent = t.error || "";
+  show(error, !!t.error);
+}
+
+const ppoView = {
+  render(t) {
+    trainingControls("Ppo", t, t.update > 0, t.update >= t.limit, finalPpoAssessment(t));
+    const running = t.status === "running";
+    const assessing = t.phase === "assessment";
+    const progress = $("#ppoProgress");
+    show("#ppoProgress", running);
+    if (running) {
+      const current = assessing ? t.update : Math.min(t.target, t.update + 1);
+      const phase = { rollout: "Playing campaigns", learning: "Learning", assessment: "Act 1 evaluation" };
+      $("#ppoStage").textContent = `Update ${current} / ${t.target} · ${phase[t.phase] ?? "Preparing simulator"}`;
+      const measured = t.phase === "rollout" || (assessing && t.done > 0);
+      if (measured) {
+        progress.max = t.total;
+        progress.value = t.done;
+      } else progress.removeAttribute("value");
+      const count = measured ? `${t.done} / ${t.total} games` : assessing ? `${t.total} maps` : "";
+      $("#ppoCount").textContent = [count, t.retry && `Retry ${t.retry}`].filter(Boolean).join(" · ");
+    } else {
+      const saved = t.update ? "Saved at update " + fmt(t.update) : "Proximal policy optimization";
+      $("#ppoStage").textContent = saved + (ppoAssessmentDue(t) ? " · Evaluation pending" : "");
+      $("#ppoCount").textContent = simulator.data.busy ? "Another job is running"
+        : t.update ? fmt(t.update * t.games_per_update) + " training games" : "";
+    }
+    $("#ppoConfig").textContent = `One policy learns from ${t.games_per_update} campaigns per update, two per map. ` +
+      "PPO saves separately. Live Play uses Campaign champions.";
+    // Saved rows are immutable. Keep the selected chart point during progress polls.
+    const key = [t.run_id, t.update, t.assessments.length].join(":");
+    if (this.historyKey === key) return;
+    this.historyKey = key;
+    const latest = t.history.at(-1);
+    show("#ppoResults", !!latest);
+    if (!latest) return;
+    renderStats("#ppoStats", [
+      ["Update " + latest.update + " fitness", latest.fitness.toFixed(1)],
+      ["Mean Act 1 floor", latest.floor.toFixed(2)],
+      ["Act 1 boss reached", latest.bosses + " / " + latest.games],
+      ["Act 1 wins", latest.clears], ["Act 3 reached", latest.act3], ["Campaign wins", latest.victories],
+    ]);
+    show("#ppoTrends", t.history.length >= 2);
+    if (t.history.length >= 2) {
+      const scores = t.history.map((h) => h.fitness);
+      fitnessPlot("#ppo", t.history.map((h) => h.update), [
+        { id: "Score", color: "sky", values: scores },
+        { id: "Mean", color: "accent", values: trailingMean(scores, 10) },
+      ], (i) => "Update " + t.history[i].update);
+    }
+    $("#ppoLearning").textContent = fmt(latest.decisions) + " decisions in update " + latest.update;
+    renderRows("#ppoHistory", t.history.slice(-25).reverse().map((h) => [
+      h.update, h.fitness.toFixed(1), h.floor.toFixed(2), fmt(h.decisions), fmt(h.steps),
+      h.entropy.toFixed(3), h.kl.toFixed(4), h.policy_loss.toFixed(4), h.value_loss.toFixed(4), h.retries,
+    ]));
+    const result = t.assessments.at(-1);
+    show("#ppoScores", !!result);
+    $("#ppoEvaluation").textContent = result
+      ? (result.valid ? pct(result.wins / result.valid) + " wins" : "No valid games") + " at update " + result.update
+      : "First at update " + t.interval;
+    $("#ppoEvaluationNote").textContent = `Every ${t.interval} updates, the frozen policy plays the same 50 unseen maps. ` +
+      "Only valid games count. Evaluation results never affect training.";
+    renderRows("#ppoAssessments", t.assessments.slice().reverse().map((s) => [
+      s.update, s.wins + " / " + s.valid, s.bosses, s.floor, s.kills, s.invalid,
+    ]));
+  },
+};
+
 const actView = {
   sortKey: "generation",
   descending: true,
@@ -1293,26 +1425,8 @@ const actView = {
   },
   render(t) {
     const running = t.status === "running";
-    const stopping = running && t.cancelling;
     const limit = t.generation >= t.limit;
-    const status = stopping ? "stopping" : t.status;
-    const badge = $("#actStatus");
-    if (badge.dataset.status !== status) {
-      badge.dataset.status = status;
-      badge.replaceChildren(actNode("span", title(status), "status " + status));
-    }
-    show("#newAct", !running && t.run_id !== 0);
-    $("#newAct").disabled = simulator.locked || simulator.data.busy || running;
-    const start = $("#startAct");
-    start.disabled = simulator.locked || (running ? stopping : simulator.data.busy || limit);
-    start.classList.toggle("stop", running);
-    if (running || limit) start.removeAttribute("aria-haspopup");
-    else start.setAttribute("aria-haspopup", "dialog");
-    if (running) start.innerHTML = icon("square") + (stopping ? "Stopping" : "Stop");
-    else if (limit) start.textContent = "Limit reached";
-    else start.innerHTML = icon("play") + (t.run_id ? "Continue" : "Start training");
-    $("#actError").textContent = t.error || "";
-    show("#actError", !!t.error);
+    trainingControls("Act", t, t.run_id !== 0, limit);
     campaignProgress(t);
     show("#actConfig", !!(t.run_id && t.schedule));
     $("#actConfig").textContent = campaignConfig(t);
@@ -1506,17 +1620,19 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   }).observe($("#problem"), { attributes: true, attributeFilter: ["hidden"] });
 
-  async function requestTraining({ generation, run_id }, { kind, stop, ...options } = {}) {
+  async function requestTraining({ generation, update, run_id }, { kind, stop, ...options } = {}) {
     const act = kind === "act";
-    const path = act ? "/api/act-training" : "/api/training";
-    const errorBox = act ? "#actRequestError" : "#trainingError";
+    const ppo = kind === "ppo";
+    const path = ppo ? "/api/ppo-training" : act ? "/api/act-training" : "/api/training";
+    const errorBox = ppo ? "#ppoRequestError" : act ? "#actRequestError" : "#trainingError";
+    const position = ppo ? { update } : { generation };
     simulator.beginRequest();
     show(errorBox, false);
     try {
       const response = await fetch(path + (stop ? "/cancel" : ""), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ generation, run_id, ...options }),
+        body: JSON.stringify({ ...position, run_id, ...options }),
       });
       if (!response.ok)
         throw new Error(
@@ -1538,6 +1654,14 @@ document.addEventListener("DOMContentLoaded", () => {
     refresh();
   }
   $("#actMode").onclick = () => switchMode("act");
+  $("#ppoMode").onclick = () => switchMode("ppo");
+  $("#startPpo").onclick = () => {
+    const t = simulator.data.ppo;
+    if (t.status === "running") return requestTraining(t, { kind: "ppo", stop: true });
+    if (finalPpoAssessment(t)) return requestTraining(t, { kind: "ppo", fresh: false, updates: 0 });
+    simulator.openLaunch(t.update === 0, "ppo");
+  };
+  $("#newPpo").onclick = () => simulator.openLaunch(true, "ppo");
   speciesChart.bind();
   $("#twoFightMode").onclick = () => switchMode("two");
   $("#startAct").onclick = () => {

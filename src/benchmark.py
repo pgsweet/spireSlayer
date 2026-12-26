@@ -13,6 +13,7 @@ from live import play
 from .linked_cases import compact, validate_cases
 from .linked_training import Training
 from .act_training import ActTraining
+from .ppo_training import PPOTraining
 from . import campaign
 from .training.storage import atomic_output, unique_fields
 from .benchmark_worker import run_isolated
@@ -55,6 +56,7 @@ class Benchmarks:
         self.last_id = 0
         self.training = Training(runs, root, read)
         self.act = ActTraining(runs, root)
+        self.ppo = PPOTraining(runs, root)
         self.pilot = None
         self.launching = False
         self.play_error = None
@@ -109,7 +111,7 @@ class Benchmarks:
             act["live_play"] = dict(top_generations=top, best_generation=top[0] if top else None,
                                     game_open=self._game_open(), launching=self.launching, error=self.play_error)
             return dict(config=config(), ids=ids, run=run, active=active, training=self.training.view(generation),
-                        act=act, evaluation=self.evaluation, holdout=self.holdout,
+                        act=act, ppo=self.ppo.view(), evaluation=self.evaluation, holdout=self.holdout,
                         cancelling=bool(active and self.cancelled.is_set()),
                         busy=bool(self.runs.worker and self.runs.worker.is_alive()))
 

@@ -623,6 +623,26 @@ averages the training minibatches. The fixed-size `ppo-v1` state stores
 the actor, critic, optimizer step and both Adam moments. See
 [math checks](tests/test_ppo_math.py) and [learner checks](tests/test_ppo.py).
 
+[PPOTraining](src/ppo_training.py) shares the dashboard job lock.
+`GET /api/benchmarks` exposes `ppo`. The simulator-only
+`POST /api/ppo-training` takes exactly `run_id, update, fresh, updates`
+and the `/cancel` suffix accepts just the current run ID and update.
+The only zero-update request completes a missing final assessment.
+Collect two independent action draws per training map. A failed worker
+discards the whole batch and permits up to three retries with new draws.
+Reject inconsistent evidence before optimization. Publish only after the
+[checkpoint transaction](src/ppo_checkpoint.py) commits.
+
+`ppo-training.sqlite3` keeps the latest learner per run and the complete
+case summaries, metrics and weight digests for every update. Every 25th
+update also retains the frozen actor and a separate Act 1 assessment
+on draw 71001. Interrupted assessments can resume from that actor.
+Restore the newest committed run only after checking its specification,
+state, contiguous batch history, scheduled cases and assessments.
+Invalid checkpoints disable PPO while leaving Campaign available.
+See [job and API tests](tests/test_ppo_training.py), [dashboard tests](tests/ppo_view.test.cjs)
+and the [isolated pilot](tests/check_ppo.py).
+
 Graph `avg_fitness` and `max_fitness` in chronological order, in displayed
 points (divide by ten and by the map count). Both are derived from all completed network totals
 on load or commit. Champion `fitness` is not necessarily the maximum because

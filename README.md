@@ -42,6 +42,7 @@ py -m venv .venv
 
 Open [Simulator](http://127.0.0.1:8766/#simulator) using the
 [Windows simulator setup](#simulator-benchmark). **Campaign** is the default.
+For a single reinforcement learner, choose [**PPO**](#ppo-training).
 Choose **Start training** or **New run** for 25, 50 or 100 Ironclad A0 networks.
 **Continue** uses the saved offspring and original training settings. Enter
 up to 1,000 generations total per run. Allow space for the full offspring
@@ -227,6 +228,45 @@ stop training without scoring the partial generation. A 17-generation continuati
 reached Vantom on SPIRETEST2 and lost. In a later run, a continuation from
 generation 100 beat Vantom on SPIRETEST2 at generation 102, network #17,
 with 8 HP remaining. This was reproduced in isolation, not in the live game.
+
+### PPO training
+
+Open [Simulator](http://127.0.0.1:8766/#simulator), select **PPO** and
+choose **Start training**. The default 100 updates run 4,000 training games
+and 200 Act 1 evaluation games before any retries. This starts one new
+Ironclad A0 policy. It leaves the **Campaign** population available to
+continue and keeps **Live Play** on that campaign's champions.
+
+Each update plays two campaigns on each of the 20 training maps with
+independent action draws. The policy stays fixed until all 40 finish.
+Proximal policy optimization (PPO) trains the whole network, including the
+learned card and relic representations. A value estimate helps assign
+credit to earlier decisions. The learner uses the same legal actions,
+observations and total campaign rewards as v4. There is no breeding,
+scripted strategy, extra reward for a specific action or map curriculum.
+
+**Training fitness** shows how the policy played while collecting each
+batch, before learning from it. **Act 1 evaluation** tests the newly
+saved policy every 25 updates on the same 50 held-out maps. Compare wins,
+bosses reached and average floor across these evaluations. Invalid games
+are reported separately. Evaluation never updates or selects the policy.
+
+**Stop** keeps the last complete update. **Continue** restores the policy,
+value estimator and optimizer from `runs/simulator-dashboard/ppo-training.sqlite3`.
+An interrupted assessment runs before the next batch. At the 2,500-update
+limit, **Run evaluation** can finish a missing final assessment.
+**New run** changes the resumable PPO run only after its first save.
+Earlier PPO runs stay on disk. Restarting the dashboard never starts training.
+
+For an isolated check with the dashboard idle, use the game folder from
+the simulator setup. The default exercises 25 updates and one evaluation.
+Add `--compare` for 1,680 training games per method across PPO, hybrid
+and evolution, plus 50 games at PPO update 25 and two paired 50-map
+evaluations per method at the end. The check uses disposable checkpoints.
+
+```powershell
+.\.venv\Scripts\python.exe -B -W error -m tests.check_ppo --isolated-simulator "D:\Steam\steamapps\common\Slay the Spire 2" --run-id 7
+```
 
 ### Before continuing training
 

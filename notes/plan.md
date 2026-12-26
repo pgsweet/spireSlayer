@@ -152,6 +152,26 @@ The [v4 policy](#reward-curriculum-and-shared-menu-scoring) shares scores
 across reward slots. Menu permutation tests pass. A matched comparison
 of reward choices against the earlier policy remains open.
 
+### PPO training
+
+- [x] Add [PPO training](../README.md#ppo-training) as an independent
+  simulator job. Keep the v4 observation and action layout and the
+  existing campaign fitness. Train one actor, its embeddings and a value
+  estimator from complete games. Save the optimizer after each update.
+- [x] Verify four identical cold and reused trajectories and the matching
+  frozen campaign cases. The isolated run with ID 7 completed 25 updates
+  (1,000 games) and restored the exact learner at updates 1, 10 and 25.
+  The first update took 7.391 s, median subsequent update 3.365 s and
+  total training 91.188 s. Including builds, verification, evaluation and
+  shutdown, the job took 112.796 s. On draw 71001 the frozen actor reached
+  the boss twice, won zero times and averaged floor 8.82 and 8.58 kills
+  across 50 valid Act 1 maps. The assessment also reloaded exactly.
+- [x] Recheck the existing 600-trial Act 1 benchmark. Build and verification
+  took 5.962 s. Fresh evaluation took 45.277 s, first pooled batch 4.692 s,
+  median warm evaluation 0.905 s (50.01×) and median warm training with
+  breeding and saves 1.149 s. Trace and checkpoint comparisons passed.
+  This ratio measures worker reuse on the fixed Act 1 workload.
+
 ### Hybrid training experiment
 
 - [x] Add optional [hybrid learning](../README.md#three-act-training)

@@ -1,0 +1,242 @@
+"""Offline PPO job, restart and simulator API contracts."""
+
+from contextlib import closing, nullcontext
+import json
+from pathlib import Path
+import sqlite3
+from tempfile import TemporaryDirectory
+from threading import Event
+from unittest import TestCase
+from unittest.mock import patch
+
+from live.reward_probe import _combat
+from src import act_worker, holdout, ppo_checkpoint as store
+from src.dashboard import Runs
+from src.ppo_training import PPOTraining
+from src.training import act_policy, ppo
+from tests import check_ppo, test_dashboard
+from tests.test_act_speed import campaign_case
+
+
+class DashboardTests(TestCase):
+    setUp = test_dashboard.DashboardTests.setUp
+    start_server = test_dashboard.DashboardTests.start_server
+    restart = test_dashboard.DashboardTests.restart
+    request = test_dashboard.DashboardTests.request
+    post = test_dashboard.DashboardTests.post
+    wait_for_worker = test_dashboard.DashboardTests.wait_for_worker
+
+    def test_only_simulator_has_ppo_and_uses_the_shared_job_slot(self):
+        path = "/api/ppo-training"
+        params = dict(update=0, run_id=0, fresh=True, updates=1)
+        # Rejected before body parsing. Avoid an unread POST body resetting the Windows socket.
+        self.assertEqual(self.post(b"", path)[0], 404)
+        self.restart((Path("fake"),))
+        initial = self.request("/api/benchmarks")[1]
+        self.assertEqual(initial["ppo"]["status"], "ready")
+        self.assertEqual(initial["ppo"]["games_per_update"], 40)
+        for bad in (dict(fresh=1), dict(updates=True), dict(updates=0), dict(updates=2501),
+                    dict(update=True), dict(run_id=-1), dict(path="anything"), dict(draw=1)):
+            self.assertEqual(self.post(json.dumps(params | bad), path)[0], 400)
+        self.assertEqual(self.post(json.dumps(params | {"fresh": False}), path)[0], 409)
+        self.assertEqual(self.post(b"", path, Origin="https://untrusted.example")[0], 403)
+        ready, release = Event(), Event()
+
+        def block(*args, **kwargs):
+            ready.set()
+            release.wait(5)
+            raise InterruptedError
+
+        with patch.object(act_worker, "prepared", side_effect=block):
+            try:
+                status, reply = self.post(json.dumps(params), path)
+                self.assertEqual(status, 201)
+                self.assertTrue(ready.wait(4))
+                self.assertTrue(self.request("/api/benchmarks")[1]["busy"])
+                self.assertEqual(self.post(json.dumps(params), path)[0], 409)
+                self.assertEqual(self.post("{}", "/api/benchmarks")[0], 409)
+                campaign = dict(generation=0, run_id=0, fresh=True, generations=1)
+                self.assertEqual(self.post(json.dumps(campaign), "/api/act-training")[0], 409)
+                cancel = path + "/cancel"
+                self.assertEqual(self.post(json.dumps(params), cancel)[0], 400)
+                self.assertEqual(self.post(json.dumps(dict(update=0, run_id=0)), cancel)[0], 409)
+                self.assertEqual(self.post(json.dumps(dict(update=0, run_id=reply["id"])), cancel)[0], 201)
+            finally:
+                release.set()
+                self.wait_for_worker()
+        after = self.request("/api/benchmarks")[1]
+        self.assertEqual(after["ppo"], dict(initial["ppo"], status="cancelled"))
+        self.assertEqual(after["act"], initial["act"])
+        self.assertFalse((self.directory / "ppo-training.sqlite3").exists())
+
+
+def rollouts(lanes, actor, schedule, report, cancelled):
+    rows = []
+    for i, (seed, draw) in enumerate(schedule):
+        case = campaign_case(seed, draw, 0, track=True)
+        frame = _combat(1)
+        action = frame["legal_actions"][i % 2]["action_id"]
+        rows.append((case, [(frame, action, case["fitness"])]))
+        report(i + 1, len(schedule), case)
+    return rows
+
+
+class TrainingTests(TestCase):
+    def setUp(self):
+        self.directory = Path(self.enterContext(TemporaryDirectory()))
+        self.job = self.load()
+        self.job.run_id = 17
+        self.collect = self.enterContext(patch.object(act_worker, "run_rollouts", side_effect=rollouts))
+
+    def load(self):
+        return PPOTraining(Runs(self.directory), (None,))
+
+    def test_all_draws_separate_across_updates_and_retries(self):
+        draws = set()
+        for update in (1, 2, store.LIMIT):
+            for retry in range(store.RETRIES + 1):
+                batch = store.schedule(2**52 - 1, update, retry)
+                self.assertEqual([k for k, d in batch], list(act_worker.TRAINING_POOL) * 2)
+                self.assertTrue(all(10**6 <= d < 2**32 and d not in draws for k, d in batch))
+                draws.update(d for k, d in batch)
+        self.assertEqual(len(draws), 3 * store.GAMES * (1 + store.RETRIES))
+
+    def test_retry_discard_and_resume_optimizer_exactly(self):
+        def retry(*args):
+            if self.collect.call_count == 1:
+                raise act_worker.TrialFailure(*args[2][0], 0)
+            return rollouts(*args)
+
+        self.collect.side_effect = retry
+        with self.assertLogs("src.ppo_training", "WARNING"):
+            self.job._batch(None)
+        first, second = self.collect.call_args_list
+        self.assertIs(first.args[1], second.args[1])
+        self.assertTrue(set(first.args[2]).isdisjoint(second.args[2]))
+        self.assertEqual(self.job.history[0]["retries"], 1)
+        self.assertNotEqual(act_policy.pack(first.args[1]), act_policy.pack(self.job.state.actor))
+        resume = self.load()
+        self.assertEqual(resume.history, self.job.history)
+        self.assertEqual(ppo.pack(resume.state), ppo.pack(self.job.state))
+        resume._batch(None)
+        self.assertGreater(resume.state.step, self.job.state.step)
+        self.assertEqual(self.load().history, resume.history)
+        with self.assertRaisesRegex(ValueError, "Stale PPO"):
+            self.job._batch(None)
+        self.assertEqual(self.job.update, 1)
+        self.assertEqual(ppo.pack(self.load().state), ppo.pack(resume.state))
+
+    def test_incomplete_or_mismatched_evidence_cannot_train(self):
+        rows = rollouts(None, None, store.schedule(17, 1, 0), lambda *args: None, Event())
+        self.collect.side_effect = None
+        with patch.object(ppo, "update") as learn:
+            for bad in (rows[:-1], rows[::-1], rows[:-1] + [rows[0]], rows[:-1] + [(rows[-1][0], [])]):
+                self.collect.return_value = bad
+                with self.assertRaises(ValueError):
+                    self.job._batch(None)
+            frame, action, reward = rows[0][1][0]
+            rows[0][1][0] = frame, action, reward + 1
+            self.collect.return_value = rows
+            with self.assertRaisesRegex(ValueError, "reward"):
+                self.job._batch(None)
+            learn.assert_not_called()
+        self.assertFalse(self.job.store.path.exists())
+
+    def test_disk_failure_or_cancellation_preserves_last_commit(self):
+        self.job._batch(None)
+        before = ppo.pack(self.job.state)
+        with patch.object(self.job.store, "save", side_effect=sqlite3.OperationalError):
+            with self.assertRaises(sqlite3.OperationalError):
+                self.job._batch(None)
+        self.assertEqual(ppo.pack(self.job.state), before)
+
+        def cancel(*args):
+            rows = rollouts(*args)
+            self.job.cancelled.set()
+            return rows
+
+        self.collect.side_effect = cancel
+        with self.assertRaises(InterruptedError):
+            self.job._batch(None)
+        self.assertEqual(self.job.update, 1)
+        self.assertEqual(ppo.pack(self.load().state), before)
+        with patch.object(act_worker, "prepared", return_value=nullcontext(1)):
+            self.job.request(1, 17, fresh=True, updates=1)
+            self.job.runs.worker.join(5)
+        self.assertEqual((self.job.status, self.job.run_id, self.job.update), ("cancelled", 17, 1))
+        self.assertEqual(ppo.pack(self.job.state), before)
+
+    def test_corruption_blocks_only_ppo(self):
+        old = self.directory / "act-training.sqlite3"
+        old.write_bytes(b"untouched")
+        self.job._batch(None)
+        with closing(sqlite3.connect(self.job.store.path)) as db, db:
+            db.execute("UPDATE batches SET record='{}'")
+        with self.assertLogs("src.ppo_training", "ERROR"):
+            resume = self.load()
+        self.assertTrue(resume.blocked)
+        self.assertIsNone(resume.request(0, 0, fresh=True, updates=1))
+        self.assertEqual(old.read_bytes(), b"untouched")
+
+    def test_new_run_uses_its_own_learner_and_retains_the_previous_one(self):
+        self.job._batch(None)
+        saved = ppo.pack(self.job.state)
+        with patch.object(act_worker, "prepared", return_value=nullcontext(1)), \
+                patch("src.ppo_training.secrets.randbelow", return_value=39):
+            self.assertEqual(self.job.request(1, 17, fresh=True, updates=1), 40)
+            self.job.runs.worker.join(5)
+        self.assertEqual(self.job.status, "completed")
+        loaded = self.load()
+        self.assertEqual((loaded.run_id, loaded.update), (40, 1))
+        self.assertNotEqual(saved, ppo.pack(loaded.state))
+        with closing(sqlite3.connect(self.job.store.path)) as db:
+            self.assertEqual(db.execute("SELECT state FROM learners WHERE run=17").fetchone(), (saved,))
+        self.assertIsNone(loaded.request(1, 17, updates=1))
+
+    def test_interrupted_final_assessment_reuses_frozen_actor_with_no_updates(self):
+        self.enterContext(patch.object(store, "INTERVAL", 1))
+        self.enterContext(patch.object(store, "LIMIT", 1))
+        self.enterContext(patch.object(act_worker, "prepared", return_value=nullcontext(1)))
+        self.job._batch(None)
+        learner = ppo.pack(self.job.state)
+        rows = [dict(generation=1, seed=s, outcome="death", floor=1, boss=False, hp=0,
+                     kills=1, trace="a" * 64) for s in act_worker.HOLDOUTS]
+        rows[0] = dict(generation=1, seed=act_worker.HOLDOUTS[0], outcome="invalid")
+        resume = self.load()
+        with patch.object(holdout, "compare", return_value=rows) as compare:
+            self.assertEqual(resume.request(1, 17, updates=0), 17)
+            resume.runs.worker.join(5)
+            self.assertEqual(compare.call_args.args[1][0][2], act_policy.pack(resume.state.actor))
+        self.assertEqual(resume.status, "completed")
+        self.assertEqual(self.collect.call_count, 1)
+        self.assertEqual(resume.assessments[0]["valid"], 49)
+        self.assertEqual(resume.assessments[0]["invalid"], 1)
+        loaded = self.load()
+        self.assertEqual(loaded.assessments, resume.assessments)
+        self.assertEqual(ppo.pack(loaded.state), learner)
+        self.assertIsNone(loaded.request(1, 17, updates=0))
+
+
+class ComparisonTests(TestCase):
+    def test_equal_budget_and_complete_triples_on_both_draws(self):
+        def assess(lanes, models, draw):
+            self.assertFalse(lanes)
+            self.assertEqual(models, ["ppo", "hybrid", "evolution"])
+            return [dict(generation=arm, seed=s, floor=3, boss=False, kills=2,
+                         outcome="invalid" if i == j else "death")
+                    for i, arm in enumerate(models) for j, s in enumerate(act_worker.HOLDOUTS)]
+
+        self.enterContext(patch.object(act_worker, "prepared",
+                                       side_effect=lambda root, campaign=False: nullcontext(campaign)))
+        learner = self.enterContext(patch.object(check_ppo, "_learner", return_value=({"games": 1680}, "ppo")))
+        self.enterContext(patch.object(check_ppo.check_hybrid, "_arm",
+                                       side_effect=lambda lanes, root, run, name: ({}, name)))
+        compare = self.enterContext(patch.object(holdout, "compare", side_effect=assess))
+        results = check_ppo.experiment(None, 7, compare=True)["act1_holdout"]
+        learner.assert_called_once_with(None, 7, 42)
+        self.assertEqual([call.args[-1] for call in compare.call_args_list], [71001, 71002])
+        self.assertEqual([(r["draw"], r["paired"]) for r in results], [(71001, 47), (71002, 47)])
+        learner.return_value = ({"games": 1679}, "ppo")
+        with self.assertRaisesRegex(ValueError, "Unmatched"):
+            check_ppo.experiment(None, 7, compare=True)
+        self.assertEqual(compare.call_count, 2)

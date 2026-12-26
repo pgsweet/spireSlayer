@@ -1,6 +1,6 @@
 # Campaign handoff
 
-Snapshot after the fixed two-map baseline and [training experiments](plan.md#experiments-after-the-500-generation-baseline).
+Snapshot after the v4 hybrid run and [PPO pilot](plan.md#ppo-training).
 Read [AGENTS.md](../AGENTS.md) before changing anything. Leave training
 stopped unless requested.
 
@@ -10,7 +10,14 @@ stopped unless requested.
   [Dashboard](http://127.0.0.1:8766/#simulator) on the PC, or the existing
   private [Tailscale route](../README.md#phone-access) on the phone. No
   live game window required. Never send live input or change the game save.
-- Run `1005279504291770` completed **500 generations**. Generation 472,
+- Campaign run `2635103826830033` stopped after **330 generations**.
+  Preserve the 50-network adaptive hybrid population, 13 assessments
+  and generation 306 qualification leader. Two-room generation 20 is
+  independent. Check the running dashboard before using those numbers.
+  [PPO](../README.md#ppo-training) is a separate simulator tab with a
+  separate checkpoint. Never use **Campaign > New run** to start PPO.
+  PPO does not change the champion used for Live Play.
+- Previous run `1005279504291770` completed **500 generations**. Generation 472,
   model #19 led qualification. The supported game assembly is back.
   Spire Observer 0.6.0 is installed. The verified 0.5.0 backup is under
   `runs/SpireObserver-0.5.0-before-card-purpose`. The restarted dashboard
@@ -25,13 +32,13 @@ stopped unless requested.
   `runs/SpireObserver-0.5.0-before-centering-9dc9ecb`. Verify corrected
   alignment and contrast on the next supervised playtest.
   Do not launch or control the game for checks.
-- A compact backup of this active run under `runs/baseline-1005279504291770-g500`
+- A compact backup of the earlier baseline under `runs/baseline-1005279504291770-g500`
   reloaded 500 generations, 50 offspring, 20 reports and the same qualification
-  leader. It excludes older runs. The original database is still active.
-  **Continue** preserves v3 and schema 11. A **New run** enables
+  leader. It excludes older runs. This backup used v3 and schema 11.
+  A **New run** in Campaign enables
   [shared menu scoring and the reward curriculum](plan.md#reward-curriculum-and-shared-menu-scoring)
   by default with learned embeddings. The first successful save replaces
-  the resumable population. No new dashboard run has started.
+  the resumable population.
   The disposable 12-generation v4 check completed with 600 scored and
   240 qualification trials, no retries, and a verified checkpoint.
   The separate 600-trial Act 1 check matched traces and missed the 50×
@@ -40,7 +47,7 @@ stopped unless requested.
   **New run** with the v4 curriculum. Schema 13 keeps the setting on resume.
   Each network practices twice before frozen scoring. The first isolated
   comparison matched 1,680 games per mode. Hybrid averaged floor 5.54
-  against 6.64 for evolution alone on 50 valid holdout pairs. The latest
+  against 6.64 for evolution alone on 50 valid holdout pairs. That release's
   Act 1 trace comparison passed with a 49.70× speedup, below the 50× gate.
   Neither diagnostic modified the active run.
 - [Offline reward probes](plan.md#campaign-playtest-follow-up) found
