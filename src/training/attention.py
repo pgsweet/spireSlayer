@@ -10,6 +10,7 @@ from .act_one import _require
 HIDDEN = 192
 HEADS, WIDTH = 4, 16
 KEY = HEADS * WIDTH
+HEAD_SCALE = HEADS ** -0.5
 VALUE = HIDDEN + KEY
 BITS = emb.WIDTH
 _COMBAT = linked.INPUTS + act._CONTEXT
@@ -23,9 +24,10 @@ _FOE = linked.ENEMY_WIDTH + 3 * BITS
 # Option identity first in all token types, then properties, then the actual target.
 _ITEM = max(_CARD, act._OPTION)
 _TOKEN = _ITEM + _FOE
-_BASE = np.r_[0:linked.HEADER, linked.INPUTS:_POTIONS, _COMBAT:_COMBAT + 3 * BITS,
-              act.INPUTS:act.MENU_INPUTS]
-_GLOBAL = len(_BASE) + BITS + _CARD + _FOE + 2 * act._OPTION
+_SEGMENTS = (slice(0, linked.HEADER), slice(linked.INPUTS, _POTIONS), slice(_COMBAT, _COMBAT + 3 * BITS),
+             slice(act.INPUTS, act.MENU_INPUTS))
+_BASE = sum(region.stop - region.start for region in _SEGMENTS)
+_GLOBAL = _BASE + BITS + _CARD + _FOE + 2 * act._OPTION
 _SPATIAL = act_map.INPUTS + act.MAX_MENU + 2
 _COMBAT_MODE, _MAP_MODE, _MENU_MODE, _SPHERE_MODE = range(4)
 _PLAY, _END, _DISCARD, _DRINK, _SELF, _TARGET, _OFFER, _COLUMN = range(8)
@@ -91,29 +93,43 @@ class Forward:
         self.model = model
         self.legal = np.nonzero(mask)
         owner, slot = self.legal
-        self.starts = np.r_[0, np.flatnonzero(np.diff(owner)) + 1]
+        self.starts = np.zeros(len(x), dtype=np.intp)
+        if len(x) > 1:
+            starts = np.flatnonzero(owner[1:] != owner[:-1]) + 1
+            _require(len(starts) == len(x) - 1, "Empty attention mask")
+            self.starts[1:] = starts
         modes = np.where(x[:, 0], _COMBAT_MODE,
                          np.where(x[:, act.INPUTS], _MENU_MODE,
                                   np.where(mask[:, act.MAP:act.MENU].any(axis=1), _MAP_MODE, _SPHERE_MODE)))
         self.kinds = _KINDS[modes[owner], slot]
-        _require((self.kinds >= 0).all() and not x[:, 1].any() and len(self.starts) == len(x),
+        _require(slot.size and (self.kinds >= 0).all() and not x[:, 1].any(),
                  "Unexpected attention action")
         self.cols = _COLUMNS[modes[owner], slot]
         self.tokens = x[owner[:, None], self.cols]
         g = self.inputs = np.zeros((len(x), _GLOBAL))
-        g[:, :len(_BASE)] = x[:, _BASE]
-        bottles = g[:, len(_BASE):len(_BASE) + BITS]
+        start = 0
+        for region in _SEGMENTS:
+            end = start + region.stop - region.start
+            g[:, start:end] = x[:, region]
+            start = end
+        bottles = g[:, _BASE:_BASE + BITS]
         bottles[:] = x[:, _POTIONS:_COMBAT].reshape(len(x), -1, BITS).sum(axis=1)
         bottles += x[:, act.MENU_INPUTS:].reshape(len(x), -1, BITS).sum(axis=1)
         c = self.combat = np.flatnonzero(modes == _COMBAT_MODE)
         if c.size:
-            start = len(_BASE) + BITS
+            start = _BASE + BITS
             g[c, start:start + _CARD] = x[c[:, None, None], _HAND_COLS].sum(axis=1, dtype=float) / 5
             start += _CARD
             g[c, start:start + _FOE] = x[c[:, None, None], _ENEMY_COLS].sum(axis=1, dtype=float) / 3
         m = self.menus = np.flatnonzero(modes == _MENU_MODE)
         if m.size:
-            options = x[m, _MENU:act.INPUTS].reshape(len(m), -1, act._OPTION)
+            # The encoder packs ordinary menu rows consecutively, including
+            # unavailable picks. Avoid copying 128 rows per small offer.
+            rows = x[:, _MENU:act.INPUTS].reshape(len(x), -1, act._OPTION)
+            width = 8
+            while width < act.MAX_MENU and rows[m, width, :len(act.KINDS)].any():
+                width *= 2
+            options = rows[m, :width]
             self.counts = options.any(axis=2).sum(axis=1)
             _require((self.counts > 0).all(), "Missing visible choices")
             g[m, -2 * act._OPTION:-act._OPTION] = options.sum(axis=1, dtype=float) / self.counts[:, None]
@@ -143,7 +159,9 @@ class Forward:
         self.pool = self.reduce(self.weighted(self.keys))
         self.hidden = np.concatenate((h, self.pool), axis=1)
         self.choices = np.tanh(self.keys + (h @ model.state + self.pool @ model.mix)[owner])
-        logits = self.choices @ model.score
+        # A shared context shift can cancel between competing actions. Also
+        # let each state's queries score the matching action keys directly.
+        logits = self.choices @ model.score + HEAD_SCALE * dots.sum(axis=1)
         scores = np.exp(logits - np.maximum.reduceat(logits, self.starts)[owner])
         self.probs = np.zeros(mask.shape)
         self.probs[self.legal] = scores / self.reduce(scores)[owner]
@@ -191,6 +209,7 @@ class Batch(Forward):
         # Softmax derivative for each head, including the value path through the same keys.
         diff = (self.keys - self.pool[owner]) * dp[owner]
         ddot = self.alpha * diff.reshape(-1, HEADS, WIDTH).sum(axis=2)
+        ddot += HEAD_SCALE * logits[:, None]
         scalar = np.repeat(ddot, WIDTH, axis=1)
         dq = self.reduce(scalar * self.keys) / np.sqrt(WIDTH)
         dquery = self.h.T @ dq
@@ -211,14 +230,15 @@ class Batch(Forward):
         # Only inventory, hand and offer identity columns refer to trainable embeddings.
         dx = self.scratch
         dx[self.table.locations] = 0
-        dx[:, _BASE] = g[:, :len(_BASE)]
+        dx[:, linked.INPUTS:_POTIONS] = g[:, linked.HEADER:linked.HEADER + _POTIONS - linked.INPUTS]
         if self.combat.size:
-            start = len(_BASE) + BITS
+            start = _BASE + BITS
             dx[self.combat[:, None, None], _HAND_COLS[:, :BITS]] = g[self.combat, None, start:start + BITS] / 5
         if self.menus.size:
             m = self.menus
             options = dx[:, _MENU:act.INPUTS].reshape(len(dx), -1, act._OPTION)
-            options[m] = (g[m, None, -2 * act._OPTION:-act._OPTION] / self.counts[:, None, None]
-                          + self.selected[:, :, None] * g[m, None, -act._OPTION:])
+            options[m, :self.selected.shape[1]] = (
+                g[m, None, -2 * act._OPTION:-act._OPTION] / self.counts[:, None, None]
+                + self.selected[:, :, None] * g[m, None, -act._OPTION:])
         np.add.at(dx, (self.legal[0][:, None], self.cols[:, :BITS]), item)
         return self.table.gradient(dx, self.model._embeddings)

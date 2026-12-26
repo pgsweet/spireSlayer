@@ -50,7 +50,7 @@ MENU_BYTES = EMBEDDING_BYTES + 8 * _HIDDEN * (MENU_INPUTS - INPUTS)
 # V5 reserves additional belt capacity without moving a single legacy column or slot.
 EXTRA_POTIONS = 5
 ATTENTION_INPUTS = MENU_INPUTS + EXTRA_POTIONS * BITS
-_ATTENTION_HEADER = b"ACT5AT\xf8\x7f"
+_ATTENTION_HEADER = b"ACT5QK\xf8\x7f"
 
 
 class MenuPolicy(EmbeddingPolicy):

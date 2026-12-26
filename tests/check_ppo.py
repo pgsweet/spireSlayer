@@ -95,7 +95,9 @@ def compare_bonus(root, run, directory, updates):
 
 def compare_attention(root, run, updates):
     """Separate pools and disposable optimizers. Pin the original paired maps for both arms."""
-    _require(type(run) is int and 0 < run < 2**52 and 2 <= updates <= store.INTERVAL,
+    from live import ppo_probe
+
+    _require(type(run) is int and 0 < run < 2**52 and type(updates) is int and 2 <= updates <= store.INTERVAL,
              "Expected a run ID and 2 to 25 attention comparison updates")
     arms = {}
     for name in ("v4", "v5"):
@@ -135,6 +137,7 @@ def compare_attention(root, run, updates):
                               steps=sum(row["steps"] for row in job.history),
                               decisions=sum(row["decisions"] for row in job.history),
                               assessments=job.assessments, assessment_seconds=assessment_seconds,
+                              probes=ppo_probe.probe(ppo_probe.PPOActor(run, updates, actor))["scenarios"],
                               actor=sha256(act_policy.pack(actor)).hexdigest(),
                               outcome_loss=job.history[-1].get("outcome_loss"))
     return dict(run_id=run, games_per_arm=updates * store.GAMES, arms=arms)

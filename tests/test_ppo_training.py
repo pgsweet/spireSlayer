@@ -643,6 +643,20 @@ class TrainingTests(TestCase):
 
 
 class ComparisonTests(TestCase):
+    def test_attention_comparison_rejects_bad_budgets_and_stops_when_pairing_breaks(self):
+        prepared = self.enterContext(patch.object(act_worker, "prepared", return_value=nullcontext(1)))
+        for run, updates in ((0, 2), (True, 2), (17, 1), (17, 2.0), (17, store.INTERVAL + 1)):
+            with self.assertRaisesRegex(ValueError, "comparison"):
+                check_ppo.compare_attention(None, run, updates)
+        prepared.assert_not_called()
+        with TemporaryDirectory() as temp, patch.object(check_ppo, "RUNS", Path(temp)), \
+                patch.object(PPOTraining, "_batch", autospec=True) as batch:
+            batch.side_effect = lambda job, lanes: job.history.append(dict(retries=1))
+            with self.assertRaisesRegex(ValueError, "retry"):
+                check_ppo.compare_attention(None, 7, 2)
+            batch.assert_called_once()
+            self.assertEqual(list(Path(temp).iterdir()), [])
+
     def test_equal_budget_and_complete_triples_on_both_draws(self):
         def assess(lanes, models, draw):
             self.assertFalse(lanes)

@@ -88,8 +88,8 @@ def encode(state, frame, action):
     _require(mask.sum() >= 2 and type(action) is str and action in decision.slots,
              "Expected a nonforced legal PPO action")
     slot = decision.slots.index(action)
-    # Evaluate with the exact inference path before any training. The critic sees all
-    # legal options equally and never the sampled action or any future observations.
+    # Evaluate with the exact inference path before any training. The critic sees
+    # the current legal options and never the sampled action or future observations.
     x = decision.vector
     hidden, old = state.actor._readout(x, mask, prefix=decision.prefix(mask))
     _require(old[slot] > 0, "Impossible PPO sample")

@@ -7,7 +7,7 @@ from unittest import TestCase
 import numpy as np
 
 from src.training import act_policy as act, attention, ppo, ppo_net, rollout
-from tests.test_act_policy import visible
+from tests.test_act_policy import card_prompt, visible
 from tests.test_linked_policy import combat_frame
 from tests.test_ppo_math import frames
 from tests.test_event_regressions import sphere
@@ -60,6 +60,23 @@ class AttentionTests(TestCase):
             np.testing.assert_allclose(updated.probs[i], state.actor.probabilities(d.vector, d.mask),
                                        atol=1e-13, rtol=0)
 
+    def test_attention_can_condition_scores_directly_on_intent_and_hp(self):
+        from live.ppo_probe import PPOActor, probe
+
+        self.model.score.fill(0)
+        scenarios = probe(PPOActor(7, 1, self.model))["scenarios"]
+
+        def probabilities(name):
+            return {row["action_id"]: row["probability"] for row in scenarios[name]}
+
+        for a, b in (("attack12", "buff"), ("rest_hp_25", "rest_hp_80")):
+            before, after = probabilities(a), probabilities(b)
+            self.assertEqual(before.keys(), after.keys())
+            self.assertGreater(max(abs(before[k] - after[k]) for k in before), 1e-6)
+        self.model.query.fill(0)
+        uniform = self.scores(visible(combat_frame()))
+        self.assertEqual(set(uniform.values()), {1 / len(uniform)})
+
     def test_policy_binary_roundtrip_and_type_guards(self):
         raw = act.pack(self.model)
         self.assertEqual(act.version(self.model), 5)
@@ -67,6 +84,20 @@ class AttentionTests(TestCase):
         for bad in (raw[:-1], raw + b"!", b"!" + raw[1:], raw[:-8] + np.float64(np.nan).tobytes()):
             with self.assertRaises(ValueError):
                 act.unpack(bad)
+
+    def test_menu_pool_includes_last_masked_pick_across_batch_widths(self):
+        state = ppo.initialize(self.model)
+        samples = []
+        for count in (7, 8, 16, 32, 64, 127):
+            f = card_prompt(count, selected=(str(count - 1),))
+            f["observation"]["outstanding_choice"]["options"][-1]["model_id"] = "BASH"
+            sample = ppo_net.encode(state, f, f["legal_actions"][0]["action_id"])
+            samples.append(sample)
+            batch = attention.Batch(state, [sample])
+            self.assertEqual(batch.counts[0], count + 1)  # Includes Done.
+            self.assertEqual(batch.selected.sum(), 1)
+        combined = attention.Batch(state, samples)
+        np.testing.assert_allclose(combined.probs, combined.old, atol=1e-13, rtol=0)
 
     def test_large_belt_keeps_distinct_actions_including_sixth_enemy(self):
         f = visible(combat_frame())
