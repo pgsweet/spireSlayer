@@ -37,10 +37,10 @@ def _summary(rows):
     return dict(valid=len(valid), invalid=len(rows) - len(valid), victories=acts[-1]["cleared"], acts=acts)
 
 
-def evaluate(root, directory, *, run_id=None, update=None):
+def evaluate(root, directory, *, run_id=None, update=None, fresh=False):
     """Read one immutable actor. No checkpoint writes, curriculum changes or replacement maps."""
     run, update, actor = ppo_checkpoint.Checkpoints(directory).load_actor(run_id, update)
-    panel = worker.COMBAT_TEST_MAPS if isinstance(actor, act_policy.CombatPolicy) else worker.PPO_TEST_MAPS
+    panel = worker.evaluation_panel(actor, fresh=fresh)
     weights = act_policy.pack(actor)
     rows, draws = [], []
     start = perf_counter()
@@ -48,7 +48,7 @@ def evaluate(root, directory, *, run_id=None, update=None):
         build = perf_counter() - start
         for draw in worker.PPO_TEST_DRAWS:
             started = perf_counter()
-            cases = worker.run_ppo_holdout(lanes, actor, draw, lambda *_: None, Event(), independent=True)
+            cases = worker.run_ppo_holdout(lanes, actor, draw, lambda *_: None, Event(), independent=True, fresh=fresh)
             seconds = perf_counter() - started
             _require(act_policy.pack(actor) == weights, "Independent evaluation changed the actor")
             _require(tuple(c["seed"] for c in cases) == panel
@@ -61,7 +61,7 @@ def evaluate(root, directory, *, run_id=None, update=None):
     return dict(run_id=run, update=update, policy=act_policy.version(actor), actor_sha256=sha256(weights).hexdigest(),
                 campaign_host=CAMPAIGN_PIN, build_seconds=build, maps=len(panel),
                 valid_on_both_draws=len(panel) - len(failed_maps), total=_summary(rows),
-                common_200=_summary([c for c in rows if c["seed"] in worker.PPO_TEST_MAPS]),
+                fresh=fresh, common_200=None if fresh else _summary([c for c in rows if c["seed"] in worker.PPO_TEST_MAPS]),
                 draws=draws, failures=failures)
 
 
@@ -71,8 +71,9 @@ def main():
     parser.add_argument("--history", type=Path, default=RUNS / "simulator-dashboard")
     parser.add_argument("--run-id", type=int, help="Require this active PPO run.")
     parser.add_argument("--update", type=int, help="Retained update of that run. Defaults to the latest.")
+    parser.add_argument("--fresh", action="store_true", help="Use only the reserved 500-map V8 panel.")
     args = parser.parse_args()
-    result = evaluate(args.isolated_simulator, args.history, run_id=args.run_id, update=args.update)
+    result = evaluate(args.isolated_simulator, args.history, run_id=args.run_id, update=args.update, fresh=args.fresh)
     print(json.dumps(result, sort_keys=True, allow_nan=False))
 
 

@@ -644,10 +644,10 @@ records and scored results. See `tests.test_hybrid` and the disposable
 
 The opt-in [PPO recorder](src/training/rollout.py) is a separate
 `ppo-rollout-v1` extension to restricted campaign trials. A single
-frozen V4–V7 actor plays slot zero with a distinct draw per game.
+frozen V4–V8 actor plays slot zero with a distinct draw per game.
 Only decisions with alternatives in the final action mask are recorded.
 The recorder freezes each projected observation as JSON bytes immediately
-and joins them with actions and rewards. V5–V7 append a fourth field
+and joins them with actions and rewards. V5–V8 append a fourth field
 per decision, a boolean from the validated fight ledger or null outside
 combat. The actor header determines the expected row format. An unresolved
 fight prevents packing. No outcome field enters the observation.
@@ -656,7 +656,7 @@ to the most recent such decision. Each compressed packet binds the case, actor
 digest and observations. The parent checks size bounds, action masks,
 act order and exact reward totals before returning trials in schedule
 order. Ordinary, hybrid and frozen evaluations omit this packet.
-V6 and V7 wrap the rows with a list of verified fight boundaries. Each holds
+V6–V8 wrap the rows with a list of verified fight boundaries. Each holds
 the decision count, act index, map depth, HP and max HP. Forced fights
 can share a decision count. [FutureTargets](src/training/future_targets.py)
 checks the route, terminal evidence and decision order. It predicts HP
@@ -754,7 +754,7 @@ for duration. Mask all three outside combat. The total auxiliary weight
 remains 0.1 across ten predictions. Observations contain no outcome fields.
 
 [Decision diagnostics](src/training/decision_stats.py) use the verified
-decoded path in the local replay process. Only V7 stores the combined
+decoded path in the local replay process. V7 and V8 store the combined
 counters in `record.decisions` and displays them in `history[].behavior`.
 Gold counts resolved reward groups including leaving the room. Cheese
 counts Search and Gorge at the initial choice. Full-health healing requires
@@ -763,6 +763,28 @@ finishes use printed Strike damage, energy, HP and block for one enemy
 with no active powers. Counts never change the optimizer, mask, sampling,
 fitness or map selection.
 
+V8 adds 4,992 actor parameters to V7 for a total of 596,656. Three
+projections use cumulative bins of visible counts with unit resolution
+through 16 and wider steps through 128, alongside the original inputs.
+The resource projection uses player HP, block and energy. The enemy
+projection uses each enemy's HP, block, intent damage and repeats.
+The move projection combines target counts with card upgrades and cost.
+No printed damage or derived move rankings enter the observations.
+
+The sixth field of V8 rollout rows is null or a tuple of selected legal
+index, following turn, player HP and enemy HP losses in prior living
+roster order. Resolve combat IDs against the immediately following
+frame and ledger. Mask end turn, changed turns, nested prompts, summons,
+revivals and ambiguous outcomes. Train on summed enemy losses divided by
+prior living enemy HP, player loss divided by max HP and a confirmed
+defeat on this edge. These are net HP losses. All three labels are
+masked together when unknown. Only the last three columns of the
+257-by-14 critic use the selected move's contextual vector in place of
+the pooled action vector. Policy logits, value and prior predictions
+remain independent of which action was sampled. See
+[gradient and migration tests](tests/test_action_attention.py) and
+[transition tests](tests/test_action_targets.py).
+
 [PPOTraining](src/ppo_training.py) shares the dashboard job lock.
 `GET /api/benchmarks` exposes `ppo`. The simulator-only
 `POST /api/ppo-training` takes `run_id, update, fresh, updates`
@@ -770,6 +792,7 @@ and optionally both booleans `extended, relic_bonus`. Only fresh runs
 accept the optional boolean `attention`. The optional `context: true`
 starts V6 on a fresh run or explicitly upgrades V5 on continuation.
 The separate `combat: true` option starts V7 or explicitly upgrades V6.
+Use `action: true` alone for V8 or to continue a V7 learner in V8.
 Omitting the model flags preserves the saved model. Only expanded
 training offers the bonus. The original API preserves the current mode
 on resume. The `/cancel` suffix accepts just the current run ID and update.
@@ -785,6 +808,12 @@ deterministic shuffles. Reconstruct practice history for all prior batches
 from completed training cases and omit it from the dashboard payload.
 V7 uses up to eight Act 3 revisits and at least 32 uniform draws from
 2,000 distinct seeds including `SPIREZ0000` through `SPIREZ1499`.
+V8 extends that pool through `SPIREZ7499` for 8,000 maps. It ranks
+recent Act 3 candidates with the same loss priority and a versioned
+tie break. It draws a deterministic uniform prefix just large enough
+for all eight rounds plus overlap with the eight revisits. Only the
+training schedule uses these streams. The [V8 allowlist](patches/divine-action-maps.patch)
+adds these maps and the separate fresh panel after checking the V7 pin.
 [The campaign patch](patches/divine-combat-maps.patch) extends the native
 allowlist for training, recurring tests and independent tests. It also
 reports the event probe's initial roster at map combat entry. The pilot
@@ -829,13 +858,21 @@ Readers verify the historical V5 prefix and reject model reversals.
 V7 uses schemas 7 and 8, `policy=7` and `ppo-v4`. The transition copies
 the optimizer step, all existing weights and Adam moments. It zeroes the
 new moments and three new critic columns. Earlier assessed V5 and V6
-actors remain readable. Expanded plans
+actors remain readable. V8 uses schemas 9 and 10, `policy=8` and `ppo-v5`.
+It preserves V7 weights and optimizer state with new numeric projections,
+critic columns and moments initialized to zero. The first upgraded batch
+binds the prior policy's [combat probabilities](src/behavior_probe.py)
+to the batch digest. Each V8 assessment wraps its usual panel(s) as
+`results` alongside a `probe` dictionary. The dashboard exposes
+`baseline_probe` with the earlier update and probe or null for fresh runs.
+Each comparison uses 36 intent and 144 finish fixtures, without sampling.
+No probe contributes to fitness or training. Expanded plans
 start at `PRE_FAST_CAMPAIGN`, extra reserves at `PRE_ENCOUNTERS_CAMPAIGN`.
 Match each batch and assessment to its recorded host, schedule and bonus
 setting. Pending panels finished after an Act 1 host upgrade record the
 evaluation hosts in the assessment while retaining the old batch digest.
 Every 100th expanded update stores the Act 1 panel and a separate frozen
-campaign panel of 100 maps in V7 (50 previously) together in one transaction. Invalid trials have
+campaign panel of 100 maps in V7 and V8 (50 previously) together in one transaction. Invalid trials have
 no outcome score. Neither panel may influence the training schedule.
 See [map tests](tests/test_ppo_maps.py), [credit tests](tests/test_ppo_credit.py),
 [job and API tests](tests/test_ppo_training.py), [dashboard tests](tests/ppo_view.test.cjs)
@@ -845,7 +882,9 @@ The separate [independent evaluation](src/ppo_evaluation.py) reads one
 frozen actor through `load_actor`. Only the `ppo-test-v1` campaign request
 accepts `SPIREY000` through `SPIREY199` on draws 73001 and 73002.
 V7 adds `SPIREV000` through `SPIREV299` while preserving the shared
-200-map summary. Its recurring panel adds `SPIREW000` through `SPIREW049`. A failed
+200-map summary. V8 keeps this 500-map panel by default. Only V8 accepts
+`--fresh` for a disjoint 500-map panel, `SPIREU000` through `SPIREU499`,
+with no common subset. The V7 and V8 recurring panel adds `SPIREW000` through `SPIREW049`. A failed
 trial retires its worker and keeps the original map with a bounded reason.
 Require each map exactly once per draw. Report valid campaigns, invalid
 attempts, boss encounters and deaths separately. No replacement, scoring

@@ -8,7 +8,7 @@ import zlib
 from . import act_menus, act_policy
 from .act_one import _require
 from .act_reward import progress_fitness
-from .combat_targets import CombatTargets, turn_evidence
+from .combat_targets import CombatTargets, action_labels, turn_evidence
 from .future_targets import FutureTargets
 from .storage import unique_fields
 
@@ -57,14 +57,16 @@ def _digest(case, weights, raw):
 class Recorder:
     """Attach each increase in cumulative fitness to the last decision with alternatives."""
 
-    def __init__(self, *, outcomes=False, long_term=False, combat=False):
+    def __init__(self, *, outcomes=False, long_term=False, combat=False, action=False):
         _require(type(outcomes) is bool and type(long_term) is bool and (not long_term or outcomes),
                  "Long-term targets require fight results")
         _require(type(combat) is bool and (not combat or long_term), "Turn targets require long-term evidence")
+        _require(type(action) is bool and (not action or combat), "Action targets require turn evidence")
         self.rows = []
         self.outcomes = outcomes
         self.long_term = long_term
         self.combat = combat
+        self.action = action
         self._steps = []
         self._ends = []
         self._fight = []
@@ -86,6 +88,8 @@ class Recorder:
                 self._fight.append(row)
         if self.combat:
             row.append(None)
+        if self.action:
+            row.append(None)
         self.rows.append(row)
 
     def fight_result(self, won, *, act=None, depth=None, hp=None, maximum=None, frames=None):
@@ -95,9 +99,13 @@ class Recorder:
             _require(all(type(v) is int for v in (act, depth, hp, maximum)) and 0 <= act < 3
                      and depth > 0 and 0 <= hp <= maximum > 0 and (hp > 0) is won, "Invalid fight result")
             if self.combat:
-                evidence = turn_evidence(frames, self._steps)
+                actions = [row[1] for row in self._fight] if self.action else None
+                evidence = turn_evidence(frames, self._steps, actions=actions)
                 for row, turn in zip(self._fight, evidence, strict=True):
-                    row[4] = turn
+                    if self.action:
+                        row[4], row[5] = turn
+                    else:
+                        row[4] = turn
                 self._steps.clear()
             # Include forced fights even when no combat decision is recorded.
             self._ends.append((len(self.rows), act, depth, hp, maximum))
@@ -133,6 +141,8 @@ class Recorder:
             outcome = "," + _JSON.encode(row[3]) if self.outcomes else ""
             if self.combat:
                 outcome += "," + _JSON.encode(row[4])
+            if self.action:
+                outcome += "," + _JSON.encode(row[5])
             tail = f",{_JSON.encode(action)},{_JSON.encode(reward)}{outcome}]"
             parts.extend((b",[" if i else b"[", obs, tail.encode("ascii")))
         parts.append(b"]}" if self.long_term else b"]")
@@ -162,6 +172,7 @@ def unpack(case, weights, packet, model, *, samples=None, outcomes=None):
     actor = model if samples is None else model.actor
     context = isinstance(actor, act_policy.ContextPolicy)
     combat = isinstance(actor, act_policy.CombatPolicy)
+    immediate = isinstance(actor, act_policy.ActionPolicy)
     if context:
         _require(isinstance(rows, dict) and rows.keys() == {"fights", "rows"}, "Missing long-term evidence")
         fights, rows = rows["fights"], rows["rows"]
@@ -173,11 +184,12 @@ def unpack(case, weights, packet, model, *, samples=None, outcomes=None):
     if samples is not None:
         from . import ppo_net
     larger = isinstance(actor, act_policy.AttentionPolicy)
+    fields = 3 + larger + combat + immediate
     result = []
     previous = 0
     lost = False
     for row in rows:
-        _require(isinstance(row, list) and len(row) == (5 if combat else 4 if larger else 3), "Invalid PPO step")
+        _require(isinstance(row, list) and len(row) == fields, "Invalid PPO step")
         obs, action, reward = row[:3]
         _require(isinstance(obs, dict) and isinstance(obs.get("run"), dict)
                  and isinstance(obs.get("decision"), dict) and isinstance(action, str)
@@ -198,6 +210,8 @@ def unpack(case, weights, packet, model, *, samples=None, outcomes=None):
             extra = future.labels(len(result), index, obs, fight) if context else ()
             if combat:
                 extra += turns.labels(future.cursor, obs, row[4])
+                if immediate:
+                    extra += action_labels(obs, action, row[4], row[5])
             if outcomes is not None:
                 # -1 excludes a choice from the corresponding prediction head.
                 outcomes.append((-1 if fight is None else int(fight), int(cleared),

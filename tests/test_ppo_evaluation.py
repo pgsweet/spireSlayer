@@ -126,6 +126,56 @@ class IndependentTests(TestCase):
         self.assertEqual(result["total"]["valid"], 1000)
         self.assertEqual(result["common_200"]["valid"], 400)
 
+    def test_v8_isolates_fresh_panel_and_expanded_pool(self):
+        panels = (worker.ACTION_POOL, worker.COMBAT_HOLDOUTS, worker.COMBAT_TEST_MAPS,
+                  worker.FRESH_MAPS, worker.TRAINING_POOL, worker.HOLDOUTS)
+        self.assertEqual(list(map(len, panels)), [8000, 100, 500, 500, 20, 50])
+        self.assertEqual(len(set().union(*panels)), sum(map(len, panels)))
+        self.assertEqual(worker.ACTION_POOL[:2000], worker.COMBAT_POOL)
+        model = act.ActionPolicy(4)
+        data = act.pack(model)
+        self.assertEqual(worker.payload_version(data), 8)
+        for panel, mode in ((worker.ACTION_POOL, rollout.VERSION), (worker.FRESH_MAPS, worker.PPO_TEST)):
+            header = [panel[-1], worker.PPO_TEST_DRAWS[0], 0, 8, sha256(data).hexdigest(), mode]
+            self.assertTrue(worker._valid_extension(header))
+            self.assertFalse(worker._valid_extension([*header[:3], 7, *header[4:]]))
+            self.assertEqual(worker.read_request(BytesIO(json.dumps(header).encode() + b"\n" + data),
+                                                 allow_practice=True), [*header, data])
+            for other in (rollout.VERSION, worker.PPO_EVAL, worker.PPO_TEST, worker.PRACTICE):
+                if other != mode:
+                    self.assertFalse(worker._valid_extension([*header[:-1], other]))
+        with self.assertRaises(ValueError):
+            worker.run_ppo_holdout(self.lanes, act.CombatPolicy(5), 73001, self.fail,
+                                   Event(), independent=True, fresh=True)
+        self.send.side_effect = lambda i, request: [campaign_case(*request[:2], 0), request[4]]
+        with (patch.object(store.Checkpoints, "load_actor", return_value=(17, 25, model)),
+              patch.object(worker, "prepared", return_value=nullcontext(self.lanes))):
+            result = evaluation.evaluate("root", evaluation.RUNS, fresh=True)
+        self.assertEqual(result["total"]["valid"], 1000)
+        self.assertIsNone(result["common_200"])
+        self.assertEqual({call.args[1][0] for call in self.send.call_args_list}, set(worker.FRESH_MAPS))
+
+    def test_v8_schedule_keeps_reserves_unique_and_rejects_evaluation_data(self):
+        late = worker.ACTION_POOL[-20:]
+        history = [{"_late": {2: [], 3: list(late)}, "_practice": {3: [late[2]]}}] * 2
+        def schedule():
+            return [store.schedule(15, 3, i, history=history, context=True, combat=True, action=True)
+                    for i in range(worker.PPO_RESERVES + 1)]
+        rounds = schedule()
+        self.assertEqual(rounds, schedule())
+        self.assertEqual(rounds[0][0][0], late[2])
+        self.assertLessEqual({s for s, _ in rounds[0][:8]}, set(late))
+        seeds = {s for batch in rounds for s, _ in batch}
+        self.assertEqual(len(seeds), 320)
+        self.assertTrue(seeds <= set(worker.ACTION_POOL))
+        self.assertEqual(len({d for batch in rounds for _, d in batch}), 320)
+        cases = [campaign_case(seed, draw, 0) for seed, draw in rounds[0]]
+        self.assertEqual(store.validate_batch(15, 3, 0, cases, history=history, context=True, combat=True,
+                                              action=True), dict(curriculum=8, replacements=0))
+        history[-1] = {"_late": {2: [], 3: [worker.FRESH_MAPS[-1]]}}
+        with self.assertRaises(ValueError):
+            schedule()
+
     def test_v7_reuses_at_most_eight_act_three_maps_and_keeps_reserves_disjoint(self):
         late = worker.COMBAT_POOL[501:521]
         history = [{"_late": {2: list(late), 3: list(late[:12])}, "_practice": {3: [late[0]]}}] * 2

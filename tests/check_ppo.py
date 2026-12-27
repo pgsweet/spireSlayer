@@ -41,7 +41,8 @@ def replay(root, run, directory, draws, *, extended=None):
     seeds = {draw: seed for retry in range(retries + 1)
              for seed, draw in store.schedule(run, n, retry, history=history if extended else None,
                                                context=isinstance(state.actor, act_policy.ContextPolicy),
-                                               combat=isinstance(state.actor, act_policy.CombatPolicy))}
+                                               combat=isinstance(state.actor, act_policy.CombatPolicy),
+                                               action=isinstance(state.actor, act_policy.ActionPolicy))}
     _require(all(d in seeds for d in draws), "Draw outside next PPO update")
     pairs = [(seeds[d], d) for d in draws]
     with act_worker.prepared(root, campaign=True) as lanes:
@@ -95,10 +96,14 @@ def compare_bonus(root, run, directory, updates):
         return dict(start=start, updates=updates, games_per_arm=updates * store.GAMES, arms=report)
 
 
-def compare_context(root, run, directory, updates, *, combat=False):
+def compare_context(root, run, directory, updates, *, combat=False, action=False):
     """Time adjacent models on disposable copies, each with its own expanded schedule."""
-    baseline, target = ("v6", "v7") if combat else ("v5", "v6")
-    source_type = act_policy.ContextPolicy if combat else act_policy.AttentionPolicy
+    if action:
+        baseline, target, source_type, upgrade = "v7", "v8", act_policy.CombatPolicy, ppo.upgrade_action
+    elif combat:
+        baseline, target, source_type, upgrade = "v6", "v7", act_policy.ContextPolicy, ppo.upgrade_combat
+    else:
+        baseline, target, source_type, upgrade = "v5", "v6", act_policy.AttentionPolicy, ppo.upgrade
     _require(type(updates) is int and 2 <= updates <= store.INTERVAL, "Expected 2 to 25 updates")
     path = store.Checkpoints(directory).path
     _require(path.is_file() and not path.is_symlink(), "Missing PPO checkpoint")
@@ -109,13 +114,14 @@ def compare_context(root, run, directory, updates, *, combat=False):
             for name in (baseline, target):
                 folder = Path(temp) / name
                 folder.mkdir()
-                with closing(sqlite3.connect(store.Checkpoints(folder).path)) as target:
-                    source.backup(target)
+                with closing(sqlite3.connect(store.Checkpoints(folder).path)) as destination:
+                    source.backup(destination)
                 job = PPOTraining(Runs(folder), (root,))
                 _require(job.run_id == run and job.state and type(job.state.actor) is source_type
                          and not job._due() and job.update + updates <= store.LIMIT,
                          f"Expected a complete {baseline} learner")
-                job.extended, job.context, job.combat = True, name != "v5", name == "v7"
+                job.extended, job.context = True, name != "v5"
+                job.combat, job.action = name in ("v7", "v8"), name == "v8"
                 jobs[name] = job
         start = jobs[baseline].update
         arms = {}
@@ -123,7 +129,6 @@ def compare_context(root, run, directory, updates, *, combat=False):
             began = perf_counter()
             with act_worker.prepared(root, campaign=True) as lanes:
                 build = perf_counter() - began
-                upgrade = ppo.upgrade_combat if combat else ppo.upgrade
                 actor = upgrade(job.state).actor if name == target else job.state.actor
                 times = []
                 for _ in range(updates):
@@ -159,6 +164,9 @@ def compare_context(root, run, directory, updates, *, combat=False):
                 if job.combat:
                     from src.training import decision_stats
                     arms[name]["behavior"] = decision_stats.combine([r["behavior"] for r in history[start:]])
+                if action:
+                    from src import behavior_probe
+                    arms[name]["probe"] = behavior_probe.measure(state.actor)
         return dict(run_id=run, start=start, games_per_arm=updates * store.GAMES, arms=arms)
 
 
@@ -281,18 +289,22 @@ if __name__ == "__main__":
                       help="Compare continued V5 and upgraded V6 on disposable copies of a V5 learner.")
     mode.add_argument("--compare-combat", type=Path, metavar="DIRECTORY",
                       help="Compare continued V6 and upgraded V7 on disposable copies of a V6 learner.")
+    mode.add_argument("--compare-action", type=Path, metavar="DIRECTORY",
+                      help="Compare continued V7 and upgraded V8 on disposable copies of a V7 learner.")
     parser.add_argument("--updates", type=int, help="Additional updates per arm, default 3.")
     parser.add_argument("--expanded", action="store_true", help="Replay the expanded schedule on a legacy save.")
     parser.add_argument("--draw", type=int, nargs="+", help="Draw numbers for --replay-next.")
     args = parser.parse_args()
     if bool(args.replay_next) != bool(args.draw):
         parser.error("--replay-next and --draw must be used together")
-    comparison = args.compare_bonus or args.compare_attention or args.compare_context or args.compare_combat
+    adjacent = args.compare_context or args.compare_combat or args.compare_action
+    comparison = args.compare_bonus or args.compare_attention or adjacent
     if args.expanded and not args.replay_next or args.updates is not None and not comparison:
         parser.error("--expanded requires --replay-next and --updates requires a PPO comparison.")
-    if args.compare_context or args.compare_combat:
-        result = compare_context(args.isolated_simulator, args.run_id, args.compare_context or args.compare_combat,
-                                 3 if args.updates is None else args.updates, combat=bool(args.compare_combat))
+    if adjacent:
+        result = compare_context(args.isolated_simulator, args.run_id, adjacent,
+                                 3 if args.updates is None else args.updates,
+                                 combat=bool(args.compare_combat), action=bool(args.compare_action))
     elif args.compare_attention:
         result = compare_attention(args.isolated_simulator, args.run_id, 3 if args.updates is None else args.updates)
     elif args.compare_bonus:

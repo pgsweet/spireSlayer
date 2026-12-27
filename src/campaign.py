@@ -45,10 +45,11 @@ def training_request(call, request):
             result, digest = _play_campaign(call, trial, ppo_eval=True, independent=request[5] == act_worker.PPO_TEST)
             return training_case(result), digest
         if request[5] == rollout.VERSION:
-            combat = request[3] == act_policy.COMBAT_VERSION
+            action = request[3] == act_policy.ACTION_VERSION
+            combat = action or request[3] == act_policy.COMBAT_VERSION
             context = combat or request[3] == act_policy.CONTEXT_VERSION
             recorder = rollout.Recorder(outcomes=context or request[3] == act_policy.ATTENTION_VERSION,
-                                        long_term=context, combat=combat)
+                                        long_term=context, combat=combat, action=action)
             result, digest = _play_campaign(call, trial, ppo=True, recorder=recorder)
             case = training_case(result)
             return case, digest, recorder.pack(case, digest)
@@ -75,7 +76,7 @@ def training_case(result):
                 damage_bonus=last["damage_bonus"])
 
 
-def validate_training(case, *, ppo=False, ppo_eval=False, independent=False):
+def validate_training(case, *, ppo=False, ppo_eval=False, independent=False, action=False):
     fields = {"acts", "boss", "clears", "damage_bonus", "deck", "draw", "elites", "fights",
               "fitness", "hp", "max_hp", "network", "opening", "outcome", "points",
               "relics", "route", "seed", "steps", "trace_sha256"}
@@ -111,7 +112,7 @@ def validate_training(case, *, ppo=False, ppo_eval=False, independent=False):
                      elites=a["elites"], damage_bonus=a["damage_bonus"])
         stage["fitness"] = fitness(stage)
         act_worker.validate_case(stage, stage_number=index, campaign_stage=True, ppo=ppo, ppo_eval=ppo_eval,
-                                 independent=independent)
+                                 independent=independent, action=action)
         prior = a["steps"]
     _require(case == training_case(case), "Campaign totals do not match")
     if "metrics" in case:

@@ -7,7 +7,7 @@ import secrets
 import sqlite3
 from threading import Event, Thread
 
-from . import act_worker, holdout, measurements
+from . import act_worker, behavior_probe, holdout, measurements
 from . import ppo_checkpoint as store
 from .training import act_policy, ppo
 from .training.act_one import _require
@@ -40,6 +40,7 @@ class PPOTraining:
     def _restore_options(self):
         row = self.history[-1] if self.history else {}
         self.attention = self.state is not None and isinstance(self.state.actor, act_policy.AttentionPolicy)
+        self.action = self.state is not None and isinstance(self.state.actor, act_policy.ActionPolicy)
         self.combat = self.state is not None and isinstance(self.state.actor, act_policy.CombatPolicy)
         self.context = self.state is not None and isinstance(self.state.actor, act_policy.ContextPolicy)
         self.extended = row.get("extended", False)
@@ -50,19 +51,24 @@ class PPOTraining:
         return len(self.history)
 
     def view(self):
+        baseline = next((dict(update=h["update"] - 1, probe=h["_baseline"])
+                         for h in self.history if "_baseline" in h), None)
         return dict(run_id=self.run_id, update=self.update, target=self.target, limit=store.LIMIT,
                     interval=store.INTERVAL, games_per_update=store.GAMES, status=self.status,
                     phase=self.phase, done=self.done, total=self.total, retry=self.retry,
                     cancelling=self.status == "running" and self.cancelled.is_set(), blocked=self.blocked,
                     extended=self.extended, relic_bonus=self.relic_bonus, attention=self.attention,
-                    context=self.context, combat=self.combat, campaign_interval=store.CAMPAIGN_INTERVAL,
+                    context=self.context, combat=self.combat, action=self.action,
+                    baseline_probe=baseline, campaign_interval=store.CAMPAIGN_INTERVAL,
                     error=self.error, history=[{k: v for k, v in row.items() if not k.startswith("_")}
                                                for row in self.history],
                     assessments=self.assessments,
                     campaign_assessments=[a["campaign"] for a in self.assessments if "campaign" in a])
 
     def request(self, update, run_id, *, fresh=False, updates=None, stop=False, extended=None, relic_bonus=None,
-                attention=None, context=None, combat=None):
+                attention=None, context=None, combat=None, action=None):
+        _require(action is None or (action is True and not stop and combat is context is None
+                                    and attention is not False), "Invalid V8 selection")
         _require(combat is None or (combat is True and not stop and context is None and attention is not False),
                  "Invalid V7 selection")
         _require(context is None or (context is True and not stop and attention is not False),
@@ -92,6 +98,9 @@ class PPOTraining:
                 return self.run_id
             if self.runs.worker and self.runs.worker.is_alive():
                 return None
+            if action and not fresh:
+                _require(self.state is not None and type(self.state.actor) is act_policy.CombatPolicy and updates,
+                         "Only a V7 learner can upgrade to V8")
             if combat and not fresh:
                 _require(self.state is not None and type(self.state.actor) is act_policy.ContextPolicy and updates,
                          "Only a V6 learner can upgrade to V7")
@@ -110,9 +119,12 @@ class PPOTraining:
             elif fresh:
                 self._restore_options()
             if fresh:
-                self.combat = combat is True
+                self.action = action is True
+                self.combat = combat is True or self.action
                 self.context = context is True or self.combat
                 self.attention = attention is True or self.context
+            elif action:
+                self.action = True
             elif combat:
                 self.combat = True
             elif context:
@@ -144,8 +156,12 @@ class PPOTraining:
     def _batch(self, lanes):
         n = self.update + 1
         state = self.state
+        baseline = None
         if state is not None:
-            if self.combat and type(state.actor) is act_policy.ContextPolicy:
+            if self.action and type(state.actor) is act_policy.CombatPolicy:
+                baseline = behavior_probe.measure(state.actor)
+                state = ppo.upgrade_action(state)
+            elif self.combat and type(state.actor) is act_policy.ContextPolicy:
                 state = ppo.upgrade_combat(state)
             elif self.context and type(state.actor) is act_policy.AttentionPolicy:
                 state = ppo.upgrade(state)
@@ -153,7 +169,7 @@ class PPOTraining:
         if state is None:
             # Match slot zero in the 25-network comparison for a given run ID.
             seed = self.run_id * 25
-            actor = (act_policy.CombatPolicy(seed) if self.combat else
+            actor = (act_policy.ActionPolicy(seed) if self.action else act_policy.CombatPolicy(seed) if self.combat else
                      act_policy.ContextPolicy(seed) if self.context else act_policy.AttentionPolicy(seed) if self.attention
                      else act_policy.policy(seed, embeddings=True, shared_menu=True))
             state = ppo.initialize(actor)
@@ -164,7 +180,7 @@ class PPOTraining:
                 self.done = done
 
         curriculum = self.history if self.extended else None
-        options = dict(history=curriculum, context=self.context, combat=self.combat)
+        options = dict(history=curriculum, context=self.context, combat=self.combat, action=self.action)
         for retry in range(store.RETRIES + 1):
             with self.runs.lock:
                 self._check_stop()
@@ -211,7 +227,7 @@ class PPOTraining:
             self._check_stop()
             row = self.store.save(self.run_id, n, learned, retry, cases, stats,
                                   history=curriculum, relic_bonus=self.relic_bonus, pickups=pickups,
-                                  upgrade=upgrading, decisions=decisions)
+                                  upgrade=upgrading, decisions=decisions, baseline=baseline)
             self.state, self.previous = learned, None
             self.history = [*self.history, row]
             self.phase = None
@@ -244,8 +260,10 @@ class PPOTraining:
 
             full = act_worker.run_ppo_holdout(campaign, self.state.actor, store.CAMPAIGN_DRAW,
                                                report, self.cancelled)
-            _require(act_policy.pack(self.state.actor) == weights, "PPO evaluation changed weights")
             rows = dict(act1=rows, campaign=full)
+        if isinstance(self.state.actor, act_policy.ActionPolicy):
+            rows = dict(results=rows, probe=behavior_probe.measure(self.state.actor))
+        _require(act_policy.pack(self.state.actor) == weights, "PPO evaluation changed weights")
         with self.runs.lock:
             self._check_stop()
             result = self.store.assess(self.run_id, self.update, fingerprint.digest(), rows)
