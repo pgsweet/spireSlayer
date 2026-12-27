@@ -268,7 +268,7 @@ batch, before learning from it. **Act 1 evaluation** tests the newly
 saved policy every 25 updates on the same 50 held-out maps. Compare wins,
 bosses reached and average floor across these evaluations. Invalid games
 are reported separately. Every 100th expanded update also tests 100
-separate full campaigns in V7 (50 in earlier models) through death or the Act 3 boss. Evaluation
+separate full campaigns in V7 and V8 (50 in earlier models) through death or the Act 3 boss. Evaluation
 never updates or selects the policy or supplies curriculum maps.
 
 **Stop** keeps the last complete update. **Continue** restores the policy,
@@ -277,6 +277,42 @@ An interrupted assessment runs before the next batch. At the 2,500-update
 limit, **Run evaluation** can finish a missing final assessment.
 **New run** changes the resumable PPO run only after its first save.
 Earlier PPO runs stay on disk. Restarting the dashboard never starts training.
+
+#### V8 action outcomes
+
+With a saved V7 learner, use **Simulator → PPO → Continue → Upgrade to V8**.
+Leave **Expanded training** checked and **Experimental relic bonus** off.
+Enter 100 additional updates for a first measurement. That gives 4,000
+training games, four 50-map Act 1 checks and one 100-map campaign check.
+Leaving the upgrade unchecked continues V7. The first successful V8 save
+upgrades the resumable model in place. Earlier evaluated actors remain
+available for Live Play. **New run → V8 action outcomes** starts from scratch.
+
+The upgrade preserves the V7 policy, value predictions and Adam history.
+V8 gives small changes in visible HP, block, energy, costs and enemy
+intents more distinct representations. A training-only predictor sees
+the selected move and learns immediate enemy HP loss, player HP loss
+and confirmed enemy defeat from resolved combat actions. A later kill
+in the same turn still contributes to the separate turn prediction.
+No move receives a bonus for attacking, blocking or matching a rule.
+
+Each expanded update draws 40 distinct maps from 8,000, including at most
+eight recent Act 3 revisits. Every 25 updates **Combat choices** compares
+the frozen policy on 180 fixed synthetic examples. Check the chance of
+Defend against Buff or Defend alongside its chance against an attack.
+The Strike gap measures the change in Strike probability when six damage
+is enough to finish versus one HP short. Two-Strike checks measure the
+opening move. The first comparison uses the saved V7 policy when upgraded.
+These numbers are separate from observed choices in **Recent updates**.
+Neither diagnostic supplies learning targets or selects checkpoints.
+
+To compare four full updates on separate disposable copies, use a
+completed V7 backup. This checks reload and fresh versus reused workers.
+Each version uses its own expanded schedule.
+
+```powershell
+.\.venv\Scripts\python.exe -B -W error -m tests.check_ppo --isolated-simulator "D:\Steam\steamapps\common\Slay the Spire 2" --run-id 3322684396578780 --compare-action runs/ppo-baseline-3322684396578780-u1500 --updates 4
+```
 
 #### V7 combat attention
 
@@ -374,8 +410,10 @@ Measure play quality separately on frozen maps.
 Use these read-only commands with the dashboard idle. The first shows
 probabilities on paired synthetic inputs for enemy intents, full-health
 rests, gold offers and one- or two-Strike finishes. The second uses two
-fixed action draws on 500 independent V7 maps (200 in V4–V6). The
-`common_200` summary covers just the original maps. It reports failures separately,
+fixed action draws on 500 independent V7 and V8 maps (200 in V4–V6).
+The `common_200` summary covers just the original maps. On V8 only,
+add `--fresh` for a separate 500-map panel with `common_200` set to null.
+Reserve this panel for a final check after settling on an experiment. It reports failures separately,
 never replaces a map and writes no scores to the training store. Both
 commands default to the current learner and accept `--run-id` and `--update`
 for an explicit saved selection.

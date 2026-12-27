@@ -1121,12 +1121,12 @@
   #actTraining .actions button {
     flex: 1 0 auto;
   }
-  :is(#ppoScores, #ppoCampaignScores) th {
+  :is(#ppoScores, #ppoCampaignScores, #ppoCheckScores) th {
     white-space: normal;
     overflow-wrap: normal;
     vertical-align: bottom;
   }
-  :is(#ppoScores, #ppoCampaignScores) :is(td, th) {
+  :is(#ppoScores, #ppoCampaignScores, #ppoCheckScores) :is(td, th) {
     padding-inline: 4px;
   }
   .training-results :is(td, th) {

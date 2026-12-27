@@ -114,7 +114,7 @@ starting the game or running a simulator. See the
 
 Observer 0.7.0 supplies the displayed gold amount, upgrade counts on
 offered cards, and the next connected map symbols at rewards and rest
-sites. Question marks stay unknown. PPO v6 and v7 use these fields when
+sites. Question marks stay unknown. PPO V6 through V8 use these fields when
 available. Observer 0.6.0 still works with PPO. The extra fields are
 unknown on that build and in older recordings. Earlier models ignore them.
 

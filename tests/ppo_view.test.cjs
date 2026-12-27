@@ -184,6 +184,86 @@ test("New V6 run resets stale model selections and keeps the 40-game budget", as
     extended: true, relic_bonus: false, context: true });
 });
 
+test("Only V7 can opt in to the one-way V8 upgrade, and V8 resumes unchanged", async () => {
+  for (const [combat, action, offered] of [[false, false, false], [true, undefined, false],
+    [true, false, true], [true, true, false]]) {
+    const { $, requests, submit } = fixture(extendedRun({ attention: true, context: true, combat, action }));
+    $("#startPpo").onclick();
+    assert.equal($("#ppoActionSetting").hidden, !offered);
+    assert.equal($("#ppoAction").checked, false);
+    if (offered) {
+      assert.equal($("#ppoActionLabel").textContent, "Upgrade to V8");
+      assert.match($("#ppoActionNote").textContent, /first save/);
+    }
+    if (action) assert.match($("#ppoConfig").textContent, /V8.*8,000.*8 Act 3/);
+    $("#ppoAction").checked = true;
+    await submit();
+    assert.deepEqual(requests[0][2], { update: 500, run_id: 9, fresh: false, updates: 100,
+      extended: true, relic_bonus: false, ...(offered ? { action: true } : {}) });
+  }
+});
+
+test("Fresh V8 is exclusive, budgets 100 campaigns and rejects a server capability change", async () => {
+  const state = extendedRun({ attention: true, context: true, combat: true, action: false });
+  const { $, requests, submit, simulator } = fixture(state);
+  $("#newPpo").onclick();
+  assert.equal($("#ppoActionSetting").hidden, false);
+  $("#ppoCombat").checked = true;
+  $("#ppoAction").checked = true;
+  $("#ppoAction").onchange();
+  assert.equal($("#ppoCombat").checked, false);
+  assert.match($("#trainingPreview").textContent, /4,000 training games.*100 full campaign/);
+  simulator.data.ppo = { ...simulator.data.ppo, action: true };
+  await submit();
+  assert.equal(requests.length, 0);
+  assert.match($("#trainingNotice").textContent, /checkpoint changed/);
+  $("#trainingLaunch").close();
+  $("#newPpo").onclick();
+  assert.equal($("#ppoAction").checked, false);
+  $("#ppoAction").checked = true;
+  await submit();
+  assert.deepEqual(requests[0][2], { update: 500, run_id: 9, fresh: true, updates: 100,
+    extended: true, relic_bonus: false, action: true });
+});
+
+test("Combat checks compare paired choices across saved assessments, including a V7 baseline", () => {
+  const probe = { defend_attack: .8, defend_buff: 0, defend_defend: .75,
+    strike_exact: .31, strike_short: .306, two_exact: .5, two_short: .2 };
+  const state = extendedRun({ attention: true, context: true, combat: true, action: true, update: 1525 });
+  const latest = state.assessments[0];
+  const { $, simulator } = fixture({ ...state, assessments: [{ ...latest, update: 1500 }] });
+  assert.equal($("#ppoChecks").hidden, false);
+  assert.equal($("#ppoCheckScores").hidden, true);
+  simulator.data.ppo = { ...simulator.data.ppo, baseline_probe: { update: 1500, probe },
+    assessments: [{ ...latest, update: 1500 }, { ...latest, probe: { ...probe, defend_defend: .45 } }] };
+  simulator.render();
+  assert.equal($("#ppoCheckScores").hidden, false);
+  assert.match($("#ppoCheckChanges").textContent, /1500.*-30.0.*0.0/);
+  const rows = $("#ppoCheckRows").children;
+  assert.equal(rows.length, 2);
+  assert.deepEqual(rows[0].children.map((c) => c.textContent),
+    ["1525", "80.0%", "0.0%", "45.0%", "31.0%", "30.6%", "+0.40", "50.0%", "20.0%"]);
+  assert.equal(rows[1].children[0].textContent, "1500 · V7");
+  simulator.data.ppo.assessments.push({ ...latest, update: 1550,
+    probe: { ...probe, defend_defend: .51, strike_exact: .36 } });
+  simulator.render();
+  assert.match($("#ppoCheckChanges").textContent, /1525.*\+6.0.*\+5.0/);
+});
+
+test("Original PPO reports omit V8 checks and the first fresh result has no invented change", () => {
+  assert.equal(fixture(extendedRun()).$("#ppoChecks").hidden, true);
+  const state = extendedRun({ attention: true, context: true, combat: true, action: true });
+  state.assessments[0].probe = { defend_attack: .65, defend_buff: .43, defend_defend: .12,
+    strike_exact: 0, strike_short: 0, two_exact: .8, two_short: .7 };
+  state.history[0].behavior = { lethal_defend: 0, strike_lethal: 0, no_attack_defend: 3, no_attack: 4,
+    full_hp_rest: 0, full_hp_rest_site: 0, gold_take: 2, gold_skip: 1 };
+  const { $ } = fixture(state);
+  assert.equal($("#ppoCheckChanges").hidden, true);
+  assert.equal($("#ppoCheckRows").children.length, 1);
+  assert.match($("#ppoBehavior").textContent, /without an attack 3 \/ 4 \(75.0%\)/);
+  assert.doesNotMatch($("#ppoBehavior").textContent, /NaN|Infinity|Cheese/);
+});
+
 test("A server change while choosing an attention model requires a fresh dialog", async () => {
   const { $, simulator, requests, submit } = fixture(extendedRun({ attention: false }));
   $("#newPpo").onclick();

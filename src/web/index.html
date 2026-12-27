@@ -407,7 +407,7 @@
             </details>
             <details id="ppoCampaignPanel" open hidden>
               <summary>Full campaign evaluation <span id="ppoCampaignEvaluation"></span></summary>
-              <p>Every <span id="ppoCampaignInterval"></span> updates with expanded training, the frozen policy plays 100 separate unseen maps in V7 or 50 in earlier models
+              <p>Every <span id="ppoCampaignInterval"></span> updates with expanded training, the frozen policy plays 100 separate unseen maps in V7 and V8 or 50 in earlier models
                 through the Act 3 boss or defeat. Invalid games are excluded from the win rate.</p>
               <div id="ppoCampaignScores" class="generation-scroll" tabindex="0" hidden>
                 <table aria-label="Frozen campaign evaluations">
@@ -418,6 +418,23 @@
                 </table>
               </div>
             </details>
+            <details id="ppoChecks" open hidden>
+              <summary>Combat choices <span id="ppoCheckUpdate"></span></summary>
+              <p id="ppoCheckChanges" hidden></p>
+              <div id="ppoCheckScores" class="generation-scroll" tabindex="0" hidden>
+                <table aria-label="Mean action probabilities on fixed synthetic combat decisions">
+                  <thead><tr>
+                    <th>Update</th><th>Defend vs 12 damage</th><th>Defend vs Buff</th><th>Defend vs Defend</th>
+                    <th>Strike at 6</th><th>Strike at 7</th><th>Strike gap</th><th>Strike at 12</th><th>Strike at 13</th>
+                  </tr></thead>
+                  <tbody id="ppoCheckRows"></tbody>
+                </table>
+              </div>
+              <p>These are probabilities on fixed synthetic hands. Defend averages 12 examples per enemy intent.
+                Strike averages 36 examples at each enemy HP plus block total. The gap measures how much more often
+                the model chooses Strike at 6 than at 7, in percentage points. At 12 and 13, two Strikes are available
+                and only the first choice counts. These checks never affect training.</p>
+            </details>
             <details>
               <summary>Recent updates <span id="ppoLearning"></span></summary>
               <p id="ppoBehavior" hidden></p>
@@ -425,7 +442,7 @@
                 Skips include treasure and reward groups left behind, excluding shops.
                 Fitness excludes the experimental bonus. Entropy measures how varied the policy's choices are.
                 KL estimates how much the policy changed in one update.
-                Compare outcome log loss within a model. V5 predicts three outcomes, V6 predicts seven and V7 predicts ten.</p>
+                Compare outcome log loss within a model. V5 predicts three outcomes, V6 seven, V7 ten and V8 thirteen.</p>
               <div class="generation-scroll" tabindex="0">
                 <table aria-label="Latest 25 training updates">
                   <thead><tr>
@@ -682,8 +699,10 @@
           <p id="ppoContextNote" hidden></p>
           <label id="ppoCombatSetting" hidden><input type="checkbox" id="ppoCombat" aria-describedby="ppoCombatNote" /><span id="ppoCombatLabel">V7 combat attention</span></label>
           <p id="ppoCombatNote" hidden></p>
+          <label id="ppoActionSetting" hidden><input type="checkbox" id="ppoAction" aria-describedby="ppoActionNote" /><span id="ppoActionLabel">V8 action outcomes</span></label>
+          <p id="ppoActionNote" hidden></p>
           <label><input type="checkbox" id="ppoExtended" aria-describedby="ppoExtendedNote" />Expanded training</label>
-          <p id="ppoExtendedNote">Draw from 2,000 maps in V7 or 500 in earlier models and revisit maps where the policy reached later acts.
+          <p id="ppoExtendedNote">Draw from 8,000 maps in V8, 2,000 in V7 or 500 in earlier models and revisit maps where the policy reached later acts.
             Earlier choices get credit for outcomes further ahead. Turn off to use the original 20 maps.</p>
           <label><input type="checkbox" id="ppoRelicBonus" aria-describedby="ppoRelicNote" />Experimental relic bonus</label>
           <p id="ppoRelicNote">Add 2 training points for each confirmed free relic pickup.

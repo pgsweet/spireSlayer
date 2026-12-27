@@ -80,15 +80,20 @@ class LaunchTests(TestCase):
         play.monitor(folder, selected, game)
 
     def test_current_observer_v7_combat_and_menu_match_frozen_policy(self):
+        self._check_frozen_policy(act_policy.CombatPolicy(31), act_policy.COMBAT_VERSION)
+
+    def test_current_observer_v8_combat_and_menu_match_frozen_policy(self):
+        self._check_frozen_policy(act_policy.ActionPolicy(31), act_policy.ACTION_VERSION)
+
+    def _check_frozen_policy(self, original, version):
         manifest = Path(__file__).with_name("SpireObserver.json")
         self.manifest.write_bytes(manifest.read_bytes())
         self.assertEqual(json.loads(self.manifest.read_bytes())["version"], "0.8.0")
-        original = act_policy.CombatPolicy(31)
         saved = act_policy.unpack(act_policy.pack(original))
         with patch.object(play.Checkpoints, "load_actor", return_value=(73, 500, saved)):
             folder, selected, game = play.launch_ppo(73, 500)
         self.assertIs(selected.model, saved)
-        self.assertEqual(act_policy.version(selected.model), act_policy.COMBAT_VERSION)
+        self.assertEqual(act_policy.version(selected.model), version)
         for frame in (visible(combat_frame()), visible(rest()), visible(frame_for())):
             frame["observation"]["run"]["act_index"] = 0
             decision = act_policy.encode_act(frame, model=original, campaign=True)
