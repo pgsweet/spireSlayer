@@ -115,11 +115,11 @@ def _restrict(root, scratch):
         raise RuntimeError("Unexpected simulator directory permissions")
 
 
-def _child(root, directory, scratch, *, act=False, pooled=False, campaign=False, returning_player=False):
+def _child(root, directory, scratch, *, act=False, pooled=False, campaign=False, returning_area=None):
     _restrict(root, scratch)
-    if returning_player and not (act and pooled and campaign):
+    if returning_area and not (act and pooled and campaign):
         raise ValueError("Returning player requires a campaign pool")
-    verify_sources(directory, act=act, campaign=campaign, returning_player=returning_player)
+    verify_sources(directory, act=act, campaign=campaign, returning_area=returning_area)
     engine, dll = runtime_paths(root)
 
     def process(call, waiting_for_parent=None):
@@ -141,7 +141,7 @@ def _child(root, directory, scratch, *, act=False, pooled=False, campaign=False,
                     request = read_request(sys.stdin.buffer, allow_practice=campaign, previous=previous)
                 if request is None:
                     return
-                if returning_player and (len(request) != 7 or request[5] != PPO_TEST):
+                if returning_area and (len(request) != 7 or request[5] != PPO_TEST):
                     raise ValueError("Returning player requires independent evaluation")
                 try:
                     if not campaign:
@@ -182,7 +182,7 @@ def _child(root, directory, scratch, *, act=False, pooled=False, campaign=False,
 
 
 @contextmanager
-def prepared(root, *, act=False, campaign=False, returning_player=False):
+def prepared(root, *, act=False, campaign=False, returning_area=None):
     """Keep one verified, temporary build for the lifetime of this dashboard."""
     if os.name != "nt":
         raise RuntimeError("Benchmark requires Windows")
@@ -190,7 +190,7 @@ def prepared(root, *, act=False, campaign=False, returning_player=False):
         directory = Path(temp)
         with ThreadPoolExecutor(max_workers=1) as pool:
             check = pool.submit(verified_runtime, root)
-            build(directory, act=act, campaign=campaign, returning_player=returning_player)
+            build(directory, act=act, campaign=campaign, returning_area=returning_area)
             check.result()
         yield root, directory, _host_digest(directory)
 
@@ -203,18 +203,21 @@ def _host_digest(directory):
             for path in [host / "project.godot", *files.glob("*.dll"), *files.glob("*.json")]}
 
 
+_AREA_POOLS = {"overgrowth": "--returning-player-pool", "underdocks": "--underdocks-pool"}
+
+
 @contextmanager
-def _lane(root, directory, *, act=False, pooled=False, campaign=False, returning_player=False):
+def _lane(root, directory, *, act=False, pooled=False, campaign=False, returning_area=None):
     with TemporaryDirectory(dir=RUNS, prefix="profiles-") as scratch:
         subprocess.run([str(Path(os.environ["SystemRoot"]) / "System32/icacls.exe"),
                         scratch, "/setintegritylevel", "(OI)(CI)L"], check=True,
                        stdout=subprocess.DEVNULL, timeout=10)
         command = [sys.executable, "-B", "-m", "src.benchmark_worker", str(root.resolve()),
                    str(directory), scratch]
-        if returning_player:
+        if returning_area:
             if not (act and pooled and campaign):
                 raise ValueError("Returning player requires a campaign pool")
-            command.append("--returning-player-pool")
+            command.append(_AREA_POOLS[returning_area])
         elif campaign:
             command.append("--campaign-pool" if pooled else "--campaign")
         elif act:
@@ -356,9 +359,10 @@ def run_population(runtime, population, draws, progress, cancelled):
 
 if __name__ == "__main__":
     mode = sys.argv[4:]
-    returning = mode == ["--returning-player-pool"]
+    area = next((name for name, flag in _AREA_POOLS.items() if mode == [flag]), None)
+    returning = area is not None
     _child(*(Path(arg) for arg in sys.argv[1:4]),
            act=returning or mode in (["--act"], ["--act-pool"], ["--campaign"], ["--campaign-pool"]),
            pooled=returning or mode in (["--act-pool"], ["--campaign-pool"]),
            campaign=returning or mode in (["--campaign"], ["--campaign-pool"]),
-           returning_player=returning)
+           returning_area=area)

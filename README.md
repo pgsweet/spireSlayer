@@ -537,6 +537,12 @@ encounters seen stay empty. No profile is read or updated. Omit the flag
 to reproduce the original zero-run panel. The report identifies both
 `prior_runs` and `campaign_host`. See the [paired results](notes/plan.md#returning-player-evaluation).
 
+Use `--underdocks` to evaluate the alternate first area. This implies
+`--returning-player`, unlocks just the Underdocks epoch in the isolated
+simulator and selects that area on every seed. Check `first_area` in the
+report. The same seed generates a different map when the area changes.
+Keep each area's results separate. Neither option changes training.
+
 Choose any distinct group IDs from 1 to 5. Use 200 or 1000 per group
 for a wider check. Each larger stage repeats the smaller sample, so use
 the largest report on its own. Results show elapsed time, valid games,

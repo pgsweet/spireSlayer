@@ -1,0 +1,44 @@
+Independent returning-player evaluation only. Apply after divine-returning-player.patch.
+See divine-campaign.patch for upstream copyright and MIT license.
+
+--- a/src/Sts2.NativeSim.Core/PersistentNativeCombatEnvironment.cs
++++ b/src/Sts2.NativeSim.Core/PersistentNativeCombatEnvironment.cs
+@@ -563,3 +563,4 @@
+         object character = Find(ReflectionTools.GetStatic(db, "AllCharacters")!, r.Character);
+-        object unlock = ReflectionTools.Create(T("MegaCrit.Sts2.Core.Unlocks.UnlockState"), new List<string>(), List(T("MegaCrit.Sts2.Core.Models.ModelId"), []), 1);
++        string areaId = (string)ReflectionTools.Get(ReflectionTools.Create(T("MegaCrit.Sts2.Core.Timeline.Epochs.UnderdocksEpoch")), "Id")!;
++        object unlock = ReflectionTools.Create(T("MegaCrit.Sts2.Core.Unlocks.UnlockState"), new List<string> {areaId}, List(T("MegaCrit.Sts2.Core.Models.ModelId"), []), 1);
+         _player = playerType.GetMethods(BindingFlags.Public | BindingFlags.Static).Single(x => x.Name == "CreateForNewRun" && x.GetParameters().Length == 3).Invoke(null, [character, unlock, (ulong)1])!;
+@@ -603,2 +604,8 @@
+         object acts = ReflectionTools.InvokeStatic(T("MegaCrit.Sts2.Core.Models.ActModel"), "GetDefaultList")!;
++        object alternate = Find(ReflectionTools.GetStatic(db, "Acts")!, "Underdocks");
++        if (!(bool)ReflectionTools.Invoke(alternate, "IsUnlocked", unlock)!) throw new ProtocolException("invalid_reset", "Underdocks is unavailable.");
++        object?[] selectedActs = ReflectionTools.Enumerate(acts).ToArray();
++        if (selectedActs[0]?.GetType().Name != "Overgrowth") throw new ProtocolException("invalid_reset", "Unexpected act.");
++        selectedActs[0] = alternate;
++        acts = List(T("MegaCrit.Sts2.Core.Models.ActModel"), selectedActs);
+         object modifiers = List(T("MegaCrit.Sts2.Core.Models.ModifierModel"), []);
+
+--- a/src/Sts2.NativeSim.Core/DeathProbe.cs
++++ b/src/Sts2.NativeSim.Core/DeathProbe.cs
+@@ -16,3 +16,4 @@
+         public bool Summoned;
+         public bool Saved;
++        public bool RepeatedDeath;
+     }
+@@ -161,4 +162,15 @@
+     {
+         if (member.Escaped) throw new InvalidOperationException("Life event after escape");
++        // The Underdocks boss can signal Died twice for one terminal state.
++        // Keep the first confirmed death and require the same dead creature.
++        if (member.RepeatedDeath) throw new InvalidOperationException("Invalid death/revival sequence");
++        if (member.Dead && dead && !member.Summoned &&
++            member.Initial is { Side: "Enemy", Model: "WATERFALL_GIANT" } &&
++            Read(creature, "CurrentHp") is 0)
++        {
++            CheckLife(creature, member);
++            member.RepeatedDeath = true;
++            return;
++        }
+         if (member.Saved ? dead : member.Dead == dead)
+             throw new InvalidOperationException("Invalid death/revival sequence");

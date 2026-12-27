@@ -38,6 +38,29 @@ simulator results. Random live runs on a progressing profile have
 different unlocks and draws. The live test profile had no seed field
 in Standard mode and Custom was locked.
 
+- [x] Check the alternate first area. The live test profile unlocked
+  Underdocks after reaching Act 3. Two subsequent random runs reached
+  Waterfall Giant and Soul Fysh respectively and lost. Neither boss
+  appeared in either Overgrowth panel. The simulator uses the default act
+  list even with one prior run.
+- [x] Add a frozen `--underdocks` panel using the game's Underdocks epoch
+  and act model. On the same 250 independent seed strings and fixed draw,
+  the original observer rejected 20 trials during Waterfall Giant fights.
+  The first group reproduced four duplicate death notifications on the
+  same zero-HP boss. The [area-specific observer](../patches/divine-underdocks.patch)
+  counted each confirmed defeat once. All 230 previously valid records
+  stayed identical. The 20 recovered trials yielded eight Act 1 clears
+  and twelve losses. The CLI reproduced all five diagnostic group digests.
+
+| First area, one prior run | Valid | Reached first boss | Cleared Act 1 | Cleared Act 2 | Won |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Overgrowth | 250 | 134 | 72 | 18 | 0 |
+| Underdocks | 250 | 92 | 22 | 4 | 0 |
+
+These are separate scenarios. Area selection changes the maps, encounters
+and available content. Neither simulates the full unlock history of a
+progressing player.
+
 - [ ] Version the training environment before changing its player history.
   Retain the original host for replay and label historical results.
   Compare fresh training and a warm start on the same varied rewards,

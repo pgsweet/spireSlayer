@@ -97,9 +97,9 @@ class _Lanes:
 
     replay_workers = 4
 
-    def __init__(self, runtime, workers, *, campaign=False, returning_player=False):
-        _require(not returning_player or campaign, "Returning player requires a campaign pool")
-        self.returning_player = returning_player
+    def __init__(self, runtime, workers, *, campaign=False, returning_area=None):
+        _require(not returning_area or campaign, "Returning player requires a campaign pool")
+        self.returning_area = returning_area
         self.campaign = campaign
         self.runtime = runtime
         self.workers = workers
@@ -137,8 +137,8 @@ class _Lanes:
         if not lane["count"]:
             root, directory, _ = self.runtime
             options = dict(act=True, pooled=True, campaign=self.campaign)
-            if self.returning_player:
-                options["returning_player"] = True
+            if self.returning_area:
+                options["returning_area"] = self.returning_area
             lane["send"] = lane["stack"].enter_context(
                 bridge._lane(root, directory, **options))
         lane["count"] += 1
@@ -153,11 +153,11 @@ class _Lanes:
 
 
 @contextmanager
-def prepared(root, *, campaign=False, returning_player=False):
+def prepared(root, *, campaign=False, returning_area=None):
     with (_read_lease(root),
-          bridge.prepared(root, act=True, campaign=campaign, returning_player=returning_player) as runtime,
+          bridge.prepared(root, act=True, campaign=campaign, returning_area=returning_area) as runtime,
           _Lanes(runtime, CAMPAIGN_WORKERS if campaign else POOL_SIZE, campaign=campaign,
-                 returning_player=returning_player) as lanes):
+                 returning_area=returning_area) as lanes):
         yield lanes
 
 
@@ -527,10 +527,10 @@ def _run_trials(runtime, models, draw, progress, cancelled, seeds, *, practice=F
     if cancelled.is_set():
         raise InterruptedError
     root, directory, digest = lanes.runtime if lanes else runtime
-    returning = bool(lanes and lanes.returning_player)
+    returning = lanes.returning_area if lanes else None
     _require(not returning or (independent and ppo_eval and not rollouts and not practice),
              "Returning player requires independent evaluation")
-    bridge.verify_sources(directory, act=True, campaign=bool(lanes and lanes.campaign), returning_player=returning)
+    bridge.verify_sources(directory, act=True, campaign=bool(lanes and lanes.campaign), returning_area=returning)
     _require(bridge._host_digest(directory) == digest, "Act host changed after startup")
     if not lanes:
         bridge.verified_runtime(root)

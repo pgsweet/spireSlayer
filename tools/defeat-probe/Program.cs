@@ -109,6 +109,35 @@ Invalid("unknown", (s, _) =>
 Invalid("unknown", (s, _) => s.EscapedCreatures.Add(new Creature(2, "A")));
 Invalid("sequence", (_, c) => c.Revive());
 Invalid("sequence", (_, c) => { c.Die(); c.Die(); });
+#if UNDERDOCKS
+// One observed terminal state can generate two notifications, never two kills.
+const string giant = "WATERFALL_GIANT";
+var boss = new Creature(1, giant);
+using (var probe = new DeathProbe(new State(boss)))
+{
+    boss.SetHp(0);
+    boss.Die();
+    boss.Die();
+    Check(probe.Finish().SequenceEqual([new DeathProbe.Result(1, giant, "defeated")]), "duplicate boss kill");
+}
+Check(!boss.Hooked, "duplicate callback leaked");
+foreach (string error in new[] { "hp", "third", "revival", "summon", "identity", "other" })
+{
+    var enemy = new Creature(2, error == "other" ? "OTHER" : giant);
+    var battle = new State(new Creature(1, "A"));
+    if (error != "summon") battle.Creatures.Add(enemy);
+    using var probe = new DeathProbe(battle, trackSummons: true);
+    if (error == "summon") { battle.Creatures.Add(enemy); battle.Changed(); }
+    if (error != "hp") enemy.SetHp(0);
+    enemy.Die();
+    if (error == "identity") enemy.CombatId++;
+    enemy.Die();
+    if (error == "third") enemy.Die();
+    if (error == "revival") enemy.Revive();
+    Reject(() => probe.Finish(), error == "identity" ? "identity" : "sequence");
+    Check(!enemy.Hooked && !battle.Hooked, "invalid duplicate leaked");
+}
+#endif
 Reject(() => new DeathProbe(new State(new Creature(1, "A"), new Creature(1, "B"))), "duplicate");
 Reject(() => new DeathProbe(new State(new Creature(uint.MaxValue, "A"))), "identity");
 Reject(() => new DeathProbe(new State(new Creature(2, " "))), "identity");

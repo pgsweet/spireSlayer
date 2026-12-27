@@ -5,7 +5,8 @@
 The dashboard was stopped at **PPO V8 update 1,976** on December 27.
 Before further training, review the [returning-player comparison](plan.md#returning-player-evaluation).
 Zero prior runs repeat introductory card rewards across seeds. Use
-`--returning-player` for a separate frozen evaluation of ordinary rewards.
+`--returning-player` for a separate frozen evaluation of ordinary rewards
+in Overgrowth and `--underdocks` for the alternate starting area.
 The learner and its existing checkpoint still use the original environment.
 
 ### Earlier update 1,600 baseline

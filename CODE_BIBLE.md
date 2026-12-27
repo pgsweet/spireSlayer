@@ -1021,6 +1021,17 @@ recurring assessment requests on this pool. The frozen report includes
 `prior_runs` (0 or 1) and the corresponding `campaign_host`. The original
 training host, checkpoint identity and simulator rules stay unchanged.
 
+The frozen worker option `returning_area` selects the returning-player
+host for Overgrowth or the [additional Underdocks patch](patches/divine-underdocks.patch).
+The default `None` retains the historical campaign. The build verifies
+each intermediate source, including the Overgrowth returning-player pin
+before applying the Underdocks patch. Underdocks has separate pins for
+the environment and death observer. The observer accepts one repeated
+death notification from a confirmed dead, zero-HP, original Waterfall
+Giant. A third notification, subsequent revival, changed identity or
+conflicting life evidence rejects the trace. Run
+`python -B -W error -m tests.check_defeat_probe` for all three ledgers.
+
 Graph `avg_fitness` and `max_fitness` in chronological order, in displayed
 points (divide by ten and by the map count). Both are derived from all completed network totals
 on load or commit. Champion `fitness` is not necessarily the maximum because

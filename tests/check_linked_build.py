@@ -13,6 +13,8 @@ from tests.check_divine_catalog import RUNS, VENDOR
 ROOT = RUNS.parent
 CAMPAIGN_PIN = "22900C3B5F8353B24D999810E7492615C8BF560EC2C84A1EBB0B69C7C0AFBBC7"
 RETURNING_PLAYER_PIN = "9176811988694BBC12FB73812F950495F162F6345F558A1309AB499EB05637B7"
+UNDERDOCKS_PIN = "42F1FBC5F42DB987E0B63F320F40211BE209F2AABCBD6D9092A829EB427E6C1B"
+RETURNING_HOSTS = {"overgrowth": RETURNING_PLAYER_PIN, "underdocks": UNDERDOCKS_PIN}
 PRE_PROFILE_CAMPAIGN = "DCF0687FDA6F8CC8433D243835313596489C4E59040E5CF8BFE70C6A727F79BE"
 PRE_GROUP_CAMPAIGN = "D0342637478CFFAABC1FF8F7A41A5907C90ABBF9CCAA517574E5CAE12A510595"
 PRE_ACTION_CAMPAIGN = "2F8AAF650ED3795255C78306973A241939650B9C69ED2271669B03545ADECAEF"
@@ -44,14 +46,16 @@ PINS = {
 }
 
 
-def verify_sources(directory, *, act=False, campaign=False, returning_player=False):
-    if returning_player and not campaign:
-        raise ValueError("Returning player requires the campaign host")
+def verify_sources(directory, *, act=False, campaign=False, returning_area=None):
+    if returning_area is not None and (not campaign or returning_area not in RETURNING_HOSTS):
+        raise ValueError("Expected a supported returning-player campaign area")
     if campaign and not act:
         raise ValueError("Campaign requires the Act host")
     pins = dict(PINS)
     if campaign:
         pins["Core/DeathProbe.cs"] = "353AD84809454B3A92A5E0D380B7442D6C3C1CF8B83753BA8922A65E546D016B"
+    if returning_area == "underdocks":
+        pins["Core/DeathProbe.cs"] = "BFD3D9CA5B23CDFDF8861D0B190F77B887B7EA15243BE438E980447481A7E79F"
     if act:
         pins["Core/ReflectionTools.cs"] = ("82E7E66AEAB8A41F9D9F81A21380D2CC7C529CF6C7DBAD04B18E8972F2E82262"
                                            if campaign else
@@ -59,8 +63,8 @@ def verify_sources(directory, *, act=False, campaign=False, returning_player=Fal
     for name, expected in pins.items():
         if act and name == "Core/PersistentNativeCombatEnvironment.cs":
             expected = CAMPAIGN_PIN if campaign else ACT_PIN
-            if returning_player:
-                expected = RETURNING_PLAYER_PIN
+            if returning_area:
+                expected = RETURNING_HOSTS[returning_area]
         if act and name == "GodotHost/Main.cs":
             expected = ("DA4AC41450BF3BE32531339459CFA72200BAE3C6935C535AA383702682F319D6" if campaign else
                         "60F3A172DF84A2EAFB95F388993F06E2D97CAF782EFF70D6A708D95F3CC28E64")
@@ -70,9 +74,9 @@ def verify_sources(directory, *, act=False, campaign=False, returning_player=Fal
             raise ValueError(f"Unreviewed linked diagnostic source: {name} {hashlib.sha256(data).hexdigest().upper()}")
 
 
-def build(directory, *, act=False, campaign=False, returning_player=False):
-    if returning_player and not campaign:
-        raise ValueError("Returning player requires the campaign host")
+def build(directory, *, act=False, campaign=False, returning_area=None):
+    if returning_area is not None and (not campaign or returning_area not in RETURNING_HOSTS):
+        raise ValueError("Expected a supported returning-player campaign area")
     if campaign and not act:
         raise ValueError("Campaign requires the Act host")
     archive = directory / "sources.zip"
@@ -122,9 +126,12 @@ def build(directory, *, act=False, campaign=False, returning_player=False):
             subprocess.run(["git", "apply", ROOT / "patches/divine-campaign-profile.patch"], cwd=directory, check=True)
             subprocess.run(["git", "apply", ROOT / "patches/divine-campaign-dispatch.patch"], cwd=directory, check=True)
         verify_sources(directory, act=True, campaign=campaign)
-        if returning_player:
+        if returning_area:
             subprocess.run(["git", "apply", ROOT / "patches/divine-returning-player.patch"], cwd=directory, check=True)
-            verify_sources(directory, act=True, campaign=True, returning_player=True)
+            verify_sources(directory, act=True, campaign=True, returning_area="overgrowth")
+            if returning_area == "underdocks":
+                subprocess.run(["git", "apply", ROOT / "patches/divine-underdocks.patch"], cwd=directory, check=True)
+                verify_sources(directory, act=True, campaign=True, returning_area="underdocks")
     project = "src/Sts2.NativeSim.GodotHost/Sts2.NativeSim.GodotHost.csproj"
     subprocess.run(["dotnet", "build", project, "-c", "Debug", "-m:1",
                     "-p:UseSharedCompilation=false", "-p:Optimize=true"], cwd=directory, check=True, timeout=120)
