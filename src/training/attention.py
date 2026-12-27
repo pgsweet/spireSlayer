@@ -118,6 +118,20 @@ def _layout():
 
 
 _COLUMNS, _KINDS, _HAND_COLS, _ENEMY_COLS = _layout()
+_KIND_BINS = np.arange(prod(SHAPES["kind"])).reshape(SHAPES["kind"])
+
+
+def _entities(x, combat):
+    """Gather contiguous blocks instead of indexing every entity feature separately."""
+    n = len(combat)
+    hand = np.concatenate((x[combat, _HAND:_MAP].reshape(n, act.MAX_CARDS, -1),
+                           x[combat, _CARDS:linked.INPUTS].reshape(n, act.MAX_CARDS, -1)), axis=2)
+    foes = np.empty((n, act.MAX_ENEMIES + 1, _FOE), dtype=x.dtype)
+    split = 3 * BITS
+    foes[:, :-1, :split] = x[combat, _COMBAT + split:_HAND].reshape(n, act.MAX_ENEMIES, split)
+    foes[:, :-1, split:] = x[combat, linked.HEADER:_CARDS].reshape(n, act.MAX_ENEMIES, -1)
+    foes[:, -1] = x[combat, _MENU:_MENU + _FOE]
+    return hand, foes
 
 
 def _numbers(rows, columns, scales):
@@ -159,8 +173,11 @@ class Forward:
         bottles += x[:, act.MENU_INPUTS:act.ATTENTION_INPUTS].reshape(len(x), -1, BITS).sum(axis=1)
         c = self.combat = np.flatnonzero(modes == _COMBAT_MODE)
         if c.size:
-            hand = x[c[:, None, None], _HAND_COLS]
-            foes = x[c[:, None, None], _ENEMY_COLS]
+            if len(c) == 1:
+                hand = x[c[:, None, None], _HAND_COLS]
+                foes = x[c[:, None, None], _ENEMY_COLS]
+            else:
+                hand, foes = _entities(x, c)
             start = _BASE + BITS
             g[c, start:start + _CARD] = hand.sum(axis=1, dtype=float) / _HAND_DIVISOR
             start += _CARD
@@ -347,8 +364,9 @@ class Batch(Forward):
         dq = self.reduce(scalar * self.keys) / np.sqrt(WIDTH)
         dquery = self.h.T @ dq
         dk = (dz + self.weighted(dp[owner]) + scalar * self.q[owner]) * (1 - self.keys ** 2)
-        dkind = np.zeros_like(model.kind)
-        np.add.at(dkind, self.kinds, dk)
+        # Bins accumulate in legal-action order, including repeated actions of one kind.
+        dkind = np.bincount(_KIND_BINS[self.kinds].ravel(), dk.ravel(),
+                            minlength=model.kind.size).reshape(model.kind.shape)
         dtoken = self.tokens.T @ dk
         dh = dh[:, :HIDDEN] + shared @ model.state.T + dq @ model.query.T
         base = dh * (1 - self.h ** 2)
@@ -413,5 +431,11 @@ class Batch(Forward):
             options[m, :self.selected.shape[1]] = (
                 g[m, None, -2 * act._OPTION:-act._OPTION] / self.counts[:, None, None]
                 + self.selected[:, :, None] * g[m, None, -act._OPTION:])
-        np.add.at(dx, (self.legal[0][:, None], self.cols[:, :BITS]), item)
+        owner, columns = self.legal[0][:, None], self.cols[:, :BITS]
+        if dx.flags.c_contiguous:
+            # One flat index per scalar preserves the ordered scatter even when
+            # several legal targets point to the same hand embedding.
+            np.add.at(dx.ravel(), (owner * dx.shape[1] + columns).ravel(), item.ravel())
+        else:
+            np.add.at(dx, (owner, columns), item)
         return self.table.gradient(dx, self.model._embeddings)

@@ -4,6 +4,7 @@ import argparse
 from contextlib import contextmanager
 import hashlib
 import json
+import os
 from pathlib import Path
 import random
 import subprocess
@@ -13,6 +14,7 @@ from threading import Timer
 
 import numpy as np
 
+from src import ppo_profile
 from src.training.divine import _project_turn
 from src.training.first_battle import ACTIONS, INPUTS, FirstBattle
 from src.training.policy import NeuralPolicy
@@ -168,6 +170,9 @@ def run_worker(engine, dll, project, diagnostic, *, scratch=RUNS, batch=False, a
         if act:
             # Prompt provenance contains native stacks. Don't change inlining mid-batch.
             env["DOTNET_TC_CallCountThreshold"] = "30000"
+        timing = act and pooled and os.environ.get("SPIRE_PPO_TIMING") == "1"
+        if timing:
+            env["SPIRE_RPC_TIMING"] = "1"
         with subprocess.Popen(cmd, cwd=temp, env=env, stdin=subprocess.PIPE,
                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                               text=True, encoding="utf-8", errors="replace") as worker:
@@ -190,7 +195,21 @@ def run_worker(engine, dll, project, diagnostic, *, scratch=RUNS, batch=False, a
                 for line in worker.stdout:
                     if not line.lstrip().startswith("{"):
                         continue
-                    reply = decode(line)
+                    if timing:
+                        started = time.perf_counter()
+                        envelope = decode(line)
+                        elapsed = time.perf_counter() - started
+                        require(type(envelope) is dict and envelope.keys() == {"rpc", "timing"},
+                                "Unexpected native timing envelope")
+                        reply, ticks = envelope["rpc"], envelope["timing"]
+                        # TimeSpan ticks are 100 ns. Keep host diagnostics out of game observations.
+                        if (type(ticks) is list and len(ticks) == 2
+                                and all(type(t) is int and 0 <= t <= 300_000_000 for t in ticks)):
+                            ppo_profile.record("native", ticks[0] / 10_000_000)
+                            ppo_profile.record("serialize", ticks[1] / 10_000_000)
+                            ppo_profile.record("decode", elapsed)
+                    else:
+                        reply = decode(line)
                     require(reply["id"] == request["id"], "Unexpected reply ID")
                     if reply["ok"] is not True:
                         error = reply["error"]

@@ -20,6 +20,31 @@ class ActionAttentionTests(TestCase):
         return [ppo_net.encode(state, frame, frame["legal_actions"][0]["action_id"])
                 for frame in self.frames]
 
+    def test_block_gathers_match_slot_layout_including_sixth_enemy(self):
+        for dtype in (np.float32, np.float64):
+            x = self.rng.normal(size=(19, self.state.actor.inputs)).astype(dtype)
+            combat = np.array([0, 3, 4, 7, 10, 13, 18])
+            hand, foes = attention._entities(x, combat)
+            np.testing.assert_array_equal(hand, x[combat[:, None, None], attention._HAND_COLS])
+            np.testing.assert_array_equal(foes, x[combat[:, None, None], attention._ENEMY_COLS])
+            self.assertEqual(hand.dtype, dtype)
+            self.assertEqual(foes.dtype, dtype)
+
+    def test_scatter_duplicate_actions_match_strided_workspace_after_reuse(self):
+        # Left and right target the same hand embedding. Repeated offers also
+        # contribute to the same action-kind row across many distinct states.
+        samples = self.samples(self.state) * 12
+        size = len(samples), self.state.actor.inputs
+        dense = np.full(size, np.nan)
+        strided = np.full((size[0], 2 * size[1]), np.nan)[:, ::2]
+        for group in (samples, samples[::7], samples[::-1]):
+            fast = attention.Batch(self.state, group, workspace=dense)
+            reference = attention.Batch(self.state, group, workspace=strided)
+            np.testing.assert_array_equal(fast.probs, reference.probs)
+            args = [self.rng.normal(size=a.shape) for a in (fast.probs, fast.values, fast.outcomes)]
+            for a, b in zip(fast.backward(*args), reference.backward(*args), strict=True):
+                np.testing.assert_array_equal(a, b)
+
     def test_upgrade_copies_actor_moments_and_predictions_without_first_move_shift(self):
         old = ppo.initialize(act.CombatPolicy(17))
         old.step = 43

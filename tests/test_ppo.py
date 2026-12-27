@@ -1,6 +1,7 @@
 """Offline update, restart, cancellation, and integrity checks for PPO."""
 
 from hashlib import sha256
+from math import sqrt
 from threading import Event
 from unittest import TestCase
 from unittest.mock import Mock, patch
@@ -17,6 +18,25 @@ class PPOTests(TestCase):
         self.actor = act.policy(72, embeddings=True, shared_menu=True)
         self.state = ppo.initialize(self.actor)
         self.path = [(f, f["legal_actions"][0]["action_id"], n * 25) for n, f in enumerate(frames())]
+
+    def test_shared_adam_scratch_matches_reference_for_clipped_and_small_gradients(self):
+        state = ppo.initialize(act.ActionPolicy(71))
+        ref = ppo.unpack(ppo.pack(state))
+        scratch = np.full(max(p.size for p in state.parameters()), np.nan)
+        rng = np.random.default_rng(2)
+        for sigma in (1., 1e-5, 0.):
+            grads = [rng.normal(0, sigma, size=p.shape) for p in state.parameters()]
+            norm = sqrt(sum((g * g).sum() for g in grads))
+            ref.step += 1
+            correction = sqrt(1 - .999 ** ref.step)
+            rate = ppo.LEARNING_RATE * correction / (1 - .9 ** ref.step)
+            for p, g, m, v in zip(ref.parameters(), grads, ref.first, ref.second, strict=True):
+                clipped = g * (ppo.MAX_NORM / max(norm, ppo.MAX_NORM))
+                m[:] = .9 * m + .1 * clipped
+                v[:] = .999 * v + .001 * clipped ** 2
+                p -= rate * m / (np.sqrt(v) + 1e-5 * correction)
+            ppo._adam(state, grads, scratch)
+            self.assertEqual(ppo.pack(state), ppo.pack(ref))
 
     def test_learner_updates_all_layers_and_restart_is_exact(self):
         before = ppo.pack(self.state)

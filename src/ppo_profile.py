@@ -16,6 +16,7 @@ from .ppo_resources import Resources
 _current = ContextVar("ppo_timing", default=None)
 _PHASES = ("rollout", "replay_wait", "learning", "save")
 _WORKER = {"simulation", "encoding", "inference", "packet"}
+_DETAILED_WORKER = _WORKER | {"native", "serialize", "decode"}
 
 
 @contextmanager
@@ -52,10 +53,14 @@ def timed(name):
 
 def worker_metrics(data):
     """Only propagate bounded numerical diagnostics from a restricted worker."""
-    if (type(data) is dict and data.keys() == _WORKER
-            and all(type(v) in (int, float) and 0 <= v <= 86400 for v in data.values())):
+    if (type(data) is not dict or data.keys() not in (_WORKER, _DETAILED_WORKER)
+            or not all(type(v) in (int, float) and 0 <= v <= 86400 for v in data.values())):
+        return None
+    if data.keys() == _WORKER:
         return data
-    return None
+    # The residual includes request encoding, pipe I/O and scheduler delays.
+    residual = data["simulation"] - data["native"] - data["serialize"] - data["decode"]
+    return dict(data, transport=residual) if residual >= 0 else None
 
 
 class Profile:

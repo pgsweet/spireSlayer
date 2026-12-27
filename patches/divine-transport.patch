@@ -1,0 +1,44 @@
+Fast Act and campaign replies. Apply after divine-act.patch.
+See divine-act.patch for upstream copyright and MIT license.
+
+diff --git a/src/Sts2.NativeSim.GodotHost/Main.cs b/src/Sts2.NativeSim.GodotHost/Main.cs
+--- a/src/Sts2.NativeSim.GodotHost/Main.cs
++++ b/src/Sts2.NativeSim.GodotHost/Main.cs
+@@ -200,5 +200,9 @@ public partial class Main : Node
+         using Stream output = Console.OpenStandardOutput();
++        var buffer = new System.Buffers.ArrayBufferWriter<byte>(16384);
++        using var json = new Utf8JsonWriter(buffer);
++        bool timing = System.Environment.GetEnvironmentVariable("SPIRE_RPC_TIMING") == "1";
+         // Read pipe requests synchronously so each RPC need not wait for a Godot frame.
+         while (Console.ReadLine() is { } line)
+         {
++            long started = timing ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
+             RpcRequest? request = null; RpcResponse response;
+@@ -252,5 +256,23 @@ public partial class Main : Node
+-            byte[] payload = JsonSerializer.SerializeToUtf8Bytes(response, Json);
+-            output.Write(payload);
+-            output.WriteByte(10);
+-            output.Flush();
++            // One pipe write per complete RPC, including the line delimiter.
++            // The same buffer is safe to reuse only after the synchronous write.
++            buffer.ResetWrittenCount();
++            json.Reset(buffer);
++            if (timing)
++            {
++                long ready = System.Diagnostics.Stopwatch.GetTimestamp();
++                json.WriteStartObject();
++                json.WritePropertyName("rpc");
++                JsonSerializer.Serialize(json, response, Json);
++                long encoded = System.Diagnostics.Stopwatch.GetTimestamp();
++                json.WriteStartArray("timing");
++                json.WriteNumberValue(System.Diagnostics.Stopwatch.GetElapsedTime(started, ready).Ticks);
++                json.WriteNumberValue(System.Diagnostics.Stopwatch.GetElapsedTime(ready, encoded).Ticks);
++                json.WriteEndArray();
++                json.WriteEndObject();
++            }
++            else JsonSerializer.Serialize(json, response, Json);
++            json.Flush();
++            buffer.GetSpan(1)[0] = 10;
++            buffer.Advance(1);
++            output.Write(buffer.WrittenSpan);
+             if (!response.Ok) return 1;

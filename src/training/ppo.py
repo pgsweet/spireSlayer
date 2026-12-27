@@ -153,7 +153,8 @@ def pack(state):
     state.validate()
     tag = _FORMATS[type(state.actor)][0]
     data = b"".join([_HEADER.pack(tag, state.step), act.pack(state.actor),
-                     *(w.astype("<f8", copy=False).tobytes() for w in (state.critic, *state.first, *state.second))])
+                     *(memoryview(w.astype("<f8", order="C", copy=False))
+                       for w in (state.critic, *state.first, *state.second))])
     return data + sha256(data).digest()
 
 
@@ -337,7 +338,8 @@ def _outcome_loss(logits, labels):
     return loss, (probability - labels) * mask * (OUTCOME_WEIGHT / count)
 
 
-def _adam(state, grads):
+def _adam(state, grads, scratch):
+    """Consume the private gradients, sharing one temporary across all layers and minibatches."""
     norm = sqrt(sum((g * g).sum() for g in grads))
     _require(np.isfinite(norm), "Nonfinite PPO gradient")
     scale = MAX_NORM / max(norm, MAX_NORM)
@@ -345,12 +347,19 @@ def _adam(state, grads):
     correction = sqrt(1 - 0.999**state.step)
     rate = LEARNING_RATE * correction / (1 - 0.9**state.step)
     for param, grad, m, v in zip(state.parameters(), grads, state.first, state.second, strict=True):
+        tmp = scratch[:grad.size].reshape(grad.shape)
         grad *= scale
         m *= 0.9
-        m += 0.1 * grad
+        m += np.multiply(grad, 0.1, out=tmp)
         v *= 0.999
-        v += 0.001 * grad ** 2
-        param -= rate * m / (np.sqrt(v) + 1e-5 * correction)
+        np.square(grad, out=grad)
+        grad *= 0.001
+        v += grad
+        np.sqrt(v, out=tmp)
+        tmp += 1e-5 * correction
+        np.multiply(m, rate, out=grad)
+        grad /= tmp
+        param -= grad
 
 
 def _check_cancel(cancelled):
@@ -431,6 +440,7 @@ def update(state, trajectories, seed, cancelled, *, extended=False, relic_bonus=
     # Forward and backward finish before the next minibatch. Reuse the large
     # dense observation buffer across passes within this update only.
     workspace = np.empty((min(MINIBATCH, len(samples)), state.actor.inputs)) if larger else None
+    scratch = np.empty(max(p.size for p in result.parameters()))
     seen = 0
     for _ in range(EPOCHS):
         record("passes", 1)
@@ -457,7 +467,7 @@ def update(state, trajectories, seed, cancelled, *, extended=False, relic_bonus=
                 grads = (batch.backward(dlogits, dvalue, gradient) if larger
                          else batch.backward(dlogits, dvalue))
             with timed("adam"):
-                _adam(result, grads)
+                _adam(result, grads, scratch)
         # Measure drift over a complete pass. A single unusual minibatch must
         # never keep the remaining trajectories from contributing a gradient.
         if epoch_kl / len(samples) > MAX_KL:

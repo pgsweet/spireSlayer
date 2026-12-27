@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 import numpy as np
 
+from src import ppo_profile
 from src.training import act_map, act_policy
 from src.training.act_one import _same_json
 from tests.check_act_pilot import BUILD, play
@@ -20,6 +21,28 @@ from tests.test_act_policy import boss_trace, with_neow
 
 
 class TransportTests(TestCase):
+    def test_separate_host_durations_do_not_enter_game_result_or_leak_between_calls(self):
+        with TemporaryDirectory() as scratch, patch("tests.check_divine_battle.subprocess.Popen") as launch, \
+                patch.dict("os.environ", SPIRE_PPO_TIMING="1"):
+            worker = launch.return_value.__enter__.return_value
+            worker.stdin = StringIO()
+            worker.stdout = StringIO('{"rpc":{"id":"1","ok":true,"result":{"a":1}},"timing":[1000,200]}\n'
+                                     '{"rpc":{"id":"2","ok":true,"result":{"b":2}},"timing":[2000,300]}\n'
+                                     '{"rpc":{"id":"3","ok":true,"result":{"closed":true}},"timing":[1,1]}\n')
+            worker.poll.return_value = worker.returncode = 0
+
+            def diagnostic(call, wait):
+                with ppo_profile.collect() as metrics:
+                    self.assertEqual(call("hello"), {"a": 1})
+                    self.assertEqual(call("run_step"), {"b": 2})
+                self.assertAlmostEqual(metrics["native"], .0003)
+                self.assertAlmostEqual(metrics["serialize"], .00005)
+                self.assertIn("decode", metrics)
+                self.assertGreaterEqual(metrics["decode"], 0)
+
+            run_worker("engine", "dll", "project", diagnostic, scratch=Path(scratch), act=True, pooled=True)
+            self.assertEqual(launch.call_args.kwargs["env"]["SPIRE_RPC_TIMING"], "1")
+
     def test_idle_assessment_pool_keeps_timeout_active_only_during_native_work(self):
         with TemporaryDirectory() as scratch, patch("tests.check_divine_battle.subprocess.Popen") as launch, \
                 patch("tests.check_divine_battle.Timer") as timer:

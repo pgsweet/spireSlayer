@@ -51,6 +51,36 @@ class RolloutTests(TestCase):
             with self.assertRaises(ValueError):
                 worker.read_request(stream(bad), allow_practice=True)
 
+    def test_weight_transfer_reuse_is_local_to_one_lane_and_checked_before_play(self):
+        first = [*self.header, rollout.VERSION, self.weights]
+        second = [first[0], 902, *first[2:]]
+        stream = BytesIO()
+        cached = worker.write_request(stream, first)
+        end = stream.tell()
+        self.assertGreater(end, len(self.weights))
+        worker.write_request(stream, second, cached)
+        self.assertLess(stream.tell() - end, 512)
+        stream.seek(0)
+        previous = worker.read_request(stream, allow_practice=True)
+        self.assertEqual(previous, first)
+        self.assertEqual(worker.read_request(stream, allow_practice=True, previous=previous), second)
+        self.assertEqual(stream.read(), b"")
+        for stale in (None, [*first[:4], "wrong", *first[5:]], [*first[:-1], b"short"]):
+            stream.seek(end)
+            with self.assertRaises(ValueError):
+                worker.read_request(stream, allow_practice=True, previous=stale)
+        stream.seek(end)
+        with self.assertRaises(ValueError):
+            worker.read_request(stream, previous=first)
+        stream.seek(end)
+        different = [*first[:-1], bytes(len(self.weights))]
+        worker.write_request(stream, different, cached)
+        self.assertGreater(stream.tell() - end, len(self.weights))
+        stream.seek(end)
+        request = worker.read_request(stream, allow_practice=True, previous=first)
+        with self.assertRaisesRegex(ValueError, "digest"):
+            campaign.training_request(self.fail, request)
+
     def test_rejected_schedules_cannot_touch_the_worker(self):
         lanes = self.enterContext(worker._Lanes(("root", "build", "pin"), 2, campaign=True))
         seed, draw = self.header[:2]

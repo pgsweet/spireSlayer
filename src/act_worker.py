@@ -204,17 +204,39 @@ def _valid_extension(header):
             and (mode != PPO_TEST or type(draw) is int and draw in PPO_TEST_DRAWS))
 
 
-def read_request(stream, *, allow_practice=False):
+def write_request(stream, request, previous=None):
+    """Reuse the last immutable PPO snapshot only within this open pipe."""
+    header, payload = request[:-1], request[-1]
+    cacheable = (len(header) == 6 and header[5] in (rollout.VERSION, PPO_EVAL, PPO_TEST)
+                 and type(payload) is bytes)
+    reuse = (cacheable and previous is not None and previous[-1] is payload
+             and previous[3:6] == header[3:6])
+    if reuse:
+        header = [*header, "reuse"]
+    stream.write(json.dumps(header).encode() + b"\n")
+    if not reuse:
+        stream.write(payload)
+    return request if cacheable else None
+
+
+def read_request(stream, *, allow_practice=False, previous=None):
     """Bound both the metadata and the exact binary payload; no pickle or file paths."""
     line = stream.readline(512)
     if not line:
         return None
     _require(line.endswith(b"\n"), "Invalid Act header length")
     header = json.loads(line, object_pairs_hook=unique_fields)
+    reuse = isinstance(header, list) and len(header) == 7 and header[-1] == "reuse"
+    if reuse:
+        header.pop()
+        _require(allow_practice and previous is not None and len(previous) == 7
+                 and header[5] in (rollout.VERSION, PPO_EVAL, PPO_TEST)
+                 and header[3:6] == previous[3:6], "Missing or stale PPO snapshot")
     _require(isinstance(header, list) and (len(header) == 5 or
              (allow_practice and len(header) == 6 and _valid_extension(header))), "Invalid Act header")
     size = _payload_size(header[3])
-    data = stream.read(size)
+    # _trial rechecks the payload digest and creates a fresh policy for every game.
+    data = previous[-1] if reuse else stream.read(size)
     _require(len(data) == size, "Truncated Act policy")
     return [*header, data]
 

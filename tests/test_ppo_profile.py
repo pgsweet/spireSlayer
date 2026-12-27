@@ -88,6 +88,12 @@ class PerformanceTests(TestCase):
     def test_only_bounded_worker_data_and_local_counters_are_used(self):
         row = dict(simulation=1, inference=.5, encoding=.2, packet=.1)
         self.assertEqual(profile.worker_metrics(row), row)
+        detailed = dict(row, native=.5, serialize=.25, decode=.125)
+        self.assertEqual(profile.worker_metrics(detailed), dict(detailed, transport=.125))
+        self.assertNotIn("transport", detailed)
+        self.assertIsNone(profile.worker_metrics(dict(row, native=.1)))
+        self.assertIsNone(profile.worker_metrics(dict(detailed, decode=True)))
+        self.assertIsNone(profile.worker_metrics(dict(detailed, native=.9)))
         for bad in [None, [], {}, dict(row, save=1), *(dict(row, simulation=x)
                     for x in (-1, True, "0", float("inf"), float("nan"), 86401))]:
             self.assertIsNone(profile.worker_metrics(bad))

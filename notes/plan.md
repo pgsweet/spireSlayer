@@ -156,6 +156,14 @@ of reward choices against the earlier policy remains open.
 
 #### V8 job timings
 
+- [x] Reuse policy bytes within one worker pipe, buffer host replies, gather
+  entity blocks, accumulate action gradients in order and reuse Adam scratch.
+  On the same five updates from 1,600, all five saved hashes matched.
+  Setup took 6.112 s, the first update 15.121 s and four warm updates
+  averaged 9.694 s versus 10.056 s before (3.6% lower). Overall elapsed
+  was 61.80 s versus 63.75 s. The separate Act 1 gate measured 45.682 s
+  fresh, 4.563 s cold pooled, 0.627 s warm (72.88×) and 0.885 s training.
+  Recheck on longer jobs before treating this small gain as stable.
 - [x] Measure real campaign, replay, learning, save and assessment time
   independently. Two isolated continuations from update 1,600 produced
   identical learner hashes at all five saves, including one reserve trial.

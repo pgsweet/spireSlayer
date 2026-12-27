@@ -140,9 +140,10 @@ class _Table:
         x[self.locations] = features.astype(np.float32)
 
     def gradient(self, dx, weights):
-        rows = dx[self.locations][self.target] * self.weights
+        rows = dx[self.locations].take(self.target, axis=0)
+        rows *= self.weights
         width = weights.shape[-1]
-        channels = rows.reshape(-1, width).T.copy()
+        channels = rows.reshape(-1, width).T
         grad = np.array([np.bincount(self.indices, channel, minlength=weights.size // width)
                          for channel in channels])
         return grad.T.reshape(weights.shape).copy()

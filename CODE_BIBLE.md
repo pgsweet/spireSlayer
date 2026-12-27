@@ -819,10 +819,18 @@ outside the ETA. [Resources](src/ppo_resources.py) samples optional system
 performance counters once a second. Missing values remain null.
 
 For pooled PPO rollout requests only, [the Python bridge](src/benchmark_worker.py)
-opts into a fourth reply field with `SPIRE_PPO_TIMING=1`. The native protocol,
+opts into a fourth reply field with `SPIRE_PPO_TIMING=1`. The game result,
 case, weight digest and rollout packet are unchanged. The parent accepts
-legacy triples and filters the optional object to four bounded durations
-before passing it to the local encoder. The encoder adds replay timings to
+legacy triples and filters the optional object to bounded durations
+before passing it to the local encoder. Pooled PPO lanes can send a
+`reuse` marker for an identical immutable policy on the same open pipe.
+The worker requires the previous version, digest and mode and still
+validates the full bytes and creates an independent model for every game.
+The [transport patch](patches/divine-transport.patch) uses a reusable UTF-8
+buffer and one write per response. Its optional timing envelope measures
+host execution and serialization separately from Python JSON decoding.
+Transport is the residual, including request encoding and scheduling.
+The encoder adds replay timings to
 `Prepared.timing` and the training thread aggregates them after joining.
 These parallel durations overlap. Only `rollout`, `replay_wait`, `learning`,
 `save` and the remaining `other` divide the wall clock. Occupancy divides

@@ -53,7 +53,7 @@ def verify_sources(directory, *, act=False, campaign=False):
         if act and name == "Core/PersistentNativeCombatEnvironment.cs":
             expected = CAMPAIGN_PIN if campaign else ACT_PIN
         if act and name == "GodotHost/Main.cs":
-            expected = "E5D2F8725D967B5D084CD99A9A6A7384BC00C8ED502D6E40F0820C12C9084D73"
+            expected = "60F3A172DF84A2EAFB95F388993F06E2D97CAF782EFF70D6A708D95F3CC28E64"
         path = directory / "src" / f"Sts2.NativeSim.{name}"
         data = path.read_bytes().replace(b"\r\n", b"\n")
         if hashlib.sha256(data).hexdigest().upper() != expected:
@@ -80,6 +80,7 @@ def build(directory, *, act=False, campaign=False):
     verify_sources(directory)
     if act:
         subprocess.run(["git", "apply", ROOT / "patches/divine-act.patch"], cwd=directory, check=True)
+        subprocess.run(["git", "apply", ROOT / "patches/divine-transport.patch"], cwd=directory, check=True)
         core = directory / "src/Sts2.NativeSim.Core/PersistentNativeCombatEnvironment.cs"
         if hashlib.sha256(core.read_bytes().replace(b"\r\n", b"\n")).hexdigest().upper() != PRE_FAST_ACT:
             raise ValueError("Changed intermediate Act source")

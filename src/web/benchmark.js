@@ -1857,6 +1857,10 @@ function ppoTiming(t) {
     ["Simulator & transport", time(d.simulation)], ["Observation encoding", time(d.encoding)],
     ["Policy & sampling", time(d.inference)], ["Replay total", time(d.replay)],
     ["Replay encoding", time(d.replay_encoding)], ["Replay inference", time(d.replay_inference)],
+    ...(Number.isFinite(d.native) ? [
+      ["Host processing", time(d.native)], ["Response encoding", time(d.serialize)],
+      ["Python decoding", time(d.decode)], ["Transport & waiting", time(d.transport)],
+    ] : []),
   ]);
 }
 

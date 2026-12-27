@@ -182,7 +182,8 @@ def pack(model):
     """Preserve the legacy C-order float64 stream. Tag the extended layout."""
     if type(model) in (AttentionPolicy, ContextPolicy, CombatPolicy, ActionPolicy):
         model._topology()
-        return model.header + b"".join(p.astype("<f8", copy=False).tobytes() for p in model._parameters())
+        return b"".join([model.header, *(memoryview(p.astype("<f8", order="C", copy=False))
+                                        for p in model._parameters())])
     inputs = MENU_INPUTS if isinstance(model, MenuPolicy) else INPUTS
     _require(type(model) in (NeuralPolicy, EmbeddingPolicy, MenuPolicy)
              and model._topology() == (inputs, _HIDDEN, ACTIONS)

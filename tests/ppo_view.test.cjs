@@ -124,11 +124,14 @@ test("Job timings refresh during an unchanged update and distinguish missing cou
   assert.equal($("#ppoWorkerTimes").children[0].children[1].textContent, "—");
   t.performance.eta_partial = true;
   t.performance.evaluation_parts = { act1: 3, campaign: 10, probe: 0.025 };
-  t.performance.detail = { simulation: 41, backward: 1.45, worker_pct: 63.5 };
+  t.performance.detail = { simulation: 41, backward: 1.45, worker_pct: 63.5,
+    native: 32, serialize: 1, decode: 2, transport: 6 };
   simulator.render();
   assert.match($("#ppoTimingSummary").textContent, /untimed evaluations/);
   assert.equal($("#ppoTimeStats").children[8].children[1].textContent, "25 ms");
   assert.equal($("#ppoWorkerTimes").children[0].children[1].textContent, "41.00 s");
+  assert.equal($("#ppoWorkerTimes").children[6].children[1].textContent, "32.00 s");
+  assert.equal($("#ppoWorkerTimes").children[9].children[1].textContent, "6.00 s");
   assert.equal($("#ppoLearningTimes").children[2].children[1].textContent, "1.45 s");
   assert.equal($("#ppoWorkerStats").children[0].children[1].textContent, "63.5%");
   t.cancelling = true;

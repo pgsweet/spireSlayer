@@ -133,9 +133,10 @@ def _child(root, directory, scratch, *, act=False, pooled=False, campaign=False)
             from src.campaign import profiled_request, training_request
             from src.training import rollout
             from tests.check_act_pilot import play
+            previous = None
             while True:
                 with waiting_for_parent():
-                    request = read_request(sys.stdin.buffer, allow_practice=campaign)
+                    request = read_request(sys.stdin.buffer, allow_practice=campaign, previous=previous)
                 if request is None:
                     return
                 try:
@@ -151,6 +152,7 @@ def _child(root, directory, scratch, *, act=False, pooled=False, campaign=False)
                     print(json.dumps([exc.case, request[4]], allow_nan=False), flush=True)
                     raise
                 print(json.dumps(result, allow_nan=False), flush=True)
+                previous = request if len(request) == 7 else None
         if act:
             from src.act_worker import ENCODED_SIZE
             from tests.check_act_pilot import pilot_request
@@ -218,9 +220,13 @@ def _lane(root, directory, *, act=False, pooled=False, campaign=False):
             env["MKL_NUM_THREADS"] = "1"
         with subprocess.Popen(command, cwd=RUNS.parent, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                               env=env, creationflags=subprocess.CREATE_NO_WINDOW) as child:
+            previous = None
+
             def execute(key):
+                nonlocal previous
                 limit = 65536
                 if pooled or campaign:
+                    from src.act_worker import write_request
                     if len(key) != 6:
                         from src.act_worker import GRADIENT_CHARS, PPO_EVAL, PPO_TEST, PRACTICE
                         from src.training import rollout
@@ -231,8 +237,7 @@ def _lane(root, directory, *, act=False, pooled=False, campaign=False):
                             limit += (GRADIENT_CHARS if key[5] == PRACTICE else rollout.MAX_CHARS) + 128
                             if key[5] == rollout.VERSION:
                                 limit += 256
-                    child.stdin.write(json.dumps(key[:-1]).encode() + b"\n")
-                    child.stdin.write(key[-1])
+                    previous = write_request(child.stdin, key, previous)
                 else:
                     child.stdin.write(json.dumps(key).encode() + b"\n")
                 child.stdin.flush()
