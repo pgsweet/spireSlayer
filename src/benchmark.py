@@ -48,7 +48,7 @@ def _validate(run, number):
 class Benchmarks:
     """Share the dashboard's single job slot, lock and history directory."""
 
-    def __init__(self, runs, root, read):
+    def __init__(self, runs, root, read, *, ppo_cuda=False):
         self.runs = runs
         self.root = root
         self.cancelled = Event()
@@ -56,7 +56,7 @@ class Benchmarks:
         self.last_id = 0
         self.training = Training(runs, root, read)
         self.act = ActTraining(runs, root)
-        self.ppo = PPOTraining(runs, root)
+        self.ppo = PPOTraining(runs, root, cuda=ppo_cuda)
         self.pilot = None
         self.launching = False
         self.play_error = None

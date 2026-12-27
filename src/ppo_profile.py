@@ -17,6 +17,13 @@ _current = ContextVar("ppo_timing", default=None)
 _PHASES = ("rollout", "replay_wait", "learning", "save")
 _WORKER = {"simulation", "encoding", "inference", "packet"}
 _DETAILED_WORKER = _WORKER | {"native", "serialize", "decode"}
+# Fixed order of ActionClock fields in divine-campaign-profile.patch.
+NATIVE_STAGES = ("native_reset", "native_validate", "native_play", "native_end_turn",
+                 "native_room", "native_action", "native_settle", "native_creatures",
+                 "native_piles", "native_legal", "native_observation", "native_hash", "native_capture",
+                 "native_construct", "native_map", "native_event", "native_reward", "native_choice",
+                 "native_advance", "native_potion")
+_CAMPAIGN_WORKER = _DETAILED_WORKER.union(NATIVE_STAGES)
 
 
 @contextmanager
@@ -51,15 +58,34 @@ def timed(name):
         record(name, perf_counter() - start)
 
 
+def record_rpc(ticks, decode):
+    """TimeSpan ticks (100 ns). A bad diagnostic never invalidates a game."""
+    if (type(ticks) is not list or len(ticks) not in (2, 2 + len(NATIVE_STAGES))
+            or not all(type(t) is int and 0 <= t <= 300_000_000 for t in ticks)
+            or sum(ticks[2:]) > ticks[0]):
+        return
+    record("native", ticks[0] / 10_000_000)
+    record("serialize", ticks[1] / 10_000_000)
+    record("decode", decode)
+    if len(ticks) > 2:
+        for name, value in zip(NATIVE_STAGES, ticks[2:], strict=True):
+            record(name, value / 10_000_000)
+
+
 def worker_metrics(data):
     """Only propagate bounded numerical diagnostics from a restricted worker."""
-    if (type(data) is not dict or data.keys() not in (_WORKER, _DETAILED_WORKER)
+    if (type(data) is not dict or data.keys() not in (_WORKER, _DETAILED_WORKER, _CAMPAIGN_WORKER)
             or not all(type(v) in (int, float) and 0 <= v <= 86400 for v in data.values())):
         return None
     if data.keys() == _WORKER:
         return data
     # The residual includes request encoding, pipe I/O and scheduler delays.
     residual = data["simulation"] - data["native"] - data["serialize"] - data["decode"]
+    if data.keys() == _CAMPAIGN_WORKER:
+        remaining = data["native"] - sum(data[name] for name in NATIVE_STAGES)
+        if remaining < -1e-9:
+            return None
+        data = dict(data, native_other=max(0.0, remaining))
     return dict(data, transport=residual) if residual >= 0 else None
 
 

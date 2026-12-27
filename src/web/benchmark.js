@@ -1865,6 +1865,18 @@ function ppoTiming(t) {
       ["Host processing", time(d.native)], ["Response encoding", time(d.serialize)],
       ["Python decoding", time(d.decode)], ["Transport & waiting", time(d.transport)],
     ] : []),
+    ...(Number.isFinite(d.native_play) ? [
+      ["New run", time(d.native_construct)], ["Map generation", time(d.native_map)],
+      ["Opening event", time(d.native_reset)], ["Room entry", time(d.native_room)],
+      ["Playing cards", time(d.native_play)], ["Ending turns", time(d.native_end_turn)],
+      ["Events", time(d.native_event)], ["Rewards", time(d.native_reward)],
+      ["Choices", time(d.native_choice)], ["Act changes", time(d.native_advance)],
+      ["Potions", time(d.native_potion)], ["Other actions", time(d.native_action)],
+      ["Creatures", time(d.native_creatures)], ["Card piles", time(d.native_piles)],
+      ["Legal actions", time(d.native_legal)], ["Observation", time(d.native_observation)],
+      ["State hash", time(d.native_hash)], ["Other capture", time(d.native_capture)],
+      ["Validation", time(d.native_validate)], ["Settling actions", time(d.native_settle)],
+    ] : []),
   ]);
 }
 
@@ -1901,6 +1913,7 @@ const ppoView = {
     $("#ppoConfig").textContent = t.update || running
       ? `${ppoModel(t)} · ${t.games_per_update} campaigns per update · ${schedule} · ${reward}.`
       : `V8 action outcomes · ${t.games_per_update} campaigns per update. Live Play can launch a saved update.`;
+    if (t.v8_backend === "cuda") $("#ppoConfig").textContent += " V8 learning uses CUDA (experimental).";
     ppoTiming(t);
     // Saved rows are immutable. Keep the selected chart point during progress polls.
     const key = [t.run_id, t.update, t.assessments.length, t.campaign_assessments?.length,

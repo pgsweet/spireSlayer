@@ -263,6 +263,9 @@ skippable relic pickup. It defaults off and leaves reported fitness unchanged.
 the first update, later updates, throughput, simulator setup, evaluation time,
 and CPU and GPU use. System counters include other applications. GPU usage
 tracks the busiest engine. Missing readings appear as dashes.
+The worker breakdown includes separate host stages such as playing cards,
+ending turns, building maps and computing state hashes. These are totals
+across concurrent workers within **Host processing**.
 
 Use **Time per update** to see what delayed a save. The campaign workers
 and replay encoders run concurrently. Only the wait for unfinished replay
@@ -311,6 +314,32 @@ An interrupted assessment runs before the next batch. At the 2,500-update
 limit, **Run evaluation** can finish a missing final assessment.
 **New V8 run** changes the resumable PPO run only after its first save.
 Earlier PPO runs stay on disk. Restarting the dashboard never starts training.
+
+#### Optional CUDA learning
+
+The default is NumPy. With the local `--ppo-cuda` flag, the V8 learner uses
+PyTorch on the GPU. Campaigns, action sampling, replay and frozen evaluations
+still run on the CPU. Either backend can resume the same checkpoint.
+GPU reductions can round differently and produce different later decisions.
+The dashboard identifies CUDA in the PPO configuration. A failed GPU
+update stops before saving. Restart without the flag to resume on CPU.
+
+These PowerShell commands use a separate package directory for this
+Windows Python 3.13 environment. Skip installation if already present.
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install --only-binary=:all: --target runs/torch-prototype --index-url https://download.pytorch.org/whl/cu128 torch==2.11.0+cu128
+$env:PYTHONPATH = (Resolve-Path runs/torch-prototype).Path
+.\.venv\Scripts\python.exe -B -W error -m tests.check_ppo_torch -v
+.\.venv\Scripts\python.exe -B -W error -m tests.benchmark_ppo_torch --isolated-simulator "D:\Steam\steamapps\common\Slay the Spire 2" --repeats 3
+```
+
+The benchmark reads the latest expanded V8 checkpoint, collects the
+next 40 games once and replays them through both learners without saving.
+Use `--history` to read a separate checkpoint directory. For dashboard
+training, add `--ppo-cuda` to the usual simulator dashboard launch command
+in the same shell. Only one dashboard can own that history.
+See [measured V8 timings](notes/plan.md#v8-cuda-and-native-profiling).
 
 #### V8 action outcomes
 

@@ -397,11 +397,14 @@ def _check_cancel(cancelled):
         raise InterruptedError
 
 
-def update(state, trajectories, seed, cancelled, *, extended=False, relic_bonus=False):
+def update(state, trajectories, seed, cancelled, *, extended=False, relic_bonus=False, backend="numpy"):
     """Learn from complete, independently terminated on-policy episodes on a private copy."""
     _check_cancel(cancelled)
     _require(type(extended) is bool and type(relic_bonus) is bool, "Invalid PPO credit settings")
     state.validate()
+    _require(backend in ("numpy", "torch-cpu", "cuda"), "Unknown PPO backend")
+    if backend != "numpy":
+        _require(state.turn is not None, "Torch requires V8 turn predictions")
     seed_parts = seed if isinstance(seed, (tuple, list)) else (seed,)
     _require(seed_parts and all(type(n) is int and n >= 0 for n in seed_parts)
              and isinstance(trajectories, (tuple, list)) and trajectories,
@@ -465,6 +468,10 @@ def update(state, trajectories, seed, cancelled, *, extended=False, relic_bonus=
     if std > 1e-8:
         adv = (adv - adv.mean()) / std
     result = deepcopy(state)
+    if backend != "numpy":
+        from . import ppo_torch
+        return ppo_torch.learn(result, samples, adv, targets, labels, rng, cancelled,
+                               device="cpu" if backend == "torch-cpu" else "cuda")
     totals = np.zeros(4)
     auxiliary = 0.0
     # Forward and backward finish before the next minibatch. Reuse the large

@@ -154,6 +154,44 @@ of reward choices against the earlier policy remains open.
 
 ### PPO training
 
+#### V8 CUDA and native profiling
+
+- [x] Run [optional CUDA learning](../README.md#optional-cuda-learning)
+  on the RTX 5070 Ti using PyTorch 2.11.0+cu128. The matched test used
+  40 campaigns from update 1,600, 17,456 decisions and 207 optimizer
+  steps per pass through the benchmark. Three warm repetitions gave
+  median learning times of 3.934 s on NumPy and 2.407 s on CUDA
+  (38.8% lower). Maximum absolute weight difference was 2.05e-10 or
+  less. Long-run equality and policy quality remain untested.
+- [x] Instrument 20 exclusive native campaign stages. Reuse hashing
+  buffers, cache type and serializer metadata, and avoid grouping small
+  menus with distinct action IDs. All five CPU learner hashes matched
+  the earlier V8 turn pilot. Warm collection averaged 5.335 s versus
+  5.246 s previously, so a simulator speedup is unproven. End turns
+  (16.4%), card plays (15.5%), choices (10.3%) and map setup (9.3%)
+  led the CPU run's aggregate native time. Parallel stage times overlap.
+- [x] Compare isolated five-update continuations on this host. All
+  87,375 decisions across the 200 games matched in count by update.
+  Both learners reloaded exactly and four opening campaigns reproduced
+  across cold and reused workers. Each warm mean covers four updates.
+  Setup, shutdown and the first update are included in the job total.
+  Some verification overlapped the jobs. Treat the short timings as
+  indicative and use the fixed-rollout benchmark to isolate learning.
+
+  | Seconds | NumPy | CUDA |
+  | --- | ---: | ---: |
+  | Setup | 5.517 | 5.643 |
+  | First update | 15.162 | 17.524 |
+  | Warm collection | 5.335 | 5.304 |
+  | Warm replay wait | 0.247 | 0.333 |
+  | Warm learning | 4.186 | 2.376 |
+  | Warm update | 9.957 | 8.273 |
+  | Five updates overall | 62.30 | 58.08 |
+
+  The Act 1 speed gate measured 39.460 s fresh, 4.589 s pooled cold,
+  0.635 s warm median (62.19×), and 0.899 s median training with saves.
+  This gate uses its own CPU host.
+
 #### V8 job timings
 
 - [x] Reuse policy bytes within one worker pipe, buffer host replies, gather
@@ -1172,10 +1210,11 @@ breakthroughs that enter the top ten earn a smaller bonus.
   held-out clears and time per generation. Check whether record holders'
   descendants keep their advantage on new maps.
 
-### Proposed experiment — hybrid CPU and GPU training
+### Proposed experiment — batched inference for evolution
 
 The current campaign uses CPU workers and NumPy on a Ryzen 7 9800X3D.
-The local RTX 5070 Ti has 16 GB of VRAM. GPU speedup is unmeasured.
+The local RTX 5070 Ti has 16 GB of VRAM. The [V8 CUDA measurements](#v8-cuda-and-native-profiling)
+cover PPO learning only. GPU inference for evolution is unmeasured.
 
 - Profile a representative campaign first. Separate simulation, observation
   encoding, neural inference, breeding, species classification and saves.

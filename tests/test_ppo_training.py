@@ -358,6 +358,40 @@ class TrainingTests(TestCase):
         self.assertIsNone(resumed.view().get("baseline_probe"))
         self.assertEqual(ppo.pack(resumed.state), ppo.pack(self.job.state))
 
+    def test_cuda_is_local_opt_in_and_failure_does_not_commit_or_retry_on_cpu(self):
+        self.collect.side_effect = attention_rollouts
+        job = self.job
+        job.attention = job.context = job.combat = job.action = job.extended = True
+        self.assertEqual(job.view()["v8_backend"], "numpy")
+        job._batch(None)
+        original = ppo.pack(job.state)
+        resumed = PPOTraining(job.runs, job.runtime, cuda=True)
+        self.assertEqual(resumed.view()["v8_backend"], "cuda")
+        with patch.object(ppo, "update", side_effect=RuntimeError("CUDA unavailable")) as learn:
+            with self.assertRaisesRegex(RuntimeError, "CUDA unavailable"):
+                resumed._batch(None)
+            learn.assert_called_once()
+            self.assertEqual(learn.call_args.kwargs["backend"], "cuda")
+        self.assertEqual(ppo.pack(resumed.state), original)
+        self.assertEqual(ppo.pack(self.load().state), original)
+        self.assertEqual(self.load().view()["v8_backend"], "numpy")
+
+    def test_profiled_host_continues_v8_turn_learner_without_rewriting_history(self):
+        self.collect.side_effect = attention_rollouts
+        job = self.job
+        job.attention = job.context = job.combat = job.action = job.extended = True
+        self._historical_batch(store.PRE_PROFILE_CAMPAIGN)
+        with closing(sqlite3.connect(job.store.path)) as db:
+            previous = db.execute("SELECT * FROM batches WHERE n=1").fetchone()
+        loaded = self.load()
+        self.assertEqual(ppo.pack(loaded.state), ppo.pack(job.state))
+        loaded._batch(None)
+        self.assertEqual(ppo.pack(self.load().state), ppo.pack(loaded.state))
+        with closing(sqlite3.connect(job.store.path)) as db:
+            self.assertEqual(db.execute("SELECT * FROM batches WHERE n=1").fetchone(), previous)
+            spec = json.loads(db.execute("SELECT spec FROM learners").fetchone()[0])
+            self.assertEqual((spec["campaign"], spec["learning"]), (store.CAMPAIGN_PIN, "ppo-v6"))
+
     def test_original_v8_turn_upgrade_only_commits_with_a_complete_batch(self):
         self.collect.side_effect = attention_rollouts
         job = self.job

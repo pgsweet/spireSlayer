@@ -448,7 +448,7 @@ class DashboardServer(ThreadingHTTPServer):
     runs = None
     benchmarks = None
 
-    def __init__(self, port=8765, *, directory=DIRECTORY, web=WEB, simulator=None, phone=None):
+    def __init__(self, port=8765, *, directory=DIRECTORY, web=WEB, simulator=None, phone=None, ppo_cuda=False):
         super().__init__(("127.0.0.1", port), Handler)
         try:
             self.phone = phone
@@ -459,7 +459,7 @@ class DashboardServer(ThreadingHTTPServer):
             self.runs = Runs(directory)
             if simulator is not None:
                 from .benchmark import Benchmarks
-                self.benchmarks = Benchmarks(self.runs, simulator, _read)
+                self.benchmarks = Benchmarks(self.runs, simulator, _read, ppo_cuda=ppo_cuda)
         except BaseException:
             self.server_close()
             raise
@@ -487,9 +487,20 @@ def main(argv=None):
                         help="accept owner requests via Tailscale Serve HTTP on the same port")
     parser.add_argument("--isolated-simulator", type=Path, metavar="GAME_ROOT",
                         help="enable simulator jobs only under OS isolation protecting game and saves")
+    parser.add_argument("--ppo-cuda", action="store_true",
+                        help="use experimental PyTorch CUDA learning for V8 only")
     args = parser.parse_args(argv)
     if not 1 <= args.port <= 65535:
         parser.error("Port must be in 1..65535")
+    if args.ppo_cuda:
+        if not args.isolated_simulator:
+            parser.error("--ppo-cuda requires --isolated-simulator")
+        try:
+            import torch
+            if not torch.cuda.is_available():
+                parser.error("--ppo-cuda requires an available CUDA device")
+        except (ImportError, OSError, RuntimeError) as exc:
+            parser.error(f"--ppo-cuda could not load CUDA PyTorch ({exc})")
     try:
         phone = _phone_access() if args.tailscale else None
         runtime = nullcontext()
@@ -498,7 +509,7 @@ def main(argv=None):
             runtime = prepared(args.isolated_simulator)
         history = DIRECTORY.with_name("simulator-dashboard") if args.isolated_simulator else DIRECTORY
         with runtime as simulator, DashboardServer(args.port, directory=history, simulator=simulator,
-                                                  phone=phone) as server:
+                                                  phone=phone, ppo_cuda=args.ppo_cuda) as server:
             print(f"http://127.0.0.1:{server.server_port}", flush=True)
             if phone:
                 print(f"Tailscale Serve: http://{phone[0]}:{server.server_port}", flush=True)

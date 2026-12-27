@@ -21,6 +21,33 @@ from tests.test_act_policy import boss_trace, with_neow
 
 
 class TransportTests(TestCase):
+    def test_campaign_host_stage_ticks_are_exclusive_and_reset_between_replies(self):
+        with TemporaryDirectory() as scratch, patch("tests.check_divine_battle.subprocess.Popen") as launch, \
+                patch.dict("os.environ", SPIRE_PPO_TIMING="1"):
+            worker = launch.return_value.__enter__.return_value
+            worker.stdin = StringIO()
+            times = [[1000, 200, *range(1, 21)], [300, 20, *([0] * 20)],
+                     [2, 1, *([1] * 20)], [1000, 200, *([True] * 20)], [1, 1]]
+            worker.stdout = StringIO("".join(json.dumps(dict(
+                rpc=dict(id=str(i), ok=True, result={"closed": i == 5}), timing=ticks)) + "\n"
+                for i, ticks in enumerate(times, 1)))
+            worker.poll.return_value = worker.returncode = 0
+
+            def diagnostic(call, wait):
+                with ppo_profile.collect() as metrics:
+                    for _ in range(4):
+                        self.assertEqual(call("run_step"), {"closed": False})
+                self.assertAlmostEqual(metrics["native_play"], 3e-7)
+                self.assertAlmostEqual(metrics["native_end_turn"], 4e-7)
+                self.assertAlmostEqual(metrics["native_hash"], 12e-7)
+                self.assertAlmostEqual(metrics["native_capture"], 13e-7)
+                self.assertAlmostEqual(metrics["native_construct"], 14e-7)
+                self.assertAlmostEqual(metrics["native_event"], 16e-7)
+                self.assertAlmostEqual(metrics["native_potion"], 20e-7)
+                self.assertAlmostEqual(metrics["native"], 1300e-7)
+
+            run_worker("engine", "dll", "project", diagnostic, scratch=Path(scratch), act=True, pooled=True)
+
     def test_separate_host_durations_do_not_enter_game_result_or_leak_between_calls(self):
         with TemporaryDirectory() as scratch, patch("tests.check_divine_battle.subprocess.Popen") as launch, \
                 patch.dict("os.environ", SPIRE_PPO_TIMING="1"):

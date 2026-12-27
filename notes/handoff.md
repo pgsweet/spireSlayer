@@ -16,6 +16,14 @@ policy format stays V8. See the [five-update pilot](plan.md#v8-action-outcomes)
 and [grouped evaluation CLI](../README.md#ppo-training). All five groups
 have used their 50-map prefixes. Keep the separate fresh panel in reserve.
 
+[CUDA learning](../README.md#optional-cuda-learning) is a local dashboard
+launch option. Use the project interpreter with `runs/torch-prototype`
+on `PYTHONPATH` and `--ppo-cuda` for the experimental V8 learner.
+Check `ppo.v8_backend` after a restart. The default is NumPy. Both
+load the same learner, with small numerical differences during training.
+See the [matched timings](plan.md#v8-cuda-and-native-profiling). The
+dashboard limit is 2,500 updates, leaving 900 from the current checkpoint.
+
 Update 1,500 reached the final boss 273 times on 998 valid independent
 campaigns and won 14. Against the same 500 maps, update 1,100 reached
 217 in 992 valid attempts and won 18. Blocking regressed late in V7.
@@ -34,8 +42,9 @@ Never use a single replay pool for two actor sizes. Each training job
 owns its encoder buffer. The [dashboard](../README.md#ppo-training) now reports boss visits and
 observed inventory gains separately for training and the latest full
 assessment. The totals are derived from existing snapshots, so avoid
-interpreting gain frequencies as pick rates. Offline checks passed 672
-core Python tests and 64 JavaScript tests.
+interpreting gain frequencies as pick rates. Offline checks passed 676
+core Python tests, 64 JavaScript tests and six optional PyTorch tests
+on both CPU and CUDA.
 
 For reported training bugs, the user wants a focused fix, a brief
 test and a short completion message. For speed work, prioritize seconds

@@ -18,8 +18,9 @@ LOG = logging.getLogger(__name__)
 
 
 class PPOTraining:
-    def __init__(self, runs, runtime):
+    def __init__(self, runs, runtime, *, cuda=False):
         self.runs = runs
+        self.v8_backend = "cuda" if cuda else "numpy"
         self.runtime = runtime
         self.cancelled = Event()
         self.store = store.Checkpoints(runs.directory)
@@ -63,6 +64,7 @@ class PPOTraining:
                     extended=self.extended, relic_bonus=self.relic_bonus, attention=self.attention,
                     context=self.context, combat=self.combat, action=self.action,
                     turn=self.state is not None and self.state.turn is not None,
+                    v8_backend=self.v8_backend,
                     baseline_probe=baseline, campaign_interval=store.CAMPAIGN_INTERVAL,
                     error=self.error, history=[{k: v for k, v in row.items() if not k.startswith("_")}
                                                for row in self.history],
@@ -249,8 +251,10 @@ class PPOTraining:
             self._check_stop()
             self.phase = "learning"
         with timed("learning"):
+            backend = self.v8_backend if self.action else "numpy"
+            record("cuda", int(backend == "cuda"))
             learned, stats = ppo.update(state, trajectories, [self.run_id, n], self.cancelled,
-                                        extended=self.extended, relic_bonus=self.relic_bonus)
+                                        extended=self.extended, relic_bonus=self.relic_bonus, backend=backend)
         _require(stats["decisions"] == sum(map(len, trajectories)) and learned.step > state.step,
                  "Incomplete PPO update")
         decisions = None

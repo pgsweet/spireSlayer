@@ -1,0 +1,168 @@
+"""Optional CPU/CUDA parity checks for V8. Uses synthetic decisions only."""
+
+from hashlib import sha256
+from threading import Event
+from types import SimpleNamespace
+import unittest
+from unittest.mock import Mock
+
+import numpy as np
+import torch
+
+from src import ppo_profile
+from src.training import act_policy as act, attention, ppo, ppo_net, ppo_torch
+from tests.test_act_policy import card_prompt
+from tests.test_event_regressions import sphere
+from tests.test_ppo_math import frames
+from tests.test_room_choices import action
+
+
+def _episode(state, mode="mixed"):
+    combat, *menus = frames()
+    battle = combat["observation"]["combat"]
+    foes = battle["creatures"]
+    foes.extend(dict(foes[1], combat_id=i, block=i) for i in range(13, 17))
+    battle["playable_targets"][0].append(16)
+    combat["legal_actions"].append(action("sixth", "play_card", instance_id="a", card_id=17, target_id=16))
+    choices = []
+    if mode != "menu":
+        choices.extend((combat, key) for key in ("left", "right", "sixth"))
+    start = len(choices)
+    if mode != "combat":
+        menus.append(sphere("Small"))
+        choices.extend((frame, frame["legal_actions"][-1]["action_id"]) for frame in menus)
+        choices.append((card_prompt(127), "choose_cards:q:pick:126"))
+    samples = [ppo_net.encode(state, frame, key) for frame, key in choices]
+    # Include fractional targets, a masked combat head and repeated embedding references.
+    fight = [1, 1, 1, 0.7, 1, 1, 0.6, 1, 0, 0.3, 0.4, 0.0, 1]
+    room = [-1, 1, 1, 0.8, 1, 1, 0.4, -1, -1, -1, -1, -1, -1]
+    n = len(samples)
+    return ppo.Prepared(sha256(act.pack(state.actor)).hexdigest(), state.critic.copy(), samples,
+                        [i * 13 for i in range(n)], list(range(start, n)), (),
+                        [fight] * start + [room] * (n - start))
+
+
+class TorchParityTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.backends = ["torch-cpu"]
+        if torch.cuda.is_available():
+            cls.backends.append("cuda")
+        print("PPO parity checks on", ", ".join(cls.backends), flush=True)
+
+    def setUp(self):
+        self.state = ppo.upgrade_turn(ppo.initialize(act.ActionPolicy(17)))
+        rng = np.random.default_rng(42)
+        for weight in (self.state.critic, self.state.turn):
+            weight[:] = rng.normal(0, 0.1, weight.shape)
+
+    def check_update(self, mode, multiple=False):
+        state = self.state
+        path = _episode(state, mode)
+        paths = [path]
+        if multiple:
+            paths *= ppo.MINIBATCH // len(path) + 1
+            if len(paths) * len(path) % 2 == 0:
+                paths.append(_episode(state, "combat"))
+        original = ppo.pack(state)
+        args = (state, paths, [133, 2], Event())
+        expected, metrics = ppo.update(*args, extended=True)
+        if multiple:
+            self.assertGreater(metrics["decisions"], ppo.MINIBATCH)
+            self.assertEqual(metrics["decisions"] % 2, 1)
+            self.assertTrue(all((a != b).any() for a, b in zip(
+                state.parameters(), expected.parameters(), strict=True)))
+        for backend in self.backends:
+            with self.subTest(backend=backend, mode=mode):
+                learned, actual = ppo.update(*args, extended=True, backend=backend)
+                self.assertEqual(ppo.pack(state), original)
+                self.assertEqual(learned.step, expected.step)
+                self.assertEqual(actual.keys(), metrics.keys())
+                self.assertEqual(actual["decisions"], metrics["decisions"])
+                for key in metrics:
+                    np.testing.assert_allclose(actual[key], metrics[key], atol=2e-10, rtol=2e-8, err_msg=key)
+                for group, got, want in (("weights", learned.parameters(), expected.parameters()),
+                                         ("first", learned.first, expected.first),
+                                         ("second", learned.second, expected.second)):
+                    for name, a, b in zip([*attention.ACTION_SHAPES, "critic", "turn"], got, want, strict=True):
+                        np.testing.assert_allclose(a, b, atol=2e-10, rtol=2e-8, err_msg=f"{group} {name}")
+                saved = ppo.pack(learned)
+                self.assertEqual(ppo.pack(ppo.unpack(saved)), saved)
+
+    def test_mixed_minibatches_with_sparse_choices(self):
+        self.check_update("mixed", multiple=True)
+
+    def test_all_legal_probabilities_and_predictions_match_after_shuffling(self):
+        path = _episode(self.state)
+        ids = np.random.default_rng(31).permutation(len(path))
+        cpu = attention.Batch(self.state, [path.samples[i] for i in ids])
+        for backend in self.backends:
+            with self.subTest(backend=backend):
+                device = "cuda" if backend == "cuda" else "cpu"
+                data = ppo_torch.Replay(path.samples, np.zeros(len(path)), np.zeros(len(path)),
+                                        path.outcomes, device)
+                names = [*attention.ACTION_SHAPES, "critic", "turn"]
+                w = SimpleNamespace(**{name: data.put(p) for name, p in
+                                       zip(names, self.state.parameters(), strict=True)})
+                batch = data.batch(ids, w._embeddings)
+                probs, predictions = ppo_torch._forward(w, data, batch)
+                np.testing.assert_array_equal(batch.owner.cpu(), cpu.legal[0])
+                np.testing.assert_array_equal(batch.slots.cpu(), cpu.legal[1])
+                np.testing.assert_allclose(probs.cpu(), cpu.probs[cpu.legal], atol=1e-12, rtol=0)
+                np.testing.assert_allclose(predictions.cpu(), np.column_stack((cpu.values, cpu.outcomes)),
+                                           atol=1e-12, rtol=0)
+
+    def test_single_mode_continuations_decay_unused_moments(self):
+        rng = np.random.default_rng(20)
+        self.state.step = 6000
+        for m, v in zip(self.state.first, self.state.second, strict=True):
+            m[:] = rng.normal(0, 0.001, m.shape)
+            v[:] = rng.uniform(0.0001, 0.001, v.shape)
+        self.check_update("combat")
+        self.check_update("menu")
+
+    def test_mid_update_cancellation_preserves_source(self):
+        state = self.state
+        original = ppo.pack(state)
+        for backend in self.backends:
+            with self.subTest(backend=backend), ppo_profile.collect() as timing:
+                stop = Mock(is_set=lambda: timing["minibatches"] > 0)
+                with self.assertRaises(InterruptedError):
+                    ppo.update(state, [_episode(state)], 2, stop, backend=backend)
+                self.assertEqual(timing["minibatches"], 1)
+                self.assertEqual(ppo.pack(state), original)
+
+    def test_rejects_stale_or_mismatched_replays_and_invalid_actions(self):
+        state = self.state
+        original = ppo.pack(state)
+        for backend in self.backends:
+            with self.subTest(backend=backend):
+                path = _episode(state)
+                path.critic[0, 0] += 1
+                with self.assertRaisesRegex(ValueError, "Stale PPO replay"):
+                    ppo.update(state, [path], 2, Event(), backend=backend)
+                path.critic = state.critic.copy()
+                sample = path.samples[0]
+                valid = sample.action
+                for invalid in (valid - act.ACTIONS, act.ACTIONS, np.flatnonzero(~sample.mask)[0]):
+                    sample.action = invalid
+                    with self.assertRaisesRegex(ValueError, "legal action"):
+                        ppo.update(state, [path], 2, Event(), backend=backend)
+                sample.action = valid
+                path.samples[0].old[:] = 1 / len(path.samples[0].old)
+                with self.assertRaisesRegex(ValueError, "probability mismatch"):
+                    ppo.update(state, [path], 2, Event(), backend=backend)
+                self.assertEqual(ppo.pack(state), original)
+
+    def test_rejects_unsupported_model_and_backend(self):
+        old = ppo.initialize(act.ActionPolicy(17))
+        for backend in self.backends:
+            with self.subTest(backend=backend), self.assertRaisesRegex(ValueError, "V8 turn"):
+                ppo.update(old, [_episode(old)], 2, Event(), backend=backend)
+        with self.assertRaisesRegex(ValueError, "Unknown PPO backend"):
+            ppo.update(self.state, [_episode(self.state)], 2, Event(), backend="unknown")
+
+
+if __name__ == "__main__":
+    torch.set_num_threads(1)
+    unittest.main()

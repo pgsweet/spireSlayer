@@ -14,7 +14,8 @@ from .training.storage import unique_fields
 from tests.check_divine_catalog import BUILD
 from tests.check_linked_build import (ACT_PIN, CAMPAIGN_PIN, PRE_ACTION_CAMPAIGN, PRE_COMBAT_CAMPAIGN,
                                       PRE_CONTEXT_ACT, PRE_CONTEXT_CAMPAIGN,
-                                      PRE_ENCOUNTERS_CAMPAIGN, PRE_FAST_ACT, PRE_FAST_CAMPAIGN, PRE_GROUP_CAMPAIGN)
+                                      PRE_ENCOUNTERS_CAMPAIGN, PRE_FAST_ACT, PRE_FAST_CAMPAIGN, PRE_GROUP_CAMPAIGN,
+                                      PRE_PROFILE_CAMPAIGN)
 
 LIMIT = 2500
 REPEATS = 2
@@ -32,7 +33,7 @@ def _json(value):
     return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
 
 
-_ACTION_HOSTS = (PRE_GROUP_CAMPAIGN, CAMPAIGN_PIN)
+_ACTION_HOSTS = (PRE_GROUP_CAMPAIGN, PRE_PROFILE_CAMPAIGN, CAMPAIGN_PIN)
 _COMBAT_HOSTS = (PRE_ACTION_CAMPAIGN, *_ACTION_HOSTS)
 _CONTEXT_HOSTS = (PRE_COMBAT_CAMPAIGN, *_COMBAT_HOSTS)
 _EVALUATORS = {PRE_CONTEXT_CAMPAIGN: PRE_CONTEXT_ACT, **dict.fromkeys(_CONTEXT_HOSTS, ACT_PIN)}

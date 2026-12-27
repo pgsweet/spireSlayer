@@ -811,6 +811,18 @@ See [boss](tests/test_ppo_bosses.py), [inventory](tests/test_ppo_inventory.py)
 and [window and reload](tests/test_ppo_training.py) coverage.
 
 [PPOTraining](src/ppo_training.py) shares the dashboard job lock.
+The optional [V8 PyTorch learner](src/training/ppo_torch.py) runs after
+[PPO](src/training/ppo.py) checks the replay and computes normalized
+advantages and targets. The local dashboard flag `--ppo-cuda` selects it
+only for V8 with the turn projection. `v8_backend` is process configuration,
+outside the checkpoint and web request. Torch runs in the learner process
+only. Sparse embedding references and fixed observations transfer once
+per update. Device float64 weights and Adam moments return in the existing
+order after complete passes. Keep the legal mask, chosen action, float32
+observation rounding, auxiliary masks, epoch KL cutoff and value baseline
+aligned with NumPy. Verify with [optional parity checks](tests/check_ppo_torch.py)
+and the [matched offline learner benchmark](tests/benchmark_ppo_torch.py).
+
 [Profile](src/ppo_profile.py) owns one request's optional `ppo.performance`
 summary and appends setup, update, evaluation and end events to
 `ppo-performance.jsonl` in the dashboard directory. Durations use a
@@ -833,6 +845,13 @@ The [transport patch](patches/divine-transport.patch) uses a reusable UTF-8
 buffer and one write per response. Its optional timing envelope measures
 host execution and serialization separately from Python JSON decoding.
 Transport is the residual, including request encoding and scheduling.
+The [campaign profiling patch](patches/divine-campaign-profile.patch)
+appends exclusive TimeSpan ticks in `NATIVE_STAGES` order. The bridge
+accepts the original two counters or the full vector. Reject malformed
+timings independently of the game result. Each stage is contained in
+`native`, and `native_other` is the remainder. The CPU and GPU share
+wall-clock learning totals. On CUDA, forward, loss, backward and Adam
+use stream events and exclude initial device setup and replay transfer.
 The encoder adds replay timings to
 `Prepared.timing` and the training thread aggregates them after joining.
 These parallel durations overlap. Only `rollout`, `replay_wait`, `learning`,

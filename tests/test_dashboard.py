@@ -34,6 +34,16 @@ class DashboardTests(unittest.TestCase):
         self.server.server_close()
         self.start_server(simulator)
 
+    def test_cuda_switch_requires_local_simulator_and_working_dependency(self):
+        with patch("sys.stderr"), patch.dict("sys.modules", torch=None):
+            for args in (["--ppo-cuda"], ["--ppo-cuda", "--isolated-simulator", "unused"]):
+                with self.subTest(args=args), self.assertRaises(SystemExit) as stop:
+                    dashboard.main(args)
+                self.assertEqual(stop.exception.code, 2)
+        with dashboard.DashboardServer(0, directory=self.directory.parent / "other", web=self.web,
+                                       simulator=(None,), ppo_cuda=True) as server:
+            self.assertEqual(server.benchmarks.ppo.view()["v8_backend"], "cuda")
+
     def request(self, path="/api/runs", method="GET", body=None, **headers):
         conn = HTTPConnection(*self.server.server_address, timeout=5)
         try:

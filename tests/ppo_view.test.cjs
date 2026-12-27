@@ -125,13 +125,15 @@ test("Job timings refresh during an unchanged update and distinguish missing cou
   t.performance.eta_partial = true;
   t.performance.evaluation_parts = { act1: 3, campaign: 10, probe: 0.025 };
   t.performance.detail = { simulation: 41, backward: 1.45, worker_pct: 63.5,
-    native: 32, serialize: 1, decode: 2, transport: 6 };
+    native: 32, serialize: 1, decode: 2, transport: 6, native_play: 4.5, native_end_turn: 6.2 };
   simulator.render();
   assert.match($("#ppoTimingSummary").textContent, /untimed evaluations/);
   assert.equal($("#ppoTimeStats").children[8].children[1].textContent, "25 ms");
   assert.equal($("#ppoWorkerTimes").children[0].children[1].textContent, "41.00 s");
   assert.equal($("#ppoWorkerTimes").children[6].children[1].textContent, "32.00 s");
   assert.equal($("#ppoWorkerTimes").children[9].children[1].textContent, "6.00 s");
+  assert.equal($("#ppoWorkerTimes").children[14].children[1].textContent, "4.50 s");
+  assert.equal($("#ppoWorkerTimes").children[15].children[1].textContent, "6.20 s");
   assert.equal($("#ppoLearningTimes").children[2].children[1].textContent, "1.45 s");
   assert.equal($("#ppoWorkerStats").children[0].children[1].textContent, "63.5%");
   t.cancelling = true;
@@ -150,8 +152,10 @@ test("V8 identifies the pending or saved turn predictor without changing the mod
   const { $, simulator } = fixture(extendedRun({ action: true, turn: false }));
   assert.match($("#ppoConfig").textContent, /turn prediction upgrade on next save/);
   simulator.data.ppo.turn = true;
+  simulator.data.ppo.v8_backend = "cuda";
   simulator.render();
   assert.match($("#ppoConfig").textContent, /V8 action and turn outcomes/);
+  assert.match($("#ppoConfig").textContent, /CUDA/);
 });
 
 test("A server without V8 support disables training, but preserves stop and final evaluation", async () => {

@@ -202,12 +202,7 @@ def run_worker(engine, dll, project, diagnostic, *, scratch=RUNS, batch=False, a
                         require(type(envelope) is dict and envelope.keys() == {"rpc", "timing"},
                                 "Unexpected native timing envelope")
                         reply, ticks = envelope["rpc"], envelope["timing"]
-                        # TimeSpan ticks are 100 ns. Keep host diagnostics out of game observations.
-                        if (type(ticks) is list and len(ticks) == 2
-                                and all(type(t) is int and 0 <= t <= 300_000_000 for t in ticks)):
-                            ppo_profile.record("native", ticks[0] / 10_000_000)
-                            ppo_profile.record("serialize", ticks[1] / 10_000_000)
-                            ppo_profile.record("decode", elapsed)
+                        ppo_profile.record_rpc(ticks, elapsed)
                     else:
                         reply = decode(line)
                     require(reply["id"] == request["id"], "Unexpected reply ID")

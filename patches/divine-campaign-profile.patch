@@ -1,0 +1,210 @@
+Profile timed campaign RPCs, cache reflection metadata and reuse hash scratch.
+See divine-campaign.patch for upstream copyright and MIT license.
+
+diff --git a/src/Sts2.NativeSim.Core/PersistentNativeCombatEnvironment.cs b/src/Sts2.NativeSim.Core/PersistentNativeCombatEnvironment.cs
+--- a/src/Sts2.NativeSim.Core/PersistentNativeCombatEnvironment.cs
++++ b/src/Sts2.NativeSim.Core/PersistentNativeCombatEnvironment.cs
+@@ -196,4 +196,31 @@
+         return Capture(new { kind = "reset", replayed_actions = 0 });
+     }
++    // Exactly one in-flight RPC per environment. Keep the timestamp on
++    // the environment because a native await may change the current thread.
++    public sealed class ActionClock
++    {
++        // Wire order shared with ppo_profile.NATIVE_STAGES. Each mark ends
++        // one contiguous interval, so no nested work is counted twice.
++        public enum Stage { Reset, Validate, Play, EndTurn, Room, Action, Settle,
++            Creatures, Piles, Legal, Observation, Hash, Capture,
++            Construct, Map, Event, Reward, Choice, Advance, Potion }
++        public readonly long[] Ticks = new long[(int)Stage.Potion + 1];
++        private long _last;
++
++        public void Begin()
++        {
++            Array.Clear(Ticks);
++            _last = Stopwatch.GetTimestamp();
++        }
++
++        public void Mark(Stage stage)
++        {
++            long now = Stopwatch.GetTimestamp();
++            Ticks[(int)stage] += Stopwatch.GetElapsedTime(_last, now).Ticks;
++            _last = now;
++        }
++    }
++    public ActionClock? Clock { get; set; }
++
+     public async Task<EnvironmentResult> LinkedResetAsync(ResetRequest request)
+     {
+@@ -229,4 +256,5 @@
+         _runMode = true;
+         Construct(request);
++        Clock?.Mark(ActionClock.Stage.Construct);
+         object manager = ReflectionTools.GetStatic(T("MegaCrit.Sts2.Core.Runs.RunManager"), "Instance")!;
+         ReflectionTools.Invoke(manager, "SetStartedWithNeowFlag");
+@@ -248,4 +276,5 @@
+         else if (graph != layout.Hash)
+             throw new InvalidOperationException("Map changed between Act trials");
++        Clock?.Mark(ActionClock.Stage.Map);
+         object ancient = ReflectionTools.Get(ReflectionTools.Get(_run!, "Act")!, "AllAncients")!;
+         object neow = ReflectionTools.Enumerate(ancient).First(a => a?.GetType().Name == "Neow")!;
+@@ -258,4 +287,5 @@
+         ReflectionTools.Invoke(_run!, "AppendToMapPointHistory", type, roomType, ReflectionTools.Get(_event, "Id"));
+         await (Task)ReflectionTools.Invoke(_event, "BeginEvent", _player!, null, false)!;
++        Clock?.Mark(ActionClock.Stage.Reset);
+         return Capture(new { kind = "run_reset", replayed_actions = 0 });
+     }
+@@ -339,4 +369,5 @@
+         if (!allowed)
+             throw new ProtocolException("unsupported_action", action.Kind);
++        Clock?.Mark(ActionClock.Stage.Validate);
+         _lastActionId = actionId;
+         if (action.Kind == "play_card")
+@@ -377,4 +408,17 @@
+         if (record) _history.Add(actionId);
+         timer.Stop();
++        Clock?.Mark(action.Kind switch
++        {
++            "play_card" => ActionClock.Stage.Play,
++            "end_turn" => ActionClock.Stage.EndTurn,
++            "choose_map" => ActionClock.Stage.Room,
++            "choose_event" or "leave_event" => ActionClock.Stage.Event,
++            "choose_room_reward" or "leave_room_rewards" or "generate_room_rewards" or
++                "choose_custom_reward" or "skip_custom_rewards" => ActionClock.Stage.Reward,
++            "choose_cards" or "choose_option" => ActionClock.Stage.Choice,
++            "advance_act" => ActionClock.Stage.Advance,
++            "use_potion" or "discard_potion" => ActionClock.Stage.Potion,
++            _ => ActionClock.Stage.Action
++        });
+         // Capture consumes _lastActionId as the transition edge label.  Clear it
+         // immediately after so that a subsequent Observe() or Fork() cannot
+@@ -396,6 +440,8 @@
+             var opening = action.Kind == "choose_map" && _runStage == "combat" && PlayerAlive()
+                 ? _probe?.OpeningEnemies() : null;
++            Clock?.Mark(ActionClock.Stage.Settle);
+             var result = Capture(new { kind = action.Kind, action_id = actionId, elapsed_ms = timer.Elapsed.TotalMilliseconds,
+                 history_length = _history.Count, enemy_summons = _probe?.TakeEnemySummons(), opening_enemies = opening });
++            Clock?.Mark(ActionClock.Stage.Capture);
+             if (_runStage == "combat" && (result.Terminated || !CombatContinues()))
+             {
+@@ -865,4 +911,8 @@
+     };
+
++    // One synchronous capture per environment. Serialize the complete
++    // schema-3 payload on every call, reusing scratch storage only.
++    private readonly System.Buffers.ArrayBufferWriter<byte> _hashBuffer = new(16384);
++    private Utf8JsonWriter? _hashWriter;
+     private string ComputeStateHash(object observation)
+     {
+@@ -873,5 +923,12 @@
+             kernel = TransitionKernelSnapshot()
+         };
+-        return Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(hashPayload, HashOptions)));
++        _hashBuffer.ResetWrittenCount();
++        if (_hashWriter == null) _hashWriter = new Utf8JsonWriter(_hashBuffer);
++        else _hashWriter.Reset(_hashBuffer);
++        JsonSerializer.Serialize(_hashWriter, hashPayload, HashOptions);
++        _hashWriter.Flush();
++        Span<byte> digest = stackalloc byte[SHA256.HashSizeInBytes];
++        SHA256.HashData(_hashBuffer.WrittenSpan, digest);
++        return Convert.ToHexString(digest);
+     }
+
+@@ -897,5 +954,9 @@
+         var counters = RunRngCounters();
+         object[] creatures = ReflectionTools.Enumerate(ReflectionTools.Get(_combat!, "Creatures")).Where(x => x is not null).Select(x => Creature(x!)).ToArray();
+-        object[] piles = new[] { "Hand", "DrawPile", "DiscardPile", "ExhaustPile", "PlayPile" }.Select(Pile).ToArray(); LegalAction[] actions = BuildActions().ToArray();
++        Clock?.Mark(ActionClock.Stage.Creatures);
++        object[] piles = [Pile("Hand"), Pile("DrawPile"), Pile("DiscardPile"), Pile("ExhaustPile"), Pile("PlayPile")];
++        Clock?.Mark(ActionClock.Stage.Piles);
++        LegalAction[] actions = BuildActions().ToArray();
++        Clock?.Mark(ActionClock.Stage.Legal);
+         bool playerAlive = PlayerAlive(), enemyAlive = Alive("Enemies"), terminal = !playerAlive || (!_runMode && !enemyAlive);
+         bool reviving = !enemyAlive && TestSubjectReviving();
+@@ -938,5 +999,8 @@
+             decision = new { kind = terminal ? "terminal" : _pendingChoice is null ? "combat_action" : _pendingChoice.DecisionKind, legal_actions = actions }, terminal, victory = terminal && playerAlive
+         };
+-        _hash = ComputeStateHash(observation); string handle = GetOrAddCurrentBranch();
++        Clock?.Mark(ActionClock.Stage.Observation);
++        _hash = ComputeStateHash(observation);
++        Clock?.Mark(ActionClock.Stage.Hash);
++        string handle = GetOrAddCurrentBranch();
+         // Preserve the complete native fingerprint, but the policy only consumes
+         // the first (Hand) pile. Do not transmit hidden pile contents.
+@@ -963,7 +1027,20 @@
+     }
+
++    // Tiny menus normally have distinct ids. In that case grouping
++    // preserves the exact list, including order. Check duplicates before
++    // taking this shortcut and retain all existing collision handling.
++    private static bool DistinctMenu(IReadOnlyList<LegalAction> menu)
++    {
++        if (menu.Count > 12) return false;
++        for (int i = 1; i < menu.Count; i++)
++            for (int j = 0; j < i; j++)
++                if (menu[i].ActionId == menu[j].ActionId) return false;
++        return true;
++    }
++
+     private IReadOnlyList<LegalAction> BuildActions()
+     {
+         IReadOnlyList<LegalAction> raw = BuildActionsRaw();
++        if (DistinctMenu(raw)) return raw;
+         List<LegalAction> unique = [];
+         foreach (IGrouping<string, LegalAction> group in raw.GroupBy(action => action.ActionId, StringComparer.Ordinal))
+@@ -2455,12 +2532,18 @@
+     }
+
++    // Cache only the presence of a serializer, never its result. The
++    // property values of the same card can change at every step.
++    private static readonly System.Collections.Concurrent.ConcurrentDictionary<Type, bool> CanSave = new();
++    private static readonly IReadOnlyDictionary<string, object?> EmptyState =
++        System.Collections.ObjectModel.ReadOnlyDictionary<string, object?>.Empty;
+     private static IReadOnlyDictionary<string, object?> SavedNativeState(object model)
+     {
+-        if (model.GetType().GetMethod("ToSerializable", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance, Type.EmptyTypes) is null)
+-            return new SortedDictionary<string, object?>(StringComparer.Ordinal);
++        if (!CanSave.GetOrAdd(model.GetType(), static type => type.GetMethod("ToSerializable",
++                BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance, Type.EmptyTypes) != null))
++            return EmptyState;
+         object serial = ReflectionTools.Invoke(model, "ToSerializable")!;
+         object? props = ReflectionTools.Get(serial, "Props");
++        if (props is null) return EmptyState;
+         SortedDictionary<string, object?> result = new(StringComparer.Ordinal);
+-        if (props is null) return result;
+         foreach (string fieldName in new[] { "ints", "bools", "strings", "intArrays" })
+         {
+@@ -2529,5 +2612,6 @@
+     private static object Find(object models, string id) => ReflectionTools.Enumerate(models).Where(x => x is not null).SingleOrDefault(x => Entry(x!).Equals(id, StringComparison.OrdinalIgnoreCase) || x!.GetType().Name.Equals(id, StringComparison.OrdinalIgnoreCase)) ?? throw new ProtocolException("unknown_model", id);
+     private static string Entry(object model) => Convert.ToString(ReflectionTools.Get(ReflectionTools.Get(model, "Id") ?? ReflectionTools.Get(model, "ModelId")!, "Entry"))!;
+-    private Type T(string name) => _context.RequireType(name);
++    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, Type> _types = new(StringComparer.Ordinal);
++    private Type T(string name) => _types.GetOrAdd(name, static (key, context) => context.RequireType(key), _context);
+     private static object List(Type type, IReadOnlyList<object?> items) { IList list = (IList)Activator.CreateInstance(typeof(List<>).MakeGenericType(type))!; foreach (object? item in items) list.Add(item); return list; }
+     private void EnsureReset() { if (_reset is null) throw new ProtocolException("not_reset", "Call reset first."); }
+@@ -3812,4 +3896,5 @@
+             _probe?.Dispose();
+             _selectorScope?.Dispose();
++            _hashWriter?.Dispose();
+             _context.Dispose();
+         }
+diff --git a/src/Sts2.NativeSim.GodotHost/Main.cs b/src/Sts2.NativeSim.GodotHost/Main.cs
+--- a/src/Sts2.NativeSim.GodotHost/Main.cs
++++ b/src/Sts2.NativeSim.GodotHost/Main.cs
+@@ -202,8 +202,10 @@
+         using var json = new Utf8JsonWriter(buffer);
+         bool timing = System.Environment.GetEnvironmentVariable("SPIRE_RPC_TIMING") == "1";
++        if (timing) environment.Clock = new PersistentNativeCombatEnvironment.ActionClock();
+         // Read pipe requests synchronously so each RPC need not wait for a Godot frame.
+         while (Console.ReadLine() is { } line)
+         {
+             long started = timing ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
++            environment.Clock?.Begin();
+             RpcRequest? request = null; RpcResponse response;
+             try
+@@ -268,4 +270,5 @@
+                 json.WriteNumberValue(System.Diagnostics.Stopwatch.GetElapsedTime(started, ready).Ticks);
+                 json.WriteNumberValue(System.Diagnostics.Stopwatch.GetElapsedTime(ready, encoded).Ticks);
++                foreach (long ticks in environment.Clock!.Ticks) json.WriteNumberValue(ticks);
+                 json.WriteEndArray();
+                 json.WriteEndObject();
