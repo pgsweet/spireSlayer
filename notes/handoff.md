@@ -25,7 +25,7 @@ show reliable kill recognition. Keep these checks out of learning,
 selection and action legality.
 Never use a single replay pool for two actor sizes. Each training job
 owns its encoder buffer. Offline checks passed 643 core Python tests,
-52 Live Play tests and 62 JavaScript tests.
+52 Live Play tests and 61 JavaScript tests after the V8 dashboard update.
 
 For reported training bugs, the user wants a focused fix, a brief
 test and a short completion message. For speed work, prioritize seconds
@@ -45,12 +45,11 @@ saved on full updates and report measured percentage gains frequently.
   `ppo-baseline-3322684396578780-u1000/` for V6 and
   `ppo-baseline-3322684396578780-u500/` for V5.
   The older V4 run `1855907281086845` finished at update 1500.
-  If the user requests more training, use **Simulator → PPO → Continue**
-  and enter the number of additional updates. Choose **Upgrade to V8**
-  explicitly to preserve the V7 weights and optimizer and add the new
-  features. The first successful save makes the transition one-way in the
-  working database. Evaluated V5, V6 and V7 actors remain available for Live Play.
-  New run starts from scratch. Keep all baseline copies separate.
+  If the user requests more training, use **Simulator → PPO V8 → Upgrade to V8**
+  and enter the number of additional updates. **Upgrade and train** preserves
+  weights and optimizer history. The first successful save commits the upgrade.
+  From then on, **Continue** resumes V8. **New V8 run** starts from scratch.
+  The PPO tab in Live Play only lists V8. Keep all baseline copies separate.
 - V4 update 1492 previously exhausted its three reserve maps. The final
   attempt (`SPIREP239`, draw `4231494953`) hit an unsupported popup in
   Trial → Double Down. Commit `fd4449f` extended per-slot recovery to

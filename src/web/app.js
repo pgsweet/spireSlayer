@@ -461,7 +461,7 @@ async function refresh() {
     }
     simulator.data = benchmark;
     const ppoRunning = benchmark?.ppo?.status === "running";
-    if (first && ppoRunning) simulator.mode = "ppo";
+    if (first && benchmark?.ppo && (ppoRunning || !benchmark.busy)) simulator.mode = "ppo";
     show('[data-page="simulator"]', !!benchmark);
     show('[data-page="live"]', !!benchmark?.act?.live_play);
     if (detail?.id !== current?.id) pinnedGen = null;

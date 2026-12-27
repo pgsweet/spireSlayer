@@ -785,6 +785,15 @@ remain independent of which action was sampled. See
 [gradient and migration tests](tests/test_action_attention.py) and
 [transition tests](tests/test_action_targets.py).
 
+[Dashboard PPO controls](src/web/benchmark.js) send only `action: true`
+as the architecture option for new runs and direct V7 upgrades. V8 resumes
+omit all model flags. The API retains older clients and checkpoint readers.
+`ppoSnapshot` separates saved history and evaluations at the last model
+transition. The first V8 save supplies the first V8 row even if the job
+reports V8 earlier. Training rates pool the eligible counts in each selected
+window. Held-out charts use valid games in each assessment, with gaps for
+invalid-only panels. All chart calculations use existing dashboard data.
+
 [PPOTraining](src/ppo_training.py) shares the dashboard job lock.
 `GET /api/benchmarks` exposes `ppo`. The simulator-only
 `POST /api/ppo-training` takes `run_id, update, fresh, updates`
@@ -1016,6 +1025,8 @@ The simulator dashboard publishes ordered `act.live_play.top_generations`
 and `history[].weights_saved`. Local same-origin POST `/api/live/play`
 accepts exactly integer `run_id, generation, network` for a listed champion
 or `run_id, update` for the latest or an earlier assessed PPO actor.
+The Live Play picker and launch guard require `history[].action === true`
+for PPO, so only saved V8 actors are offered.
 The server checks for an open game and a busy simulator, then starts a
 companion thread. The launcher rechecks the selection and game build.
 `src.ppo_checkpoint.Checkpoints.load_actor` verifies the active run in

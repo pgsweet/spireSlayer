@@ -1,9 +1,9 @@
 # Spire Observer campaign pilot
 
 With Steam open and the game closed, use [Live Play](http://127.0.0.1:8766/#live)
-on the game PC. Choose **PPO** for the latest saved update (the default
-when available) or an earlier evaluated update. Choose **Campaign** for
-the current run's top champions. Click **Launch game**.
+on the game PC. Choose **PPO V8** for the latest saved V8 update or
+an earlier evaluated V8 update. Save a V8 update in Simulator first.
+Choose **Campaign** for the current run's top champions. Click **Launch game**.
 Keep the dashboard server running for the whole session. The phone view is
 for browsing only. Use a separate test profile and choose solo Ironclad
 on Standard, Ascension 0. Start the run yourself. Press F8 at the opening

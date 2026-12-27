@@ -156,6 +156,11 @@ of reward choices against the earlier policy remains open.
 
 #### V8 action outcomes
 
+- [x] Default to V8 in the [dashboard](../README.md#ppo-training), isolate
+  pre-upgrade history, and show campaign progression, combat and reward
+  choices, prediction loss and held-out rates. Check V8-only PPO selection
+  in [Live Play](../tests/live_play.test.cjs) with offline fixtures.
+
 - [x] Compare frozen V7 update 1,500 against update 1,100 on 500 independent
   maps with the same two draws. The active training run finished at 1,500.
   Training slots reserved for revisits disproportionately reach later acts.

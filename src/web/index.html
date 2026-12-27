@@ -42,11 +42,11 @@
         </div>
         <div id="simMode" role="group" aria-label="Simulator mode" hidden>
           <button id="actMode" aria-pressed="true" aria-controls="actTraining">Campaign</button>
-          <button id="ppoMode" aria-pressed="false" aria-controls="ppoTraining" hidden>PPO</button>
+          <button id="ppoMode" aria-pressed="false" aria-controls="ppoTraining" hidden>PPO V8</button>
           <button id="twoFightMode" aria-pressed="false" aria-controls="twoFights">Two fights</button>
         </div>
         <div id="liveSource" role="group" aria-label="Live Play model source" hidden>
-          <button id="livePpo" aria-pressed="false" aria-controls="livePanel">PPO</button>
+          <button id="livePpo" aria-pressed="false" aria-controls="livePanel">PPO V8</button>
           <button id="liveCampaign" aria-pressed="false" aria-controls="livePanel">Campaign</button>
         </div>
         <div class="actions">
@@ -361,13 +361,14 @@
             </div>
             <div class="actions">
               <button class="primary" id="newPpo" aria-haspopup="dialog" hidden disabled>
-                <i data-icon="plus"></i>New run
+                <i data-icon="plus"></i>New V8 run
               </button>
               <button class="primary" id="startPpo" disabled>Start training</button>
             </div>
           </div>
           <p id="ppoError" role="alert" hidden></p>
           <p id="ppoRequestError" role="alert" hidden></p>
+          <p id="ppoLaunchNote" hidden></p>
           <div class="row training-stage">
             <strong id="ppoStage"></strong>
             <span id="ppoCount"></span>
@@ -376,24 +377,72 @@
           <p id="ppoConfig"></p>
           <div id="ppoResults" hidden>
             <dl id="ppoStats" aria-label="Latest training update"></dl>
-            <section id="ppoTrends" aria-labelledby="ppoFitnessTitle" hidden>
-              <h3 id="ppoFitnessTitle">Training fitness per game</h3>
-              <div class="fitness-legend">
-                <strong id="ppoRange"></strong>
-                <span style="--tone:var(--sky)">Score <b id="ppoScore"></b></span>
-                <span style="--tone:var(--accent)">10-update mean <b id="ppoMean"></b></span>
-              </div>
-              <div class="species-axes">
-                <div class="species-scale" id="ppoScale" aria-hidden="true"></div>
-                <div id="ppoPlot" role="slider" tabindex="0" aria-label="Training fitness by update" aria-describedby="ppoHelp">
-                  <svg id="ppoLines" viewBox="0 0 1000 200" preserveAspectRatio="none" aria-hidden="true"></svg>
-                  <div id="ppoCursor"></div>
+            <div class="row ppo-toolbar">
+              <h3 id="ppoScope"></h3>
+              <label class="select">
+                <select id="ppoWindow" aria-label="Training update window">
+                  <option value="25">Last 25 updates</option>
+                  <option value="100" selected>Last 100 updates</option>
+                  <option value="all">All updates</option>
+                </select><i data-icon="chevron-down"></i>
+              </label>
+            </div>
+            <div class="ppo-grid">
+              <section id="ppoTrends" aria-labelledby="ppoFitnessTitle" hidden>
+                <div class="row">
+                  <h3 id="ppoFitnessTitle">Training trend</h3>
+                  <label class="select">
+                    <select id="ppoMetric" aria-label="Training trend metric">
+                      <option value="fitness">Fitness per game</option>
+                      <option value="clears">Act 1 win rate</option>
+                      <option value="act3">Act 3 reach rate</option>
+                      <option value="victories">Campaign win rate</option>
+                      <optgroup id="ppoDecisionOptions" label="Decisions"></optgroup>
+                      <option value="entropy">Entropy</option>
+                      <option value="kl">KL divergence</option>
+                      <option id="ppoLossOption" value="outcome_loss">Outcome log loss</option>
+                      <option value="value_loss">Value loss</option>
+                    </select><i data-icon="chevron-down"></i>
+                  </label>
                 </div>
-              </div>
-              <div id="ppoTicks" aria-hidden="true"></div>
-              <p id="ppoHelp">Hover, tap or use the arrow keys. The mean covers up to 10 updates ending at the selected point.</p>
-            </section>
-            <details open>
+                <div class="fitness-legend">
+                  <strong id="ppoRange"></strong>
+                  <span style="--tone:var(--sky)">Batch <b id="ppoScore"></b></span>
+                  <span style="--tone:var(--accent)">10-update mean <b id="ppoMean"></b></span>
+                </div>
+                <div class="species-axes">
+                  <div class="species-scale" id="ppoScale" aria-hidden="true"></div>
+                  <div id="ppoPlot" role="slider" tabindex="0" aria-label="Training fitness by update" aria-describedby="ppoHelp">
+                    <svg id="ppoLines" viewBox="0 0 1000 200" preserveAspectRatio="none" aria-hidden="true"></svg>
+                    <div id="ppoCursor"></div>
+                  </div>
+                </div>
+                <div id="ppoTicks" aria-hidden="true"></div>
+                <p id="ppoHelp">Hover, tap or use the arrow keys. The mean uses up to 10 displayed updates.</p>
+              </section>
+              <section id="ppoHoldoutPanel" aria-labelledby="ppoHoldoutTitle">
+                <h3 id="ppoHoldoutTitle">Held-out maps</h3>
+                <div id="ppoHeldOut"></div>
+                <p>Each line spans all evaluations for this model. Rates exclude invalid games. Each metric has its own scale.</p>
+              </section>
+            </div>
+            <div class="row ppo-toolbar">
+              <h3>Training breakdown</h3>
+              <span id="ppoSample"></span>
+            </div>
+            <div class="ppo-grid ppo-breakdown">
+              <section aria-labelledby="ppoStageTitle">
+                <h3 id="ppoStageTitle">Campaign progress</h3>
+                <div id="ppoStages"></div>
+              </section>
+              <section id="ppoChoicePanel" aria-labelledby="ppoChoiceTitle">
+                <h3 id="ppoChoiceTitle">Decisions in training</h3>
+                <div id="ppoChoices"></div>
+              </section>
+            </div>
+            <p id="ppoDeltaNote"></p>
+            <p id="ppoChoiceNote">Combat counts require a playable Defend. A possible finish uses one or two basic Strikes against a single enemy without active powers. Relics or card effects can change the result. Full HP heals count only when Smith was available.</p>
+            <details>
               <summary>Act 1 evaluation <span id="ppoEvaluation"></span></summary>
               <p id="ppoEvaluationNote"></p>
               <div id="ppoScores" class="generation-scroll" tabindex="0" hidden>
@@ -405,9 +454,9 @@
                 </table>
               </div>
             </details>
-            <details id="ppoCampaignPanel" open hidden>
+            <details id="ppoCampaignPanel" hidden>
               <summary>Full campaign evaluation <span id="ppoCampaignEvaluation"></span></summary>
-              <p>Every <span id="ppoCampaignInterval"></span> updates with expanded training, the frozen policy plays 100 separate unseen maps in V7 and V8 or 50 in earlier models
+              <p>Every <span id="ppoCampaignInterval"></span> updates with expanded training, the frozen policy plays a separate set of unseen maps
                 through the Act 3 boss or defeat. Invalid games are excluded from the win rate.</p>
               <div id="ppoCampaignScores" class="generation-scroll" tabindex="0" hidden>
                 <table aria-label="Frozen campaign evaluations">
@@ -418,8 +467,8 @@
                 </table>
               </div>
             </details>
-            <details id="ppoChecks" open hidden>
-              <summary>Combat choices <span id="ppoCheckUpdate"></span></summary>
+            <details id="ppoChecks" hidden>
+              <summary>Combat choices on fixed hands <span id="ppoCheckUpdate"></span></summary>
               <p id="ppoCheckChanges" hidden></p>
               <div id="ppoCheckScores" class="generation-scroll" tabindex="0" hidden>
                 <table aria-label="Mean action probabilities on fixed synthetic combat decisions">
@@ -442,13 +491,13 @@
                 Skips include treasure and reward groups left behind, excluding shops.
                 Fitness excludes the experimental bonus. Entropy measures how varied the policy's choices are.
                 KL estimates how much the policy changed in one update.
-                Compare outcome log loss within a model. V5 predicts three outcomes, V6 seven, V7 ten and V8 thirteen.</p>
+                Outcome log loss measures prediction error across the model's training targets.</p>
               <div class="generation-scroll" tabindex="0">
                 <table aria-label="Latest 25 training updates">
                   <thead><tr>
                     <th>Update</th><th>Fitness</th><th>Act 1 floor</th><th>Map revisits</th><th>Free relics taken</th>
                     <th>Skipped / offered</th><th>Relic bonus</th><th>Decisions</th><th>Steps</th>
-                    <th>Entropy</th><th>KL</th><th>Policy loss</th><th>Value loss</th><th>Retries</th>
+                    <th>Entropy</th><th>KL</th><th>Outcome loss</th><th>Policy loss</th><th>Value loss</th><th>Replacements / retries</th>
                   </tr></thead>
                   <tbody id="ppoHistory"></tbody>
                 </table>
@@ -691,19 +740,10 @@
       <form>
         <p id="trainingSummary"></p>
         <fieldset id="ppoSettings" hidden>
-          <legend>PPO settings</legend>
-          <label id="ppoAttentionSetting" hidden><input type="checkbox" id="ppoAttention" aria-describedby="ppoAttentionNote" />V5 attention model</label>
-          <p id="ppoAttentionNote" hidden>Train a larger network from scratch. It uses attention and learns to predict
-            outcomes alongside its decisions. Leave all model options unchecked for V4.</p>
-          <label id="ppoContextSetting" hidden><input type="checkbox" id="ppoContext" aria-describedby="ppoContextNote" /><span id="ppoContextLabel">V6 attention model</span></label>
-          <p id="ppoContextNote" hidden></p>
-          <label id="ppoCombatSetting" hidden><input type="checkbox" id="ppoCombat" aria-describedby="ppoCombatNote" /><span id="ppoCombatLabel">V7 combat attention</span></label>
-          <p id="ppoCombatNote" hidden></p>
-          <label id="ppoActionSetting" hidden><input type="checkbox" id="ppoAction" aria-describedby="ppoActionNote" /><span id="ppoActionLabel">V8 action outcomes</span></label>
-          <p id="ppoActionNote" hidden></p>
+          <legend>Training settings</legend>
           <label><input type="checkbox" id="ppoExtended" aria-describedby="ppoExtendedNote" />Expanded training</label>
-          <p id="ppoExtendedNote">Draw from 8,000 maps in V8, 2,000 in V7 or 500 in earlier models and revisit maps where the policy reached later acts.
-            Earlier choices get credit for outcomes further ahead. Turn off to use the original 20 maps.</p>
+          <p id="ppoExtendedNote">Draw 40 maps from a pool of 8,000, including up to 8 revisits to maps
+            that reached Act 3. Turn off to use the original 20 maps.</p>
           <label><input type="checkbox" id="ppoRelicBonus" aria-describedby="ppoRelicNote" />Experimental relic bonus</label>
           <p id="ppoRelicNote">Add 2 training points for each confirmed free relic pickup.
             Reported fitness stays unchanged. Leave off to learn from outcomes alone.</p>

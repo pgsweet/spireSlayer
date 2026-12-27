@@ -47,8 +47,8 @@ function fixture(status = 202) {
 
 function savedPpo() {
   return {
-    run_id: 91, update: 50, interval: 25, games_per_update: 40, blocked: false,
-    history: Array.from({ length: 50 }, (_, i) => ({ update: i + 1, games: 40 })),
+    run_id: 91, update: 50, action: true, interval: 25, games_per_update: 40, blocked: false,
+    history: Array.from({ length: 50 }, (_, i) => ({ update: i + 1, games: 40, action: true })),
     assessments: [
       { update: 25, valid: 50, wins: 38, bosses: 45, floor: 15.4, kills: 17, invalid: 0 },
       { update: 50, valid: 49, wins: 23, bosses: 43, floor: 15, kills: 16, invalid: 1 },
@@ -79,13 +79,35 @@ test("PPO snapshots stay selected across polls, including with no campaign champ
   livePlay.render(act);
   livePlay.select(25);
   simulator.data.ppo.update = 51;
-  simulator.data.ppo.history.push({ update: 51, games: 40 });
+  simulator.data.ppo.history.push({ update: 51, games: 40, action: true });
   livePlay.render(act);
   assert.equal($("#liveGeneration").value, 25);
   assert.deepEqual($("#liveGeneration").children.map((option) => option.value), [51, 50, 25]);
   assert.equal($("#liveModels").hidden, false);
   await livePlay.launch();
   assert.deepEqual(requests, [["/api/live/play", "POST", { run_id: 91, update: 25 }]]);
+});
+
+test("Live Play only offers saved V8 updates, including across the first upgrade", async () => {
+  const { $, livePlay, act, simulator, requests } = fixture();
+  const learner = simulator.data.ppo = savedPpo();
+  learner.action = false;
+  for (const row of learner.history) delete row.action;
+  livePlay.render(act);
+  assert.equal($("#livePpo").ariaPressed, "true");
+  assert.match($("#liveEmpty").textContent, /V8/);
+  assert.equal($("#liveLaunch").disabled, true);
+  learner.action = true;
+  livePlay.render(act);
+  assert.equal($("#liveLaunch").disabled, true);
+  learner.history.push({ update: 51, games: 40, action: true });
+  learner.update++;
+  livePlay.render(act);
+  assert.deepEqual($("#liveGeneration").children.map((o) => o.value), [51]);
+  assert.equal($("#liveGeneration").value, 51);
+  livePlay.select(50);
+  await livePlay.launch();
+  assert.deepEqual(requests, []);
 });
 
 test("The source switch keeps PPO updates separate from campaign generations", async () => {
@@ -107,13 +129,13 @@ test("An unassessed latest PPO actor can launch but an expired selection cannot"
   const { $, livePlay, act, simulator, requests } = fixture();
   const ppo = simulator.data.ppo = savedPpo();
   ppo.update = 51;
-  ppo.history.push({ update: 51, games: 40 });
+  ppo.history.push({ update: 51, games: 40, action: true });
   livePlay.render(act);
   assert.equal($("#liveGeneration").value, 51);
   assert.equal($("#liveLaunch").disabled, false);
   assert.ok(!$("#liveStats").children.some((node) => node.textContent === "23 / 49"));
   ppo.update = 52;
-  ppo.history.push({ update: 52, games: 40 });
+  ppo.history.push({ update: 52, games: 40, action: true });
   await livePlay.launch();
   livePlay.render(act);
   assert.equal($("#liveLaunch").disabled, true);

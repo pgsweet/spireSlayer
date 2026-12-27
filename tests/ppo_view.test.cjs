@@ -41,6 +41,8 @@ function fixture(state = {}, response = { ok: true }) {
   simulator.data = {
     busy: false, act: { run_id: 1, generation: 3, limit: 1000 },
     ppo: { run_id: 0, update: 0, target: 0, limit: 2500, interval: 25, games_per_update: 40,
+      extended: false, relic_bonus: false, campaign_interval: 100, campaign_assessments: [],
+      attention: false, context: false, combat: false, action: false,
       status: "ready", cancelling: false, blocked: false, history: [], assessments: [], ...state },
   };
   actView.render = () => {};
@@ -62,11 +64,13 @@ test("PPO starts from a dedicated dialog and posts only PPO options", async () =
   $("#startPpo").onclick();
   assert.equal($("#trainingUnit").textContent, "Updates");
   assert.equal($("#campaignSettings").hidden, true);
-  assert.equal($("#ppoSettings").hidden, true);
+  assert.equal($("#ppoSettings").hidden, false);
+  assert.match($("#trainingLaunchTitle").textContent, /New V8/);
   assert.equal($("#trainingGenerations").valueAsNumber, 100);
   assert.match($("#trainingPreview").textContent, /4,000 .*200 /);
   await submit();
-  assert.deepEqual(requests, [["POST", "/api/ppo-training", { update: 0, run_id: 0, fresh: true, updates: 100 }]]);
+  assert.deepEqual(requests, [["POST", "/api/ppo-training", { update: 0, run_id: 0, fresh: true, updates: 100,
+    extended: true, relic_bonus: false, action: true }]]);
   assert.equal($("#startPpo").disabled, true);
   assert.equal($("#trainingLaunch").open, false);
 });
@@ -74,153 +78,93 @@ test("PPO starts from a dedicated dialog and posts only PPO options", async () =
 function extendedRun(extra = {}) {
   const update = extra.update ?? 500;
   return { update, run_id: 9, status: "completed", extended: true, relic_bonus: false, campaign_interval: 100,
+    attention: true, context: true, combat: true, action: true,
     history: [{ update, fitness: 200, games: 40, floor: 12, bosses: 33, clears: 28, act3: 3, victories: 1,
+      action: extra.action ?? true, combat: extra.combat ?? true,
       decisions: 6000, steps: 9000, retries: 0, entropy: 0.6, kl: 0.001, policy_loss: -0.02, value_loss: 0.1,
       extended: true, relic_bonus: false, pickups: 80, curriculum: 8, relic_offered: 97, relic_skipped: 5 }],
     assessments: [{ update, valid: 50, invalid: 0, wins: 35, bosses: 45, floor: 15, kills: 18 }],
     campaign_assessments: [], ...extra };
 }
 
-test("V5 is opt-in for a fresh PPO run and hidden on older servers", async () => {
-  for (const [attention, select] of [[undefined, true], [false, false], [false, true], [true, true]]) {
-    const { $, requests, submit } = fixture({ extended: false, relic_bonus: false,
-      campaign_interval: 100, campaign_assessments: [], attention });
-    $("#startPpo").onclick();
-    assert.equal($("#ppoAttentionSetting").hidden, attention === undefined);
-    assert.equal($("#ppoAttentionNote").hidden, attention === undefined);
-    assert.equal($("#ppoAttention").checked, false);
-    $("#ppoAttention").checked = select;
-    await submit();
-    const options = { update: 0, run_id: 0, fresh: true, updates: 100, extended: true, relic_bonus: false };
-    if (attention !== undefined && select) options.attention = true;
-    assert.deepEqual(requests, [["POST", "/api/ppo-training", options]]);
-  }
+test("The V8 launcher has no older model choices or opt-in switch", () => {
+  const html = readFileSync(require.resolve("../src/web/index.html"), "utf8");
+  const settings = html.match(/<fieldset id="ppoSettings"[\s\S]*?<\/fieldset>/)[0];
+  assert.doesNotMatch(settings, /ppo(Attention|Context|Combat|Action)|V[4-7]/);
+  assert.deepEqual([...settings.matchAll(/<input.*?id="(.*?)"/g)].map((m) => m[1]),
+    ["ppoExtended", "ppoRelicBonus"]);
 });
 
-test("A new PPO run resets the model choice and Continue keeps the saved architecture", async () => {
-  for (const attention of [false, true]) {
-    const { $, requests, submit } = fixture(extendedRun({ attention }));
-    assert.match($("#ppoConfig").textContent, attention ? /V5 attention/ : /V4/);
+test("A server without V8 support disables training, but preserves stop and final evaluation", async () => {
+  for (const update of [0, 500]) {
+    const state = update ? extendedRun({ action: undefined }) : { action: undefined };
+    const { $, requests, submit } = fixture(state);
+    assert.equal($("#startPpo").disabled, true);
+    assert.equal($("#newPpo").disabled, true);
+    assert.match($("#ppoLaunchNote").textContent, /restart.*V8/i);
+    $("#startPpo").onclick();
     $("#newPpo").onclick();
-    assert.equal($("#ppoAttentionSetting").hidden, false);
-    assert.equal($("#ppoAttention").checked, false);
-    $("#ppoAttention").checked = true;
-    $("#trainingLaunch").close();
-    $("#startPpo").onclick();
-    assert.equal($("#ppoAttentionSetting").hidden, true);
-    assert.equal($("#ppoAttentionNote").hidden, true);
-    assert.match($("#trainingSummary").textContent, attention ? /V5 attention/ : /V4/);
-    $("#ppoAttention").checked = true;
+    assert.ok(!$("#trainingLaunch").open);
     await submit();
-    assert.deepEqual(requests[0][2], { update: 500, run_id: 9, fresh: false, updates: 100,
-      extended: true, relic_bonus: false });
+    assert.deepEqual(requests, []);
+  }
+  const job = fixture(extendedRun({ status: "running", action: undefined }));
+  assert.equal(job.$("#startPpo").disabled, false);
+  await job.$("#startPpo").onclick();
+  assert.deepEqual(job.requests[0], ["POST", "/api/ppo-training/cancel", { update: 500, run_id: 9 }]);
+});
+
+test("Checkpoints before combat attention are viewable and can only start fresh V8 training", async () => {
+  for (const [attention, context] of [[false, false], [true, false], [true, true]]) {
+    const { $, requests, submit } = fixture(extendedRun({ attention, context, combat: false, action: false }));
+    assert.equal($("#ppoResults").hidden, false);
+    assert.equal($("#startPpo").hidden, true);
+    assert.equal($("#newPpo").hidden, false);
+    assert.equal($("#newPpo").disabled, false);
+    assert.match($("#ppoLaunchNote").textContent, /new V8 run/i);
+    $("#startPpo").onclick();
+    assert.ok(!$("#trainingLaunch").open);
+    $("#newPpo").onclick();
+    assert.match($("#trainingSummary").textContent, /Earlier runs stay on disk/);
+    assert.match($("#trainingPreview").textContent, /4,000 training games.*100 full campaign/);
+    await submit();
+    assert.deepEqual(requests[0][2], { update: 500, run_id: 9, fresh: true, updates: 100,
+      extended: true, relic_bonus: false, action: true });
   }
 });
 
-test("Continue offers an explicit upgrade only for V5, and V6 resumes without switching models", async () => {
-  for (const [attention, context, upgrade] of [[true, false, true], [false, false, false],
-    [true, true, false], [true, undefined, false]]) {
-    const { $, requests, submit } = fixture(extendedRun({ attention, context }));
+test("Continue upgrades a combat checkpoint once and resumes a V8 checkpoint unchanged", async () => {
+  for (const action of [false, true]) {
+    const { $, requests, submit } = fixture(extendedRun({ action }));
+    assert.equal($("#startPpo").hidden, false);
+    assert.equal($("#startPpo").disabled, false);
+    assert.match($("#startPpo").innerHTML, action ? /Continue/ : /Upgrade to V8/);
     $("#startPpo").onclick();
-    assert.equal($("#ppoContextSetting").hidden, !upgrade);
-    assert.equal($("#ppoContext").checked, false);
-    if (upgrade) assert.match($("#ppoContextNote").textContent, /first save/);
-    if (context) assert.match($("#ppoConfig").textContent, /V6 attention.*16 later-act/);
-    $("#ppoContext").checked = true;
-    await submit();
-    assert.deepEqual(requests[0][2], { update: 500, run_id: 9, fresh: false, updates: 100,
-      extended: true, relic_bonus: false, ...(upgrade ? { context: true } : {}) });
-  }
-});
-
-test("Only V6 can upgrade to V7, and pending campaign panels keep their old size", async () => {
-  for (const [context, combat, offered] of [[false, false, false], [true, false, true],
-    [true, true, false], [true, undefined, false]]) {
-    const { $, requests, submit } = fixture(extendedRun({ attention: true, context, combat, update: 1000 }));
-    $("#startPpo").onclick();
-    assert.equal($("#ppoCombatSetting").hidden, !offered);
-    assert.equal($("#ppoCombat").checked, false);
-    if (offered) {
-      assert.match($("#trainingPreview").textContent, /100 full campaign/);
-      $("#ppoCombat").checked = true;
-      $("#ppoCombat").onchange();
-      assert.match($("#trainingPreview").textContent, /150 full campaign/);
+    if (action) {
+      assert.match($("#trainingSummary").textContent, /Resume.*V8.*500/);
+      assert.match($("#ppoConfig").textContent, /V8.*8,000.*8 Act 3/);
+    } else {
+      assert.match($("#trainingSummary").textContent, /weights.*optimizer.*first save/);
+      assert.match($("#confirmTraining").textContent, /Upgrade/);
     }
-    if (combat) assert.match($("#ppoConfig").textContent, /V7 combat attention.*2,000.*8 Act 3/);
-    await submit();
-    assert.deepEqual(requests[0][2], { update: 1000, run_id: 9, fresh: false, updates: 100,
-      extended: true, relic_bonus: false, ...(offered ? { combat: true } : {}) });
-  }
-});
-
-test("New V7 model selection is exclusive and the dashboard distinguishes counts from estimates", async () => {
-  const state = extendedRun({ attention: true, context: true, combat: true });
-  state.history[0].behavior = { lethal_defend: 2, strike_lethal: 3, gold_take: 9, gold_skip: 1,
-    cheese_search: 1, cheese_gorge: 2, no_attack_defend: 0, no_attack: 4, full_hp_rest: 0, full_hp_rest_site: 0 };
-  const { $, requests, submit } = fixture(state);
-  assert.match($("#ppoBehavior").textContent, /possible Strike finishes 2 \/ 3.*Gold taken \/ skipped 9 \/ 1/);
-  $("#newPpo").onclick();
-  $("#ppoContext").checked = true;
-  $("#ppoCombat").checked = true;
-  $("#ppoCombat").onchange();
-  assert.equal($("#ppoContext").checked, false);
-  assert.match($("#trainingPreview").textContent, /4,000 training games.*100 full campaign/);
-  await submit();
-  assert.deepEqual(requests[0][2], { update: 500, run_id: 9, fresh: true, updates: 100,
-    extended: true, relic_bonus: false, combat: true });
-});
-
-test("New V6 run resets stale model selections and keeps the 40-game budget", async () => {
-  const { $, requests, submit } = fixture(extendedRun({ attention: true, context: true }));
-  $("#newPpo").onclick();
-  assert.equal($("#ppoContextSetting").hidden, false);
-  $("#ppoAttention").checked = true;
-  $("#ppoContext").checked = true;
-  $("#ppoContext").onchange();
-  assert.equal($("#ppoAttention").checked, false);
-  assert.match($("#trainingPreview").textContent, /4,000 training games/);
-  await submit();
-  assert.deepEqual(requests[0][2], { update: 500, run_id: 9, fresh: true, updates: 100,
-    extended: true, relic_bonus: false, context: true });
-});
-
-test("Only V7 can opt in to the one-way V8 upgrade, and V8 resumes unchanged", async () => {
-  for (const [combat, action, offered] of [[false, false, false], [true, undefined, false],
-    [true, false, true], [true, true, false]]) {
-    const { $, requests, submit } = fixture(extendedRun({ attention: true, context: true, combat, action }));
-    $("#startPpo").onclick();
-    assert.equal($("#ppoActionSetting").hidden, !offered);
-    assert.equal($("#ppoAction").checked, false);
-    if (offered) {
-      assert.equal($("#ppoActionLabel").textContent, "Upgrade to V8");
-      assert.match($("#ppoActionNote").textContent, /first save/);
-    }
-    if (action) assert.match($("#ppoConfig").textContent, /V8.*8,000.*8 Act 3/);
-    $("#ppoAction").checked = true;
+    assert.match($("#trainingPreview").textContent, /4,000 training games.*200 full campaign/);
     await submit();
     assert.deepEqual(requests[0][2], { update: 500, run_id: 9, fresh: false, updates: 100,
-      extended: true, relic_bonus: false, ...(offered ? { action: true } : {}) });
+      extended: true, relic_bonus: false, ...(action ? {} : { action: true }) });
   }
 });
 
-test("Fresh V8 is exclusive, budgets 100 campaigns and rejects a server capability change", async () => {
-  const state = extendedRun({ attention: true, context: true, combat: true, action: false });
-  const { $, requests, submit, simulator } = fixture(state);
+test("Fresh V8 always requests the V8 model and rejects a server capability change", async () => {
+  const { $, requests, submit, simulator } = fixture(extendedRun());
   $("#newPpo").onclick();
-  assert.equal($("#ppoActionSetting").hidden, false);
-  $("#ppoCombat").checked = true;
-  $("#ppoAction").checked = true;
-  $("#ppoAction").onchange();
-  assert.equal($("#ppoCombat").checked, false);
   assert.match($("#trainingPreview").textContent, /4,000 training games.*100 full campaign/);
-  simulator.data.ppo = { ...simulator.data.ppo, action: true };
+  simulator.data.ppo = { ...simulator.data.ppo, action: undefined };
   await submit();
   assert.equal(requests.length, 0);
   assert.match($("#trainingNotice").textContent, /checkpoint changed/);
   $("#trainingLaunch").close();
+  simulator.data.ppo = { ...simulator.data.ppo, action: true };
   $("#newPpo").onclick();
-  assert.equal($("#ppoAction").checked, false);
-  $("#ppoAction").checked = true;
   await submit();
   assert.deepEqual(requests[0][2], { update: 500, run_id: 9, fresh: true, updates: 100,
     extended: true, relic_bonus: false, action: true });
@@ -243,7 +187,7 @@ test("Combat checks compare paired choices across saved assessments, including a
   assert.equal(rows.length, 2);
   assert.deepEqual(rows[0].children.map((c) => c.textContent),
     ["1525", "80.0%", "0.0%", "45.0%", "31.0%", "30.6%", "+0.40", "50.0%", "20.0%"]);
-  assert.equal(rows[1].children[0].textContent, "1500 · V7");
+  assert.equal(rows[1].children[0].textContent, "1500 · Baseline");
   simulator.data.ppo.assessments.push({ ...latest, update: 1550,
     probe: { ...probe, defend_defend: .51, strike_exact: .36 } });
   simulator.render();
@@ -251,7 +195,7 @@ test("Combat checks compare paired choices across saved assessments, including a
 });
 
 test("Original PPO reports omit V8 checks and the first fresh result has no invented change", () => {
-  assert.equal(fixture(extendedRun()).$("#ppoChecks").hidden, true);
+  assert.equal(fixture(extendedRun({ action: false })).$("#ppoChecks").hidden, true);
   const state = extendedRun({ attention: true, context: true, combat: true, action: true });
   state.assessments[0].probe = { defend_attack: .65, defend_buff: .43, defend_defend: .12,
     strike_exact: 0, strike_short: 0, two_exact: .8, two_short: .7 };
@@ -261,14 +205,14 @@ test("Original PPO reports omit V8 checks and the first fresh result has no inve
   assert.equal($("#ppoCheckChanges").hidden, true);
   assert.equal($("#ppoCheckRows").children.length, 1);
   assert.match($("#ppoBehavior").textContent, /without an attack 3 \/ 4 \(75.0%\)/);
+  assert.match($("#ppoBehavior").textContent, /Gold taken \/ skipped 2 \/ 1/);
   assert.doesNotMatch($("#ppoBehavior").textContent, /NaN|Infinity|Cheese/);
 });
 
-test("A server change while choosing an attention model requires a fresh dialog", async () => {
-  const { $, simulator, requests, submit } = fixture(extendedRun({ attention: false }));
-  $("#newPpo").onclick();
-  $("#ppoAttention").checked = true;
-  simulator.data.ppo = extendedRun();
+test("A checkpoint transition during the upgrade requires a new preview", async () => {
+  const { $, simulator, requests, submit } = fixture(extendedRun({ action: false }));
+  $("#startPpo").onclick();
+  simulator.data.ppo = { ...simulator.data.ppo, action: true };
   await submit();
   assert.match($("#trainingNotice").textContent, /checkpoint changed/);
   assert.equal(requests.length, 0);
@@ -286,34 +230,16 @@ test("PPO shows the latest outcome log loss including zero and omits missing val
   }
 });
 
-test("A legacy PPO checkpoint offers 1,000 more updates and budgets both future evaluations", async () => {
-  const saved = extendedRun({ extended: false });
-  delete saved.history[0].extended;
-  const { $, requests, submit } = fixture(saved);
+test("PPO caps the remaining budget and starts fresh without inheriting pending evaluations or bonuses", () => {
+  const { $ } = fixture(extendedRun({ update: 2475, assessments: [], relic_bonus: true }));
   assert.equal($("#ppoHistory").children[0].children[5].textContent, "5 / 97");
   $("#startPpo").onclick();
-  assert.equal($("#ppoSettings").hidden, false);
-  assert.equal($("#ppoExtended").checked, true);
-  assert.equal($("#ppoRelicBonus").checked, false);
-  assert.equal($("#trainingGenerations").valueAsNumber, 1000);
-  assert.equal($("#trainingTarget").textContent, "Target: 1500");
-  assert.match($("#trainingPreview").textContent, /40,000 training games.*2,000 Act 1.*500 full campaign/);
-  await submit();
-  assert.deepEqual(requests[0][2], { update: 500, run_id: 9, fresh: false, updates: 1000,
-    extended: true, relic_bonus: false });
-});
-
-test("PPO respects the remaining budget and starts a fresh run without inheriting a pending evaluation", () => {
-  const legacy = extendedRun({ update: 2475, extended: false });
-  delete legacy.history[0].extended;
-  const { $ } = fixture(legacy);
-  $("#startPpo").onclick();
   assert.equal($("#trainingGenerations").valueAsNumber, 25);
-  assert.match($("#trainingPreview").textContent, /1,000 training games.*50 Act 1.*50 full campaign/);
-  const fresh = fixture(extendedRun({ update: 2500, assessments: [], relic_bonus: true }));
-  fresh.$("#newPpo").onclick();
-  assert.equal(fresh.$("#ppoRelicBonus").checked, false);
-  assert.match(fresh.$("#trainingPreview").textContent, /4,000 training games.*200 Act 1.*50 full campaign/);
+  assert.match($("#trainingPreview").textContent, /1,000 training games.*100 Act 1.*100 full campaign/);
+  $("#trainingLaunch").close();
+  $("#newPpo").onclick();
+  assert.equal($("#ppoRelicBonus").checked, false);
+  assert.match($("#trainingPreview").textContent, /4,000 training games.*200 Act 1.*100 full campaign/);
 });
 
 test("PPO relic bonus is opt-in and unavailable outside expanded training", async () => {
@@ -327,10 +253,10 @@ test("PPO relic bonus is opt-in and unavailable outside expanded training", asyn
     $("#ppoExtended").checked = enabled;
     $("#ppoExtended").onchange();
     assert.equal($("#ppoRelicBonus").disabled, !enabled);
-    assert.match($("#trainingPreview").textContent, enabled ? /50 full campaign/ : /0 full campaign/);
+    assert.match($("#trainingPreview").textContent, enabled ? /100 full campaign/ : /0 full campaign/);
     await submit();
     assert.deepEqual(requests[0][2], { update: 0, run_id: 0, fresh: true, updates: 100,
-      extended: enabled, relic_bonus: enabled });
+      extended: enabled, relic_bonus: enabled, action: true });
   }
 });
 
@@ -342,8 +268,8 @@ test("PPO restores settings and invalidates a launch if pending evaluation repor
   $("#startPpo").onclick();
   assert.equal($("#ppoRelicBonus").checked, true);
   assert.equal($("#trainingGenerations").valueAsNumber, 100);
-  assert.match($("#trainingPreview").textContent, /250 Act 1.*100 full campaign/);
-  simulator.data.ppo = { ...saved, campaign_assessments: [
+  assert.match($("#trainingPreview").textContent, /250 Act 1.*200 full campaign/);
+  simulator.data.ppo = { ...simulator.data.ppo, ...saved, campaign_assessments: [
     { update: 2400, valid: 47, invalid: 3, clears: 35, act3: 5, victories: 2 },
   ] };
   simulator.render();
@@ -391,7 +317,7 @@ test("No valid campaigns is distinct from no wins, and a saved 20-map setting st
 });
 
 test("PPO continuation counts pending evaluations and rejects a stale checkpoint", async () => {
-  const { $, simulator, requests, submit } = fixture({ run_id: 3, update: 25, status: "cancelled" });
+  const { $, simulator, requests, submit } = fixture(extendedRun({ run_id: 3, update: 25, assessments: [], status: "cancelled" }));
   $("#startPpo").onclick();
   const input = $("#trainingGenerations");
   assert.equal(input.max, 2475);
@@ -408,7 +334,7 @@ test("PPO continuation counts pending evaluations and rejects a stale checkpoint
   input.oninput();
   assert.match($("#trainingPreview").textContent, /960 .*50 /);
   await submit();
-  assert.deepEqual(requests[0][2], { update: 26, run_id: 3, fresh: false, updates: 24 });
+  assert.deepEqual(requests[0][2], { update: 26, run_id: 3, fresh: false, updates: 24, extended: true, relic_bonus: false });
 });
 
 test("PPO respects the job slot, update limit and campaign fallback", () => {
@@ -434,7 +360,8 @@ test("PPO respects the job slot, update limit and campaign fallback", () => {
 });
 
 test("Only a missing final evaluation can run with zero additional updates", async () => {
-  const { $, requests } = fixture({ update: 2500, run_id: 3, status: "cancelled", assessments: [{ update: 2475 }] });
+  const { $, requests } = fixture({ update: 2500, run_id: 3, status: "cancelled", assessments: [{ update: 2475 }],
+    action: undefined, extended: undefined });
   assert.equal($("#startPpo").disabled, false);
   assert.match($("#startPpo").innerHTML, /evaluation/);
   await $("#startPpo").onclick();
@@ -487,4 +414,74 @@ test("Fitness trend uses points, a trailing ten-update mean and a keyboard curso
   assert.equal($("#ppoAssessments").children[0].children.at(-1).textContent, "2");
   assert.equal($("#ppoHistory").children[0].children[0].textContent, "11");
   assert.equal(history[0].update, 1);
+});
+
+test("Training rates pool opportunities, compare equal windows and isolate the first V8 update", () => {
+  const run = extendedRun({ update: 151 });
+  const history = Array.from({ length: 151 }, (_, i) => ({
+    ...run.history[0], update: i + 1, action: i > 0, fitness: i ? 100 : 999,
+    outcome_loss: i / 1000, replacements: i % 2,
+    behavior: { no_attack: i === 150 ? 76 : 1, no_attack_defend: i === 150 ? 2 : 0,
+      strike_lethal: 0, lethal_defend: 0, lethal_strike: 0, full_hp_rest_site: 1,
+      full_hp_rest: 0, gold_take: 1, gold_skip: 3 },
+  }));
+  const { $, simulator } = fixture({ ...run, history });
+  const text = (id) => $(id).children.map((row) => row.children.map((c) => c.textContent).join(" ")).join(" ");
+  assert.equal($("#ppoPlot")["aria-valuemin"], "52");
+  $("#ppoWindow").value = "25";
+  $("#ppoWindow").onchange();
+  assert.match(text("#ppoChoices"), /2 \/ 100 2.0% \+2.0 pp/);
+  assert.match(text("#ppoChoices"), /Defend with a possible finish — — —/);
+  assert.match(text("#ppoChoices"), /Gold taken 25 \/ 100 25.0%/);
+  assert.match(text("#ppoStages"), /25 \/ 1,000 2.5%/);
+  assert.match($("#ppoSample").textContent, /127–151.*1,000.*12 replacements/);
+  $("#ppoMetric").value = "no_attack_defend";
+  $("#ppoMetric").onchange();
+  assert.equal($("#ppoScore").textContent, "2.6%");
+  assert.equal($("#ppoMean").textContent, "2.4%"); // 2 / (76 + 9), not the mean of 10 percentages
+  $("#ppoMetric").value = "lethal_defend";
+  $("#ppoMetric").onchange();
+  assert.equal($("#ppoScore").textContent, "—");
+  assert.equal($("#ppoMean").textContent, "—");
+  assert.doesNotMatch($("#ppoLines").innerHTML, /NaN|Infinity|undefined/);
+  $("#ppoMetric").value = "gold_take";
+  $("#ppoMetric").onchange();
+  assert.equal($("#ppoMean").textContent, "25.0%");
+  $("#ppoMetric").value = "outcome_loss";
+  $("#ppoMetric").onchange();
+  assert.equal($("#ppoMean").textContent, "0.1455");
+  $("#ppoWindow").value = "all";
+  $("#ppoWindow").onchange();
+  assert.equal($("#ppoPlot")["aria-valuemin"], "2");
+  $("#ppoPlot").onkeydown({ key: "Home", preventDefault() {} });
+  assert.equal($("#ppoMean").textContent, "0.0010");
+  simulator.data.ppo.history = history.slice(0, 2);
+  simulator.data.ppo.update = 2;
+  simulator.render();
+  assert.equal($("#ppoTrends").hidden, true);
+  assert.equal($("#ppoHistory").children.length, 1);
+  assert.match($("#ppoSample").textContent, /40 games/);
+});
+
+test("Held-out trend keeps invalid panels as gaps, distinguishes zero wins and excludes older models", () => {
+  const run = extendedRun({ update: 400 });
+  const history = [100, 200, 300, 400].map((update) => ({ ...run.history[0], update, action: update > 100 }));
+  const campaign_assessments = history.map(({ update }) => ({
+    update, valid: update === 300 ? 0 : 98, invalid: update === 300 ? 100 : 2,
+    clears: 0, act3: 0, victories: update <= 200 ? 2 : 0,
+  }));
+  const { $, simulator } = fixture({ ...run, history, campaign_assessments });
+  const wins = () => $("#ppoHeldOut").children.at(-1).children;
+  assert.match(wins()[1].innerHTML, /<circle/);
+  assert.doesNotMatch(wins()[1].innerHTML, /NaN|Infinity|<line /);
+  assert.equal(wins()[2].textContent, "0.0%");
+  assert.match(wins()[3].textContent, /0 \/ 98.*2 invalid.*400/);
+  simulator.data.ppo.campaign_assessments = campaign_assessments.slice(0, 3);
+  simulator.render();
+  assert.equal(wins()[2].textContent, "—");
+  assert.match(wins()[3].textContent, /100 invalid/);
+  simulator.data.ppo.campaign_assessments = campaign_assessments.slice(0, 1);
+  simulator.render();
+  assert.equal(wins()[2].textContent, "—");
+  assert.doesNotMatch(wins()[3].textContent, /2 \/ 98/);
 });

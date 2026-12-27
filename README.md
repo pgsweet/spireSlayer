@@ -11,8 +11,8 @@ combat screen. This screenshot reader sends no game input.
 The separate [Spire Observer campaign pilot](live/README.md) uses a
 frozen model for solo Ironclad decisions. On the game PC, open
 [Live Play](http://127.0.0.1:8766/#live) and click **Launch game**.
-It defaults to the latest saved PPO update when available. You can also
-pick an earlier PPO checkpoint or switch to **Campaign** for the top ten
+The PPO tab lists only V8 and defaults to its latest saved update. You can
+pick an earlier evaluated V8 checkpoint or switch to **Campaign** for the top ten
 champions. Keep the server running during play. The standalone
 `live\Play.cmd` keeps its Campaign default.
 Start a Standard Ascension 0 run and press F8 at the opening. F8 pauses
@@ -44,8 +44,8 @@ py -m venv .venv
 ## Three-act training
 
 Open [Simulator](http://127.0.0.1:8766/#simulator) using the
-[Windows simulator setup](#simulator-benchmark). **Campaign** is the default.
-For a single reinforcement learner, choose [**PPO**](#ppo-training).
+[Windows simulator setup](#simulator-benchmark). Choose **Campaign** for
+population training. [**PPO V8**](#ppo-training) trains a single policy.
 Choose **Start training** or **New run** for 25, 50 or 100 Ironclad A0 networks.
 **Continue** uses the saved offspring and original training settings. Enter
 up to 1,000 generations total per run. Allow space for the full offspring
@@ -236,21 +236,17 @@ with 8 HP remaining. This was reproduced in isolation, not in the live game.
 
 ### PPO training
 
-Open [Simulator](http://127.0.0.1:8766/#simulator), select **PPO** and
-choose **Start training** for a new learner. The default 100 expanded
-updates run 4,000 training games, 50 full campaign evaluations
-and 200 Act 1 evaluation games before any retries. This starts one new
-Ironclad A0 policy. It leaves the **Campaign** population available to
-continue. Once training stops, **Live Play** can use the latest saved
-update or any earlier evaluated update from the current PPO run. It lists
-updates newest first and keeps the selected weights fixed during play.
+Open [Simulator](http://127.0.0.1:8766/#simulator). **PPO V8** is the default
+when idle. Choose **Start training** for a first run, **Upgrade to V8** for
+a saved V7 learner or **Continue** for V8. **New V8 run** starts from scratch.
+Versions before V7 cannot upgrade directly. The dashboard leaves the
+separate Campaign population alone. **Live Play** lists the latest V8
+update and evaluated V8 updates in the current run, newest first.
 
-Use **Continue** to keep the saved policy and optimizer. The first
-continuation from an older checkpoint offers 1,000 additional updates.
-**Expanded training** draws 40 distinct maps per update. V4 and V5 draw
-at least 30 from a pool of 500 new seeds. Up to ten revisit training maps
-where the learner reached later acts in the last 25 updates, including
-up to five slots reserved for Act 3 practice. All campaigns start at Neow.
+The default 100 expanded updates starting at a multiple of 100 run 4,000
+training games, 100 campaign evaluation games and 200 Act 1 evaluation
+games before retries. **Expanded training** draws 40 distinct maps per
+update from 8,000, with up to eight Act 3 revisits. All campaigns start at Neow.
 If a native worker fails, only that slot retries on up to seven reserved
 maps. The policy stays fixed until 40 complete campaigns pass validation.
 Turning expanded training off restores two games on each of the original
@@ -263,30 +259,35 @@ credits noncombat choices across intervening fights. The optional relic
 experiment adds two points to the learning target for a confirmed
 skippable relic pickup. It defaults off and leaves reported fitness unchanged.
 
-**Training fitness** shows how the policy played while collecting each
-batch, before learning from it. **Act 1 evaluation** tests the newly
-saved policy every 25 updates on the same 50 held-out maps. Compare wins,
+**Training trend** shows fitness, progression, decision rates or learning
+metrics for the last 25, last 100 or all updates of the current model. Batch outcomes precede the
+learning step. **Training breakdown** pools counts over the same window and
+compares against the previous full window in percentage points. **Held-out
+maps** spans all checks for this model. A gap means no valid games. The
+pre-upgrade view gives way to V8 data after its first save.
+
+**Act 1 evaluation** tests the newly saved policy every 25 updates on the
+same 50 held-out maps. Compare wins,
 bosses reached and average floor across these evaluations. Invalid games
 are reported separately. Every 100th expanded update also tests 100
-separate full campaigns in V7 and V8 (50 in earlier models) through death or the Act 3 boss. Evaluation
+separate full campaigns through death or the Act 3 boss. Evaluation
 never updates or selects the policy or supplies curriculum maps.
 
 **Stop** keeps the last complete update. **Continue** restores the policy,
 value estimator and optimizer from `runs/simulator-dashboard/ppo-training.sqlite3`.
 An interrupted assessment runs before the next batch. At the 2,500-update
 limit, **Run evaluation** can finish a missing final assessment.
-**New run** changes the resumable PPO run only after its first save.
+**New V8 run** changes the resumable PPO run only after its first save.
 Earlier PPO runs stay on disk. Restarting the dashboard never starts training.
 
 #### V8 action outcomes
 
-With a saved V7 learner, use **Simulator → PPO → Continue → Upgrade to V8**.
+With a saved V7 learner, use **Simulator → PPO V8 → Upgrade to V8**.
 Leave **Expanded training** checked and **Experimental relic bonus** off.
 Enter 100 additional updates for a first measurement. That gives 4,000
 training games, four 50-map Act 1 checks and one 100-map campaign check.
-Leaving the upgrade unchecked continues V7. The first successful V8 save
-upgrades the resumable model in place. Earlier evaluated actors remain
-available for Live Play. **New run → V8 action outcomes** starts from scratch.
+**Upgrade and train** starts the migration. The first successful V8 save
+upgrades the resumable model in place. Earlier evaluated actors stay on disk.
 
 The upgrade preserves the V7 policy, value predictions and Adam history.
 V8 gives small changes in visible HP, block, energy, costs and enemy
@@ -316,12 +317,7 @@ Each version uses its own expanded schedule.
 
 #### V7 combat attention
 
-Choose **Simulator → PPO → Continue → Upgrade to V7** on a V6 learner.
-Keep **Expanded training** checked and **Experimental relic bonus** off
-for the outcome-only experiment. Leaving the upgrade unchecked keeps V6.
-The first successful V7 save upgrades the resumable learner in place.
-Earlier evaluated actors remain available in Live Play. **New run → V7
-combat attention** starts from scratch.
+This historical architecture can be upgraded to V8 through the dashboard.
 
 The upgrade preserves the V6 action probabilities, value predictions,
 optimizer step and moments. The new layers learn how individual cards,
@@ -336,7 +332,7 @@ The other slots sample the remaining pool uniformly. Every 100 expanded
 updates cost 4,000 training games, 200 Act 1 tests and 100 campaign tests
 before any retries.
 
-The dashboard summarizes up to 25 recent V7 updates. A possible Strike
+In the training breakdown, a possible Strike
 finish means one or two legal basic Strikes appear affordable and their
 printed damage covers a lone enemy's HP and block. The check requires
 Defend to be legal and excludes active powers. Relics, card triggers and
@@ -355,16 +351,10 @@ access and cold versus reused trajectories.
 
 #### V6 attention
 
-To continue a V5 learner, choose **Simulator → PPO → Continue → Upgrade to V6**.
-Keep **Expanded training** on and the relic bonus off for the later-act
-schedule and outcome-only learning. Enter the number of additional updates.
-Leave the upgrade unchecked to keep V5. To start V6 from scratch, select
-**New run → V6 attention model**.
-
-The upgrade copies V5's weights, value estimates, optimizer step and Adam
-history. New weights start at zero so the initial decisions stay the same.
+The historical V6 upgrade copies V5's weights, value estimates, optimizer
+step and Adam history. New weights start at zero so the initial decisions stay the same.
 The first successful save makes V6 the resumable model for this run. Earlier
-assessed V5 actors remain available for evaluation and Live Play. To keep a
+assessed V5 actors remain on disk for offline evaluation. To keep a
 resumable V5 optimizer, retain a separate copy of the idle PPO database.
 
 V6 sees the act, visible gold amounts, card upgrades and the next connected
@@ -394,12 +384,7 @@ The comparison checks saved weights and cold versus reused worker traces.
 
 #### V5 attention
 
-In **Simulator → PPO → New run**, select **V5 attention model** to start
-from scratch. Leave **Expanded training** on for the larger map pool and
-campaign assessments. Leave the optional relic bonus off for outcome-only
-training. **Continue** restores the saved model and optimizer unless you
-select the V6 upgrade. Starting V5 changes which learner is resumable and available
-in Live Play on the first successful save. It does not convert V4 weights.
+V5 is a historical architecture. The dashboard no longer starts V5 runs.
 
 V5 scores each legal card and target together, independent of their display
 slots. The same policy handles rooms, rewards and routing. Three training-only
