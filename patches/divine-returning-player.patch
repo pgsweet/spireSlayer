@@ -1,0 +1,10 @@
+diff --git a/src/Sts2.NativeSim.Core/PersistentNativeCombatEnvironment.cs b/src/Sts2.NativeSim.Core/PersistentNativeCombatEnvironment.cs
+--- a/src/Sts2.NativeSim.Core/PersistentNativeCombatEnvironment.cs
++++ b/src/Sts2.NativeSim.Core/PersistentNativeCombatEnvironment.cs
+@@ -562,5 +562,5 @@
+         if (_runServicesInitialized) ReflectionTools.Invoke(nativeCombatManager, "Reset", false);
+         object character = Find(ReflectionTools.GetStatic(db, "AllCharacters")!, r.Character);
+-        object unlock = ReflectionTools.Create(T("MegaCrit.Sts2.Core.Unlocks.UnlockState"), new List<string>(), List(T("MegaCrit.Sts2.Core.Models.ModelId"), []), 0);
++        object unlock = ReflectionTools.Create(T("MegaCrit.Sts2.Core.Unlocks.UnlockState"), new List<string>(), List(T("MegaCrit.Sts2.Core.Models.ModelId"), []), 1);
+         _player = playerType.GetMethods(BindingFlags.Public | BindingFlags.Static).Single(x => x.Name == "CreateForNewRun" && x.GetParameters().Length == 3).Invoke(null, [character, unlock, (ulong)1])!;
+         _cardInstanceIds.Clear();

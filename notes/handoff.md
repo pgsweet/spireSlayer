@@ -2,7 +2,13 @@
 
 ## Start here
 
-The active learner completed **PPO V8 update 1,600 of 1,600**.
+The dashboard was stopped at **PPO V8 update 1,976** on December 27.
+Before further training, review the [returning-player comparison](plan.md#returning-player-evaluation).
+Zero prior runs repeat introductory card rewards across seeds. Use
+`--returning-player` for a separate frozen evaluation of ordinary rewards.
+The learner and its existing checkpoint still use the original environment.
+
+### Earlier update 1,600 baseline
 Read [AGENTS.md](../AGENTS.md) and check the dashboard before acting.
 The [follow-up list](next-steps.md) records future speed experiments,
 model and evaluation ideas, and unresolved live prompts. See the

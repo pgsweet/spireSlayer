@@ -229,7 +229,9 @@ class IndependentTests(TestCase):
               patch.object(evaluation, "perf_counter", side_effect=[0, 2, 3, 13, 15, 35])):
             result = evaluation.evaluate("root", evaluation.RUNS, groups=[1, 2])
         load.assert_called_once()
-        prepare.assert_called_once_with("root", campaign=True)
+        prepare.assert_called_once_with("root", campaign=True, returning_player=False)
+        self.assertEqual(result["prior_runs"], 0)
+        self.assertEqual(result["campaign_host"], evaluation.CAMPAIGN_PIN)
         self.assertEqual(self.send.call_count, 100)
         self.assertEqual(len({call.args[1][0] for call in self.send.call_args_list}), 100)
         self.assertEqual({call.args[1][1] for call in self.send.call_args_list}, {73001})
@@ -273,10 +275,55 @@ class IndependentTests(TestCase):
         self.assertEqual(result["total"]["win_wilson95"][0], 0)
         self.assertGreater(result["total"]["win_wilson95"][1], 0)
 
+    def test_returning_player_cli_labels_independent_results_and_keeps_the_same_panel(self):
+        from tests import check_linked_build as build
+        model = act.ActionPolicy(4)
+        argv = ["evaluate", "--isolated-simulator", "root", "--groups", "2", "--returning-player"]
+        output = StringIO()
+        self.send.side_effect = lambda _, req: [boss_case(*req[:2], win=False), req[4]]
+        with (patch("sys.argv", argv), redirect_stdout(output),
+              patch.object(store.Checkpoints, "load_actor", return_value=(17, 25, model)),
+              patch.object(worker, "prepared", return_value=nullcontext(self.lanes)) as prepare):
+            evaluation.main()
+        result = json.loads(output.getvalue())
+        prepare.assert_called_once_with(Path("root"), campaign=True, returning_player=True)
+        self.assertEqual(result["prior_runs"], 1)
+        self.assertEqual(result["campaign_host"], build.RETURNING_PLAYER_PIN)
+        self.assertNotEqual(result["campaign_host"], build.CAMPAIGN_PIN)
+        self.assertCountEqual([c.args[1][0] for c in self.send.call_args_list],
+                              worker.evaluation_panel(model, group=2, per_group=50))
+        self.assertTrue(all(c.args[1][5] == worker.PPO_TEST for c in self.send.call_args_list))
+
+    def test_returning_player_rejects_training_and_regular_holdout_before_dispatch(self):
+        model = act.ActionPolicy(4)
+        with worker._Lanes(("root", "build", "pin"), 1, campaign=True, returning_player=True) as lanes:
+            with patch.object(lanes, "send") as send:
+                with self.assertRaisesRegex(ValueError, "independent"):
+                    worker.run_rollouts(lanes, model, [(worker.ACTION_POOL[0], 1)], self.fail, Event())
+                with self.assertRaisesRegex(ValueError, "independent"):
+                    worker.run_ppo_holdout(lanes, model, 1, self.fail, Event())
+                send.assert_not_called()
+
+    def test_returning_child_rejects_non_independent_requests_before_play(self):
+        def fake_worker(engine, dll, host, process, **options):
+            process(None, nullcontext)
+
+        with (patch.object(bridge, "_restrict"), patch.object(bridge, "runtime_paths", return_value=(None, None)),
+              patch.object(bridge, "run_worker", fake_worker), patch.object(worker, "read_request") as read,
+              patch.object(campaign, "training_request") as play, patch.object(campaign, "profiled_request") as profile):
+            for mode in (worker.PPO_EVAL, rollout.VERSION, worker.PRACTICE, None):
+                header = ["SPIREP001", 1, 0, 8, self.digest]
+                read.side_effect = [[*header, *([] if mode is None else [mode]), self.weights], None]
+                with self.subTest(mode=mode), self.assertRaisesRegex(ValueError, "independent"):
+                    bridge._child(None, Path("build"), None, act=True, pooled=True, campaign=True,
+                                  returning_player=True)
+            play.assert_not_called()
+            profile.assert_not_called()
+
     def test_invalid_grouped_requests_cannot_open_simulator(self):
         with (patch.object(store.Checkpoints, "load_actor", return_value=(17, 25, act.ActionPolicy(4))) as load,
               patch.object(worker, "prepared") as prepare):
-            for options in (dict(groups=[]), dict(groups=[True]), dict(groups=[0]), dict(groups=[6]),
+            for options in (dict(returning_player=1), dict(groups=[]), dict(groups=[True]), dict(groups=[0]), dict(groups=[6]),
                             dict(groups=[1, 1]), dict(groups=[1], fresh=True), dict(per_group=50),
                             dict(groups=[1], per_group=51), dict(groups=[1], per_group=50.0)):
                 with self.subTest(options=options), self.assertRaises(ValueError):
@@ -362,7 +409,7 @@ class IndependentTests(TestCase):
               patch.object(worker, "prepared", return_value=nullcontext(self.lanes)) as prepare,
               patch.object(self.lanes, "recycle", wraps=self.lanes.recycle) as recycle):
             report = evaluation.evaluate("root", evaluation.RUNS, run_id=17, update=1500)
-        prepare.assert_called_once_with("root", campaign=True)
+        prepare.assert_called_once_with("root", campaign=True, returning_player=False)
         load.assert_called_once_with(17, 1500)
         self.assertEqual(self.send.call_count, 400)
         self.assertEqual(recycle.call_count, 2)

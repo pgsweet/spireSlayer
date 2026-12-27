@@ -1012,6 +1012,15 @@ attempts, boss encounters and deaths separately. No replacement, scoring
 of partial games, dashboard write or optimizer step occurs. See
 [panel boundary tests](tests/test_ppo_evaluation.py).
 
+For `--returning-player`, [the build](tests/check_linked_build.py) checks
+the standard campaign source first, applies the [one-run profile patch](patches/divine-returning-player.patch),
+then verifies a separate source pin. Only the prior run count in
+`UnlockState` changes. The [parent](src/act_worker.py) and
+[restricted child](src/benchmark_worker.py) both reject training and
+recurring assessment requests on this pool. The frozen report includes
+`prior_runs` (0 or 1) and the corresponding `campaign_host`. The original
+training host, checkpoint identity and simulator rules stay unchanged.
+
 Graph `avg_fitness` and `max_fitness` in chronological order, in displayed
 points (divide by ten and by the map count). Both are derived from all completed network totals
 on load or commit. Champion `fitness` is not necessarily the maximum because

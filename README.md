@@ -522,11 +522,20 @@ for an explicit saved selection.
 
 For a quick V8 comparison, test one frozen checkpoint on five disjoint
 groups of maps. The command below runs 50 maps per group, 250 in total.
-Use the same groups and size when comparing checkpoints.
+Use the same groups, size and player history when comparing checkpoints.
+The training simulator initializes a player with zero prior runs. This
+repeats introductory card rewards across different maps. For a better
+estimate of ordinary play, use the returning-player check below.
 
 ```powershell
-.\.venv\Scripts\python.exe -B -W error -m src.ppo_evaluation --isolated-simulator "D:\Steam\steamapps\common\Slay the Spire 2" --groups 1 2 3 4 5 --per-group 50
+.\.venv\Scripts\python.exe -B -W error -m src.ppo_evaluation --isolated-simulator "D:\Steam\steamapps\common\Slay the Spire 2" --groups 1 2 3 4 5 --per-group 50 --returning-player
 ```
+
+The flag sets the simulator's prior run count to one for this evaluation
+only. The game's own reward generator handles the difference. Epochs and
+encounters seen stay empty. No profile is read or updated. Omit the flag
+to reproduce the original zero-run panel. The report identifies both
+`prior_runs` and `campaign_host`. See the [paired results](notes/plan.md#returning-player-evaluation).
 
 Choose any distinct group IDs from 1 to 5. Use 200 or 1000 per group
 for a wider check. Each larger stage repeats the smaller sample, so use

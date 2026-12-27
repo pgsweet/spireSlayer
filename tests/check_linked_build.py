@@ -12,6 +12,7 @@ from tests.check_divine_catalog import RUNS, VENDOR
 
 ROOT = RUNS.parent
 CAMPAIGN_PIN = "22900C3B5F8353B24D999810E7492615C8BF560EC2C84A1EBB0B69C7C0AFBBC7"
+RETURNING_PLAYER_PIN = "9176811988694BBC12FB73812F950495F162F6345F558A1309AB499EB05637B7"
 PRE_PROFILE_CAMPAIGN = "DCF0687FDA6F8CC8433D243835313596489C4E59040E5CF8BFE70C6A727F79BE"
 PRE_GROUP_CAMPAIGN = "D0342637478CFFAABC1FF8F7A41A5907C90ABBF9CCAA517574E5CAE12A510595"
 PRE_ACTION_CAMPAIGN = "2F8AAF650ED3795255C78306973A241939650B9C69ED2271669B03545ADECAEF"
@@ -43,7 +44,9 @@ PINS = {
 }
 
 
-def verify_sources(directory, *, act=False, campaign=False):
+def verify_sources(directory, *, act=False, campaign=False, returning_player=False):
+    if returning_player and not campaign:
+        raise ValueError("Returning player requires the campaign host")
     if campaign and not act:
         raise ValueError("Campaign requires the Act host")
     pins = dict(PINS)
@@ -56,6 +59,8 @@ def verify_sources(directory, *, act=False, campaign=False):
     for name, expected in pins.items():
         if act and name == "Core/PersistentNativeCombatEnvironment.cs":
             expected = CAMPAIGN_PIN if campaign else ACT_PIN
+            if returning_player:
+                expected = RETURNING_PLAYER_PIN
         if act and name == "GodotHost/Main.cs":
             expected = ("DA4AC41450BF3BE32531339459CFA72200BAE3C6935C535AA383702682F319D6" if campaign else
                         "60F3A172DF84A2EAFB95F388993F06E2D97CAF782EFF70D6A708D95F3CC28E64")
@@ -65,7 +70,9 @@ def verify_sources(directory, *, act=False, campaign=False):
             raise ValueError(f"Unreviewed linked diagnostic source: {name} {hashlib.sha256(data).hexdigest().upper()}")
 
 
-def build(directory, *, act=False, campaign=False):
+def build(directory, *, act=False, campaign=False, returning_player=False):
+    if returning_player and not campaign:
+        raise ValueError("Returning player requires the campaign host")
     if campaign and not act:
         raise ValueError("Campaign requires the Act host")
     archive = directory / "sources.zip"
@@ -115,6 +122,9 @@ def build(directory, *, act=False, campaign=False):
             subprocess.run(["git", "apply", ROOT / "patches/divine-campaign-profile.patch"], cwd=directory, check=True)
             subprocess.run(["git", "apply", ROOT / "patches/divine-campaign-dispatch.patch"], cwd=directory, check=True)
         verify_sources(directory, act=True, campaign=campaign)
+        if returning_player:
+            subprocess.run(["git", "apply", ROOT / "patches/divine-returning-player.patch"], cwd=directory, check=True)
+            verify_sources(directory, act=True, campaign=True, returning_player=True)
     project = "src/Sts2.NativeSim.GodotHost/Sts2.NativeSim.GodotHost.csproj"
     subprocess.run(["dotnet", "build", project, "-c", "Debug", "-m:1",
                     "-p:UseSharedCompilation=false", "-p:Optimize=true"], cwd=directory, check=True, timeout=120)

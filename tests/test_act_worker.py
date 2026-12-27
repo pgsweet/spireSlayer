@@ -209,7 +209,7 @@ class PopulationTests(unittest.TestCase):
         self.assertEqual(cases, [result(*key) for key in seen])
         self.assertCountEqual(seen, product(SEEDS, [2**32 - 1], range(25)))
         self.assertEqual(self._lane.call_count, 50)
-        self.verify_sources.assert_called_once_with("directory", act=True, campaign=False)
+        self.verify_sources.assert_called_once_with("directory", act=True, campaign=False, returning_player=False)
         self.verified_runtime.assert_called_once_with("root")
 
     def test_invalid_inputs_host_and_early_cancel_never_launch(self):

@@ -13,7 +13,7 @@ from . import act_worker as worker, ppo_checkpoint
 from .training import act_policy
 from .training.act_one import _require
 from tests.check_divine_catalog import RUNS
-from tests.check_linked_build import CAMPAIGN_PIN
+from tests.check_linked_build import CAMPAIGN_PIN, RETURNING_PLAYER_PIN
 
 
 def _summary(rows, total=None):
@@ -57,8 +57,10 @@ def _rates(summary):
     return dict(summary, win_rate=p, win_wilson95=bounds)
 
 
-def evaluate(root, directory, *, run_id=None, update=None, fresh=False, groups=None, per_group=None):
+def evaluate(root, directory, *, run_id=None, update=None, fresh=False, groups=None, per_group=None,
+             returning_player=False):
     """Read one immutable actor. No checkpoint writes, curriculum changes or replacement maps."""
+    _require(type(returning_player) is bool, "Expected a boolean returning-player option")
     if groups is not None:
         _require(fresh is False and isinstance(groups, (tuple, list)) and groups
                  and all(type(g) is int and g in worker.PPO_GROUP_IDS for g in groups)
@@ -75,7 +77,7 @@ def evaluate(root, directory, *, run_id=None, update=None, fresh=False, groups=N
     reports, failures = [], []
     total = common = None
     start = perf_counter()
-    with worker.prepared(root, campaign=True) as lanes:
+    with worker.prepared(root, campaign=True, returning_player=returning_player) as lanes:
         build = perf_counter() - start
         for (draw, options), panel in zip(plan, panels, strict=True):
             started = perf_counter()
@@ -95,7 +97,8 @@ def evaluate(root, directory, *, run_id=None, update=None, fresh=False, groups=N
             reports.append(report)
             del cases
     result = dict(run_id=run, update=update, policy=act_policy.version(actor), actor_sha256=sha256(weights).hexdigest(),
-                  campaign_host=CAMPAIGN_PIN, build_seconds=build, failures=failures)
+                  campaign_host=RETURNING_PLAYER_PIN if returning_player else CAMPAIGN_PIN,
+                  prior_runs=int(returning_player), build_seconds=build, failures=failures)
     if groups is not None:
         return dict(result, maps=len(groups) * per_group, per_group=per_group, draw=worker.PPO_GROUP_DRAW,
                     groups=reports, total=_rates(dict(total, seconds=sum(r["seconds"] for r in reports))))
@@ -110,6 +113,8 @@ def main():
     parser.add_argument("--history", type=Path, default=RUNS / "simulator-dashboard")
     parser.add_argument("--run-id", type=int, help="Require this active PPO run.")
     parser.add_argument("--update", type=int, help="Retained update of that run. Defaults to the latest.")
+    parser.add_argument("--returning-player", action="store_true",
+                        help="Use one prior run for native reward generation in this frozen evaluation only.")
     panel = parser.add_mutually_exclusive_group()
     panel.add_argument("--fresh", action="store_true", help="Use only the reserved 500-map V8 panel.")
     panel.add_argument("--groups", type=int, nargs="+", choices=worker.PPO_GROUP_IDS,
@@ -122,7 +127,8 @@ def main():
     if args.groups and len(set(args.groups)) != len(args.groups):
         parser.error("Each group may appear only once")
     result = evaluate(args.isolated_simulator, args.history, run_id=args.run_id, update=args.update,
-                      fresh=args.fresh, groups=args.groups, per_group=args.per_group)
+                      fresh=args.fresh, groups=args.groups, per_group=args.per_group,
+                      returning_player=args.returning_player)
     print(json.dumps(result, sort_keys=True, allow_nan=False))
 
 

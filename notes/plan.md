@@ -9,6 +9,40 @@ The checklists are a **capability inventory**, grouped by responsibility. Work o
 any group with saved examples or synthetic inputs. The milestones below describe
 what we can demonstrate when those pieces work together.
 
+## Returning-player evaluation
+
+- [x] Verify the native player history used by frozen V8 evaluation.
+  The simulator creates a player with zero prior runs. Five different
+  training maps offered the same first three sets of card rewards as the
+  first live game on a new profile. Across 39 valid replays of batch
+  1,976, every run took Setup Strike then Anger. Changing only the
+  prior run count to one produced 40 different first card menus in
+  40 runs. The five detailed comparisons had identical observations and
+  selected actions until the first rewards. Introductory rewards can
+  repeat even on held-out maps.
+- [x] Add an [independent CLI check](../README.md#ppo-training) for
+  returning players. On 2026-12-27, frozen V8 update 1,976 ran on groups
+  1–5 with 50 maps each and action draw 73001. Each host reproduced
+  its own five group result digests in a second evaluation.
+
+| Prior runs | Valid | Invalid | Reached first boss | Cleared Act 1 | Cleared Act 2 | Won |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 0 | 246 | 4 | 228 | 203 | 144 | 9 |
+| 1 | 250 | 0 | 134 | 72 | 18 | 0 |
+
+Among the 246 pairs with both outcomes verified, Act 1 clears fell from
+203 to 71. The original host alone cleared 142 maps and the returning
+player alone cleared 10. The four invalid original runs reached an
+abandon confirmation. They count separately from losses. These are
+simulator results. Random live runs on a progressing profile have
+different unlocks and draws. The live test profile had no seed field
+in Standard mode and Custom was locked.
+
+- [ ] Version the training environment before changing its player history.
+  Retain the original host for replay and label historical results.
+  Compare fresh training and a warm start on the same varied rewards,
+  keeping independent panels out of optimization.
+
 ## Where we are
 
 See [current handoff](handoff.md) for the active run. The experiments below
