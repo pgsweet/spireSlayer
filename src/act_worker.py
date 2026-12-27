@@ -42,7 +42,11 @@ COMBAT_HOLDOUTS = PPO_HOLDOUTS + tuple(f"SPIREW{i:03d}" for i in range(50))
 COMBAT_TEST_MAPS = PPO_TEST_MAPS + tuple(f"SPIREV{i:03d}" for i in range(300))
 ACTION_POOL = COMBAT_POOL + tuple(f"SPIREZ{i:04d}" for i in range(1500, 7500))
 FRESH_MAPS = tuple(f"SPIREU{i:03d}" for i in range(500))
-_ACTION_TEST_MAPS = COMBAT_TEST_MAPS + FRESH_MAPS
+PPO_GROUP_IDS = range(1, 6)
+PPO_GROUP_SIZES = (50, 200, 1000)
+PPO_GROUP_DRAW = PPO_TEST_DRAWS[0]
+_GROUP_MAPS = frozenset(f"SPIREQ{i:04d}" for i in range(5000))
+_ACTION_TEST_MAPS = _GROUP_MAPS.union(COMBAT_TEST_MAPS, FRESH_MAPS)
 _ACTION_TRAINING = frozenset(TRAINING_POOL + ACTION_POOL)
 _PPO_TRAINING = TRAINING_POOL + PPO_POOL
 _COMBAT_TRAINING = TRAINING_POOL + COMBAT_POOL
@@ -190,6 +194,10 @@ def payload_version(data):
     return act.EMBEDDING_VERSION if len(data) == act.EMBEDDING_BYTES else act.VERSION
 
 
+def _test_draw(seed, draw):
+    return type(draw) is int and draw in PPO_TEST_DRAWS and (seed not in _GROUP_MAPS or draw == PPO_GROUP_DRAW)
+
+
 def _valid_extension(header):
     seed, draw, network, version, _, mode = header
     if version not in _PPO_VERSIONS:
@@ -201,7 +209,7 @@ def _valid_extension(header):
     pool = _seed_pool(False, mode == rollout.VERSION, mode != rollout.VERSION, mode == PPO_TEST,
                       combat=version >= act.COMBAT_VERSION, action=version == act.ACTION_VERSION)
     return (type(network) is int and network == 0 and isinstance(seed, str) and seed in pool
-            and (mode != PPO_TEST or type(draw) is int and draw in PPO_TEST_DRAWS))
+            and (mode != PPO_TEST or _test_draw(seed, draw)))
 
 
 def write_request(stream, request, previous=None):
@@ -267,7 +275,7 @@ def _trial(play, call, request, *, holdout=False, campaign=False, ppo=False, ppo
              and seed in _seed_pool(holdout, ppo, ppo_eval, independent, combat=version >= act.COMBAT_VERSION,
                                     action=version == act.ACTION_VERSION)
              and type(draw) is int and 0 <= draw < 2**32
-             and (not independent or draw in PPO_TEST_DRAWS)
+             and (not independent or _test_draw(seed, draw))
              and type(network) is int and 0 <= network < limit, "Invalid Act request")
     size = _payload_size(version)
     if isinstance(payload, bytes):
@@ -341,7 +349,7 @@ def validate_case(case, *, legacy=False, holdout=False, stage_number=1, campaign
     _require(isinstance(case, dict) and case.keys() == fields, "Invalid Act case fields")
     limit = max(species.SIZES) if campaign_stage or holdout else NETWORKS
     _require(_number(case["network"]) < limit and isinstance(case["seed"], str) and case["seed"] in seeds
-             and (not independent or case["draw"] in PPO_TEST_DRAWS)
+             and (not independent or _test_draw(case["seed"], case["draw"]))
              and _number(case["draw"]) < 2**32 and _model_id(case["boss"]) and _model_id(case["opening"])
              and re.fullmatch("[0-9a-f]{64}", _name(case["trace_sha256"])), "Invalid Act case identity")
     route = case["route"]
@@ -466,15 +474,25 @@ def _record_attempts(attempts, workers):
     ppo_profile.record("attempts", len(attempts))
 
 
-def evaluation_panel(model, *, fresh=False):
-    """Keep the fresh V8 panel opt-in and separate from longitudinal comparisons."""
+def evaluation_panel(model, *, fresh=False, group=None, per_group=None):
+    """Keep staged V8 groups, the reserved final check and longitudinal comparisons disjoint."""
     _require(type(fresh) is bool and (not fresh or isinstance(model, act.ActionPolicy)), "Invalid fresh panel")
+    if group is not None:
+        _require(not fresh and isinstance(model, act.ActionPolicy)
+                 and type(group) is int and group in PPO_GROUP_IDS
+                 and type(per_group) is int and per_group in PPO_GROUP_SIZES, "Invalid V8 evaluation group")
+        # A fixed order keeps every smaller stage a subset of the next, independent of actor or scores.
+        prefix = f"SPIREQ{group - 1}"
+        members = (seed for seed in _GROUP_MAPS if seed.startswith(prefix))
+        return tuple(sorted(members, key=lambda seed: sha256(seed.encode("ascii")).digest())[:per_group])
+    _require(per_group is None, "A staged sample requires a group")
     if fresh:
         return FRESH_MAPS
     return COMBAT_TEST_MAPS if isinstance(model, act.CombatPolicy) else PPO_TEST_MAPS
 
 
-def run_ppo_holdout(lanes, model, draw, progress, cancelled, *, independent=False, fresh=False):
+def run_ppo_holdout(lanes, model, draw, progress, cancelled, *, independent=False, fresh=False,
+                    group=None, per_group=None):
     """Evaluate one frozen actor on every held-out campaign, without recording trajectories."""
     _require(isinstance(lanes, _Lanes) and lanes.campaign and lanes.lanes
              and type(model) in _PPO_MODELS
@@ -483,7 +501,9 @@ def run_ppo_holdout(lanes, model, draw, progress, cancelled, *, independent=Fals
     _require(type(independent) is bool and (not independent or draw in PPO_TEST_DRAWS),
              "Invalid independent evaluation draw")
     _require(independent or fresh is False, "Fresh maps require independent evaluation")
-    panel = (evaluation_panel(model, fresh=fresh) if independent else
+    _require((group is None and per_group is None) or (independent and draw == PPO_GROUP_DRAW),
+             "Staged groups require a fixed independent draw")
+    panel = (evaluation_panel(model, fresh=fresh, group=group, per_group=per_group) if independent else
              _seed_pool(False, False, True, combat=isinstance(model, act.CombatPolicy)))
     rows = _run_trials(lanes, {0: model}, draw, progress, cancelled, panel, ppo_eval=True, independent=independent)
     by_seed = {row["seed"]: row for row in rows}

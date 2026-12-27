@@ -10,7 +10,11 @@ const ppoAssessmentDue = (t) => t.update > 0 && t.update % t.interval === 0 &&
 const ppoCampaignDue = (t) => t.history.at(-1)?.extended && t.update % t.campaign_interval === 0 &&
   t.campaign_assessments.at(-1)?.update !== t.update;
 const finalPpoAssessment = (t) => t.update === t.limit && (ppoAssessmentDue(t) || ppoCampaignDue(t));
-const ppoModel = (t) => t.action ? "V8 action outcomes" : "Earlier checkpoint";
+const ppoModel = (t) => {
+  if (!t.action) return "Earlier checkpoint";
+  if (t.turn) return "V8 action and turn outcomes";
+  return t.turn === false ? "V8 · turn prediction upgrade on next save" : "V8 action outcomes";
+};
 // The server can still read older checkpoints. Only combat attention can upgrade directly.
 const supportsV8 = (t) => typeof t.action === "boolean" && typeof t.extended === "boolean";
 const canTrainV8 = (t, fresh) => supportsV8(t) && (fresh || t.action || t.combat === true);

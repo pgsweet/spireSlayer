@@ -8,7 +8,13 @@ Leave the learner stopped unless requested. The dashboard now profiles
 each PPO job automatically. See [Job timings](../README.md#ppo-training)
 and [isolated V8 measurements](plan.md#v8-job-timings). The measured
 updates 1,601–1,605 ran on copies only. Keep their timings separate
-from the dashboard's history.
+from the dashboard's history. The active checkpoint still uses the
+original V8 learner. A verified SQLite recovery copy is under
+`runs/ppo-baseline-3322684396578780-u1600/`. **Continue** adds the
+training-only turn projection on the first successful save. The live
+policy format stays V8. See the [five-update pilot](plan.md#v8-action-outcomes)
+and [grouped evaluation CLI](../README.md#ppo-training). All five groups
+have used their 50-map prefixes. Keep the separate fresh panel in reserve.
 
 Update 1,500 reached the final boss 273 times on 998 valid independent
 campaigns and won 14. Against the same 500 maps, update 1,100 reached
@@ -28,8 +34,8 @@ Never use a single replay pool for two actor sizes. Each training job
 owns its encoder buffer. The [dashboard](../README.md#ppo-training) now reports boss visits and
 observed inventory gains separately for training and the latest full
 assessment. The totals are derived from existing snapshots, so avoid
-interpreting gain frequencies as pick rates. Offline checks passed 649
-core Python tests and 62 JavaScript tests.
+interpreting gain frequencies as pick rates. Offline checks passed 672
+core Python tests and 64 JavaScript tests.
 
 For reported training bugs, the user wants a focused fix, a brief
 test and a short completion message. For speed work, prioritize seconds

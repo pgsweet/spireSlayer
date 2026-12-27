@@ -19,6 +19,7 @@ ATTENTION_VERSION = "ppo-v2"
 CONTEXT_VERSION = "ppo-v3"
 COMBAT_VERSION = "ppo-v4"
 ACTION_VERSION = "ppo-v5"
+TURN_VERSION = "ppo-v6"
 OUTCOME_WEIGHT = 0.1
 EPOCHS = 3
 MINIBATCH = 256
@@ -58,6 +59,10 @@ _ACTION = (attention.VALUE + 1, 14)  # V7 plus immediate enemy HP loss, player H
 _ACTION_SIZE = int(np.prod(_ACTION))
 _V8_PARAMETERS = (attention.ACTION_BYTES - len(act._ACTION_HEADER)) // 8 + _ACTION_SIZE
 ACTION_BYTES = _HEADER.size + attention.ACTION_BYTES + 8 * (_ACTION_SIZE + 2 * _V8_PARAMETERS) + 32
+_TURN_TAG = TURN_VERSION.encode().ljust(8, b"\0")
+_TURN = (attention.KEY, 3)
+_TURN_SIZE = int(np.prod(_TURN))
+TURN_BYTES = ACTION_BYTES + 3 * 8 * _TURN_SIZE  # residual projection and both Adam moments
 _FORMATS = {
     act.ActionPolicy: (_ACTION_TAG, ACTION_BYTES, attention.ACTION_BYTES, _ACTION, _V8_PARAMETERS),
     act.CombatPolicy: (_COMBAT_TAG, COMBAT_BYTES, attention.COMBAT_BYTES, _COMBAT, _V7_PARAMETERS),
@@ -74,9 +79,11 @@ class State:
     first: tuple
     second: tuple
     step: int = 0
+    turn: np.ndarray | None = None
 
     def parameters(self):
-        return (*self.actor._parameters(), self.critic)
+        params = (*self.actor._parameters(), self.critic)
+        return params if self.turn is None else (*params, self.turn)
 
     def validate(self):
         larger = isinstance(self.actor, act.AttentionPolicy)
@@ -87,6 +94,8 @@ class State:
                  and type(self.critic) is np.ndarray and self.critic.shape == _FORMATS[type(self.actor)][3],
                  "Invalid PPO state")
         params = self.parameters()
+        _require(self.turn is None or (type(self.actor) is act.ActionPolicy and type(self.turn) is np.ndarray
+                                       and self.turn.shape == _TURN), "Invalid V8 turn projection")
         _require(len(params) == len(self.first) == len(self.second), "Invalid PPO optimizer size")
         for weight, m, v in zip(params, self.first, self.second, strict=True):
             _require(all(type(p) is np.ndarray and p.dtype == np.float64 and p.shape == weight.shape
@@ -126,6 +135,18 @@ def upgrade_action(state):
     return _extend(state, act.ActionPolicy, attention.ACTION_OUTPUTS)
 
 
+def upgrade_turn(state):
+    """Add a neutral training-only residual without replacing any V8 weights or moments."""
+    state.validate()
+    _require(type(state.actor) is act.ActionPolicy and state.turn is None, "Expected original V8 learner")
+    result = deepcopy(state)
+    result.turn = np.zeros(_TURN)
+    result.first = (*result.first, np.zeros(_TURN))
+    result.second = (*result.second, np.zeros(_TURN))
+    result.validate()
+    return result
+
+
 def _extend(state, cls, outputs):
     actor = cls(seed=0)
     old = state.actor.shapes()
@@ -151,32 +172,41 @@ def _extend(state, cls, outputs):
 def pack(state):
     """Fixed-width, checksummed actor, critic and Adam moments in little-endian order."""
     state.validate()
-    tag = _FORMATS[type(state.actor)][0]
+    tag = _TURN_TAG if state.turn is not None else _FORMATS[type(state.actor)][0]
+    heads = (state.critic,) if state.turn is None else (state.critic, state.turn)
     data = b"".join([_HEADER.pack(tag, state.step), act.pack(state.actor),
                      *(memoryview(w.astype("<f8", order="C", copy=False))
-                       for w in (state.critic, *state.first, *state.second))])
+                       for w in (*heads, *state.first, *state.second))])
     return data + sha256(data).digest()
 
 
 def unpack(data):
-    cls = next((kind for kind, fmt in _FORMATS.items() if type(data) is bytes and data.startswith(fmt[0])), None)
+    _require(type(data) is bytes, "Invalid PPO checkpoint")
+    revised = data.startswith(_TURN_TAG)
+    cls = act.ActionPolicy if revised else next((kind for kind, fmt in _FORMATS.items()
+                                                 if data.startswith(fmt[0])), None)
     _require(cls is not None, "Invalid PPO checkpoint")
     _, length, actor_size, shape, count = _FORMATS[cls]
+    if revised:
+        length, count = TURN_BYTES, count + _TURN_SIZE
     _require(len(data) == length and sha256(memoryview(data)[:-32]).digest() == data[-32:], "Invalid PPO checkpoint")
     _, step = _HEADER.unpack_from(data)
     start = _HEADER.size + actor_size
     actor = act.unpack(data[_HEADER.size:start])
     _require(type(actor) is cls, "Mismatched PPO checkpoint")
     size = int(np.prod(shape))
-    values = np.frombuffer(data, "<f8", count=size + 2 * count, offset=start).astype(np.float64, copy=True)
+    heads = size + (_TURN_SIZE if revised else 0)
+    values = np.frombuffer(data, "<f8", count=heads + 2 * count, offset=start).astype(np.float64, copy=True)
     critic = values[:size].reshape(shape)
-    offsets = np.cumsum([w.size for w in actor._parameters()])
+    turn = values[size:heads].reshape(_TURN) if revised else None
+    params = (*actor._parameters(), critic, turn) if revised else (*actor._parameters(), critic)
+    offsets = np.cumsum([w.size for w in params[:-1]])
 
     def moments(block):
         return tuple(v.reshape(w.shape) for v, w in
-                     zip(np.split(block, offsets), (*actor._parameters(), critic), strict=True))
+                     zip(np.split(block, offsets), params, strict=True))
 
-    state = State(actor, critic, moments(values[size:size + count]), moments(values[size + count:]), step)
+    state = State(actor, critic, moments(values[heads:heads + count]), moments(values[heads + count:]), step, turn)
     state.validate()
     return state
 

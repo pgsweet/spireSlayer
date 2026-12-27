@@ -14,7 +14,7 @@ from .training.storage import unique_fields
 from tests.check_divine_catalog import BUILD
 from tests.check_linked_build import (ACT_PIN, CAMPAIGN_PIN, PRE_ACTION_CAMPAIGN, PRE_COMBAT_CAMPAIGN,
                                       PRE_CONTEXT_ACT, PRE_CONTEXT_CAMPAIGN,
-                                     PRE_ENCOUNTERS_CAMPAIGN, PRE_FAST_ACT, PRE_FAST_CAMPAIGN)
+                                      PRE_ENCOUNTERS_CAMPAIGN, PRE_FAST_ACT, PRE_FAST_CAMPAIGN, PRE_GROUP_CAMPAIGN)
 
 LIMIT = 2500
 REPEATS = 2
@@ -32,8 +32,10 @@ def _json(value):
     return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
 
 
-_EVALUATORS = {PRE_CONTEXT_CAMPAIGN: PRE_CONTEXT_ACT, PRE_COMBAT_CAMPAIGN: ACT_PIN,
-               PRE_ACTION_CAMPAIGN: ACT_PIN, CAMPAIGN_PIN: ACT_PIN}
+_ACTION_HOSTS = (PRE_GROUP_CAMPAIGN, CAMPAIGN_PIN)
+_COMBAT_HOSTS = (PRE_ACTION_CAMPAIGN, *_ACTION_HOSTS)
+_CONTEXT_HOSTS = (PRE_COMBAT_CAMPAIGN, *_COMBAT_HOSTS)
+_EVALUATORS = {PRE_CONTEXT_CAMPAIGN: PRE_CONTEXT_ACT, **dict.fromkeys(_CONTEXT_HOSTS, ACT_PIN)}
 
 
 def _spec(campaign=CAMPAIGN_PIN, *, extended=False, relic_bonus=False, overflow=False, attention=False,
@@ -54,19 +56,21 @@ def _spec(campaign=CAMPAIGN_PIN, *, extended=False, relic_bonus=False, overflow=
         spec.update(schema=4 if extended else 3, learning=ppo.ATTENTION_VERSION,
                     policy=act_policy.ATTENTION_VERSION, outcome_weight=ppo.OUTCOME_WEIGHT)
     if context:
-        _require(attention and campaign in (PRE_COMBAT_CAMPAIGN, PRE_ACTION_CAMPAIGN, CAMPAIGN_PIN), "Wrong V6 host")
+        _require(attention and campaign in _CONTEXT_HOSTS, "Wrong V6 host")
         spec.update(schema=6 if extended else 5, learning=ppo.CONTEXT_VERSION, policy=act_policy.CONTEXT_VERSION)
         if extended:
             spec.update(schedule=practice_maps.VERSION, window=practice_maps.WINDOW, revisits=practice_maps.REVISITS)
     if combat:
-        _require(context and campaign in (PRE_ACTION_CAMPAIGN, CAMPAIGN_PIN), "Wrong V7 host or policy")
+        _require(context and campaign in _COMBAT_HOSTS, "Wrong V7 host or policy")
         spec.update(schema=8 if extended else 7, learning=ppo.COMBAT_VERSION, policy=act_policy.COMBAT_VERSION)
         if extended:
             spec.update(schedule=practice_maps.COMBAT_VERSION, revisits=practice_maps.COMBAT_REVISITS,
                         pool=act_worker.COMBAT_POOL, campaign_holdouts=act_worker.COMBAT_HOLDOUTS)
     if action:
-        _require(combat and campaign == CAMPAIGN_PIN, "Wrong V8 host or policy")
+        _require(combat and campaign in _ACTION_HOSTS, "Wrong V8 host or policy")
         spec.update(schema=10 if extended else 9, learning=ppo.ACTION_VERSION, policy=act_policy.ACTION_VERSION)
+        if campaign != PRE_GROUP_CAMPAIGN:
+            spec.update(schema=12 if extended else 11, learning=ppo.TURN_VERSION)
         if extended:
             spec.update(schedule=practice_maps.ACTION_VERSION, pool=act_worker.ACTION_POOL)
     return _json(spec)
@@ -75,8 +79,7 @@ def _spec(campaign=CAMPAIGN_PIN, *, extended=False, relic_bonus=False, overflow=
 def _specs(attention=False, context=False, combat=False, action=False):
     """Canonical checkpoint specs keyed by the recording host and training options."""
     if attention:
-        hosts = ((CAMPAIGN_PIN,) if action else (PRE_ACTION_CAMPAIGN, CAMPAIGN_PIN) if combat
-                 else (PRE_COMBAT_CAMPAIGN, PRE_ACTION_CAMPAIGN, CAMPAIGN_PIN) if context else _EVALUATORS)
+        hosts = _ACTION_HOSTS if action else _COMBAT_HOSTS if combat else _CONTEXT_HOSTS if context else _EVALUATORS
         return {(host, expanded, bonus, overflow):
                 _spec(host, extended=expanded, relic_bonus=bonus, overflow=overflow, attention=True,
                       context=context, combat=combat, action=action)
@@ -263,6 +266,7 @@ class Checkpoints:
     def save(self, run, n, state, retry, cases, metrics, *, history=None, relic_bonus=False, pickups=0,
              upgrade=False, decisions=None, baseline=None):
         action = isinstance(state.actor, act_policy.ActionPolicy)
+        _require(not action or state.turn is not None, "Missing V8 turn projection")
         _require((baseline is not None) == (action and upgrade), "Missing or unexpected V8 baseline")
         combat = isinstance(state.actor, act_policy.CombatPolicy)
         attention = isinstance(state.actor, act_policy.AttentionPolicy)
@@ -379,7 +383,7 @@ class Checkpoints:
             _require(row is not None, "Missing PPO state")
             run, last, spec, payload, digest = row
             schedule(run, last, 0)
-            action = type(payload) is bytes and payload.startswith(ppo._ACTION_TAG)
+            action = type(payload) is bytes and payload.startswith((ppo._ACTION_TAG, ppo._TURN_TAG))
             combat = action or (type(payload) is bytes and payload.startswith(ppo._COMBAT_TAG))
             context = combat or (type(payload) is bytes and payload.startswith(ppo._CONTEXT_TAG))
             attention = context or (type(payload) is bytes and payload.startswith(ppo._ATTENTION_TAG))
@@ -389,6 +393,9 @@ class Checkpoints:
             current = _specs(True, True, True, True) if action else v7
             _require(spec in current.values() and digest == _digest(run, last, spec, "", payload), "Invalid PPO state")
             state = ppo.unpack(payload)
+            if action:
+                _require((state.turn is not None) == (json.loads(spec)["learning"] == ppo.TURN_VERSION),
+                         "Inconsistent V8 turn projection")
             history, assessments = [], []
             records = db.execute("SELECT n,record,actor,fingerprint,digest,assessment,assessment_digest "
                                  "FROM batches WHERE run=? ORDER BY n", (run,))

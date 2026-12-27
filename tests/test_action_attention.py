@@ -97,6 +97,51 @@ class ActionAttentionTests(TestCase):
         self.assertFalse(by_name["score"].any())
         self.assertFalse(by_name["critic"][:, :-3].any())
 
+    def test_turn_upgrade_is_neutral_and_gradient_reaches_selected_choice(self):
+        old = self.state
+        old.step = 74
+        for moment in (*old.first, *old.second):
+            moment[:] = self.rng.random(moment.shape)
+        before = ppo.pack(old)
+        state = ppo.upgrade_turn(old)
+        self.assertEqual(ppo.pack(ppo.unpack(ppo.pack(state))), ppo.pack(state))
+        self.assertEqual(state.step, 74)
+        for new, existing in ((state.first, old.first), (state.second, old.second)):
+            self.assertFalse(new[-1].any())
+            for a, b in zip(new[:-1], existing, strict=True):
+                np.testing.assert_array_equal(a, b)
+        samples = [ppo_net.encode(state, self.frames[0], a) for a in ("block", "end", "left", "right")]
+        reference, initial = attention.Batch(old, samples), attention.Batch(state, samples)
+        np.testing.assert_array_equal(initial.outcomes, reference.outcomes)
+        state.turn[:] = self.rng.normal(size=state.turn.shape)
+        batch = attention.Batch(state, samples)
+        for name in ("values", "probs", "old"):
+            np.testing.assert_array_equal(getattr(batch, name), getattr(reference, name))
+        np.testing.assert_array_equal(batch.outcomes[:, :7], reference.outcomes[:, :7])
+        np.testing.assert_array_equal(batch.outcomes[:, 10:], reference.outcomes[:, 10:])
+        self.assertTrue((np.ptp(batch.outcomes[:, 7:10], axis=0) > 1e-4).all())
+        derivative = np.zeros_like(batch.outcomes)
+        derivative[:, 7:10] = self.rng.normal(size=(len(samples), 3))
+        gradients = batch.backward(np.zeros_like(batch.probs), np.zeros_like(batch.values), derivative)
+        by_name = dict(zip([*attention.ACTION_SHAPES, "critic", "turn"], gradients, strict=True))
+        self.assertFalse(by_name["score"].any())
+        for name, param in (("turn", state.turn), ("move_numbers", state.actor.move_numbers),
+                            ("combat_key", state.actor.combat_key), ("state", state.actor.state)):
+            grad = by_name[name]
+            self.assertTrue(grad.any())
+            i = np.argmax(abs(grad))
+            original = param.flat[i]
+            param.flat[i] = original + 1e-6
+            high = (attention.Batch(state, samples).outcomes * derivative).sum()
+            param.flat[i] = original - 1e-6
+            low = (attention.Batch(state, samples).outcomes * derivative).sum()
+            param.flat[i] = original
+            self.assertAlmostEqual((high - low) / 2e-6, grad.flat[i], msg=name, delta=1e-7)
+        self.assertEqual(ppo.pack(old), before)
+        for wrong in (state, ppo.initialize(act.CombatPolicy(2))):
+            with self.assertRaises(ValueError):
+                ppo.upgrade_turn(wrong)
+
     def test_unit_resolution_follows_the_target_and_card_in_any_display_order(self):
         frame = self.frames[0]
         combat = frame["observation"]["combat"]

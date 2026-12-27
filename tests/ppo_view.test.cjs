@@ -146,6 +146,14 @@ test("Job timings refresh during an unchanged update and distinguish missing cou
   assert.equal($("#ppoTiming").hidden, true);
 });
 
+test("V8 identifies the pending or saved turn predictor without changing the model selection", () => {
+  const { $, simulator } = fixture(extendedRun({ action: true, turn: false }));
+  assert.match($("#ppoConfig").textContent, /turn prediction upgrade on next save/);
+  simulator.data.ppo.turn = true;
+  simulator.render();
+  assert.match($("#ppoConfig").textContent, /V8 action and turn outcomes/);
+});
+
 test("A server without V8 support disables training, but preserves stop and final evaluation", async () => {
   for (const update of [0, 500]) {
     const state = update ? extendedRun({ action: undefined }) : { action: undefined };

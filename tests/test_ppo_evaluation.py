@@ -1,6 +1,6 @@
 """Independent evaluation never trains, replaces a map or accepts a partial panel."""
 
-from contextlib import nullcontext, redirect_stdout
+from contextlib import nullcontext, redirect_stderr, redirect_stdout
 from hashlib import sha256
 from io import BytesIO, StringIO
 import json
@@ -175,6 +175,121 @@ class IndependentTests(TestCase):
         history[-1] = {"_late": {2: [], 3: [worker.FRESH_MAPS[-1]]}}
         with self.assertRaises(ValueError):
             schedule()
+
+    def test_staged_v8_groups_are_nested_and_strictly_frozen(self):
+        model = act.ActionPolicy(4)
+        panels = []
+        for group in range(1, 6):
+            small, medium, full = (worker.evaluation_panel(model, group=group, per_group=size)
+                                   for size in (50, 200, 1000))
+            self.assertEqual((small, medium), (full[:50], full[:200]))
+            self.assertEqual(set(full), {f"SPIREQ{group - 1}{i:03d}" for i in range(1000)})
+            panels.extend(full)
+        self.assertEqual(len(panels), len(set(panels)))
+        self.assertEqual([panels[i] for i in (0, 49, 199, 999)],
+                         ["SPIREQ0976", "SPIREQ0550", "SPIREQ0120", "SPIREQ0842"])
+        for pool in (worker.ACTION_POOL, worker.COMBAT_HOLDOUTS, worker.COMBAT_TEST_MAPS,
+                     worker.FRESH_MAPS, worker.TRAINING_POOL, worker.HOLDOUTS):
+            self.assertTrue(set(panels).isdisjoint(pool))
+
+        data = act.pack(model)
+        seed, draw = panels[0], 73001
+        header = [seed, draw, 0, 8, sha256(data).hexdigest(), worker.PPO_TEST]
+        self.assertEqual(worker.read_request(BytesIO(json.dumps(header).encode() + b"\n" + data),
+                                             allow_practice=True), [*header, data])
+        for i, value in ((0, "SPIREQ5000"), (0, "SPIREQ-001"), (1, 73002), (3, 7),
+                         (5, worker.PPO_EVAL), (5, rollout.VERSION), (5, worker.PRACTICE)):
+            self.assertFalse(worker._valid_extension([*header[:i], value, *header[i + 1:]]))
+        with self.assertRaises(ValueError):
+            worker.run_rollouts(self.lanes, model, [(seed, draw)], self.fail, Event())
+        with self.assertRaises(ValueError):
+            worker.validate_case(campaign_case(seed, 73002, 0), ppo_eval=True, independent=True, action=True)
+        for flags in [dict(independent=False), dict(independent=True, fresh=True)]:
+            with self.assertRaises(ValueError):
+                worker.run_ppo_holdout(self.lanes, model, draw, self.fail, Event(), group=1, per_group=50, **flags)
+        with self.assertRaises(ValueError):
+            worker.run_ppo_holdout(self.lanes, model, 73002, self.fail, Event(),
+                                   independent=True, group=1, per_group=50)
+        self.send.assert_not_called()
+
+    def test_grouped_evaluation_measures_each_seed_once_and_pools_valid_results(self):
+        model = act.ActionPolicy(4)
+        second = worker.evaluation_panel(model, group=2, per_group=50)
+
+        def send(index, request):
+            seed, draw = request[:2]
+            self.assertEqual(request[5], worker.PPO_TEST)
+            if seed.startswith("SPIREQ0") or seed == second[0]:
+                return [dict(seed=seed, draw=draw, outcome="invalid", reason="unsupported"), request[4]]
+            return [boss_case(seed, draw, win=seed == second[1]), request[4]]
+
+        self.send.side_effect = send
+        with (patch.object(store.Checkpoints, "load_actor", return_value=(17, 25, model)) as load,
+              patch.object(worker, "prepared", return_value=nullcontext(self.lanes)) as prepare,
+              patch.object(evaluation, "perf_counter", side_effect=[0, 2, 3, 13, 15, 35])):
+            result = evaluation.evaluate("root", evaluation.RUNS, groups=[1, 2])
+        load.assert_called_once()
+        prepare.assert_called_once_with("root", campaign=True)
+        self.assertEqual(self.send.call_count, 100)
+        self.assertEqual(len({call.args[1][0] for call in self.send.call_args_list}), 100)
+        self.assertEqual({call.args[1][1] for call in self.send.call_args_list}, {73001})
+        self.assertEqual((result["maps"], result["per_group"], result["build_seconds"]), (100, 50, 2))
+        first, second = result["groups"]
+        self.assertEqual((first["group"], second["group"]), (1, 2))
+        self.assertIsNone(first["win_rate"])
+        self.assertIsNone(first["win_wilson95"])
+        self.assertEqual(len(result["failures"]), 51)
+        total = result["total"]
+        self.assertEqual([first["seconds"], second["seconds"], total["seconds"]], [10, 20, 30])
+        self.assertEqual((total["valid"], total["invalid"], total["victories"]), (49, 51, 1))
+        self.assertEqual(total["acts"][-1]["bosses"]["B3"], dict(attempts=49, wins=1))
+        self.assertEqual(total["win_rate"], 1 / 49)
+        self.assertAlmostEqual(total["win_wilson95"][0], 0.003612, places=5)
+        self.assertAlmostEqual(total["win_wilson95"][1], 0.106936, places=5)
+
+    def test_group_cli_all_five_groups_and_single_draw_with_synthetic_cases(self):
+        model = act.ActionPolicy(4)
+        argv = ["evaluate", "--isolated-simulator", "root", "--groups", "1", "2", "3", "4", "5",
+                "--per-group", "1000"]
+
+        def replies(lanes, actors, draw, progress, cancelled, seeds, **kwargs):
+            self.assertEqual(kwargs, dict(ppo_eval=True, independent=True))
+            self.assertEqual(draw, 73001)
+            return [campaign_case(seed, draw, 0) for seed in reversed(seeds)]
+
+        output = StringIO()
+        with (patch("sys.argv", argv), redirect_stdout(output),
+              patch.object(store.Checkpoints, "load_actor", return_value=(17, 25, model)),
+              patch.object(worker, "prepared", return_value=nullcontext(self.lanes)),
+              patch.object(worker, "_run_trials", side_effect=replies) as trials):
+            evaluation.main()
+        result = json.loads(output.getvalue())
+        self.assertEqual(trials.call_count, 5)
+        self.assertEqual(result["maps"], 5000)
+        self.assertEqual([g["valid"] for g in result["groups"]], [1000] * 5)
+        self.assertTrue(all(g["win_wilson95"][0] == 0 for g in result["groups"]))
+        self.assertEqual(result["total"]["valid"], 5000)
+        self.assertEqual(result["total"]["win_rate"], 0)
+        self.assertEqual(result["total"]["win_wilson95"][0], 0)
+        self.assertGreater(result["total"]["win_wilson95"][1], 0)
+
+    def test_invalid_grouped_requests_cannot_open_simulator(self):
+        with (patch.object(store.Checkpoints, "load_actor", return_value=(17, 25, act.ActionPolicy(4))) as load,
+              patch.object(worker, "prepared") as prepare):
+            for options in (dict(groups=[]), dict(groups=[True]), dict(groups=[0]), dict(groups=[6]),
+                            dict(groups=[1, 1]), dict(groups=[1], fresh=True), dict(per_group=50),
+                            dict(groups=[1], per_group=51), dict(groups=[1], per_group=50.0)):
+                with self.subTest(options=options), self.assertRaises(ValueError):
+                    evaluation.evaluate("root", evaluation.RUNS, **options)
+            load.return_value = (17, 25, act.CombatPolicy(4))
+            with self.assertRaises(ValueError):
+                evaluation.evaluate("root", evaluation.RUNS, groups=[1])
+            prepare.assert_not_called()
+        for flags in (["--per-group", "50"], ["--groups", "2", "2"], ["--groups", "1", "--fresh"]):
+            with (patch("sys.argv", ["evaluate", "--isolated-simulator", "root", *flags]),
+                  redirect_stderr(StringIO()), self.assertRaises(SystemExit) as error):
+                evaluation.main()
+            self.assertEqual(error.exception.code, 2)
 
     def test_v7_reuses_at_most_eight_act_three_maps_and_keeps_reserves_disjoint(self):
         late = worker.COMBAT_POOL[501:521]

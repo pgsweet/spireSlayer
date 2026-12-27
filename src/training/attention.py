@@ -307,6 +307,7 @@ class Batch(Forward):
     def __init__(self, state, samples, *, workspace=None):
         from .ppo_net import _Table
         self.critic = state.critic
+        self.turn = state.turn
         self.mask = np.stack([s.mask for s in samples])
         self.actions = np.arange(len(samples)), np.array([s.action for s in samples])
         self.old = np.zeros(self.mask.shape)
@@ -321,15 +322,17 @@ class Batch(Forward):
         self.table.insert(x, state.actor._embeddings)
         super().__init__(state.actor, x, self.mask)
         if isinstance(state.actor, act.ActionPolicy):
-            # The value baseline and all V7 targets see state only. For the
-            # immediate targets replace the pooled keys by the selected
-            # contextual choice, after scoring every legal option.
+            # The selected choice is available only after scoring all legal options.
+            # Keep the value baseline independent of it.
             owners, slots = self.legal
             self.chosen = np.flatnonzero(slots == self.actions[1][owners])
             _require(len(self.chosen) == len(samples), "Missing chosen legal action")
             self.action_features = np.column_stack((self.h, self.choices[self.chosen]))
             predictions = np.column_stack((self.hidden @ self.critic[:-1, :-3],
                                            self.action_features @ self.critic[:-1, -3:])) + self.critic[-1]
+            if self.turn is not None:
+                # Add to the original state predictions, preserving them exactly on upgrade.
+                predictions[:, 8:11] += self.action_features[:, HIDDEN:] @ self.turn
         else:
             predictions = self.hidden @ self.critic[:-1] + self.critic[-1]
         self.values, self.outcomes = predictions[:, 0], predictions[:, 1:]
@@ -347,6 +350,8 @@ class Batch(Forward):
             da = dv[:, -3:] @ self.critic[:-1, -3:].T
             dh[:, :HIDDEN] += da[:, :HIDDEN]
             dz[self.chosen] += da[:, HIDDEN:]
+            if self.turn is not None:
+                dz[self.chosen] += dv[:, 8:11] @ self.turn.T
         else:
             critic = self.hidden.T @ dv
             dh = dv @ self.critic[:-1].T
@@ -388,7 +393,10 @@ class Batch(Forward):
             combat, hand_delta = self._combat_gradient(base, dk, item)
             extra += combat
         table = self._embedding_gradient(g, item, hand_delta)
-        return context, spatial, base.sum(axis=0), dtoken, dkind, dquery, dstate, dmix, dscore, table, *extra, critic
+        gradients = context, spatial, base.sum(axis=0), dtoken, dkind, dquery, dstate, dmix, dscore, table, *extra, critic
+        if self.turn is not None:
+            gradients += (self.action_features[:, HIDDEN:].T @ dv[:, 8:11],)
+        return gradients
 
     def _combat_gradient(self, base, dk, item):
         model, c = self.model, self.combat

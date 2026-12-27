@@ -780,8 +780,11 @@ prior living enemy HP, player loss divided by max HP and a confirmed
 defeat on this edge. These are net HP losses. All three labels are
 masked together when unknown. Only the last three columns of the
 257-by-14 critic use the selected move's contextual vector in place of
-the pooled action vector. Policy logits, value and prior predictions
-remain independent of which action was sampled. See
+the pooled action vector. Starting with the `ppo-v6` learner, a separate
+64-by-3 projection adds the chosen contextual vector's contribution to
+the state predictions in columns 8–10 (turn defeat, HP loss, duration).
+The chosen branch receives gradients for observed outcomes only. Policy
+logits and the value baseline never see the selected index. See
 [gradient and migration tests](tests/test_action_attention.py) and
 [transition tests](tests/test_action_targets.py).
 
@@ -910,7 +913,7 @@ Readers verify the historical V5 prefix and reject model reversals.
 V7 uses schemas 7 and 8, `policy=7` and `ppo-v4`. The transition copies
 the optimizer step, all existing weights and Adam moments. It zeroes the
 new moments and three new critic columns. Earlier assessed V5 and V6
-actors remain readable. V8 uses schemas 9 and 10, `policy=8` and `ppo-v5`.
+actors remain readable. Original V8 uses schemas 9 and 10, `policy=8` and `ppo-v5`.
 It preserves V7 weights and optimizer state with new numeric projections,
 critic columns and moments initialized to zero. The first upgraded batch
 binds the prior policy's [combat probabilities](src/behavior_probe.py)
@@ -918,7 +921,13 @@ to the batch digest. Each V8 assessment wraps its usual panel(s) as
 `results` alongside a `probe` dictionary. The dashboard exposes
 `baseline_probe` with the earlier update and probe or null for fresh runs.
 Each comparison uses 36 intent and 144 finish fixtures, without sampling.
-No probe contributes to fitness or training. Expanded plans
+No probe contributes to fitness or training. The grouped-map host starts
+schemas 11 and 12 for V8. `ppo-v6` retains the V8 actor format, stores
+the turn projection after the critic and appends its Adam moments to
+their respective blocks. `upgrade_turn` zeroes only the new arrays on
+a private copy before collection. The first complete save commits the
+new learner. The dashboard's `ppo.turn` flag describes the saved learner.
+Expanded plans
 start at `PRE_FAST_CAMPAIGN`, extra reserves at `PRE_ENCOUNTERS_CAMPAIGN`.
 Match each batch and assessment to its recorded host, schedule and bonus
 setting. Pending panels finished after an Act 1 host upgrade record the
@@ -936,7 +945,13 @@ accepts `SPIREY000` through `SPIREY199` on draws 73001 and 73002.
 V7 adds `SPIREV000` through `SPIREV299` while preserving the shared
 200-map summary. V8 keeps this 500-map panel by default. Only V8 accepts
 `--fresh` for a disjoint 500-map panel, `SPIREU000` through `SPIREU499`,
-with no common subset. The V7 and V8 recurring panel adds `SPIREW000` through `SPIREW049`. A failed
+with no common subset. V8 also accepts [grouped evaluation](patches/divine-group-maps.patch)
+on `SPIREQ0000` through `SPIREQ4999` on draw 73001 only. Each thousand
+is sorted by SHA-256 of the seed to define nested 50, 200 and 1,000-map
+prefixes. One frozen actor and one restricted pool serve every requested
+group. The denominator for the pooled interval is the total number of
+valid campaigns. Failed attempts remain in the report.
+The V7 and V8 recurring panel adds `SPIREW000` through `SPIREW049`. A failed
 trial retires its worker and keeps the original map with a bounded reason.
 Require each map exactly once per draw. Report valid campaigns, invalid
 attempts, boss encounters and deaths separately. No replacement, scoring

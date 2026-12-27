@@ -11,7 +11,8 @@ from tests.check_divine_catalog import RUNS, VENDOR
 
 
 ROOT = RUNS.parent
-CAMPAIGN_PIN = "D0342637478CFFAABC1FF8F7A41A5907C90ABBF9CCAA517574E5CAE12A510595"
+CAMPAIGN_PIN = "DCF0687FDA6F8CC8433D243835313596489C4E59040E5CF8BFE70C6A727F79BE"
+PRE_GROUP_CAMPAIGN = "D0342637478CFFAABC1FF8F7A41A5907C90ABBF9CCAA517574E5CAE12A510595"
 PRE_ACTION_CAMPAIGN = "2F8AAF650ED3795255C78306973A241939650B9C69ED2271669B03545ADECAEF"
 PRE_COMBAT_CAMPAIGN = "61FBB6DE7A569A2F53814A090ACB1E4C0608F4894780839CA65AF88EA5B06A8E"
 ACT_PIN = "F0F42B8B028131E0B588A0DEC6E3F6525289CE1E658C3EE384185DD317FA43DF"
@@ -102,6 +103,9 @@ def build(directory, *, act=False, campaign=False):
             if hashlib.sha256(core.read_bytes().replace(b"\r\n", b"\n")).hexdigest().upper() != PRE_ACTION_CAMPAIGN:
                 raise ValueError("Changed intermediate V7 campaign source")
             subprocess.run(["git", "apply", ROOT / "patches/divine-action-maps.patch"], cwd=directory, check=True)
+            if hashlib.sha256(core.read_bytes().replace(b"\r\n", b"\n")).hexdigest().upper() != PRE_GROUP_CAMPAIGN:
+                raise ValueError("Changed intermediate V8 campaign source")
+            subprocess.run(["git", "apply", ROOT / "patches/divine-group-maps.patch"], cwd=directory, check=True)
         verify_sources(directory, act=True, campaign=campaign)
     project = "src/Sts2.NativeSim.GodotHost/Sts2.NativeSim.GodotHost.csproj"
     subprocess.run(["dotnet", "build", project, "-c", "Debug", "-m:1",

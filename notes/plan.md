@@ -184,6 +184,29 @@ of reward choices against the earlier policy remains open.
 
 #### V8 action outcomes
 
+- [x] Extend the training-only predictions for turn defeat, player HP loss
+  and remaining fight duration with the selected choice. The 192 added
+  weights start at zero and preserve all existing predictions on upgrade.
+  On a disposable continuation from 1,600, setup took 6.165 s and the
+  first update 15.548 s. The four warm updates averaged 9.519 s (median
+  9.406 s), including 5.246 s collection, 0.314 s replay wait, 3.770 s
+  learning and 0.115 s saving. The five-update job took 61.56 s including
+  setup and shutdown. The warm updates had 2.1% fewer decisions than
+  the speed-only control. Only the speed-only comparison holds play fixed.
+- [x] Freeze each learner and run the same 50 independent maps from each of
+  five groups on draw 73001. The original checkpoint reached 70 final
+  bosses and won 6/250 (95% Wilson interval 1.1–5.1%). The disposable
+  update 1,605 reached 75 final bosses and won 5/249 (0.9–4.6%).
+  SPIREQ1546 reached an unsupported abandon confirmation and remained
+  invalid. The two panels took 32.66 and 36.48 s plus builds, with
+  other checks running during the second panel. The larger stages were
+  tested on synthetic cases. The separate 500 fresh maps remain reserved.
+- [ ] Check for a sustained improvement over more updates. The short pilot
+  still chose Defend on 83/220 estimated Strike finishes and 845/5,964
+  nonattacking opportunities, and healed at 161/163 full-health rest
+  opportunities. These are diagnostic counts across training decisions.
+  They do not demonstrate a benefit from the new predictor.
+
 - [x] Compare Act 2 and Act 3 boss reach and wins, boss entry conditions,
   and observed card and relic additions across training windows or the latest
   held-out panel. Rechecked boss attempts and final inventory copies against

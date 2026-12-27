@@ -352,9 +352,46 @@ class TrainingTests(TestCase):
         self.assertEqual(self.job.status, "completed")
         resumed = self.load()
         self.assertTrue(resumed.action)
+        self.assertTrue(resumed.view()["turn"])
+        self.assertTrue(resumed.state.turn.any())
         self.assertFalse(resumed.extended)
         self.assertIsNone(resumed.view().get("baseline_probe"))
         self.assertEqual(ppo.pack(resumed.state), ppo.pack(self.job.state))
+
+    def test_original_v8_turn_upgrade_only_commits_with_a_complete_batch(self):
+        self.collect.side_effect = attention_rollouts
+        job = self.job
+        job.attention = job.context = job.combat = job.action = job.extended = True
+        job._batch(None)
+        # Reconstruct the prior learner layout and its original host-bound history.
+        s = job.state
+        old = ppo.State(s.actor, s.critic, s.first[:-1], s.second[:-1], s.step)
+        previous = ppo.pack(old)
+        spec = store._spec(store.PRE_GROUP_CAMPAIGN, extended=True, attention=True,
+                           context=True, combat=True, action=True)
+        self.assertEqual(json.loads(spec)["learning"], "ppo-v5")
+        with closing(sqlite3.connect(job.store.path)) as db, db:
+            raw, fingerprint = db.execute("SELECT record,fingerprint FROM batches").fetchone()
+            raw = store._json(dict(json.loads(raw), campaign=store.PRE_GROUP_CAMPAIGN))
+            db.execute("UPDATE batches SET record=?, digest=?", (raw, store._digest(17, 1, spec, raw, fingerprint)))
+            db.execute("UPDATE learners SET state=?, spec=?, digest=?",
+                       (previous, spec, store._digest(17, 1, spec, "", previous)))
+        job = self.load()
+        self.assertFalse(job.view()["turn"])
+        self.assertEqual(ppo.pack(job.state), previous)
+        with patch.object(job.store, "save", side_effect=OSError("no space")), self.assertRaises(OSError):
+            job._batch(None)
+        self.assertEqual(ppo.pack(job.state), previous)
+        self.assertEqual(ppo.pack(self.load().state), previous)
+        job._batch(None)
+        resumed = self.load()
+        self.assertTrue(resumed.view()["turn"])
+        self.assertEqual(ppo.pack(resumed.state), ppo.pack(job.state))
+        self.assertTrue(resumed.state.turn.any())
+        self.assertGreater(resumed.state.step, old.step)
+        with closing(sqlite3.connect(job.store.path)) as db:
+            self.assertEqual(db.execute("SELECT record FROM batches WHERE n=1").fetchone(), (raw,))
+            self.assertEqual(json.loads(db.execute("SELECT spec FROM learners").fetchone()[0])["learning"], "ppo-v6")
 
     def test_fresh_v7_with_original_schedule(self):
         self.collect.side_effect = attention_rollouts

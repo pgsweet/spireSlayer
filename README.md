@@ -314,6 +314,14 @@ Earlier PPO runs stay on disk. Restarting the dashboard never starts training.
 
 #### V8 action outcomes
 
+On an existing V8 checkpoint, choose **Continue**. The next successful
+update adds a training-only predictor for how the selected action relates
+to a defeat in this turn cycle, HP loss by the next turn or fight end,
+and remaining fight duration. Its new weights start at zero. The existing
+policy, predictions, optimizer step and moments carry over. Cancelling
+before the first save leaves the original learner intact. The dashboard
+identifies the revised learner as **V8 action and turn outcomes**.
+
 With a saved V7 learner, use **Simulator → PPO V8 → Upgrade to V8**.
 Leave **Expanded training** checked and **Experimental relic bonus** off.
 Enter 100 additional updates for a first measurement. That gives 4,000
@@ -439,6 +447,22 @@ for an explicit saved selection.
 .\.venv\Scripts\python.exe -B -W error -m live.ppo_probe
 .\.venv\Scripts\python.exe -B -W error -m src.ppo_evaluation --isolated-simulator "D:\Steam\steamapps\common\Slay the Spire 2"
 ```
+
+For a quick V8 comparison, test one frozen checkpoint on five disjoint
+groups of maps. The command below runs 50 maps per group, 250 in total.
+Use the same groups and size when comparing checkpoints.
+
+```powershell
+.\.venv\Scripts\python.exe -B -W error -m src.ppo_evaluation --isolated-simulator "D:\Steam\steamapps\common\Slay the Spire 2" --groups 1 2 3 4 5 --per-group 50
+```
+
+Choose any distinct group IDs from 1 to 5. Use 200 or 1000 per group
+for a wider check. Each larger stage repeats the smaller sample, so use
+the largest report on its own. Results show elapsed time, valid games,
+failures, boss outcomes and 95% Wilson intervals for the win rate.
+All groups use a single fixed action draw per seed. They are separate
+from training, recurring assessments and the reserved `--fresh` panel.
+This evaluates one model without the cost of training five separate folds.
 
 For a disposable speed comparison run the following command. Each arm uses
 the original paired training schedule from scratch with the same map and

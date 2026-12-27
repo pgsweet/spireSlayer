@@ -62,6 +62,7 @@ class PPOTraining:
                     cancelling=self.status == "running" and self.cancelled.is_set(), blocked=self.blocked,
                     extended=self.extended, relic_bonus=self.relic_bonus, attention=self.attention,
                     context=self.context, combat=self.combat, action=self.action,
+                    turn=self.state is not None and self.state.turn is not None,
                     baseline_probe=baseline, campaign_interval=store.CAMPAIGN_INTERVAL,
                     error=self.error, history=[{k: v for k, v in row.items() if not k.startswith("_")}
                                                for row in self.history],
@@ -203,6 +204,8 @@ class PPOTraining:
                      act_policy.ContextPolicy(seed) if self.context else act_policy.AttentionPolicy(seed) if self.attention
                      else act_policy.policy(seed, embeddings=True, shared_menu=True))
             state = ppo.initialize(actor)
+        if self.action and state.turn is None:
+            state = ppo.upgrade_turn(state)
 
         def report(done, total, case):
             with self.runs.lock:
