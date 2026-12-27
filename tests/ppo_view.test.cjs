@@ -95,6 +95,54 @@ test("The V8 launcher has no older model choices or opt-in switch", () => {
     ["ppoExtended", "ppoRelicBonus"]);
 });
 
+test("Job timings refresh during an unchanged update and distinguish missing counters from zero", () => {
+  const { $, simulator } = fixture(extendedRun({ status: "running", target: 510 }));
+  assert.equal($("#ppoTiming").hidden, true);
+  const t = simulator.data.ppo;
+  t.performance = { elapsed_s: 12, updates: 0, eta_s: null, resources: { samples: 0 } };
+  simulator.render();
+  assert.equal($("#ppoTiming").hidden, false);
+  assert.match($("#ppoTimingSummary").textContent, /12s elapsed/);
+  assert.doesNotMatch($("#ppoTimingSummary").textContent, /left|NaN|games/);
+  assert.equal($("#ppoTimeBreakdown").hidden, true);
+  $("#ppoTiming").open = true;
+  Object.assign(t.performance, {
+    elapsed_s: 90, updates: 5, eta_s: 3723, mean_s: 10, latest_s: 9.4, p95_s: 13,
+    setup_s: 20, evaluation_s: 20, decisions_per_s: 1200, games_per_min: 240,
+    phases: { rollout: 6, replay_wait: 0.5, learning: 3, save: 0.023, other: 0.477 },
+    resources: { samples: 42, cpu_pct: 0, cpu_peak_pct: 7, gpu_pct: null, gpu_peak_pct: null },
+  });
+  simulator.render();
+  assert.equal($("#ppoTiming").open, true);
+  assert.match($("#ppoTimingSummary").textContent, /1m 30s elapsed.*1h 02m.*left.*240 games/);
+  assert.equal($("#ppoTimeBreakdown").hidden, false);
+  const phases = $("#ppoTimePhases").children;
+  assert.equal(phases[0].children[1].children[0].style.width, "60%");
+  assert.equal(phases[3].children[2].textContent, "23 ms");
+  assert.equal($("#ppoResourceStats").children[0].children[1].textContent, "0.0% / 7.0%");
+  assert.equal($("#ppoResourceStats").children[1].children[1].textContent, "—");
+  assert.equal($("#ppoWorkerTimes").children[0].children[1].textContent, "—");
+  t.performance.eta_partial = true;
+  t.performance.evaluation_parts = { act1: 3, campaign: 10, probe: 0.025 };
+  t.performance.detail = { simulation: 41, backward: 1.45, worker_pct: 63.5 };
+  simulator.render();
+  assert.match($("#ppoTimingSummary").textContent, /untimed evaluations/);
+  assert.equal($("#ppoTimeStats").children[8].children[1].textContent, "25 ms");
+  assert.equal($("#ppoWorkerTimes").children[0].children[1].textContent, "41.00 s");
+  assert.equal($("#ppoLearningTimes").children[2].children[1].textContent, "1.45 s");
+  assert.equal($("#ppoWorkerStats").children[0].children[1].textContent, "63.5%");
+  t.cancelling = true;
+  simulator.render();
+  assert.doesNotMatch($("#ppoTimingSummary").textContent, /left/);
+  t.status = "completed";
+  t.cancelling = false;
+  simulator.render();
+  assert.doesNotMatch($("#ppoTimingSummary").textContent, /left/);
+  t.performance = null;
+  simulator.render();
+  assert.equal($("#ppoTiming").hidden, true);
+});
+
 test("A server without V8 support disables training, but preserves stop and final evaluation", async () => {
   for (const update of [0, 500]) {
     const state = update ? extendedRun({ action: undefined }) : { action: undefined };

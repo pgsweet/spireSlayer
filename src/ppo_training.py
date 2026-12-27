@@ -9,6 +9,7 @@ from threading import Event, Thread
 
 from . import act_worker, behavior_probe, holdout, measurements
 from . import ppo_checkpoint as store
+from .ppo_profile import Profile, record, timed
 from .training import act_policy, ppo, ppo_inventory
 from .training.act_one import _require
 
@@ -23,6 +24,7 @@ class PPOTraining:
         self.cancelled = Event()
         self.store = store.Checkpoints(runs.directory)
         self.previous = self.error = self.phase = None
+        self.profile = None
         self.done = self.total = self.retry = 0
         self.blocked = False
         try:
@@ -54,6 +56,7 @@ class PPOTraining:
         baseline = next((dict(update=h["update"] - 1, probe=h["_baseline"])
                          for h in self.history if "_baseline" in h), None)
         return dict(run_id=self.run_id, update=self.update, target=self.target, limit=store.LIMIT,
+                    performance=self.profile.view() if self.profile else None,
                     interval=store.INTERVAL, games_per_update=store.GAMES, status=self.status,
                     phase=self.phase, done=self.done, total=self.total, retry=self.retry,
                     cancelling=self.status == "running" and self.cancelled.is_set(), blocked=self.blocked,
@@ -152,18 +155,23 @@ class PPOTraining:
             elif context:
                 self.context = True
             self.target = self.update + updates
+            self.profile = Profile(self.runs.directory, self.run_id, self.update, self.target,
+                                   interval=store.INTERVAL, campaign_interval=store.CAMPAIGN_INTERVAL,
+                                   extended=self.extended)
             self.status, self.error = "running", None
             self.cancelled.clear()
             self.runs.worker = Thread(target=self._run, daemon=True)
             try:
                 self.runs.worker.start()
             except RuntimeError:
+                self.profile = None
                 self._finish("failed", "Could not start PPO training.")
                 raise
             return self.run_id
 
     def _finish(self, status, error):
         if self.previous is not None:
+            self.profile = None
             self.run_id, self.state, self.history, self.assessments = self.previous
             self.previous = None
             self.target = self.update
@@ -237,8 +245,9 @@ class PPOTraining:
         with self.runs.lock:
             self._check_stop()
             self.phase = "learning"
-        learned, stats = ppo.update(state, trajectories, [self.run_id, n], self.cancelled,
-                                    extended=self.extended, relic_bonus=self.relic_bonus)
+        with timed("learning"):
+            learned, stats = ppo.update(state, trajectories, [self.run_id, n], self.cancelled,
+                                        extended=self.extended, relic_bonus=self.relic_bonus)
         _require(stats["decisions"] == sum(map(len, trajectories)) and learned.step > state.step,
                  "Incomplete PPO update")
         decisions = None
@@ -247,9 +256,10 @@ class PPOTraining:
             decisions = decision_stats.combine([t.diagnostics for t in trajectories])
         with self.runs.lock:
             self._check_stop()
-            row = self.store.save(self.run_id, n, learned, retry, cases, stats,
-                                  history=curriculum, relic_bonus=self.relic_bonus, pickups=pickups,
-                                  upgrade=upgrading, decisions=decisions, baseline=baseline)
+            with timed("save"):
+                row = self.store.save(self.run_id, n, learned, retry, cases, stats,
+                                      history=curriculum, relic_bonus=self.relic_bonus, pickups=pickups,
+                                      upgrade=upgrading, decisions=decisions, baseline=baseline)
             self.state, self.previous = learned, None
             self.history = [*self.history, row]
             self.phase = None
@@ -267,7 +277,8 @@ class PPOTraining:
         weights = act_policy.pack(self.state.actor)
         fingerprint = sha256(weights)
         models = [(dict(generation=self.update, network=0), fingerprint.hexdigest(), weights)]
-        rows = holdout.compare(lanes, models, measurements.DRAW, cancelled=self.cancelled)
+        with timed("act1"):
+            rows = holdout.compare(lanes, models, measurements.DRAW, cancelled=self.cancelled)
         if self._campaign_due():
             with self.runs.lock:
                 self._check_stop()
@@ -280,21 +291,31 @@ class PPOTraining:
                     self._check_stop()
                     self.done = done
 
-            full = act_worker.run_ppo_holdout(campaign, self.state.actor, store.CAMPAIGN_DRAW,
-                                               report, self.cancelled)
+            with timed("campaign"):
+                full = act_worker.run_ppo_holdout(campaign, self.state.actor, store.CAMPAIGN_DRAW,
+                                                  report, self.cancelled)
             rows = dict(act1=rows, campaign=full)
         if isinstance(self.state.actor, act_policy.ActionPolicy):
-            rows = dict(results=rows, probe=behavior_probe.measure(self.state.actor))
+            with timed("probe"):
+                rows = dict(results=rows, probe=behavior_probe.measure(self.state.actor))
         _require(act_policy.pack(self.state.actor) == weights, "PPO evaluation changed weights")
         with self.runs.lock:
             self._check_stop()
-            result = self.store.assess(self.run_id, self.update, fingerprint.digest(), rows)
+            with timed("save"):
+                result = self.store.assess(self.run_id, self.update, fingerprint.digest(), rows)
             self.assessments = [*self.assessments, result]
             self.phase = None
 
     def _run(self):
         status, error = "completed", None
+        profile = self.profile
+
+        def prepare(campaign):
+            with profile.measure("setup", self.update, campaign=campaign):
+                return pools.enter_context(act_worker.prepared(self.runtime[0], campaign=campaign))
+
         try:
+            profile.resources.start()
             with ExitStack() as pools:
                 training = assessment = None
                 while True:
@@ -303,15 +324,20 @@ class PPOTraining:
                         with self.runs.lock:
                             self.phase, self.done, self.total, self.retry = "assessment", 0, len(act_worker.HOLDOUTS), 0
                         if assessment is None:
-                            assessment = pools.enter_context(act_worker.prepared(self.runtime[0]))
+                            assessment = prepare(False)
                         if self._campaign_due() and training is None:
-                            training = pools.enter_context(act_worker.prepared(self.runtime[0], campaign=True))
-                        self._assess(assessment, training)
+                            training = prepare(True)
+                        with profile.measure("evaluation", self.update, campaign=self._campaign_due()):
+                            self._assess(assessment, training)
                     if self.update == self.target:
                         break
                     if training is None:
-                        training = pools.enter_context(act_worker.prepared(self.runtime[0], campaign=True))
-                    self._batch(training)
+                        training = prepare(True)
+                    with profile.measure("update", self.update + 1):
+                        self._batch(training)
+                        row = self.history[-1]
+                        for key in ("games", "decisions", "steps", "replacements"):
+                            record(key, row.get(key, 0))
         except Exception as exc:
             if self.cancelled.is_set() or self.runs.closed:
                 status = "cancelled"
@@ -327,5 +353,6 @@ class PPOTraining:
                 else:
                     error = f"PPO update {self.update + 1} stopped before saving. Check the local training log."
         finally:
+            profile.finish(status)
             with self.runs.lock:
                 self._finish(status, error)

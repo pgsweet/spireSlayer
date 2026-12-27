@@ -2,11 +2,13 @@
 
 from dataclasses import dataclass
 from functools import cached_property, lru_cache
+from time import perf_counter
 
 import numpy as np
 
 from . import act_embeddings as emb, act_policy as act
 from .act_one import _require
+from .. import ppo_profile
 
 
 _START = act.INPUTS - act.MAX_MENU * act._OPTION
@@ -83,7 +85,12 @@ def encode(state, frame, action):
         index = frame["observation"]["run"].get("act_index", 0)
     except (KeyError, AttributeError, TypeError) as exc:
         raise ValueError("Missing PPO observation") from exc
+    profiling = ppo_profile.active()
+    if profiling:
+        start = perf_counter()
     decision = act._encode_decision(frame, None, index, campaign=True, model=state.actor, trace=trace)
+    if profiling:
+        ppo_profile.record("replay_encoding", perf_counter() - start)
     mask = decision.mask
     _require(mask.sum() >= 2 and type(action) is str and action in decision.slots,
              "Expected a nonforced legal PPO action")
@@ -91,12 +98,16 @@ def encode(state, frame, action):
     # Evaluate with the exact inference path before any training. The critic sees
     # the current legal options and never the sampled action or future observations.
     x = decision.vector
+    if profiling:
+        start = perf_counter()
     hidden, old = state.actor._readout(x, mask, prefix=decision.prefix(mask))
     _require(old[slot] > 0, "Impossible PPO sample")
     if hidden.ndim == 2:
         hidden = hidden.mean(axis=0)
     critic = state.critic[:, 0] if isinstance(state.actor, act.AttentionPolicy) else state.critic
     value = float(hidden @ critic[:-1] + critic[-1])
+    if profiling:
+        ppo_profile.record("replay_inference", perf_counter() - start)
     # An entire deck can contribute to one span. Clear it only once but
     # retain every contribution in order for the embedding gradient.
     for col in {r[0] for r in trace.refs}:

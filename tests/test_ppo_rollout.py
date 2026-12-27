@@ -12,7 +12,7 @@ import zlib
 
 import numpy as np
 
-from src import act_worker as worker, benchmark_worker as bridge, campaign
+from src import act_worker as worker, benchmark_worker as bridge, campaign, ppo_profile
 from src.training import act_policy as act, act_reward, ppo, rollout
 from tests.check_act_pilot import BUILD
 from tests.test_act_map import frame_for
@@ -179,6 +179,9 @@ class RolloutTests(TestCase):
         session = None
         self.enterContext(patch("tests.check_act_pilot.verify_decision"))
         reply = campaign.training_request(call, [*self.header, rollout.VERSION, self.weights])
+        profiled = campaign.profiled_request(call, [*self.header, rollout.VERSION, self.weights])
+        self.assertEqual(profiled[:3], reply)
+        self.assertIsNotNone(ppo_profile.worker_metrics(profiled[3]))
         ordinary = campaign.training_request(call, [*self.header, self.weights])
         self.assertEqual(reply[:2], ordinary)
         case, digest, _ = reply
@@ -293,8 +296,18 @@ class RolloutTests(TestCase):
         state = ppo.initialize(self.model)
         prepared = worker.run_rollouts(lanes, self.model, schedule, progress, Event(), critic=state.critic)
         self.assertEqual([case for case, _ in rows], [case for case, _ in prepared])
-        old, new = [ppo.update(state, [p for _, p in result], 78, Event())[0] for result in (rows, prepared)]
-        self.assertEqual(ppo.pack(old), ppo.pack(new))
+        with ppo_profile.collect() as timing:
+            profiled = worker.run_rollouts(lanes, self.model, schedule, progress, Event(), critic=state.critic)
+        self.assertEqual([case for case, _ in rows], [case for case, _ in profiled])
+        self.assertEqual(timing["attempts"], len(schedule))
+        self.assertLessEqual(timing["worker_busy"], timing["worker_capacity"])
+        for name in ("replay", "replay_encoding", "replay_inference"):
+            self.assertGreaterEqual(timing[name], 0)
+            self.assertEqual(timing[name], sum(path.timing[name] for _, path in profiled))
+        old = ppo.update(state, [p for _, p in rows], 78, Event())[0]
+        for result in (prepared, profiled):
+            new = ppo.update(state, [p for _, p in result], 78, Event())[0]
+            self.assertEqual(ppo.pack(old), ppo.pack(new))
         other = campaign_case(seed, draw + 1, 0, track=True)
         self.enterContext(patch.object(lanes, "send", return_value=[other, self.header[4], self.packet(other)]))
         progress = Mock()

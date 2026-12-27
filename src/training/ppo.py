@@ -1,7 +1,7 @@
 """Clipped PPO with a training-only critic and optional outcome prediction."""
 
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import lru_cache
 from hashlib import sha256
 from math import sqrt
@@ -12,6 +12,7 @@ import numpy as np
 
 from . import act_policy as act, attention, ppo_net
 from .act_one import _require
+from ..ppo_profile import collect, record, timed
 
 VERSION = "ppo-v1"
 ATTENTION_VERSION = "ppo-v2"
@@ -229,6 +230,7 @@ class Prepared:
     pickups: tuple
     outcomes: list | None = None
     diagnostics: dict | None = None
+    timing: dict | None = field(default=None, compare=False, repr=False)
 
     def __len__(self):
         return len(self.samples)
@@ -253,8 +255,14 @@ def _frozen(payload, fingerprint):
     return actor
 
 
-def prepare_shared(case, fingerprint, packet, critic):
-    return prepare(case, fingerprint, packet, _shared_actor(fingerprint), critic)
+def prepare_shared(case, fingerprint, packet, critic, *, profile=False, timing=None):
+    if not profile:
+        return prepare(case, fingerprint, packet, _shared_actor(fingerprint), critic)
+    with collect() as data, timed("replay"):
+        data.update(timing or {})
+        result = prepare(case, fingerprint, packet, _shared_actor(fingerprint), critic)
+    result.timing = dict(data)
+    return result
 
 
 def prepare(case, fingerprint, packet, actor, critic):
@@ -425,26 +433,31 @@ def update(state, trajectories, seed, cancelled, *, extended=False, relic_bonus=
     workspace = np.empty((min(MINIBATCH, len(samples)), state.actor.inputs)) if larger else None
     seen = 0
     for _ in range(EPOCHS):
+        record("passes", 1)
         order = rng.permutation(len(samples))
         epoch_kl = 0.0
         for indices in np.array_split(order, (len(order) + MINIBATCH - 1) // MINIBATCH):
             _check_cancel(cancelled)
-            selected = [samples[i] for i in indices]
-            batch = (attention.Batch(result, selected, workspace=workspace) if larger
-                     else ppo_net.Batch(result, selected))
-            metrics, dlogits, dvalue = _loss(batch, adv[indices], targets[indices])
-            if not seen:
-                _require(metrics[3] < 1e-8, "PPO rollout probability mismatch")
-            totals += metrics * len(indices)
-            epoch_kl += metrics[3] * len(indices)
-            seen += len(indices)
-            if larger:
-                loss, gradient = _outcome_loss(batch.outcomes, labels[indices])
-                auxiliary += loss * len(indices)
-                grads = batch.backward(dlogits, dvalue, gradient)
-            else:
-                grads = batch.backward(dlogits, dvalue)
-            _adam(result, grads)
+            record("minibatches", 1)
+            with timed("forward"):
+                selected = [samples[i] for i in indices]
+                batch = (attention.Batch(result, selected, workspace=workspace) if larger
+                         else ppo_net.Batch(result, selected))
+            with timed("loss"):
+                metrics, dlogits, dvalue = _loss(batch, adv[indices], targets[indices])
+                if not seen:
+                    _require(metrics[3] < 1e-8, "PPO rollout probability mismatch")
+                totals += metrics * len(indices)
+                epoch_kl += metrics[3] * len(indices)
+                seen += len(indices)
+                if larger:
+                    loss, gradient = _outcome_loss(batch.outcomes, labels[indices])
+                    auxiliary += loss * len(indices)
+            with timed("backward"):
+                grads = (batch.backward(dlogits, dvalue, gradient) if larger
+                         else batch.backward(dlogits, dvalue))
+            with timed("adam"):
+                _adam(result, grads)
         # Measure drift over a complete pass. A single unusual minibatch must
         # never keep the remaining trajectories from contributing a gradient.
         if epoch_kl / len(samples) > MAX_KL:

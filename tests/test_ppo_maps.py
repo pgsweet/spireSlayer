@@ -7,7 +7,7 @@ from threading import Event
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
-from src import act_training, act_worker as worker, benchmark_worker as bridge, campaign
+from src import act_training, act_worker as worker, benchmark_worker as bridge, campaign, ppo_profile
 from src.training import act_policy as act, rollout
 from tests.check_linked_build import PRE_PPO_MAPS_CAMPAIGN
 from tests.test_act_policy import card_prompt
@@ -100,6 +100,46 @@ class MapTests(TestCase):
         with self.assertRaisesRegex(ValueError, "digest"):
             worker.run_rollouts(self.lanes, self.model, pairs[:1], self.fail, Event(), reserves=[reserves[0][:1]])
         self.assertEqual(self.send.call_count, 1)
+
+    def test_rollout_timing_includes_failed_attempts_and_only_unhidden_replay_wait(self):
+        seeds = worker.PPO_POOL
+        schedule, reserves = [(seeds[0], 1)], [[(seeds[1], 2)]]
+        case = campaign_case(seeds[1], 2, 0)
+        stats = dict(simulation=1, encoding=.2, inference=.3, packet=.1)
+        self.send.side_effect = [RuntimeError("unsupported"), [case, self.digest, "packet", stats]]
+        pool = Mock()
+        prepared = Mock(timing=dict(stats, replay=6))
+        pool.submit.return_value.result.return_value = prepared
+        with (ppo_profile.collect() as totals,
+              patch.object(self.lanes, "replay_pool", return_value=pool),
+              patch.object(worker, "perf_counter", side_effect=[0, 1, 3, 4, 7, 8, 9, 11])):
+            rows = worker.run_rollouts(self.lanes, self.model, schedule, lambda *_: None, Event(),
+                                       reserves=reserves, critic=object())
+        self.assertEqual(rows, [(case, prepared)])
+        self.assertEqual(pool.submit.call_args.kwargs, dict(profile=True, timing=stats))
+        self.assertEqual(totals, dict(stats, rollout=8, replay_wait=2, worker_busy=5, worker_capacity=12,
+                                      worker_tail=3, trial_max=3, attempts=2, replay=6))
+
+    def test_worker_tail_excludes_overlap_and_uses_finish_order(self):
+        with ppo_profile.collect() as values:
+            worker._record_attempts([(1, 9), (3, 7), (0, 3)], 2)
+        self.assertEqual(values, dict(worker_busy=15, worker_capacity=18, worker_tail=2,
+                                      trial_max=8, attempts=3))
+        with ppo_profile.collect() as values:
+            worker._record_attempts([(1, 9)], 1)
+        self.assertEqual(values["worker_tail"], 0)
+
+    def test_profile_extension_preserves_digest_checks_without_profiling(self):
+        seed = worker.PPO_POOL[0]
+        case = campaign_case(seed, 1, 0)
+        self.send.return_value = [case, self.digest, "trajectory", None]
+        with patch.object(rollout, "unpack", return_value=[]):
+            rows = worker.run_rollouts(self.lanes, self.model, [(seed, 1)], lambda *_: None, Event())
+        self.assertEqual(rows, [(case, [])])
+        for bad in ([case, "bad", "trajectory", None], [case, self.digest, "trajectory", None, None]):
+            self.send.return_value = bad
+            with self.assertRaisesRegex(ValueError, "digest"):
+                worker.run_rollouts(self.lanes, self.model, [(seed, 1)], self.fail, Event())
 
     def test_failed_slot_can_use_fourth_reserve_and_exhaustion_still_stops(self):
         seeds = worker.PPO_POOL

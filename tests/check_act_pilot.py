@@ -8,9 +8,11 @@ import json
 import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from time import perf_counter
 
 import numpy as np
 
+from src import ppo_profile
 from src.training.act_menus import check_sphere_transition
 from src.training.act_one import _check_status, _combat, _pilot_view, _require, _same_json, boss_result
 from src.training.act_policy import MenuPolicy, _encode_decision, encode_act, policy
@@ -70,6 +72,7 @@ def _terminal_inventory(frame, boss, won):
 
 def play(call, model, seed, draw, *, verbose=False, limit=ACT_STEPS, network=None, campaign=False, track=False,
          gradient=None, recorder=None):
+    profiling = recorder is not None and ppo_profile.active()
     if recorder is not None:
         _require(campaign and track and isinstance(model, MenuPolicy) and gradient is None,
                  "Invalid PPO rollout")
@@ -329,11 +332,19 @@ def play(call, model, seed, draw, *, verbose=False, limit=ACT_STEPS, network=Non
         if i == limit:
             break
         try:
+            if profiling:
+                start = perf_counter()
             decision = _encode_decision(frame, legal, act_index, campaign=campaign, model=model)
+            if profiling:
+                ppo_profile.record("encoding", perf_counter() - start)
             if metrics is not None:
                 metrics.offer(obs, decision.slots, legal)
+            if profiling:
+                start = perf_counter()
             choice = (decision.sample(model, rng) if gradient is None else
                       decision.sample(model, rng, gradient=gradient))
+            if profiling:
+                ppo_profile.record("inference", perf_counter() - start)
             if recorder is not None and not decision.forced:
                 if recorder.long_term:
                     _require(max(0, _number(obs["visible"]["floor"]) - 1) == len(route),

@@ -154,6 +154,26 @@ of reward choices against the earlier policy remains open.
 
 ### PPO training
 
+#### V8 job timings
+
+- [x] Measure real campaign, replay, learning, save and assessment time
+  independently. Two isolated continuations from update 1,600 produced
+  identical learner hashes at all five saves, including one reserve trial.
+  The baseline took 65.74 s overall and the instrumented run took 63.75 s.
+  Median warm updates were 10.388 s and 10.120 s respectively. This short
+  comparison does not establish a speedup.
+- [x] Average the four instrumented warm updates. Campaign collection took
+  5.437 s, remaining replay wait 0.219 s, learning 4.230 s and checkpoint
+  saves 0.112 s. Within learning, forward passes including minibatch setup
+  averaged 2.057 s, backpropagation 1.524 s, Adam 0.453 s and loss 0.166 s.
+  The replay encoders performed 15.181 s of combined work in parallel.
+- [x] On a separate disposable copy, repeat the saved update 1,600 evaluation.
+  Cold pools took 6.778 s for Act 1 and 16.080 s for campaigns after build.
+  Combat probes took 0.056 s. The stored report, next learner and four
+  campaign trajectories across cold and reused workers matched.
+  The separate matched Act 1 benchmark measured 45.465 s fresh, 4.563 s
+  pooled cold and 0.643 s warm (70.68×), with 0.862 s median full training.
+
 #### V8 action outcomes
 
 - [x] Compare Act 2 and Act 3 boss reach and wins, boss entry conditions,

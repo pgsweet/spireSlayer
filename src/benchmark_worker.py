@@ -130,7 +130,8 @@ def _child(root, directory, scratch, *, act=False, pooled=False, campaign=False)
             return
         if pooled:
             from src.act_worker import HOLDOUTS, EvaluationFailure, _trial as act_trial, read_request
-            from src.campaign import training_request
+            from src.campaign import profiled_request, training_request
+            from src.training import rollout
             from tests.check_act_pilot import play
             while True:
                 with waiting_for_parent():
@@ -138,8 +139,12 @@ def _child(root, directory, scratch, *, act=False, pooled=False, campaign=False)
                 if request is None:
                     return
                 try:
-                    result = (training_request(call, request) if campaign else
-                              act_trial(play, call, request, holdout=request[0] in HOLDOUTS))
+                    if not campaign:
+                        result = act_trial(play, call, request, holdout=request[0] in HOLDOUTS)
+                    elif len(request) == 7 and request[5] == rollout.VERSION and os.environ.get("SPIRE_PPO_TIMING") == "1":
+                        result = profiled_request(call, request)
+                    else:
+                        result = training_request(call, request)
                 except EvaluationFailure as exc:
                     # The trial has no verified terminal state. Report only its
                     # bounded category and terminate this host without a reset.
@@ -205,6 +210,9 @@ def _lane(root, directory, *, act=False, pooled=False, campaign=False):
         elif act:
             command.append("--act-pool" if pooled else "--act")
         env = os.environ.copy()
+        # Older dashboard processes still expect exactly three rollout fields.
+        if pooled and campaign:
+            env["SPIRE_PPO_TIMING"] = "1"
         if pooled or campaign:
             env["OPENBLAS_NUM_THREADS"] = "1"
             env["MKL_NUM_THREADS"] = "1"
@@ -221,6 +229,8 @@ def _lane(root, directory, *, act=False, pooled=False, campaign=False):
                             raise ValueError("Invalid Act request extension")
                         if key[5] not in (PPO_EVAL, PPO_TEST):
                             limit += (GRADIENT_CHARS if key[5] == PRACTICE else rollout.MAX_CHARS) + 128
+                            if key[5] == rollout.VERSION:
+                                limit += 256
                     child.stdin.write(json.dumps(key[:-1]).encode() + b"\n")
                     child.stdin.write(key[-1])
                 else:

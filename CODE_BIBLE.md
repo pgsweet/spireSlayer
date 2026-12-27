@@ -808,6 +808,28 @@ See [boss](tests/test_ppo_bosses.py), [inventory](tests/test_ppo_inventory.py)
 and [window and reload](tests/test_ppo_training.py) coverage.
 
 [PPOTraining](src/ppo_training.py) shares the dashboard job lock.
+[Profile](src/ppo_profile.py) owns one request's optional `ppo.performance`
+summary and appends setup, update, evaluation and end events to
+`ppo-performance.jsonl` in the dashboard directory. Durations use a
+monotonic clock in seconds. Counters include only committed updates in
+throughput, phase means and nearest-rank p95. Failed and cancelled stages
+remain in the log with `complete=false`. The ETA includes measured panel
+types and marks missing ones with `eta_partial`. Setup and shutdown are
+outside the ETA. [Resources](src/ppo_resources.py) samples optional system
+performance counters once a second. Missing values remain null.
+
+For pooled PPO rollout requests only, [the Python bridge](src/benchmark_worker.py)
+opts into a fourth reply field with `SPIRE_PPO_TIMING=1`. The native protocol,
+case, weight digest and rollout packet are unchanged. The parent accepts
+legacy triples and filters the optional object to four bounded durations
+before passing it to the local encoder. The encoder adds replay timings to
+`Prepared.timing` and the training thread aggregates them after joining.
+These parallel durations overlap. Only `rollout`, `replay_wait`, `learning`,
+`save` and the remaining `other` divide the wall clock. Occupancy divides
+worker busy time, including failed attempts, by configured lane capacity
+from the first attempt to the last return. See [timing tests](tests/test_ppo_profile.py),
+[worker tests](tests/test_ppo_maps.py) and [resource tests](tests/test_ppo_resources.py).
+
 `GET /api/benchmarks` exposes `ppo`. The simulator-only
 `POST /api/ppo-training` takes `run_id, update, fresh, updates`
 and optionally both booleans `extended, relic_bonus`. Only fresh runs

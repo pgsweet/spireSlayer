@@ -259,6 +259,22 @@ credits noncombat choices across intervening fights. The optional relic
 experiment adds two points to the learning target for a confirmed
 skippable relic pickup. It defaults off and leaves reported fitness unchanged.
 
+**Job timings** appears when you start or continue training. Expand it to see
+the first update, later updates, throughput, simulator setup, evaluation time,
+and CPU and GPU use. System counters include other applications. GPU usage
+tracks the busiest engine. Missing readings appear as dashes.
+
+Use **Time per update** to see what delayed a save. The campaign workers
+and replay encoders run concurrently. Only the wait for unfinished replay
+after the last campaign adds to wall time. Combined worker times can exceed
+the update duration. The estimate uses up to ten recent warm updates and
+flags pending evaluations whose duration is still unknown.
+
+Each request starts a new timing summary. The dashboard keeps it until the
+next job or server restart. Detailed measurements remain in
+`runs/simulator-dashboard/ppo-performance.jsonl`, grouped by run and UTC
+start time. No profiling data is written into the learner.
+
 **Training trend** shows fitness, progression, decision rates or learning
 metrics for the last 25, last 100 or all updates of the current model. Batch outcomes precede the
 learning step. **Training breakdown** pools counts over the same window and

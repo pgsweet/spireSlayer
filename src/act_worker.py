@@ -10,10 +10,11 @@ from math import prod
 import multiprocessing
 import os
 import re
+from time import perf_counter
 
 import numpy as np
 
-from src import benchmark_worker as bridge
+from src import benchmark_worker as bridge, ppo_profile
 from src.training import act_map, act_policy as act, rollout, species
 from src.training.act_genetics import CAMPAIGN_WIDTHS
 from src.training.act_one import _require
@@ -385,6 +386,9 @@ def run_practice(runtime, population, seed, draw, progress, cancelled):
 
 def run_rollouts(runtime, model, schedule, progress, cancelled, *, reserves=(), critic=None):
     """Play independent draws using one frozen policy. Preserve schedule order for training."""
+    attempts = [] if ppo_profile.active() else None
+    if attempts is not None:
+        started = perf_counter()
     combat = isinstance(model, act.CombatPolicy)
     action = isinstance(model, act.ActionPolicy)
     training = _seed_pool(False, True, False, combat=combat, action=action)
@@ -404,11 +408,40 @@ def run_rollouts(runtime, model, schedule, progress, cancelled, *, reserves=(), 
     _require(len(order) == len(pairs) * (1 + len(reserves)), "Duplicate PPO draw")
     fallback = {draw: batch[i] for prev, batch in zip((pairs, *reserves), reserves)
                 for i, (_, draw) in enumerate(prev)}
-    rows = _run_trials(runtime, {0: model}, None, progress, cancelled, (), rollouts=pairs, fallback=fallback,
-                       critic=critic)
+    try:
+        rows = _run_trials(runtime, {0: model}, None, progress, cancelled, (), rollouts=pairs, fallback=fallback,
+                           critic=critic, attempts=attempts)
+    finally:
+        if attempts is not None:
+            joined = perf_counter()
+            ppo_profile.record("rollout", joined - started)
+            if attempts:
+                _record_attempts(attempts, runtime.workers)
     if critic is not None:
+        if attempts is not None:
+            waiting = perf_counter()
         rows = [(case, pending.result()) for case, pending in rows]
+        if attempts is not None:
+            # Encoder work overlaps the rollout. Only this final wait adds wall time.
+            ppo_profile.record("replay_wait", perf_counter() - waiting)
+            for _, prepared in rows:
+                for name, value in (prepared.timing or {}).items():
+                    ppo_profile.record(name, value)
     return sorted(rows, key=lambda row: order[row[0]["draw"]])
+
+
+def _record_attempts(attempts, workers):
+    """Account for every attempted slot, including failed exchanges and parked worker capacity."""
+    attempts.sort(key=lambda span: span[1])
+    start, finish = attempts[-1]
+    durations = [end - begin for begin, end in attempts]
+    # Time spent with only the final attempt running. A retry can start after a gap.
+    tail = finish - max(start, attempts[-2][1] if len(attempts) > 1 else start)
+    ppo_profile.record("worker_tail", tail if workers > 1 else 0)
+    ppo_profile.record("worker_capacity", workers * (finish - min(begin for begin, _ in attempts)))
+    ppo_profile.record("worker_busy", sum(durations))
+    ppo_profile.record("trial_max", max(durations))
+    ppo_profile.record("attempts", len(attempts))
 
 
 def evaluation_panel(model, *, fresh=False):
@@ -437,7 +470,7 @@ def run_ppo_holdout(lanes, model, draw, progress, cancelled, *, independent=Fals
 
 
 def _run_trials(runtime, models, draw, progress, cancelled, seeds, *, practice=False, rollouts=None,
-                ppo_eval=False, independent=False, fallback=None, critic=None):
+                ppo_eval=False, independent=False, fallback=None, critic=None, attempts=None):
     """Schedule validated slots and maps, preserving the original slot for single-model panels."""
     lanes = runtime if isinstance(runtime, _Lanes) else None
     if cancelled.is_set():
@@ -489,6 +522,10 @@ def _run_trials(runtime, models, draw, progress, cancelled, seeds, *, practice=F
             if ppo_eval:
                 return dict(seed=seed, outcome="invalid")
             raise TrialFailure(seed, trial_draw, network) from exc
+        timing = None
+        if rollouts and isinstance(reply, list) and len(reply) == 4:
+            timing = ppo_profile.worker_metrics(reply[3])
+            reply = reply[:3]
         _require(isinstance(reply, list) and len(reply) == (3 if evidence else 2) and reply[1] == expected,
                  "Wrong Act weight digest returned by restricted worker")
         case = reply[0]
@@ -506,10 +543,20 @@ def _run_trials(runtime, models, draw, progress, cancelled, seeds, *, practice=F
                  "Wrong Act case returned by restricted worker")
         if rollouts:
             if critic is not None:
-                return case, encoders.submit(prepare_shared, case, expected, reply[2], critic)
+                options = dict(profile=True, timing=timing) if attempts is not None else {}
+                return case, encoders.submit(prepare_shared, case, expected, reply[2], critic, **options)
             return case, rollout.unpack(case, expected, reply[2], models[network])
         return (case, _unpack_gradient(case, expected, reply[2])) if practice else case
 
+    def timed_execute(*args):
+        # The training thread reads these spans only after the executor has joined.
+        started = perf_counter()
+        try:
+            return execute(*args)
+        finally:
+            attempts.append((started, perf_counter()))
+
+    task = timed_execute if attempts is not None else execute
     # Interleave seeds to spread costly maps and reduce the tail of each batch.
     schedule = ((seed, slot) for slot, seed in product(models, seeds)) if lanes else product(seeds, models)
     total = len(seeds) * len(models)
@@ -542,7 +589,7 @@ def _run_trials(runtime, models, draw, progress, cancelled, seeds, *, practice=F
             while available and len(cases) + len(pending) < total:
                 index = available.pop()
                 args = retries.pop() if retries else next(schedule)
-                pending[pool.submit(execute, index, *args)] = index
+                pending[pool.submit(task, index, *args)] = index
             done, _ = wait(pending, return_when=FIRST_COMPLETED)
             for future in done:
                 index = pending.pop(future)

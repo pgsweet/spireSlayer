@@ -35,6 +35,19 @@ def frozen_request(call, request):
     return _play_campaign(call, request)
 
 
+def profiled_request(call, request):
+    """Add parallel diagnostics outside the signed case and compressed evidence."""
+    from .ppo_profile import collect, timed
+
+    def exchange(*args):
+        with timed("simulation"):
+            return call(*args)
+
+    with collect() as timing:
+        result = training_request(exchange, request)
+    return *result, dict(timing)
+
+
 def training_request(call, request):
     if len(request) == 7:
         from src.training import rollout
@@ -52,7 +65,9 @@ def training_request(call, request):
                                         long_term=context, combat=combat, action=action)
             result, digest = _play_campaign(call, trial, ppo=True, recorder=recorder)
             case = training_case(result)
-            return case, digest, recorder.pack(case, digest)
+            from .ppo_profile import timed
+            with timed("packet"):
+                return case, digest, recorder.pack(case, digest)
         _require(request[5] == act_worker.PRACTICE and request[3] == act_policy.MENU_VERSION,
                  "Invalid campaign practice request")
         gradient = Gradient()

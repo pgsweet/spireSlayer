@@ -326,7 +326,18 @@ class TrainingTests(TestCase):
         job.runs.worker.join(15)
         self.assertEqual(job.status, "completed")
         restored = self.load()
-        self.assertEqual(restored.view(), job.view())
+        # Timing belongs to the current dashboard session, never to the learner.
+        self.assertIsNone(restored.view()["performance"])
+        performance = job.view()["performance"]
+        self.assertEqual(performance["updates"], 1)
+        self.assertGreater(performance["evaluation_s"], 0)
+        self.assertGreater(performance["detail"]["backward"], 0)
+        self.assertEqual(dict(restored.view(), performance=performance), job.view())
+        events = [json.loads(line) for line in (self.directory / "ppo-performance.jsonl").read_text().splitlines()]
+        self.assertEqual(events[-1]["summary"], performance)
+        self.assertEqual(events[-2]["metrics"].keys(), {"act1", "probe", "save"})
+        self.assertTrue(any("campaign" in event.get("metrics", {}) for event in events))
+        self.assertTrue(any(event["event"] == "update" and not event["complete"] for event in events))
         self.assertEqual(ppo.pack(restored.state), ppo.pack(job.state))
         self.assertEqual(len(restored.assessments), 3)
         self.assertEqual(restored.assessments[1]["campaign"]["invalid"], 100)

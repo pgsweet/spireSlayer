@@ -2,12 +2,13 @@
 
 ## Start here
 
-The active learner completed **PPO V7 update 1,500 of 1,500**.
+The active learner completed **PPO V8 update 1,600 of 1,600**.
 Read [AGENTS.md](../AGENTS.md) and check the dashboard before acting.
-Leave the learner stopped unless requested. The optional
-[V8 upgrade](../README.md#v8-action-outcomes) was tested on disposable
-copies. The active checkpoint was never migrated. The V7 backup passed
-SQLite integrity checks and loaded 60 Act 1 and 15 campaign assessments.
+Leave the learner stopped unless requested. The dashboard now profiles
+each PPO job automatically. See [Job timings](../README.md#ppo-training)
+and [isolated V8 measurements](plan.md#v8-job-timings). The measured
+updates 1,601–1,605 ran on copies only. Keep their timings separate
+from the dashboard's history.
 
 Update 1,500 reached the final boss 273 times on 998 valid independent
 campaigns and won 14. Against the same 500 maps, update 1,100 reached
@@ -40,7 +41,7 @@ saved on full updates and report measured percentage gains frequently.
   [Dashboard](http://127.0.0.1:8766/#simulator) on the PC, or the existing
   private [Tailscale route](../README.md#phone-access) on the phone. No
   live game window required. Never send live input or change the game save.
-- PPO run `3322684396578780` has **60 Act 1 assessments and 15 full
+- PPO run `3322684396578780` has **64 Act 1 assessments and 16 full
   campaign assessments**. Expanded training is on and the optional free
   relic bonus is off. The local resumable learner and optimizer are in
   `runs/simulator-dashboard/ppo-training.sqlite3`. Recovery copies under `runs/`
@@ -48,10 +49,8 @@ saved on full updates and report measured percentage gains frequently.
   `ppo-baseline-3322684396578780-u1000/` for V6 and
   `ppo-baseline-3322684396578780-u500/` for V5.
   The older V4 run `1855907281086845` finished at update 1500.
-  If the user requests more training, use **Simulator → PPO V8 → Upgrade to V8**
-  and enter the number of additional updates. **Upgrade and train** preserves
-  weights and optimizer history. The first successful save commits the upgrade.
-  From then on, **Continue** resumes V8. **New V8 run** starts from scratch.
+  If the user requests more training, use **Simulator → PPO V8 → Continue**
+  and enter the number of additional updates. **New V8 run** starts from scratch.
   The PPO tab in Live Play only lists V8. Keep all baseline copies separate.
 - V4 update 1492 previously exhausted its three reserve maps. The final
   attempt (`SPIREP239`, draw `4231494953`) hit an unsupported popup in

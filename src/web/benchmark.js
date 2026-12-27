@@ -1782,6 +1782,84 @@ const ppoReport = {
   },
 };
 
+function jobDuration(seconds) {
+  if (!Number.isFinite(seconds)) return "—";
+  const n = Math.round(seconds);
+  if (n < 60) return n + "s";
+  if (n < 3600) return Math.floor(n / 60) + "m " + n % 60 + "s";
+  return Math.floor(n / 3600) + "h " + String(Math.floor(n / 60) % 60).padStart(2, "0") + "m";
+}
+
+function ppoTiming(t) {
+  const job = t.performance;
+  show("#ppoTiming", !!job);
+  if (!job) return;
+  const time = (s) => !Number.isFinite(s) ? "—" : s >= 1 ? s.toFixed(2) + " s"
+    : s > 0 && s < .001 ? "<1 ms" : Math.round(s * 1000) + " ms";
+  const percent = (n) => Number.isFinite(n) ? n.toFixed(1) + "%" : "—";
+  const rate = (n) => Number.isFinite(n) ? fmt(Math.round(n)) : "—";
+  const eta = t.status === "running" && !t.cancelling && Number.isFinite(job.eta_s);
+  $("#ppoTimingSummary").textContent = [
+    jobDuration(job.elapsed_s) + " elapsed",
+    eta && "~" + jobDuration(job.eta_s) + " left" + (job.eta_partial ? " + untimed evaluations" : ""),
+    job.updates && rate(job.games_per_min) + " games/min",
+    job.updates && time(job.mean_s) + " per update",
+  ].filter(Boolean).join(" · ");
+  $("#ppoTimeScope").textContent = job.updates
+    ? `${fmt(job.updates)} saved update${job.updates === 1 ? "" : "s"} in this job. Rates and update times exclude setup and evaluation.`
+    : t.status === "running" && t.update < t.target
+      ? "Update times and throughput appear after the first save." : "No updates saved in this job.";
+  const evaluation = job.evaluation_parts ?? {};
+  renderStats("#ppoTimeStats", [
+    ["Simulator setup", time(job.setup_s)], ["Evaluation", time(job.evaluation_s)],
+    ["First update", time(job.first_s)], ["Subsequent mean", time(job.warm_mean_s)],
+    ["Latest update", time(job.latest_s)], ["Decisions per second", rate(job.decisions_per_s)],
+    ...(Object.keys(evaluation).length ? [
+      ["Act 1 checks", time(evaluation.act1)], ["Campaign checks", time(evaluation.campaign)],
+      ["Combat probes", time(evaluation.probe)], ["Evaluation saves", time(evaluation.save)],
+    ] : []),
+  ]);
+  const r = job.resources ?? {};
+  const usage = (average, peak) => Number.isFinite(average) ? percent(average) + " / " + percent(peak) : "—";
+  renderStats("#ppoResourceStats", [
+    ["CPU mean / peak", usage(r.cpu_pct, r.cpu_peak_pct)],
+    ["GPU mean / peak", usage(r.gpu_pct, r.gpu_peak_pct)],
+  ]);
+  $("#ppoResourceNote").textContent = fmt(r.samples ?? 0) +
+    " system-wide samples. GPU tracks the busiest engine. A dash means no reading.";
+  show("#ppoTimeBreakdown", job.updates > 0);
+  if (!job.updates) return;
+  const phases = [["Campaigns", "rollout"], ["Replay wait", "replay_wait"], ["Learning", "learning"],
+    ["Checkpoint save", "save"], ["Other", "other"]];
+  $("#ppoTimePhases").replaceChildren(...phases.map(([label, key]) => {
+    const seconds = job.phases?.[key];
+    const share = Number.isFinite(seconds) && job.mean_s > 0 ? seconds / job.mean_s : null;
+    const row = actNode("div");
+    const track = actNode("div", null, "ppo-track");
+    const fill = actNode("div");
+    fill.style.width = (share ?? 0) * 100 + "%";
+    track.append(fill);
+    row.append(actNode("span", label), track, actNode("strong", time(seconds)),
+      actNode("small", share == null ? "—" : pct(share)));
+    return row;
+  }));
+  $("#ppoTimeNote").textContent = `Mean ${time(job.mean_s)} · 95th percentile ${time(job.p95_s)}. Replay wait starts after the last campaign finishes.`;
+  const d = job.detail ?? {};
+  renderStats("#ppoLearningTimes", [
+    ["Batch & forward pass", time(d.forward)], ["Loss", time(d.loss)],
+    ["Backward pass", time(d.backward)], ["Adam optimizer", time(d.adam)],
+  ]);
+  renderStats("#ppoWorkerStats", [
+    ["Worker occupancy", percent(d.worker_pct)], ["Last worker alone", time(d.worker_tail)],
+    ["Trial duration", time(d.trial_mean)], ["Longest trial per update", time(d.trial_max)],
+  ]);
+  renderStats("#ppoWorkerTimes", [
+    ["Simulator & transport", time(d.simulation)], ["Observation encoding", time(d.encoding)],
+    ["Policy & sampling", time(d.inference)], ["Replay total", time(d.replay)],
+    ["Replay encoding", time(d.replay_encoding)], ["Replay inference", time(d.replay_inference)],
+  ]);
+}
+
 const ppoView = {
   render(t) {
     ppoControls(t);
@@ -1815,6 +1893,7 @@ const ppoView = {
     $("#ppoConfig").textContent = t.update || running
       ? `${ppoModel(t)} · ${t.games_per_update} campaigns per update · ${schedule} · ${reward}.`
       : `V8 action outcomes · ${t.games_per_update} campaigns per update. Live Play can launch a saved update.`;
+    ppoTiming(t);
     // Saved rows are immutable. Keep the selected chart point during progress polls.
     const key = [t.run_id, t.update, t.assessments.length, t.campaign_assessments?.length,
       t.extended, t.action, t.baseline_probe?.update].join(":");

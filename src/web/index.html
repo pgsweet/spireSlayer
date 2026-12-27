@@ -375,6 +375,37 @@
           </div>
           <progress id="ppoProgress" aria-labelledby="ppoStage ppoCount" hidden></progress>
           <p id="ppoConfig"></p>
+          <details id="ppoTiming" hidden>
+            <summary>Job timings <span id="ppoTimingSummary"></span></summary>
+            <p id="ppoTimeScope"></p>
+            <div class="ppo-grid ppo-breakdown">
+              <section aria-labelledby="ppoClockTitle">
+                <h3 id="ppoClockTitle">Job overview</h3>
+                <dl id="ppoTimeStats"></dl>
+              </section>
+              <section aria-labelledby="ppoResourceTitle">
+                <h3 id="ppoResourceTitle">System usage</h3>
+                <dl id="ppoResourceStats"></dl>
+                <p id="ppoResourceNote"></p>
+              </section>
+            </div>
+            <div class="ppo-grid ppo-breakdown" id="ppoTimeBreakdown" hidden>
+              <section aria-labelledby="ppoWallTitle">
+                <h3 id="ppoWallTitle">Time per update</h3>
+                <div id="ppoTimePhases"></div>
+                <p id="ppoTimeNote"></p>
+                <h4>Within learning</h4>
+                <dl id="ppoLearningTimes"></dl>
+              </section>
+              <section aria-labelledby="ppoWorkersTitle">
+                <h3 id="ppoWorkersTitle">Average worker activity</h3>
+                <dl id="ppoWorkerStats"></dl>
+                <h4>Combined worker time per update</h4>
+                <dl id="ppoWorkerTimes"></dl>
+                <p>Workers run in parallel. Their times overlap and can exceed the update duration. Replay includes encoding and inference.</p>
+              </section>
+            </div>
+          </details>
           <div id="ppoResults" hidden>
             <dl id="ppoStats" aria-label="Latest training update"></dl>
             <div class="row ppo-toolbar">
