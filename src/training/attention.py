@@ -142,6 +142,29 @@ def _numbers(rows, columns, scales):
     return values.reshape(*rows.shape[:-1], -1)
 
 
+_FIRST = np.array([0], dtype=np.intp)
+_FIRST.flags.writeable = False
+_EMPTY = _FIRST[:0]
+_SINGLE_ROWS = tuple(tuple(_FIRST if i == mode else _EMPTY for i in range(4)) for mode in range(4))
+
+
+def _batch_routes(x, mask, owner):
+    modes = np.where(x[:, 0], _COMBAT_MODE,
+                     np.where(x[:, act.INPUTS], _MENU_MODE,
+                              np.where(mask[:, act.MAP:act.MENU].any(axis=1), _MAP_MODE, _SPHERE_MODE)))
+    return modes[owner], tuple(np.flatnonzero(modes == i) for i in range(4)), owner
+
+
+def _routes(x, mask, owner):
+    if len(x) != 1:
+        return _batch_routes(x, mask, owner)
+    # Inference and replay have just one observation. Every choice shares
+    # its row, so use broadcasting instead of copying it once per choice.
+    mode = (_COMBAT_MODE if x[0, 0] else _MENU_MODE if x[0, act.INPUTS]
+            else _MAP_MODE if mask[0, act.MAP:act.MENU].any() else _SPHERE_MODE)
+    return mode, _SINGLE_ROWS[mode], slice(None)
+
+
 class Forward:
     """One query per head from the current state attends over ragged legal choices."""
 
@@ -149,18 +172,18 @@ class Forward:
         self.model = model
         self.legal = np.nonzero(mask)
         owner, slot = self.legal
-        self.starts = np.zeros(len(x), dtype=np.intp)
+        self.starts = _FIRST
         if len(x) > 1:
             starts = np.flatnonzero(owner[1:] != owner[:-1]) + 1
             _require(len(starts) == len(x) - 1, "Empty attention mask")
+            self.starts = np.empty(len(x), dtype=np.intp)
+            self.starts[0] = 0
             self.starts[1:] = starts
-        modes = np.where(x[:, 0], _COMBAT_MODE,
-                         np.where(x[:, act.INPUTS], _MENU_MODE,
-                                  np.where(mask[:, act.MAP:act.MENU].any(axis=1), _MAP_MODE, _SPHERE_MODE)))
-        self.kinds = _KINDS[modes[owner], slot]
+        modes, row_ids, expand = _routes(x, mask, owner)
+        self.kinds = _KINDS[modes, slot]
         _require(slot.size and (self.kinds >= 0).all() and not x[:, 1].any(),
                  "Unexpected attention action")
-        self.cols = _COLUMNS[modes[owner], slot]
+        self.cols = _COLUMNS[modes, slot]
         self.tokens = x[owner[:, None], self.cols]
         g = self.inputs = np.zeros((len(x), _GLOBAL))
         start = 0
@@ -171,7 +194,7 @@ class Forward:
         bottles = g[:, _BASE:_BASE + BITS]
         bottles[:] = x[:, _POTIONS:_COMBAT].reshape(len(x), -1, BITS).sum(axis=1)
         bottles += x[:, act.MENU_INPUTS:act.ATTENTION_INPUTS].reshape(len(x), -1, BITS).sum(axis=1)
-        c = self.combat = np.flatnonzero(modes == _COMBAT_MODE)
+        c = self.combat = row_ids[_COMBAT_MODE]
         if c.size:
             if len(c) == 1:
                 hand = x[c[:, None, None], _HAND_COLS]
@@ -182,7 +205,7 @@ class Forward:
             g[c, start:start + _CARD] = hand.sum(axis=1, dtype=float) / _HAND_DIVISOR
             start += _CARD
             g[c, start:start + _FOE] = foes.sum(axis=1, dtype=float) / _FOE_DIVISOR
-        m = self.menus = np.flatnonzero(modes == _MENU_MODE)
+        m = self.menus = row_ids[_MENU_MODE]
         if m.size:
             # The encoder packs ordinary menu rows consecutively, including
             # unavailable picks. Avoid copying 128 rows per small offer.
@@ -200,7 +223,7 @@ class Forward:
         base = g @ model.context + model.bias
         self.spatial = []
         for mode in (_MAP_MODE, _SPHERE_MODE):
-            ids = np.flatnonzero(modes == mode)
+            ids = row_ids[mode]
             if not ids.size:
                 continue
             if mode == _MAP_MODE:
@@ -221,18 +244,18 @@ class Forward:
         h = self.h = np.tanh(base)
         self.keys = np.tanh(keys)
         self.q = (h @ model.query) / np.sqrt(WIDTH)
-        dots = (self.keys * self.q[owner]).reshape(-1, HEADS, WIDTH).sum(axis=2)
-        weights = np.exp(dots - np.maximum.reduceat(dots, self.starts, axis=0)[owner])
-        self.alpha = weights / self.reduce(weights)[owner]
+        dots = (self.keys * self.q[expand]).reshape(-1, HEADS, WIDTH).sum(axis=2)
+        weights = np.exp(dots - np.maximum.reduceat(dots, self.starts, axis=0)[expand])
+        self.alpha = weights / self.reduce(weights)[expand]
         self.pool = self.reduce(self.weighted(self.keys))
         self.hidden = np.concatenate((h, self.pool), axis=1)
-        self.choices = np.tanh(self.keys + (h @ model.state + self.pool @ model.mix)[owner])
+        self.choices = np.tanh(self.keys + (h @ model.state + self.pool @ model.mix)[expand])
         # A shared context shift can cancel between competing actions. Also
         # let each state's queries score the matching action keys directly.
         logits = self.choices @ model.score + HEAD_SCALE * dots.sum(axis=1)
-        scores = np.exp(logits - np.maximum.reduceat(logits, self.starts)[owner])
+        scores = np.exp(logits - np.maximum.reduceat(logits, self.starts)[expand])
         self.probs = np.zeros(mask.shape)
-        self.probs[self.legal] = scores / self.reduce(scores)[owner]
+        self.probs[self.legal] = scores / self.reduce(scores)[expand]
         _require(np.isfinite(self.probs).all(), "Nonfinite attention logits")
 
     def _context_features(self, x, owner, slot):

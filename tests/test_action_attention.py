@@ -2,10 +2,12 @@
 from hashlib import sha256
 from threading import Event
 from unittest import TestCase
+from unittest.mock import patch
 
 import numpy as np
 
 from src.training import act_policy as act, attention, ppo, ppo_net
+from tests.test_event_regressions import sphere
 from tests.test_ppo_math import frames
 
 
@@ -19,6 +21,27 @@ class ActionAttentionTests(TestCase):
     def samples(self, state):
         return [ppo_net.encode(state, frame, frame["legal_actions"][0]["action_id"])
                 for frame in self.frames]
+
+    def test_single_observation_matches_general_attention_exactly(self):
+        for actor in (act.AttentionPolicy(3), act.ContextPolicy(5), act.CombatPolicy(7), self.state.actor):
+            for frame in [*self.frames, sphere("Small")]:
+                decision = act.encode_act(frame, model=actor, campaign=True)
+                x, mask = decision.vector[None, :], decision.mask[None, :]
+                with patch.object(attention, "_routes", attention._batch_routes):
+                    reference = attention.Forward(actor, x, mask)
+                single = attention.Forward(actor, x, mask)
+                for field in ("kinds", "cols", "alpha", "hidden", "choices", "probs"):
+                    np.testing.assert_array_equal(getattr(single, field), getattr(reference, field))
+                self.assertFalse(single.starts.flags.writeable)
+
+    def test_one_sample_minibatch_preserves_gradients(self):
+        for sample in self.samples(self.state):
+            with patch.object(attention, "_routes", attention._batch_routes):
+                reference = attention.Batch(self.state, [sample])
+            single = attention.Batch(self.state, [sample])
+            grads = [self.rng.normal(size=a.shape) for a in (single.probs, single.values, single.outcomes)]
+            for actual, expected in zip(single.backward(*grads), reference.backward(*grads), strict=True):
+                np.testing.assert_array_equal(actual, expected)
 
     def test_block_gathers_match_slot_layout_including_sixth_enemy(self):
         for dtype in (np.float32, np.float64):

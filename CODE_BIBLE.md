@@ -873,6 +873,14 @@ original mask on exit. Neither pool sizes nor affinity are HTTP options.
 Run `tests.test_cpu_benchmark`, `tests.test_cpu_affinity` and
 `tests.test_simulator_benchmark` for the offline gates.
 
+In [attention](src/training/attention.py), the collector and replay encoder
+usually score one observation. `_routes` then chooses the same mode as
+`_batch_routes`, reuses read-only row indices and broadcasts one state
+over the legal slots. Mixed minibatches still gather rows by owner.
+Keep the reduction order and the hidden state identical. The singleton
+case also occurs in the final optimizer minibatch. Compare forward values
+and gradients with `tests.test_action_attention`.
+
 The encoder adds replay timings to
 `Prepared.timing` and the training thread aggregates them after joining.
 These parallel durations overlap. Only `rollout`, `replay_wait`, `learning`,

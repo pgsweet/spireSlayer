@@ -24,13 +24,12 @@ unchanged throughout speed work.
    choices, map creation and act changes. Measure allocations, garbage collection, reflection and
    waiting. Consider caching immutable map metadata only if every reset
    still reproduces the map, random counters and subsequent state.
-2. **Worker scheduling.** Sixteen workers beat twelve in the first
-   matched panel. Include eight in a longer repeat. Measure occupancy,
-   the last worker's finish time, replay backlog and periodic worker
-   restarts. The scheduler already sends
-   pending games to free workers. Test whether starting historically long
-   maps earlier reduces the tail while preserving draw assignments,
-   result order, isolation and the 64-trial cap.
+2. **Worker scheduling.** See the [CPU sweep](plan.md#v8-cpu-scheduling-and-attention)
+   for the matched worker comparisons. Keep automatic CPU placement.
+   The scheduler already sends pending games to free workers. For the
+   next test, follow multiple 64-trial worker lifetimes. Measure the
+   extra time for coordinated restarts, failed lanes and uneven capacity
+   separately. Keep draw assignments, result order, isolation and the cap.
 3. **GPU learning.** Profile backpropagation and kernel launches. Test
    larger minibatches (512 and 1,024 versus 256), mixed precision and
    more efficient packing of variable-length menus independently.
@@ -38,9 +37,11 @@ unchanged throughout speed work.
    three passes. Evaluate adaptive epoch counts and any cutoff change
    as learning experiments.
    Compare quality at equal games and equal wall time, including reload.
-4. **Lower-priority alternatives.** Measure binary messages, shared
-   memory, reusable observation buffers or native encoding if transport
-   costs warrant them. Preserve the restricted worker boundary. Test
+4. **Lower-priority alternatives.** The replay pool already shares
+   frozen weights. Check native serialization, pipe waits and decoding
+   separately before adding binary messages or shared observation buffers.
+   Timing the trusted replay result alone cannot identify bottlenecks
+   in the native pipe. Preserve the restricted worker boundary. Test
    batched GPU inference only after including queue and transfer delays.
    Defer a language rewrite until a measured bottleneck justifies the
    cost of proving equivalent gameplay.

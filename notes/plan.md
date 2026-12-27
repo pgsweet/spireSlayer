@@ -157,6 +157,93 @@ of reward choices against the earlier policy remains open.
 See [future experiments](next-steps.md) for the speed, generalization,
 model and live-control backlog.
 
+#### V8 CPU scheduling and attention
+
+- [x] Run the [CPU comparison](../README.md#cpu-worker-comparison)
+  on the frozen recovery copy at 1,600. Discard the first sweep because
+  a game was running during part of it. In the clean sweep each simulator
+  pool ran 40 cold games and all three replay configurations ran the
+  same 80 warm games. All 1,400 games matched the archived trace digests
+  without retries. These are repeated schedules, not independent evaluations.
+
+  | Simulator processes | 3 replay | 4 replay | 6 replay |
+  | ---: | ---: | ---: | ---: |
+  | 8 | 7.919 s | 7.474 s | 7.459 s |
+  | 10 | 6.645 s | 7.058 s | 6.667 s |
+  | 12 | 6.246 s | 6.147 s | 6.753 s |
+  | 14 | 5.930 s | 6.189 s | 6.399 s |
+  | 16 | 6.524 s | 6.224 s | 5.945 s |
+
+  Cells are mean seconds per 40 campaigns, including the replay wait,
+  on schedules 1,596 and 1,597. Compare within this table. The full
+  six-panel test includes three shorter schedules. The two fastest
+  cells differed by 15 ms. CPU usage was approximately 65% at eight
+  simulator processes and 87–93% at sixteen. Three replay processes
+  at sixteen simulators left 0.977 s of replay on the critical path.
+- [x] Broadcast a single attention query over its legal choices and
+  reuse the row indices for combat, map, menu and sphere observations.
+  On synthetic V8 inputs the median forward pass went from 134 to
+  120 µs for combat, 113 to 102 µs for the map, and 104 to 92 µs for
+  the picker. Compare V5–V8 hidden states, action probabilities and
+  V8 singleton gradients exactly against the general path. Retain
+  the original reduction order, simulator rules and checkpoint format.
+- [x] Recheck the full six panels after closing the competing game.
+  Each run matched all 144,219 steps across 240 campaigns with no
+  retries. The original 16 + 4 baseline took 6.327 s to prepare, 12.398 s
+  for the first batch and 5.807 s per warm batch. The following trials
+  include the single-observation optimization and prestart replay processes.
+  Cold times in that harness exclude replay pool startup.
+
+  | Simulator + replay | Scheduling | Cold | Warm mean | Final replay wait |
+  | --- | --- | ---: | ---: | ---: |
+  | 16 + 4 | Normal | 12.025 s | 5.757 s | 0.266 s |
+  | 16 + 4 | With replay profiling | 12.295 s | 5.634 s | 0.255 s |
+  | 14 + 3 | Normal | 11.432 s | 5.899 s | 0.296 s |
+  | 16 + 6 | Normal | 11.930 s | 5.606 s | 0.233 s |
+  | 16 + 6 | Repeat | 12.173 s | 5.742 s | 0.243 s |
+  | 16 + 4 | Two cores reserved for replay | 13.849 s | 6.267 s | 0.228 s |
+  | 16 + 4 | Longer maps first | 12.032 s | 5.638 s | 0.224 s |
+  | 16 + 6 | Longer maps first | 12.082 s | 5.625 s | 0.221 s |
+
+  The six-encoder results overlap the four-encoder results. Gains are
+  small and may vary by machine. The partition kept SMT siblings together.
+  Windows confirmed the masks on all 16 Godot hosts and four replay
+  processes. Ordering used each seed's mean steps over the previous 50
+  updates with 575 for unseen seeds. Only dispatch order changed.
+  Keep normal Windows scheduling and the existing dynamic assignment.
+  Neither historical ordering nor affinity earned a production change.
+
+  With four encoders, submission to start averaged 477 ms per warm
+  campaign including queueing. Encoder completion to the parent's
+  result callback averaged 20 ms. Python garbage collection during replay
+  took 0.294 s of the pooled 15.37 s per warm batch. These overlap
+  simulation. This check did not measure .NET garbage collection or
+  the isolated native host's pipe latency separately.
+- [x] Keep 16 simulators and four replay workers. Each CUDA test started
+  at 1,600 on a separate temporary copy. Both produced 87,375 decisions
+  across 200 games. Each checkpoint reloaded exactly, and the first four
+  training cases matched cold and reused hosts. CUDA training can yield
+  different weights. The fixed-actor panels above check gameplay parity.
+
+  | Seconds | Earlier 16 + 4 | New 16 + 6 | Final 16 + 4 |
+  | --- | ---: | ---: | ---: |
+  | Setup | 5.467 | 6.281 | 6.444 |
+  | First update | 16.786 | 18.458 | 16.728 |
+  | Warm collection | 5.211 | 5.313 | 5.129 |
+  | Warm replay wait | 0.267 | 0.219 | 0.257 |
+  | Warm learning | 2.342 | 2.445 | 2.425 |
+  | Warm save | 0.110 | 0.111 | 0.110 |
+  | Warm update | 7.993 | 8.154 | 7.987 |
+  | Full five updates | 55.97 | 59.18 | 56.87 |
+
+  Warm means cover four updates. The earlier job is historical context.
+  The two new jobs ran after closing the game. The extra encoders reduced
+  waiting but increased total time. The final collection plus wait
+  averaged 5.386 s. No material end-to-end speedup has been established.
+  The separate Act 1 gate measured 45.412 s fresh, 4.728 s pooled cold,
+  0.615 s warm median (73.80×), and 0.863 s warm training with saves.
+  This compares worker reuse against launching fresh processes.
+
 #### Headless campaign dispatch
 
 - [x] Share compiled .NET readers only after resolving the property or

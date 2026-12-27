@@ -12,6 +12,19 @@ from tests import benchmark_cpu as cpu
 
 
 class EncoderTests(TestCase):
+    def test_sweep_override_is_local_and_pool_reuse_respects_lane_count(self):
+        for workers, override, expected in [(16, 6, 6), (16, None, 4), (2, None, 2)]:
+            with (self.subTest(workers=workers, override=override),
+                  patch.object(act_worker, "ProcessPoolExecutor") as create,
+                  act_worker._Lanes(None, workers, campaign=True) as lanes):
+                if override is not None:
+                    lanes.replay_workers = override
+                pool = lanes.replay_pool(b"first")
+                self.assertIs(pool, lanes.replay_pool(b"later"))
+                self.assertEqual(bytes(lanes.buffer), b"later")
+                create.assert_called_once()
+                self.assertEqual(create.call_args.kwargs["max_workers"], expected)
+
     def test_resize_joins_previous_pool_and_starts_every_new_encoder(self):
         lanes = Mock()
         old = lanes.encoders

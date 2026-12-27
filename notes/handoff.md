@@ -12,7 +12,11 @@ Leave the learner stopped unless requested. The dashboard now profiles
 each PPO job automatically. See [Job timings](../README.md#ppo-training)
 and [isolated V8 measurements](plan.md#v8-job-timings). The measured
 updates 1,601–1,605 ran on copies only. Keep their timings separate
-from the dashboard's history. The active checkpoint still uses the
+from the dashboard's history. The [CPU tests](plan.md#v8-cpu-scheduling-and-attention)
+cover the worker sweep, affinity and dispatch order. Leave the dashboard
+at 16 simulator workers on this PC, four replay workers and automatic
+CPU placement. Use the [isolated comparison](../README.md#cpu-worker-comparison)
+with competing games closed to repeat the sweep. The active checkpoint still uses the
 original V8 learner. A verified SQLite recovery copy is under
 `runs/ppo-baseline-3322684396578780-u1600/`. **Continue** adds the
 training-only turn projection on the first successful save. The live
