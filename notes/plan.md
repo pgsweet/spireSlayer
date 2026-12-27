@@ -126,6 +126,13 @@ probabilities for decisions dispatched in the real game.
 These individual cases establish that the policy can choose these actions.
 Measure frequency and survival separately across independent runs.
 
+The first test beat Vantom and died to Entomancer on floor 31. The next
+Standard run started at Neow. Observer 0.8.0 missed two short F8 taps
+there. A standalone Godot check reproduced a tap lost between frames.
+Observer 0.8.1 started on the first tap after reloading that same opening.
+The audit showed option 2 (Neow's Torment) dispatched and Neow's Fury
+added to the deck. The run continued to combat without manual picks.
+
 **Offline evidence.** The [frozen probe](../live/README.md#inspect-a-frozen-model-offline)
 used run `1005279504291770`, generation 472, model #19 at a synthetic
 floor 6 with 58/80 HP and 115 gold. On a gold-only menu it assigned

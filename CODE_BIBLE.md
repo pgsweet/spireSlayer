@@ -9,7 +9,10 @@ first-fight diagnostic still stops before rewards; it cannot run an act.
 
 The separate opt-in [Spire Observer campaign pilot](live/README.md) keeps
 turn-start diagnostics independent of native execution. CombatSession handles
-game-thread polling, F7/F8/F9 and action completion. CombatGate checks
+game-thread polling and action completion. [PilotKeys](live/PilotKeys.cs)
+collects F7/F8/F9, Escape and focus loss between frames. CombatSession
+consumes them once per frame and discards starts when the run changes.
+Run `tests.check_route_ink` for standalone Godot key checks. CombatGate checks
 screen and queue readiness. CombatProjection pairs legal action IDs with
 current native callbacks. Pilot checks stable frames, reply identity and
 the preview timer before dispatch. The local live.play companion uses

@@ -1,4 +1,4 @@
-"""Opt-in Godot test of the map overlay. No game, simulator or screenshots."""
+"""Opt-in Godot test of pilot keys and map overlay. No game, simulator or screenshots."""
 
 import os
 from pathlib import Path
@@ -14,6 +14,7 @@ def main():
     with TemporaryDirectory(dir=RUNS, prefix="route-ink-") as folder:
         root = Path(folder)
         shutil.copy(RUNS.parent / "live/RouteInk.cs", root)
+        shutil.copy(RUNS.parent / "live/PilotKeys.cs", root)
         shutil.copy(Path(__file__).with_name("RouteInkCheck.cs"), root)
         (root / "NuGet.Config").write_text(f"""<configuration><packageSources>
 <clear/><add key="local" value="../{ENGINE}/GodotSharp/Tools/nupkgs"/>
@@ -43,8 +44,9 @@ script = ExtResource("1")
                                 text=True, encoding="utf-8", timeout=30)
         print(result.stdout)
         result.check_returncode()
-        if "Route centers aligned" not in result.stdout.splitlines() or "ERROR:" in result.stdout:
-            raise RuntimeError("Godot did not verify the map overlay")
+        checks = {"Route centers aligned", "Pilot hotkeys verified"}
+        if not checks.issubset(result.stdout.splitlines()) or "ERROR:" in result.stdout:
+            raise RuntimeError("Godot did not verify pilot keys and map overlay")
 
 
 if __name__ == "__main__":

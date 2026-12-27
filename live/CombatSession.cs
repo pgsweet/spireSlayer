@@ -20,32 +20,23 @@ internal sealed class CombatSession(SceneTree tree, string directory)
     private RunState? active;
     private RoomPilot rooms = new();
     private ActionExecutor? executor;
-    private bool f7, f8, f9;
+    private readonly PilotKeys keys = new(tree.Root);
     private long nextCheck;
     private long lastTick;
     private string lastStatus = "";
-
-    private static bool Pressed(Key key, ref bool held)
-    {
-        bool down = Input.IsPhysicalKeyPressed(key);
-        bool pressed = down && !held;
-        held = down;
-        return pressed;
-    }
 
     public void Process()
     {
         try
         {
             long now = Environment.TickCount64;
-            bool toggle = Pressed(Key.F8, ref f8);
-            bool faster = Pressed(Key.F7, ref f7);
-            bool slower = Pressed(Key.F9, ref f9);
             bool focused = tree.Root.HasFocus();
-            if (pilot.Running && (!focused || Input.IsPhysicalKeyPressed(Key.Escape) || now - lastTick > 750))
+            var (pause, toggle, adjust) = keys.Consume(!focused || Input.IsPhysicalKeyPressed(Key.Escape)
+                                                    || now - lastTick > 750);
+            if (pilot.Running && pause)
                 pilot.Pause("Focus lost or game interrupted");
             lastTick = now;
-            if (now < nextCheck && !toggle && !faster && !slower) return;
+            if (now < nextCheck && !toggle && adjust == 0) return;
             nextCheck = now + 80;
             var manager = CombatManager.Instance;
             var owner = RunManager.Instance;
@@ -57,6 +48,7 @@ internal sealed class CombatSession(SceneTree tree, string directory)
             {
                 active = run;
                 pilot.NewRun();
+                toggle = false;
                 rooms = new();
                 CardPilot.Reset();
             }
@@ -83,11 +75,8 @@ internal sealed class CombatSession(SceneTree tree, string directory)
                 return;
             }
             hud ??= new CombatHud(tree);
-            if (focused)
-            {
-                pilot.Adjust((slower ? 1 : 0) - (faster ? 1 : 0));
-                if (toggle && !Input.IsPhysicalKeyPressed(Key.Escape)) pilot.Toggle();
-            }
+            if (adjust != 0) pilot.Adjust(adjust);
+            if (toggle) pilot.Toggle();
             pilot.CheckTimeout(now);
             if (pilot.Running)
             {

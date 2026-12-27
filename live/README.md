@@ -21,6 +21,8 @@ for this game session. Animation and model time are additional. The panel
 shows the upcoming move and four recent actions, newest first.
 Pausing cancels a pending preview. An already submitted action can finish.
 Switching away from the game or pressing Escape pauses autoplay.
+Observer 0.8.1 catches short key taps that begin and end between frames.
+Key repeats are ignored. Focus loss and Escape cancel any queued start.
 
 The same frozen policy selects event options (including Neow), map routes,
 supported reward and card offers, treasure, rest actions, shop purchases,
@@ -48,7 +50,7 @@ The pilot waits for the original card or potion to finish before resuming
 turn actions. Route previews now include a single boss at row 17 in
 Acts 2 and 3. These paths have been checked with offline fixtures only.
 
-For standalone PPO play with Observer 0.6.0, 0.7.0 or 0.8.0, run
+For standalone PPO play with Observer 0.6.0, 0.7.0, 0.8.0 or 0.8.1, run
 ` .\.venv\Scripts\python.exe -B -m live.play --ppo ` from the repository root.
 Use `--ppo 500` to pin a specific retained update. Add `--plan-route` or
 `--audit` for the optional features below. Keep the companion running.
@@ -137,7 +139,7 @@ dotnet build live/SpireObserver.csproj -c Release
 With the Godot 4.5.1 .NET Windows distribution unpacked under
 `runs/Godot_v4.5.1-stable_mono_win64`, run
 `.\.venv\Scripts\python.exe -B -W error -m tests.check_route_ink`
-to verify ring placement at four scales in a standalone scene. It uses
+to verify hotkeys and ring placement at four scales in a standalone scene. It uses
 synthetic controls and loads no game code.
 
 With the game closed, install SpireObserver.dll and SpireObserver.json
