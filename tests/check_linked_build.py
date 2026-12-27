@@ -50,12 +50,14 @@ def verify_sources(directory, *, act=False, campaign=False):
     if campaign:
         pins["Core/DeathProbe.cs"] = "353AD84809454B3A92A5E0D380B7442D6C3C1CF8B83753BA8922A65E546D016B"
     if act:
-        pins["Core/ReflectionTools.cs"] = "7131D2F480928E5D0C35C45ECC11E0CFE13D69B994980A8CCE60B6C8E8ADA8A5"
+        pins["Core/ReflectionTools.cs"] = ("82E7E66AEAB8A41F9D9F81A21380D2CC7C529CF6C7DBAD04B18E8972F2E82262"
+                                           if campaign else
+                                           "7131D2F480928E5D0C35C45ECC11E0CFE13D69B994980A8CCE60B6C8E8ADA8A5")
     for name, expected in pins.items():
         if act and name == "Core/PersistentNativeCombatEnvironment.cs":
             expected = CAMPAIGN_PIN if campaign else ACT_PIN
         if act and name == "GodotHost/Main.cs":
-            expected = ("FBECA79879F38EA226B5274D33F3C39941DC4BAB76B6678C1AB6F6AF1F8B3361" if campaign else
+            expected = ("DA4AC41450BF3BE32531339459CFA72200BAE3C6935C535AA383702682F319D6" if campaign else
                         "60F3A172DF84A2EAFB95F388993F06E2D97CAF782EFF70D6A708D95F3CC28E64")
         path = directory / "src" / f"Sts2.NativeSim.{name}"
         data = path.read_bytes().replace(b"\r\n", b"\n")
@@ -111,6 +113,7 @@ def build(directory, *, act=False, campaign=False):
             if hashlib.sha256(core.read_bytes().replace(b"\r\n", b"\n")).hexdigest().upper() != PRE_PROFILE_CAMPAIGN:
                 raise ValueError("Changed intermediate grouped campaign source")
             subprocess.run(["git", "apply", ROOT / "patches/divine-campaign-profile.patch"], cwd=directory, check=True)
+            subprocess.run(["git", "apply", ROOT / "patches/divine-campaign-dispatch.patch"], cwd=directory, check=True)
         verify_sources(directory, act=True, campaign=campaign)
     project = "src/Sts2.NativeSim.GodotHost/Sts2.NativeSim.GodotHost.csproj"
     subprocess.run(["dotnet", "build", project, "-c", "Debug", "-m:1",

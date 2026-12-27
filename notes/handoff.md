@@ -4,6 +4,10 @@
 
 The active learner completed **PPO V8 update 1,600 of 1,600**.
 Read [AGENTS.md](../AGENTS.md) and check the dashboard before acting.
+The [follow-up list](next-steps.md) records future speed experiments,
+model and evaluation ideas, and unresolved live prompts. See the
+[matched simulator checks](plan.md#headless-campaign-dispatch) for
+the latest speed work. Preserve game mechanics when optimizing.
 Leave the learner stopped unless requested. The dashboard now profiles
 each PPO job automatically. See [Job timings](../README.md#ppo-training)
 and [isolated V8 measurements](plan.md#v8-job-timings). The measured
@@ -42,7 +46,7 @@ Never use a single replay pool for two actor sizes. Each training job
 owns its encoder buffer. The [dashboard](../README.md#ppo-training) now reports boss visits and
 observed inventory gains separately for training and the latest full
 assessment. The totals are derived from existing snapshots, so avoid
-interpreting gain frequencies as pick rates. Offline checks passed 676
+interpreting gain frequencies as pick rates. Offline checks passed 678
 core Python tests, 64 JavaScript tests and six optional PyTorch tests
 on both CPU and CUDA.
 

@@ -154,6 +154,52 @@ of reward choices against the earlier policy remains open.
 
 ### PPO training
 
+See [future experiments](next-steps.md) for the speed, generalization,
+model and live-control backlog.
+
+#### Headless campaign dispatch
+
+- [x] Share compiled .NET readers only after resolving the property or
+  field on the concrete type. The dedicated headless server blocks on
+  its input pipe between requests and now uses a 100 µs idle sleep
+  setting. The engine still handles continuations on its own context.
+  No edits to the gameplay core, map generation, legal moves, combat,
+  RNG, rewards, policy or V8 checkpoint format.
+- [x] Use the [matched benchmark](../README.md#matched-simulator-benchmark)
+  on the saved 1,600 recovery copy with the last six schedules, updates
+  1,595–1,600. The actor was frozen for all 240 games. All 144,219
+  steps matched through the action and state trace digests, with zero
+  retries. Expected digest for that exact actor and history is
+  `d076a7f14edbb97663bb833d25ca633eb1cf3dc2fb54963e8fef0dd88ed09542`.
+  Collection includes replay wait. One cold batch precedes five warm
+  batches with different schedules.
+
+  | Measurement | Previous | Shared readers and shorter idle sleep |
+  | --- | ---: | ---: |
+  | Build and verify | 6.244 s | 5.477 s |
+  | Cold collection | 12.294 s | 11.824 s |
+  | Warm collection mean | 5.971 s | 5.642 s |
+  | Warm collection median | 5.550 s | 5.268 s |
+  | Warm steps per second | 4,016 | 4,250 |
+
+  A repeat matched the same digest with no retries. It took 12.861 s
+  cold and 5.738 s per warm batch (4,179 steps/s). The two optimized
+  runs reduced warm collection wall time by 3.9–5.5%. Aggregate native
+  processing across workers was close (43.63 s before, 43.58 and 42.46 s
+  after). Host and pipe waiting varied. The 12-worker
+  variant averaged 5.883 s. More constructor and two-argument method
+  caching averaged 5.749 s at 16 workers. Both alternatives matched
+  the same digest and were left out.
+- [x] On a disposable five-update CUDA continuation, setup took 5.467 s,
+  the first update 16.786 s, and the full job 55.97 s. The four warm
+  updates averaged 7.993 s (5.211 s collection, 0.267 s remaining replay
+  wait, 2.342 s learning, 0.110 s saving). The earlier CUDA job averaged
+  8.273 s warm. Both had 87,375 decisions. GPU weights can differ across
+  runs. The new checkpoint reloaded exactly and four training campaigns
+  reproduced on cold and reused workers. These are short timing samples.
+  The separate Act 1 gate measured 40.852 s fresh, 4.626 s pooled cold,
+  0.655 s warm median (62.33×) and 0.891 s training including saves.
+
 #### V8 CUDA and native profiling
 
 - [x] Run [optional CUDA learning](../README.md#optional-cuda-learning)

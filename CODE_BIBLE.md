@@ -852,6 +852,18 @@ timings independently of the game result. Each stage is contained in
 `native`, and `native_other` is the remainder. The CPU and GPU share
 wall-clock learning totals. On CUDA, forward, loss, backward and Adam
 use stream events and exclude initial device setup and replay transfer.
+
+The [campaign dispatch patch](patches/divine-campaign-dispatch.patch)
+shortens Godot's idle sleep in the dedicated headless server and shares
+compiled getters by resolved .NET member. Always resolve the concrete
+type first and read the current instance on every call. The build pins
+the campaign host and reflection helper separately from the Act 1
+versions. The gameplay core and its checkpoint identifier stay unchanged.
+Check [synthetic .NET accessors](tests/check_campaign_dispatch.py) and
+the [frozen V8 simulator comparison](tests/benchmark_simulator.py)
+before accepting dispatch changes. Compare the trace digest, retry count,
+warm throughput, cold startup and full training jobs independently.
+
 The encoder adds replay timings to
 `Prepared.timing` and the training thread aggregates them after joining.
 These parallel durations overlap. Only `rollout`, `replay_wait`, `learning`,

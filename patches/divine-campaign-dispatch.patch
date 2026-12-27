@@ -1,0 +1,61 @@
+Reduce headless campaign dispatch overhead after divine-campaign-profile.patch.
+See divine-campaign.patch for upstream copyright and MIT license.
+
+diff --git a/src/Sts2.NativeSim.GodotHost/Main.cs b/src/Sts2.NativeSim.GodotHost/Main.cs
+--- a/src/Sts2.NativeSim.GodotHost/Main.cs
++++ b/src/Sts2.NativeSim.GodotHost/Main.cs
+@@ -197,6 +197,9 @@
+
+     private static async Task<int> ServeAsync(PersistentNativeCombatEnvironment environment)
+     {
++        // This headless process blocks on the input pipe between requests.
++        // Shorten only the idle frame sleep when a native continuation is pending.
++        OS.LowProcessorUsageModeSleepUsec = 100;
+         using Stream output = Console.OpenStandardOutput();
+         var buffer = new System.Buffers.ArrayBufferWriter<byte>(16384);
+         using var json = new Utf8JsonWriter(buffer);
+diff --git a/src/Sts2.NativeSim.Core/ReflectionTools.cs b/src/Sts2.NativeSim.Core/ReflectionTools.cs
+--- a/src/Sts2.NativeSim.Core/ReflectionTools.cs
++++ b/src/Sts2.NativeSim.Core/ReflectionTools.cs
+@@ -116,19 +116,28 @@
+         return null;
+     }
+
++    // A family of card subclasses often shares the same inherited member.
++    // Resolve overrides first, then compile one reader per actual member.
++    private static readonly ConcurrentDictionary<MemberInfo, Func<object, object?>> Readers = new();
++
+     private static Func<object, object?> CreateGetter(Type type, string name)
+     {
+         PropertyInfo? prop = FindProperty(type, name);
+-        if (prop is not null && prop.GetMethod is not null)
++        MemberInfo? member = prop?.GetMethod != null ? prop : FindField(type, name);
++        return member == null ? static _ => null : Readers.GetOrAdd(member, CompileReader);
++    }
++
++    private static Func<object, object?> CompileReader(MemberInfo member)
++    {
++        if (member is PropertyInfo prop)
+         {
+             ParameterExpression param = Expression.Parameter(typeof(object), "target");
+             Expression castTarget = prop.DeclaringType!.IsValueType ? Expression.Unbox(param, prop.DeclaringType) : Expression.Convert(param, prop.DeclaringType);
+-            Expression call = Expression.Call(castTarget, prop.GetMethod);
++            Expression call = Expression.Call(castTarget, prop.GetMethod!);
+             Expression castResult = Expression.Convert(call, typeof(object));
+             return Expression.Lambda<Func<object, object?>>(castResult, param).Compile();
+         }
+-        FieldInfo? field = FindField(type, name);
+-        if (field is not null)
++        if (member is FieldInfo field)
+         {
+             ParameterExpression param = Expression.Parameter(typeof(object), "target");
+             Expression castTarget = field.DeclaringType!.IsValueType ? Expression.Unbox(param, field.DeclaringType) : Expression.Convert(param, field.DeclaringType);
+@@ -136,7 +145,7 @@
+             Expression castResult = Expression.Convert(access, typeof(object));
+             return Expression.Lambda<Func<object, object?>>(castResult, param).Compile();
+         }
+-        return _ => null;
++        throw new ArgumentException("Expected a field or property", nameof(member));
+     }
+
+     private static Action<object, object?> CreateSetter(Type type, string name)

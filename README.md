@@ -341,6 +341,24 @@ training, add `--ppo-cuda` to the usual simulator dashboard launch command
 in the same shell. Only one dashboard can own that history.
 See [measured V8 timings](notes/plan.md#v8-cuda-and-native-profiling).
 
+#### Matched simulator benchmark
+
+Use the same frozen expanded V8 checkpoint before and after a host change.
+This replays six recent map and draw schedules against one policy, including
+the normal reserve and replay checks. The first batch includes worker
+startup. The remaining five measure collection plus the final replay wait.
+No learner updates or history writes occur.
+
+```powershell
+.\.venv\Scripts\python.exe -B -W error -m tests.check_campaign_dispatch
+.\.venv\Scripts\python.exe -B -W error -m tests.benchmark_simulator --isolated-simulator "D:\Steam\steamapps\common\Slay the Spire 2" --history runs/ppo-baseline-3322684396578780-u1600
+```
+
+Add `--expect-digest` followed by the baseline digest on the second run.
+The digest covers the actor and ordered case reports, including the
+action and state trace hashes. Use `--batches` for 2–16 batches. Both
+runs need the same count and history. See [future experiments](notes/next-steps.md).
+
 #### V8 action outcomes
 
 On an existing V8 checkpoint, choose **Continue**. The next successful
