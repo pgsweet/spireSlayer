@@ -14,7 +14,10 @@ screen and queue readiness. CombatProjection pairs legal action IDs with
 current native callbacks. Pilot checks stable frames, reply identity and
 the preview timer before dispatch. The local live.play companion uses
 live.advisor to read a frozen champion and encode decisions with the
-campaign policy. RoomPilot dispatches active screens. MapProjection and
+campaign policy. The advisor and campaign encoder share `act_one._pilot_view`
+to identify Ironclad alongside friendly creatures. Ambiguous ownership,
+conflicting inventory and unsupported ally targets still stop the decision.
+RoomPilot dispatches active screens. MapProjection and
 EventMenu supply explicit legal actions. CampaignProjection.Menu binds
 ordered native controls to the training builders via build_menu and
 command_ids. Never send callbacks or accept an arbitrary command from Python.

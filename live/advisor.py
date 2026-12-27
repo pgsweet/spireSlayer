@@ -6,7 +6,7 @@ from pathlib import Path
 import sqlite3
 
 from src import act_training, frozen_champion
-from src.training import act_menus, act_policy, act_prompts, room_choices
+from src.training import act_menus, act_one, act_policy, act_prompts, room_choices
 from src.training.policy import NeuralPolicy
 
 
@@ -181,7 +181,7 @@ def decode(frame, *, model=None):
         visible = obs["visible"]
         combat = obs["combat"]
         creatures = {c["combat_id"]: c for c in combat["creatures"]}
-        player, = [c for c in creatures.values() if c["side"] == "Player"]
+        _, player = act_one._pilot_view(obs)
         if (player["hp"], player["max_hp"], obs["run"]["gold"]) != (
                 visible["current_hp"], visible["max_hp"], visible["gold"]):
             raise ValueError("Conflicting combat and inventory values")

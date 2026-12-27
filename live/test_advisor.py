@@ -11,10 +11,11 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch
 
-from live.advisor import Champion, advise, load_champion
+from live.advisor import Champion, PPOActor, advise, load_champion
 from live.play import answer
 from src import act_training, act_worker
 from src.training import act_policy
+from tests.test_act_allies import add_ally
 from tests.test_act_map import frame_for
 from tests.test_act_menus import event, rest, shop, treasure
 from tests.test_act_policy import card_prompt, visible
@@ -36,6 +37,24 @@ def opening():
 
 
 class AdvisorTests(TestCase):
+    def test_live_ally_preserves_ironclad_choices_and_rejects_ambiguous_targets(self):
+        frame = visible(combat_frame())
+        obs = frame["observation"]
+        obs["run"]["act_index"] = 0
+        champion = PPOActor(1, 1, act_policy.ActionPolicy(1))
+        expected = advise(champion, frame)
+        ally = add_ally(frame)
+        self.assertEqual(advise(champion, frame), expected)
+
+        ally.update(hp=obs["visible"]["current_hp"], max_hp=obs["visible"]["max_hp"])
+        with self.assertRaisesRegex(ValueError, "Ambiguous combat owner"):
+            advise(champion, frame)
+        ally.update(hp=7, max_hp=10)
+        obs["visible"]["potions"][0] = "P"
+        frame["legal_actions"].append(action("ally", "use_potion", slot=0, model_id="P", target_id=42))
+        with self.assertRaises(ValueError):
+            advise(champion, frame)
+
     def test_custom_rewards_bind_buttons_before_full_inventory_mask(self):
         item = dict(selected=False, implementation="PotionReward", kind="potion", model_id="P")
         offer = dict(can_skip=True, rewards=[dict(reward_index=0, reward=item, children=[])])

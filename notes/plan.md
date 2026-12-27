@@ -107,6 +107,25 @@ floor 7. No subsequent observation confirmed the outcome.
 These are player observations. Check the offers the model received, its
 chosen actions and what the game actually applied before assigning a cause.
 
+**Live V8 spot check (2026-12-27).** The first new-profile Ironclad A0
+game opened with a forced fight. Keep it separate from standard starts.
+Replaying the recorded offers through frozen update 1976 gave these
+probabilities for decisions dispatched in the real game.
+
+- Against a buffing Nibbit, two copies of Defend together had 45.9%
+  probability on one turn and 46.2% on another. The model played one
+  on each turn.
+- Against a 5 HP Twig Slime, Defend had 38.6% and Strike had 26.9%.
+  The pilot played Defend and then killed the slime with Strike that
+  turn. Count the ordering separately from losing a kill.
+- With only 16 gold left to take on floor 6, Take had 15.6%, Skip
+  had 47.1% and Leave had 37.4%. The pilot chose Leave. The next
+  map request still showed 155 gold. All four earlier Take Gold
+  dispatches increased the balance.
+
+These individual cases establish that the policy can choose these actions.
+Measure frequency and survival separately across independent runs.
+
 **Offline evidence.** The [frozen probe](../live/README.md#inspect-a-frozen-model-offline)
 used run `1005279504291770`, generation 472, model #19 at a synthetic
 floor 6 with 58/80 HP and 115 gold. On a gold-only menu it assigned
