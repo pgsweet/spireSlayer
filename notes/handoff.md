@@ -2,24 +2,30 @@
 
 ## Start here
 
-The refreshed dashboard was idle at **PPO V6 update 1,000 of 1,000**.
-The game was closed. Read [AGENTS.md](../AGENTS.md)
-and recheck the dashboard before acting. Leave the active learner stopped
-unless requested. The optional [V7 upgrade](../README.md#v7-combat-attention)
-was verified on disposable copies. See the [comparisons](plan.md#v7-combat-and-live-follow-ups).
-The current V6 actor won 2/400 independent attempts. Update 900 won
-4/399 valid attempts. Hold these maps out of training and selection.
+The active learner completed **PPO V7 update 1,500 of 1,500**.
+Read [AGENTS.md](../AGENTS.md) and check the dashboard before acting.
+Leave the learner stopped unless requested. The optional
+[V8 upgrade](../README.md#v8-action-outcomes) was tested on disposable
+copies. The active checkpoint was never migrated. The V7 backup passed
+SQLite integrity checks and loaded 60 Act 1 and 15 campaign assessments.
 
-V7 adds combat attention, three turn and fight outcome targets, 2,000
-training seeds and diagnostic counts under **Recent updates**. It took
-6% longer overall than V6 on four complete updates per model. The test
-still showed defensive choices on possible finishing turns, full-health
-heals and skipped gold. No strategic overrides were added. Compare these
-measurements after the first 100 V7 updates with the relic bonus off.
-Review the first recurring 100-map campaign assessment alongside the
-frozen baseline. The [synthetic probes](../live/ppo_probe.py) include exact and one-short
-damage controls. Offline checks passed 625 Python tests, 50 Live Play
-tests and 58 JavaScript tests.
+Update 1,500 reached the final boss 273 times on 998 valid independent
+campaigns and won 14. Against the same 500 maps, update 1,100 reached
+217 in 992 valid attempts and won 18. Blocking regressed late in V7.
+A gap between familiar and unfamiliar maps has not been established.
+See the [measured results and V8 checks](plan.md#v8-action-outcomes).
+Keep the new 500-map panel in reserve for a final check.
+
+V8 uses action-conditioned training outcomes and more detail at small
+HP and block values. The upgrade reproduced the saved 50 Act 1 and
+100 campaign results before learning. Compare **Combat choices** after
+25 updates against its V7 baseline, then check full campaigns at 100.
+The four-update paired pilot won 2/160 for each model and did not
+show reliable kill recognition. Keep these checks out of learning,
+selection and action legality.
+Never use a single replay pool for two actor sizes. Each training job
+owns its encoder buffer. Offline checks passed 643 core Python tests,
+52 Live Play tests and 62 JavaScript tests.
 
 For reported training bugs, the user wants a focused fix, a brief
 test and a short completion message. For speed work, prioritize seconds
@@ -31,18 +37,19 @@ saved on full updates and report measured percentage gains frequently.
   [Dashboard](http://127.0.0.1:8766/#simulator) on the PC, or the existing
   private [Tailscale route](../README.md#phone-access) on the phone. No
   live game window required. Never send live input or change the game save.
-- PPO run `3322684396578780` has **40 Act 1 assessments and ten full
+- PPO run `3322684396578780` has **60 Act 1 assessments and 15 full
   campaign assessments**. Expanded training is on and the optional free
   relic bonus is off. The local resumable learner and optimizer are in
   `runs/simulator-dashboard/ppo-training.sqlite3`. Recovery copies under `runs/`
-  include `ppo-baseline-3322684396578780-u1000/` for V6 and
+  include `ppo-baseline-3322684396578780-u1500/` for V7,
+  `ppo-baseline-3322684396578780-u1000/` for V6 and
   `ppo-baseline-3322684396578780-u500/` for V5.
   The older V4 run `1855907281086845` finished at update 1500.
   If the user requests more training, use **Simulator → PPO → Continue**
-  and enter the number of additional updates. Choose **Upgrade to V7**
-  explicitly to preserve the V6 weights and optimizer and add the new
+  and enter the number of additional updates. Choose **Upgrade to V8**
+  explicitly to preserve the V7 weights and optimizer and add the new
   features. The first successful save makes the transition one-way in the
-  working database. Evaluated V5 and V6 actors remain available for Live Play.
+  working database. Evaluated V5, V6 and V7 actors remain available for Live Play.
   New run starts from scratch. Keep all baseline copies separate.
 - V4 update 1492 previously exhausted its three reserve maps. The final
   attempt (`SPIREP239`, draw `4231494953`) hit an unsupported popup in
@@ -186,17 +193,18 @@ The legal mask comes from verified simulator data, never screenshots.
   a separate 20-map qualification for the archive. V4 measures fights after
   optional rewards to schedule early maps. Keep holdouts out of calibration.
   Legacy runs retain their saved ranking and breeding rules.
-- [PPO](../src/ppo_training.py) trains one V4–V7 learner on 40 complete
+- [PPO](../src/ppo_training.py) trains one V4–V8 learner on 40 complete
   games per update. Original mode plays each of 20 maps twice. Expanded mode
   uses 40 distinct maps, with up to ten revisits for V4/V5 and 16 for
   V6. V6 favors maps with repeated Act 2 or Act 3 boss or elite losses.
-  V7 reserves up to eight Act 3 revisits and draws at least 32 maps
-  uniformly from the rest of a 2,000-seed pool. Earlier expanded modes
-  use 500 seeds. Frozen evaluations run every 25
-  updates for Act 1 and every 100 expanded updates for the full campaign.
+  V7 and V8 reserve up to eight Act 3 revisits and draw at least 32 maps
+  uniformly from pools of 2,000 and 8,000 seeds respectively. Earlier
+  expanded modes use 500 seeds. Frozen evaluations run every 25 updates
+  for Act 1 and every 100 expanded updates for the full campaign.
   Continue restores the model and Adam and finishes any pending evaluation
-  first. The optional independent evaluation (500 maps in V7, 200 earlier) is a separate CLI
-  check with no dashboard writes or replacement seeds.
+  first. The optional independent evaluation uses 500 maps for V7 and V8
+  and 200 for older versions. It has no dashboard writes or replacement
+  seeds. V8's separate `--fresh` panel also has 500 maps.
 - [Worker](../src/act_worker.py): keep isolation, host pins, weight digests
   and 64-trial cap. The input grid has 16 rows. The boss can be on
   rows 15–17 in Act 2 and 14–17 in Act 3.

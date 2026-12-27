@@ -154,6 +154,96 @@ of reward choices against the earlier policy remains open.
 
 ### PPO training
 
+#### V8 action outcomes
+
+- [x] Compare frozen V7 update 1,500 against update 1,100 on 500 independent
+  maps with the same two draws. The active training run finished at 1,500.
+  Training slots reserved for revisits disproportionately reach later acts.
+  In a separate uniform sample of 320 familiar maps, 318 were valid, 95
+  reached the final boss and four won. This offers limited evidence for
+  memorization. The win counts are small.
+
+  | Update | Valid | Act 1 clears | Reached Act 3 | Reached final boss | Victories |
+  | --- | ---: | ---: | ---: | ---: | ---: |
+  | 1,100 | 992 | 903 | 478 | 217 | 18 |
+  | 1,500 | 998 | 899 | 528 | 273 | 14 |
+
+- [x] Check blocking in the 318 familiar campaigns. Of 298 Defends on
+  possible Strike finishes, 160 were followed by a kill in the turn cycle.
+  With one energy remaining, 29 of 31 Defends left the fight ongoing.
+  All 25 finishing Strikes in that subset led to a confirmed kill. These
+  are different states. Unchosen moves were not replayed.
+- [x] Add a [596,656-parameter actor](../src/training/attention.py) with
+  finer numeric representations and three immediate outcome predictions
+  conditioned on the chosen move. Keep PPO rewards, legal actions and
+  the state-only value baseline intact. Add 8,000 total training maps
+  and reserve a new 500-map independent panel behind `--fresh`. Test
+  the new panel using synthetic replies only. Keep the native panel unused.
+- [x] Migrate a disposable copy of the saved learner. Before learning,
+  V8 reproduced all 50 Act 1 results, 100 recurring campaigns, eight
+  complete training trajectories and the [180 paired examples](../src/behavior_probe.py).
+  The new training range endpoints both completed in the simulator.
+  Probe results now accompany every 25th V8 update, including a separate
+  pre-upgrade V7 comparison when available.
+- [x] Compare four expanded updates on V7 and V8 copies with the relic
+  bonus off. Each ran its own training schedule. Both restored the learner,
+  retained the earlier actor and matched four fresh and reused trajectories.
+  No experimental weights were deployed.
+
+  | Measure | V7 | V8 |
+  | --- | ---: | ---: |
+  | Build and verification, seconds | 6.398 | 6.102 |
+  | First full update, seconds | 15.987 | 15.689 |
+  | Median subsequent update, seconds | 10.451 | 10.209 |
+  | Four updates including learning and saves, seconds | 47.118 | 46.561 |
+  | Decisions | 70,638 | 67,816 |
+  | Reached Act 3 | 99 | 98 |
+  | Victories | 5 / 160 | 0 / 160 |
+  | Defend with a possible Strike finish | 166 / 275 | 131 / 231 |
+  | Defend against nonattacking intents | 860 / 5,102 | 738 / 5,042 |
+
+  The V7 run replaced a confirmation to abandon. V8 replaced an
+  unexpected combat end in Act 3. Wall time was similar, with fewer
+  decisions in the V8 sample. Different maps limit strategic comparisons.
+- [x] The separate matched Act 1 check passed the 50× threshold at
+  70.47×. Build and verification took 6.376 s, fresh processes 45.817 s,
+  first pooled batch 4.667 s, median warm evaluation 0.650 s and median
+  warm training including breeding and saves 0.888 s. Three two-room
+  200-case batches matched the baseline at 16.82×, 16.64× and 16.93×.
+  The first including preparation took 14.399 s. Eight reused trials
+  matched fresh traces. The worker rejected a mid-trial reset.
+
+- [x] Repeat four updates with the same map and action draw in each
+  training slot for V7 and V8. Both used the frozen update 1,500 learner
+  as the starting point. Draw 1,280 maps without replacement from the
+  shared 2,000 in their listed order using Python 3.13 `Random(8851500)`
+  and `sample`. Pair them with draws starting at 81000. Use the first 160
+  as four 40-game batches, the rest as seven reserve rounds. If either
+  model cannot complete a trial, use the next reserve for both. This
+  happened once at a confirmation to abandon. Use expanded credit without
+  a relic bonus. The first 40 trajectories matched before learning.
+  The paired experiment used separate worker pools for the two model
+  sizes after a shared encoder buffer rejected the size change.
+
+  | Measure | V7 | V8 |
+  | --- | ---: | ---: |
+  | Training victories | 2 / 160 | 2 / 160 |
+  | Defend on possible Strike finish | 117 / 206 | 115 / 217 |
+  | Defend against nonattacking intents | 790 / 5,071 | 843 / 5,175 |
+  | Frozen recurring panel reached Act 3 | 56 / 99 | 56 / 100 |
+  | Frozen recurring panel reached final boss | 32 / 99 | 33 / 100 |
+  | Frozen recurring panel victories | 1 / 99 | 1 / 100 |
+  | Strike probability at exact damage | 38.22% | 22.54% |
+  | Strike probability one short | 37.73% | 22.10% |
+
+  One recurring V7 trial stopped at an unconfirmed first combat decision
+  without a living enemy. No assessment map was replaced. Both models
+  showed less than a one-point change in Strike probability at the kill
+  threshold. Neither short comparison demonstrates stronger play.
+- [ ] Compare the first saved V8 combat check with the V7 baseline at
+  update 1,525. Review the recurring campaign at 1,600 if training
+  continues. Keep the fresh panel out of tuning.
+
 #### V7 combat and live follow-ups
 
 - [x] Add [V7 combat attention](../README.md#v7-combat-attention) with 591,664
