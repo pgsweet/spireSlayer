@@ -156,6 +156,12 @@ of reward choices against the earlier policy remains open.
 
 #### V8 action outcomes
 
+- [x] Compare Act 2 and Act 3 boss reach and wins, boss entry conditions,
+  and observed card and relic additions across training windows or the latest
+  held-out panel. Rechecked boss attempts and final inventory copies against
+  4,000 saved training campaigns from updates 1,401–1,500. Earlier inventory
+  snapshots can miss transient items. Offer rates are unavailable.
+
 - [x] Default to V8 in the [dashboard](../README.md#ppo-training), isolate
   pre-upgrade history, and show campaign progression, combat and reward
   choices, prediction loss and held-out rates. Check V8-only PPO selection

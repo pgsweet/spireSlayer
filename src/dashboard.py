@@ -301,6 +301,10 @@ class Handler(BaseHTTPRequestHandler):
             if self.server.benchmarks:
                 data["simulator"] = True
             return self._send(200, data)
+        stats = re.fullmatch(r"/api/ppo-stats/(25|100|all|evaluation)", self.path)
+        if stats and self.server.benchmarks:
+            report = self.server.benchmarks.ppo.stats(stats[1])
+            return self._send(200, report) if report is not None else self._error(404)
         bench = re.fullmatch(r"/api/benchmarks(?:/([1-9][0-9]{0,9}))?", path)
         if bench and self.server.benchmarks:
             from .act_training import LIMIT as act_limit

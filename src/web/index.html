@@ -395,7 +395,9 @@
                     <select id="ppoMetric" aria-label="Training trend metric">
                       <option value="fitness">Fitness per game</option>
                       <option value="clears">Act 1 win rate</option>
+                      <option value="boss2" id="ppoBoss2Option">Act 2 boss reach rate</option>
                       <option value="act3">Act 3 reach rate</option>
+                      <option value="boss3" id="ppoBoss3Option">Act 3 boss reach rate</option>
                       <option value="victories">Campaign win rate</option>
                       <optgroup id="ppoDecisionOptions" label="Decisions"></optgroup>
                       <option value="entropy">Entropy</option>
@@ -442,6 +444,68 @@
             </div>
             <p id="ppoDeltaNote"></p>
             <p id="ppoChoiceNote">Combat counts require a playable Defend. A possible finish uses one or two basic Strikes against a single enemy without active powers. Relics or card effects can change the result. Full HP heals count only when Smith was available.</p>
+            <section id="ppoReport" aria-labelledby="ppoReportTitle" hidden>
+              <div class="row ppo-toolbar">
+                <h3 id="ppoReportTitle">Bosses, cards &amp; relics</h3>
+                <label class="select">
+                  <select id="ppoReportSource" aria-label="Boss and inventory data">
+                    <option value="training">Training window</option>
+                    <option value="evaluation" id="ppoPanelOption">Latest held-out campaigns</option>
+                  </select><i data-icon="chevron-down"></i>
+                </label>
+              </div>
+              <div class="row">
+                <p id="ppoCoverage" role="status"></p>
+                <button id="ppoRetryReport" hidden>Retry</button>
+              </div>
+              <div id="ppoReportBody" hidden>
+                <div id="ppoBossActs"></div>
+                <div class="generation-scroll" id="ppoBossTable" tabindex="0">
+                  <table aria-label="Boss outcomes by act and encounter">
+                    <thead><tr>
+                      <th>Boss</th><th>Wins / fights</th><th>Win rate</th><th>Entry HP</th>
+                      <th>Deck size</th><th>Relics</th><th>Boss HP removed</th><th>Damage samples</th>
+                    </tr></thead>
+                    <tbody id="ppoBossRows"></tbody>
+                  </table>
+                </div>
+                <p>Win rates count only boss fights reached. HP, deck size and relics are averages on entry.
+                  Damage uses fights with a single starting enemy and a known outcome.</p>
+                <div class="row ppo-toolbar">
+                  <div role="group" aria-label="Inventory type" class="ppo-switch">
+                    <button id="ppoCards" aria-pressed="true">Cards</button>
+                    <button id="ppoRelics" aria-pressed="false">Relics</button>
+                  </div>
+                  <div class="ppo-filters">
+                    <input type="search" id="ppoFindItem" aria-label="Filter by item name" placeholder="Search by name" />
+                    <label class="select">
+                      <select id="ppoItemSort" aria-label="Sort items">
+                        <option value="games">Most often gained</option>
+                        <option value="gained">Most copies gained</option>
+                        <option value="held">Most games held at end</option>
+                        <option value="wins">Most campaign wins</option>
+                        <option value="name">Name A–Z</option>
+                      </select><i data-icon="chevron-down"></i>
+                    </label>
+                  </div>
+                </div>
+                <p id="ppoItemSummary"></p>
+                <div id="ppoItemTable" class="generation-scroll" tabindex="0">
+                  <table aria-label="Observed inventory additions and end-of-run holdings">
+                    <thead><tr>
+                      <th id="ppoItemName">Card</th><th>Games with gain</th><th>Share of games</th>
+                      <th>Copies gained</th><th>Reached Act 3</th><th>Campaign wins</th>
+                      <th>Games held at end</th><th>Final copies</th><th id="ppoItemUpgrades">Upgraded copies</th>
+                    </tr></thead>
+                    <tbody id="ppoItemRows"></tbody>
+                  </table>
+                </div>
+                <p>Gains exclude the starting kit and include transformations. Card counts compare the starting deck, boss entries
+                  and final deck. Relics use room visits and final holdings. Items gained and lost between observations can be missed.</p>
+                <p>Act 3 and win rates cover games with a gain. Longer runs have more opportunities to gain items.
+                  Final counts include starters.</p>
+              </div>
+            </section>
             <details>
               <summary>Act 1 evaluation <span id="ppoEvaluation"></span></summary>
               <p id="ppoEvaluationNote"></p>

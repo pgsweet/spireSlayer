@@ -266,6 +266,22 @@ compares against the previous full window in percentage points. **Held-out
 maps** spans all checks for this model. A gap means no valid games. The
 pre-upgrade view gives way to V8 data after its first save.
 
+**Bosses, cards & relics** follows the training window or shows the latest
+held-out full campaigns separately. The Act 2 and Act 3 boss reach trends
+use all training games as the denominator. Each boss win rate uses only
+games that reached that fight. The table reports mean HP, deck size and
+relic count on entry. Damage coverage excludes encounters without a
+measurable single starting enemy.
+
+Switch between **Cards** and **Relics**, search by name or sort by frequency,
+copies, end holdings or wins. An observed gain counts a game once, even
+with multiple copies. Card counts use increases between the starting kit,
+boss entries and final deck. Upgrading a card leaves its identity unchanged.
+Relics include items seen entering rooms and those held at the end.
+These are minimum additions, including transformations. A pickup removed
+before the next snapshot may be invisible. Offer frequencies and causes
+of wins cannot be inferred from these counts.
+
 **Act 1 evaluation** tests the newly saved policy every 25 updates on the
 same 50 held-out maps. Compare wins,
 bosses reached and average floor across these evaluations. Invalid games

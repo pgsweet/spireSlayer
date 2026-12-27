@@ -5,7 +5,7 @@ const vm = require("node:vm");
 
 const source = readFileSync(require.resolve("../src/web/benchmark.js"), "utf8");
 
-function fixture(state = {}, response = { ok: true }) {
+function fixture(state = {}, response = { ok: true }, get) {
   const element = () => ({
     dataset: {}, style: {}, classList: { toggle() {} },
     setAttribute(key, value) { this[key] = String(value); },
@@ -30,7 +30,7 @@ function fixture(state = {}, response = { ok: true }) {
       addEventListener(event, callback) { if (event === "DOMContentLoaded") ready = callback; },
       createElement: element, querySelectorAll: () => [],
     },
-    $, show(selector, visible) { $(selector).hidden = !visible; },
+    $, get, show(selector, visible) { $(selector).hidden = !visible; },
     pct: (n) => (100 * n).toFixed(1) + "%",
     fmt: (n) => Number(n).toLocaleString("en-US"),
     title: (s) => s[0].toUpperCase() + s.slice(1),
@@ -484,4 +484,64 @@ test("Held-out trend keeps invalid panels as gaps, distinguishes zero wins and e
   simulator.render();
   assert.equal(wins()[2].textContent, "—");
   assert.doesNotMatch(wins()[3].textContent, /2 \/ 98/);
+});
+
+test("Boss and item reports follow the active window, reject stale responses and support search", async () => {
+  const t = extendedRun({ update: 100 });
+  t.history = [99, 100].map((update) => ({ ...t.history[0], update, boss2: 12, boss3: 2 }));
+  t.campaign_assessments = [{ update: 100, valid: 0, invalid: 100, clears: 0, act3: 0, victories: 0 }];
+  const pending = [];
+  const { $, simulator } = fixture(t, {}, (url) => new Promise((resolve, reject) => pending.push({ url, resolve, reject })));
+  const item = { name: "IRON_WAVE", games: 3, gained: 5, wins: 1, act3: 2, held: 2, copies: 4, upgraded: 1 };
+  const data = { first: 99, update: 100, run_id: 9, games: 80, cards: [item, { ...item, name: "ANGER", games: 2 }],
+    relics: [{ ...item, name: "VAJRA" }], bosses: [
+      { act: 2, boss: "KAISER_CRAB_BOSS", attempts: 8, wins: 4, hp: 23, deck: 25, relics: 8, damage: null, damage_samples: 0 },
+      { act: 3, boss: "QUEEN_BOSS", attempts: 4, wins: 0, damage: 0, damage_samples: 2 },
+    ] };
+  const row = (table, i = 0) => $(table).children[i].children.map((el) => el.textContent);
+  simulator.render();
+  assert.equal(pending.length, 1);
+  assert.equal(pending[0].url, "/api/ppo-stats/100");
+  $("#ppoWindow").value = "25";
+  $("#ppoWindow").onchange();
+  assert.equal(pending[1].url, "/api/ppo-stats/25");
+  pending[1].resolve(data);
+  await new Promise(setImmediate);
+  pending[0].resolve({ ...data, games: 0 });
+  await new Promise(setImmediate);
+  assert.equal($("#ppoReportBody").hidden, false);
+  assert.match($("#ppoCoverage").textContent, /99–100.*80 games/);
+  assert.deepEqual(row("#ppoBossRows"), ["Act 2 · Kaiser Crab", "4 / 8", "50.0%", "23.0", "25.0", "8.0", "—", "0"]);
+  assert.equal(row("#ppoBossRows", 1)[6], "0.0%");
+  assert.equal($("#ppoBossActs").children[0].children[1].textContent, "—");
+  assert.equal($("#ppoBossActs").children[2].children[1].textContent, "0.0%");
+  $("#ppoMetric").value = "boss3";
+  $("#ppoMetric").onchange();
+  assert.equal($("#ppoMean").textContent, "5.0%");
+  assert.deepEqual(row("#ppoItemRows"), ["Iron Wave", "3", "3.8%", "5", "2 (66.7%)", "1 (33.3%)", "2", "4", "1"]);
+  $("#ppoItemSort").value = "name";
+  $("#ppoItemSort").onchange();
+  assert.equal(row("#ppoItemRows")[0], "Anger");
+  $("#ppoFindItem").value = "WAVE";
+  $("#ppoFindItem").oninput();
+  assert.equal($("#ppoItemRows").children.length, 1);
+  $("#ppoRelics").onclick();
+  assert.equal(row("#ppoItemRows")[0], "Vajra");
+  assert.equal($("#ppoItemUpgrades").hidden, true);
+  $("#ppoReportSource").value = "evaluation";
+  const failed = $("#ppoReportSource").onchange();
+  assert.equal(pending[2].url, "/api/ppo-stats/evaluation");
+  pending[2].reject(new Error("offline"));
+  await failed;
+  assert.equal($("#ppoRetryReport").hidden, false);
+  const stale = $("#ppoRetryReport").onclick();
+  pending[3].resolve({ ...data, run_id: 12 });
+  await stale;
+  assert.equal($("#ppoReportBody").hidden, true);
+  const retry = $("#ppoRetryReport").onclick();
+  pending[4].resolve({ ...data, games: 0, invalid: 100 });
+  await retry;
+  assert.match($("#ppoCoverage").textContent, /0 valid games · 100 invalid/);
+  assert.equal($("#ppoReportBody").hidden, true);
+  assert.equal($("#ppoRetryReport").hidden, true);
 });

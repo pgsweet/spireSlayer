@@ -29,6 +29,31 @@ class DashboardTests(TestCase):
     post = test_dashboard.DashboardTests.post
     wait_for_worker = test_dashboard.DashboardTests.wait_for_worker
 
+    def test_stats_only_read_completed_batches_and_validate_windows(self):
+        path = "/api/ppo-stats/"
+        self.assertEqual(self.request(path + "25")[0], 404)
+        self.restart((Path("fake"),))
+        for suffix in ("1", "2500", "-25", "25?seed=test", "all/extra"):
+            self.assertEqual(self.request(path + suffix)[0], 404)
+        job = self.server.benchmarks.ppo
+        self.assertEqual(self.request(path + "25")[0], 404)
+        case = campaign_case("TEST", 1, 0, track=True)
+        case["deck"] = [dict(model_id="CARD", upgrades=1)]
+        data = store.summary(1, 0, [case], dict.fromkeys(store.METRICS, 1))
+        job.run_id = 91
+        job.history = [dict(data, update=i, action=i >= 3) for i in range(1, 33)]
+        for window, games in (("all", 30), ("100", 30), ("25", 25)):
+            status, report = self.request(path + window)
+            self.assertEqual(status, 200)
+            self.assertEqual((report["run_id"], report["update"], report["first"], report["games"]),
+                             (91, 32, 33 - games, games))
+            self.assertEqual(report["cards"][0]["upgraded"], games)
+            self.assertNotIn("seed", report)
+        self.assertEqual(self.request(path + "evaluation")[0], 404)
+        self.assertEqual(self.request(path + "all", Host="example.com")[0], 403)
+        job.blocked = True
+        self.assertEqual(self.request(path + "all")[0], 404)
+
     def test_context_flag_is_explicit_and_does_not_change_plain_attention_requests(self):
         self.restart((Path("fake"),))
         params = dict(update=0, run_id=0, fresh=True, updates=1)
@@ -473,6 +498,14 @@ class TrainingTests(TestCase):
         self.assertEqual(restored.view()["campaign_assessments"],
                          [dict(update=2, valid=49, invalid=1, clears=0, act3=0, victories=0)])
         self.assertNotIn("_late", restored.view()["history"][0])
+        self.assertNotIn("_inventory", restored.view()["history"][0])
+        self.assertNotIn("_inventory", restored.view()["assessments"][-1])
+        self.assertEqual(restored.stats("evaluation")["games"], 49)
+        self.assertEqual(restored.stats("evaluation")["invalid"], 1)
+        self.assertEqual(restored.stats("all"), loaded.stats("all"))
+        self.assertEqual(restored.stats("all")["games"], 80)
+        self.assertEqual(restored.view()["history"][-1]["boss2"], 0)
+        self.assertEqual(restored.view()["history"][-1]["boss3"], 0)
         self.assertEqual(restored.store.load_actor(17, 2)[:2], (17, 2))
         for bad in (panel[:-1], panel[::-1], [dict(panel[0], fitness=0), *panel[1:]]):
             with self.assertRaises(ValueError):

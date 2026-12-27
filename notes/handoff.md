@@ -24,8 +24,11 @@ The four-update paired pilot won 2/160 for each model and did not
 show reliable kill recognition. Keep these checks out of learning,
 selection and action legality.
 Never use a single replay pool for two actor sizes. Each training job
-owns its encoder buffer. Offline checks passed 643 core Python tests,
-52 Live Play tests and 61 JavaScript tests after the V8 dashboard update.
+owns its encoder buffer. The [dashboard](../README.md#ppo-training) now reports boss visits and
+observed inventory gains separately for training and the latest full
+assessment. The totals are derived from existing snapshots, so avoid
+interpreting gain frequencies as pick rates. Offline checks passed 649
+core Python tests and 62 JavaScript tests.
 
 For reported training bugs, the user wants a focused fix, a brief
 test and a short completion message. For speed work, prioritize seconds
@@ -63,7 +66,7 @@ saved on full updates and report measured percentage gains frequently.
   Median warm time was 4.251 s including learning and saves. Assessments,
   startup and late campaigns can increase the time for a full session.
 - [Live Play](http://127.0.0.1:8766/#live) defaults to the latest saved
-  PPO update and also offers earlier evaluated updates. Keep the game
+  V8 update and also offers earlier evaluated V8 updates. Keep the game
   closed until the user launches it. The update 270 backup under
   `runs/route-1855907281086845-u270/` is for [replay](plan.md#ppo-update-271).
 - Campaign run `2635103826830033` stopped after **330 generations**.

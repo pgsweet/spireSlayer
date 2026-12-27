@@ -1555,9 +1555,12 @@ function ppoTrend(rows) {
   $("#ppoDecisionOptions").disabled = !hasChoices;
   const choice = ppoChoices.find(([, key]) => key === select.value);
   if (choice && !hasChoices) select.value = "fitness";
+  const later = Number.isFinite(rows.at(-1).boss2);
+  $("#ppoBoss2Option").disabled = $("#ppoBoss3Option").disabled = !later;
+  if (!later && ["boss2", "boss3"].includes(select.value)) select.value = "fitness";
   const metric = select.value || "fitness";
   const behavior = hasChoices && choice;
-  const isRate = behavior || ["clears", "act3", "victories"].includes(metric);
+  const isRate = !!behavior || ["clears", "act3", "victories", "boss2", "boss3"].includes(metric);
   const digits = metric === "fitness" ? 1 : metric === "entropy" ? 3 : 4;
   const counts = rows.map((h) => behavior ? h.behavior[metric] : h[metric]);
   let scores = counts, means = trailingMean(counts, 10);
@@ -1671,6 +1674,114 @@ function ppoBreakdown(history) {
   ppoTrend(rows);
 }
 
+function ppoBossReport(data) {
+  const average = (n) => n == null ? null : n.toFixed(1);
+  $("#ppoBossActs").replaceChildren(...[1, 2, 3].map((act) => {
+    const visits = data.bosses.filter((b) => b.act === act);
+    const fights = visits.reduce((sum, b) => sum + b.attempts, 0);
+    const wins = visits.reduce((sum, b) => sum + b.wins, 0);
+    const panel = actNode("div", null, "ppo-act");
+    const track = actNode("div", null, "ppo-track");
+    const fill = actNode("div");
+    fill.style.width = (fights ? 100 * wins / fights : 0) + "%";
+    track.append(fill);
+    const reached = fmt(fights) + " reached (" + pct(fights / data.games) + ")";
+    panel.append(actNode("span", "Act " + act + " boss win rate"), actNode("strong", fights ? pct(wins / fights) : "—"),
+      track, actNode("small", reached + " · " + fmt(wins) + " won"));
+    return panel;
+  }));
+  show("#ppoBossTable", data.bosses.length);
+  renderRows("#ppoBossRows", data.bosses.map((b) => [
+    "Act " + b.act + " · " + itemName(b.boss.replace(/_BOSS$/, "")),
+    fmt(b.wins) + " / " + fmt(b.attempts), pct(b.wins / b.attempts),
+    average(b.hp), average(b.deck), average(b.relics), b.damage == null ? null : pct(b.damage / 100),
+    fmt(b.damage_samples),
+  ]));
+}
+
+function ppoItemReport(data, kind) {
+  const cards = kind === "cards";
+  $("#ppoCards").ariaPressed = String(cards);
+  $("#ppoRelics").ariaPressed = String(!cards);
+  $("#ppoItemName").textContent = cards ? "Card" : "Relic";
+  show("#ppoItemUpgrades", cards);
+  const query = $("#ppoFindItem").value?.trim().toLowerCase() || "";
+  const sort = $("#ppoItemSort").value || "games";
+  const items = data[kind].map((row) => ({ ...row, label: itemName(row.name) }))
+    .filter((r) => !query || r.label.toLowerCase().includes(query) || r.name.toLowerCase().includes(query))
+    .sort((a, b) => (sort === "name" ? 0 : b[sort] - a[sort]) || a.label.localeCompare(b.label));
+  const distinct = data[kind].filter((r) => r.gained).length;
+  const copies = data[kind].reduce((n, r) => n + r.gained, 0);
+  $("#ppoItemSummary").textContent = !items.length ? "No matching " + kind + "."
+    : query ? fmt(items.length) + " matching " + kind
+    : fmt(distinct) + " distinct " + kind + " gained · " + fmt(copies) + " additions · " +
+      (copies / data.games).toFixed(1) + " per game";
+  show("#ppoItemTable", items.length);
+  const result = (n, games) => games ? fmt(n) + " (" + pct(n / games) + ")" : null;
+  renderRows("#ppoItemRows", items.map((r) => [
+    r.label, fmt(r.games), pct(r.games / data.games), fmt(r.gained),
+    result(r.act3, r.games), result(r.wins, r.games), fmt(r.held), fmt(r.copies),
+    ...(cards ? [fmt(r.upgraded)] : []),
+  ]));
+}
+
+const ppoReport = {
+  revision: 0,
+  kind: "cards",
+  async load(t) {
+    const request = ++this.revision;
+    const source = $("#ppoReportSource");
+    const assessment = t.campaign_assessments.at(-1);
+    $("#ppoPanelOption").disabled = !assessment;
+    if (!assessment) source.value = "training";
+    const panel = source.value === "evaluation";
+    const window = panel ? "evaluation" : $("#ppoWindow").value || "100";
+    const expected = panel ? assessment.update : t.update;
+    const coverage = $("#ppoCoverage");
+    source.onchange = $("#ppoRetryReport").onclick = () => this.load(t);
+    show("#ppoRetryReport", false);
+    // Keep the previous dated results (and search focus) until an automatic
+    // refresh completes. A window or run switch must never show the old data.
+    const selection = [t.run_id, window, t.history[0].update].join(":");
+    if (this.selection !== selection || $("#ppoReportBody").hidden) {
+      show("#ppoReportBody", false);
+      coverage.textContent = "Loading campaign statistics…";
+    }
+    this.selection = selection;
+    try {
+      const data = await get("/api/ppo-stats/" + window);
+      if (request !== this.revision) return;
+      if (data.run_id !== t.run_id || data.update !== expected) {
+        show("#ppoReportBody", false);
+        coverage.textContent = "The checkpoint changed. Waiting for the next refresh.";
+        show("#ppoRetryReport", true);
+        return;
+      }
+      coverage.textContent = panel
+        ? `Held-out update ${expected} · ${data.games} valid games · ${data.invalid} invalid`
+        : `Training updates ${data.first}–${expected} · ${fmt(data.games)} games`;
+      if (!data.games) return show("#ppoReportBody", false);
+      ppoBossReport(data);
+      const refresh = () => ppoItemReport(data, this.kind);
+      const change = (kind) => {
+        this.kind = kind;
+        $("#ppoFindItem").value = "";
+        refresh();
+      };
+      $("#ppoCards").onclick = () => change("cards");
+      $("#ppoRelics").onclick = () => change("relics");
+      $("#ppoFindItem").oninput = $("#ppoItemSort").onchange = refresh;
+      refresh();
+      show("#ppoReportBody", true);
+    } catch (error) {
+      if (request !== this.revision) return;
+      show("#ppoReportBody", false);
+      coverage.textContent = "Could not load boss and inventory statistics.";
+      show("#ppoRetryReport", true);
+    }
+  },
+};
+
 const ppoView = {
   render(t) {
     ppoControls(t);
@@ -1710,12 +1821,18 @@ const ppoView = {
     if (this.historyKey === key) return;
     this.historyKey = key;
     const latest = t.history.at(-1);
+    ppoReport.revision++;
     show("#ppoResults", !!latest);
     if (!latest) return;
     t = ppoSnapshot(t);
     $("#ppoScope").textContent = latest.action ? "V8 performance" : "Before upgrade";
-    $("#ppoWindow").onchange = () => ppoBreakdown(t.history);
-    ppoBreakdown(t.history);
+    const reports = Number.isFinite(latest.boss2);
+    show("#ppoReport", reports);
+    $("#ppoWindow").onchange = () => {
+      ppoBreakdown(t.history);
+      if (reports) ppoReport.load(t);
+    };
+    $("#ppoWindow").onchange();
     ppoHoldouts(t);
     renderStats("#ppoStats", [
       ["Update " + latest.update + " fitness", latest.fitness.toFixed(1)],

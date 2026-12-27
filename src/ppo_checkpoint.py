@@ -8,7 +8,7 @@ import sqlite3
 
 from . import act_worker, behavior_probe, measurements
 from .act_training import CAMPAIGN_HOSTS
-from .training import act_policy, ppo, practice_maps
+from .training import act_policy, ppo, ppo_inventory, practice_maps
 from .training.act_one import _require
 from .training.storage import unique_fields
 from tests.check_divine_catalog import BUILD
@@ -188,6 +188,11 @@ def summary(n, retry, cases, metrics, plan=None, *, attention=False, context=Fal
         _require(decisions is None, "Unexpected combat diagnostics")
     if baseline is not None:
         behavior_probe.validate(baseline)
+    inventory = ppo_inventory.summarize(cases)
+
+    def visits(act):
+        return sum(counts["attempts"] for (index, _), counts in inventory["bosses"].items() if index == act)
+
     first = [c["acts"][0] for c in cases]
     late = {i: sorted({c["seed"] for c in cases if len(c["acts"]) >= i}) for i in (2, 3)}
     # Track skippable groups separately from confirmed bonus-eligible pickups.
@@ -201,7 +206,7 @@ def summary(n, retry, cases, metrics, plan=None, *, attention=False, context=Fal
                 **({"_baseline": baseline} if baseline is not None else {}),
                 fitness=sum(c["fitness"] for c in cases) / (10 * len(cases)),
                 floor=sum(len(a["route"]) for a in first) / len(cases),
-                bosses=sum(a["route"][-1]["point_type"] == "Boss" for a in first),
+                bosses=visits(1), boss2=visits(2), boss3=visits(3), _inventory=inventory,
                 clears=sum(a["cleared"] for a in first), act3=sum(len(c["acts"]) >= 3 for c in cases),
                 victories=sum(c["outcome"] == "victory" for c in cases), **metrics, **(plan or {}))
 
@@ -231,7 +236,10 @@ def _assessment(n, rows, *, full=False, combat=False, action=False):
         return dict(_assessment(n, rows["results"], full=full, combat=True), probe=rows["probe"])
     if full:
         _require(isinstance(rows, dict) and rows.keys() == {"act1", "campaign"}, "Missing campaign panel")
-        return dict(_assessment(n, rows["act1"]), campaign=campaign_summary(n, rows["campaign"], combat=combat))
+        campaign = campaign_summary(n, rows["campaign"], combat=combat)
+        valid = [case for case in rows["campaign"] if case["outcome"] != "invalid"]
+        report = ppo_inventory.combine([ppo_inventory.summarize(valid)])
+        return dict(_assessment(n, rows["act1"]), campaign=campaign, _inventory=report)
     result = measurements._summary(dict(generation=n, network=0), rows)
     return dict(result, update=n)
 

@@ -9,7 +9,7 @@ from threading import Event, Thread
 
 from . import act_worker, behavior_probe, holdout, measurements
 from . import ppo_checkpoint as store
-from .training import act_policy, ppo
+from .training import act_policy, ppo, ppo_inventory
 from .training.act_one import _require
 
 
@@ -62,8 +62,30 @@ class PPOTraining:
                     baseline_probe=baseline, campaign_interval=store.CAMPAIGN_INTERVAL,
                     error=self.error, history=[{k: v for k, v in row.items() if not k.startswith("_")}
                                                for row in self.history],
-                    assessments=self.assessments,
+                    assessments=[{k: v for k, v in row.items() if not k.startswith("_")}
+                                 for row in self.assessments],
                     campaign_assessments=[a["campaign"] for a in self.assessments if "campaign" in a])
+
+    def stats(self, window):
+        """Read a stable saved prefix. Never aggregate large tables under the learner lock."""
+        with self.runs.lock:
+            if self.blocked or not self.history:
+                return None
+            # Both lists are replaced, never extended in place, on save or rollback.
+            run, history, assessments = self.run_id, self.history, self.assessments
+        latest = history[-1]
+        fields = ("context", "combat", "action")
+        start = next((r["update"] for r in reversed(history)
+                      if any(bool(r.get(k)) != bool(latest.get(k)) for k in fields)), 0)
+        if window == "evaluation":
+            panel = next((a for a in reversed(assessments) if a["update"] > start and "_inventory" in a), None)
+            if panel is None:
+                return None
+            return dict(panel["_inventory"], run_id=run, update=panel["update"], invalid=panel["campaign"]["invalid"])
+        width = {"25": 25, "100": 100, "all": len(history)}[window]
+        rows = history[max(start, len(history) - width):]
+        report = ppo_inventory.combine([r["_inventory"] for r in rows])
+        return dict(report, run_id=run, update=latest["update"], first=rows[0]["update"])
 
     def request(self, update, run_id, *, fresh=False, updates=None, stop=False, extended=None, relic_bonus=None,
                 attention=None, context=None, combat=None, action=None):

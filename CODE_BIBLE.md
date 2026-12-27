@@ -794,6 +794,19 @@ reports V8 earlier. Training rates pool the eligible counts in each selected
 window. Held-out charts use valid games in each assessment, with gaps for
 invalid-only panels. All chart calculations use existing dashboard data.
 
+[PPO reporting](src/training/ppo_inventory.py) reduces verified campaigns
+into private per-batch counts on save and reload. [Boss totals](src/training/ppo_bosses.py)
+use the last route point of each act. Public history adds `boss2` and `boss3`
+for reach trends. The existing checkpoint records and optimizer inputs stay
+unchanged. [PPOTraining.stats](src/ppo_training.py) snapshots immutable
+history under the job lock and combines counts outside it. Simulator
+`GET /api/ppo-stats/{25|100|all|evaluation}` returns the chosen window of
+the latest saved architecture or its latest full held-out assessment,
+excluding invalid games. Polls omit private aggregates. The browser checks
+run ID, update and request order before displaying the report.
+See [boss](tests/test_ppo_bosses.py), [inventory](tests/test_ppo_inventory.py)
+and [window and reload](tests/test_ppo_training.py) coverage.
+
 [PPOTraining](src/ppo_training.py) shares the dashboard job lock.
 `GET /api/benchmarks` exposes `ppo`. The simulator-only
 `POST /api/ppo-training` takes `run_id, update, fresh, updates`
