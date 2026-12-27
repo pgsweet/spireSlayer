@@ -95,6 +95,8 @@ class EvaluationFailure(RuntimeError):
 class _Lanes:
     """Own the restricted hosts for a bounded block of generations."""
 
+    replay_workers = 4
+
     def __init__(self, runtime, workers, *, campaign=False):
         self.campaign = campaign
         self.runtime = runtime
@@ -120,7 +122,7 @@ class _Lanes:
             context = multiprocessing.get_context("spawn")
             self.buffer = context.RawArray("B", len(payload))
             self.encoders = self.stack.enter_context(ProcessPoolExecutor(
-                max_workers=min(4, self.workers), mp_context=context,
+                max_workers=min(self.replay_workers, self.workers), mp_context=context,
                 initializer=init_encoder, initargs=(self.buffer,)))
         memoryview(self.buffer).cast("B")[:] = payload
         return self.encoders

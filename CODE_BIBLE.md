@@ -864,6 +864,15 @@ the [frozen V8 simulator comparison](tests/benchmark_simulator.py)
 before accepting dispatch changes. Compare the trace digest, retry count,
 warm throughput, cold startup and full training jobs independently.
 
+The [CPU sweep](tests/benchmark_cpu.py) shares the frozen schedule builder
+and ordered case digest with that benchmark. It rotates replay pool sizes
+only between completed batches. The [optional CPU partition](tests/cpu_affinity.py)
+uses whole physical cores within the calling process's allowed mask.
+It applies during process creation in the isolated CLI and restores the
+original mask on exit. Neither pool sizes nor affinity are HTTP options.
+Run `tests.test_cpu_benchmark`, `tests.test_cpu_affinity` and
+`tests.test_simulator_benchmark` for the offline gates.
+
 The encoder adds replay timings to
 `Prepared.timing` and the training thread aggregates them after joining.
 These parallel durations overlap. Only `rollout`, `replay_wait`, `learning`,

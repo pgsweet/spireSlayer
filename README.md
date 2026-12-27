@@ -359,6 +359,31 @@ The digest covers the actor and ordered case reports, including the
 action and state trace hashes. Use `--batches` for 2–16 batches. Both
 runs need the same count and history. See [future experiments](notes/next-steps.md).
 
+#### CPU worker comparison
+
+Close competing games and leave training stopped. Use a disposable
+recovery copy of the same expanded V8 history. On this 16-thread PC,
+the following compares 8, 10, 12, 14 and 16 simulator workers with
+3, 4 and 6 replay processes.
+
+```powershell
+.\.venv\Scripts\python.exe -B -u -W error -m tests.benchmark_cpu --isolated-simulator "D:\Steam\steamapps\common\Slay the Spire 2" --history runs/ppo-baseline-3322684396578780-u1600 --expect-digest 4295b0bd18f1a9e6ba2153ae1f039cdfa2718d060207afa6a83b486da41d0fd4
+```
+
+The sweep uses the first three of the six schedules above. Each simulator
+pool runs one cold batch. Replay pools start outside the timed panels,
+then each runs the same two warm batches with the simulator pool reused.
+Replay order rotates between simulator pools. Each JSON result includes
+worker occupancy, machine-wide CPU samples when available and the final
+replay wait. A different checkpoint needs its own digest. Omitting
+`--expect-digest` uses the first configuration as the reference.
+
+For a longer comparison use `--workers 16 --encoders 4 --panels 6`
+with the six-batch digest. Repeat with `--replay-cores 2` to reserve two
+physical cores for replay in the benchmark only. The remaining complete
+cores serve the simulator. This requires one Windows processor group.
+The dashboard never changes processor affinity.
+
 #### V8 action outcomes
 
 On an existing V8 checkpoint, choose **Continue**. The next successful
