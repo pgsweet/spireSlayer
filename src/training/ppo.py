@@ -17,6 +17,7 @@ VERSION = "ppo-v1"
 ATTENTION_VERSION = "ppo-v2"
 CONTEXT_VERSION = "ppo-v3"
 COMBAT_VERSION = "ppo-v4"
+ACTION_VERSION = "ppo-v5"
 OUTCOME_WEIGHT = 0.1
 EPOCHS = 3
 MINIBATCH = 256
@@ -51,7 +52,13 @@ _COMBAT = (attention.VALUE + 1, 11)  # V6 plus defeat this turn, HP loss and fig
 _COMBAT_SIZE = int(np.prod(_COMBAT))
 _V7_PARAMETERS = (attention.COMBAT_BYTES - len(act._COMBAT_HEADER)) // 8 + _COMBAT_SIZE
 COMBAT_BYTES = _HEADER.size + attention.COMBAT_BYTES + 8 * (_COMBAT_SIZE + 2 * _V7_PARAMETERS) + 32
+_ACTION_TAG = ACTION_VERSION.encode().ljust(8, b"\0")
+_ACTION = (attention.VALUE + 1, 14)  # V7 plus immediate enemy HP loss, player HP loss and defeat
+_ACTION_SIZE = int(np.prod(_ACTION))
+_V8_PARAMETERS = (attention.ACTION_BYTES - len(act._ACTION_HEADER)) // 8 + _ACTION_SIZE
+ACTION_BYTES = _HEADER.size + attention.ACTION_BYTES + 8 * (_ACTION_SIZE + 2 * _V8_PARAMETERS) + 32
 _FORMATS = {
+    act.ActionPolicy: (_ACTION_TAG, ACTION_BYTES, attention.ACTION_BYTES, _ACTION, _V8_PARAMETERS),
     act.CombatPolicy: (_COMBAT_TAG, COMBAT_BYTES, attention.COMBAT_BYTES, _COMBAT, _V7_PARAMETERS),
     act.MenuPolicy: (_TAG, STATE_BYTES, act.MENU_BYTES, (_CRITIC,), _PARAMETERS),
     act.AttentionPolicy: (_ATTENTION_TAG, ATTENTION_BYTES, attention.POLICY_BYTES, _AUXILIARY, _V5_PARAMETERS),
@@ -109,6 +116,13 @@ def upgrade_combat(state):
     state.validate()
     _require(type(state.actor) is act.ContextPolicy, "Only V6 can upgrade to V7")
     return _extend(state, act.CombatPolicy, attention.COMBAT_OUTPUTS)
+
+
+def upgrade_action(state):
+    """Copy V7 with neutral numeric projections and action prediction heads."""
+    state.validate()
+    _require(type(state.actor) is act.CombatPolicy, "Only V7 can upgrade to V8")
+    return _extend(state, act.ActionPolicy, attention.ACTION_OUTPUTS)
 
 
 def _extend(state, cls, outputs):
@@ -388,10 +402,16 @@ def update(state, trajectories, seed, cancelled, *, extended=False, relic_bonus=
                      and ((hp == -1) | ((hp >= 0) & (hp <= 1))).all()
                      and ((progress >= 0) & (progress <= 1)).all(), "Invalid long-term outcomes")
         if isinstance(state.actor, act.CombatPolicy):
-            extra = labels[:, 7:]
+            extra = labels[:, 7:10]
             _require(np.isin(extra[:, 0], [-1, 0, 1]).all()
                      and ((extra == -1) | ((extra >= 0) & (extra <= 1))).all()
                      and ((extra == -1) == (extra[:, :1] == -1)).all(), "Invalid combat outcomes")
+        if isinstance(state.actor, act.ActionPolicy):
+            immediate = labels[:, 10:]
+            _require(np.isin(immediate[:, 2], [-1, 0, 1]).all()
+                     and ((immediate == -1) | ((immediate >= 0) & (immediate <= 1))).all()
+                     and ((immediate == -1) == (immediate[:, :1] == -1)).all()
+                     and (immediate[:, 2] <= labels[:, 7]).all(), "Invalid action outcomes")
     adv = np.asarray(advantages)
     targets = adv + np.array([s.value for s in samples])
     std = adv.std()

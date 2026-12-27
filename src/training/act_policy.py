@@ -22,6 +22,7 @@ MENU_VERSION = 4
 ATTENTION_VERSION = 5
 CONTEXT_VERSION = 6
 COMBAT_VERSION = 7
+ACTION_VERSION = 8
 KINDS = ROOM_KINDS + PROMPTS
 BITS = act_embeddings.WIDTH
 MAX_MENU = 128
@@ -56,6 +57,7 @@ _ATTENTION_HEADER = b"ACT5QK\xf8\x7f"
 CONTEXT_INPUTS = ATTENTION_INPUTS + context.SHARED + MAX_MENU * context.DETAIL
 _CONTEXT_HEADER = b"ACT6CX\xf8\x7f"
 _COMBAT_HEADER = b"ACT7BT\xf8\x7f"
+_ACTION_HEADER = b"ACT8AC\xf8\x7f"
 
 
 class MenuPolicy(EmbeddingPolicy):
@@ -152,7 +154,19 @@ class CombatPolicy(ContextPolicy):
         return COMBAT_SHAPES
 
 
+class ActionPolicy(CombatPolicy):
+    """V8 adds numeric projections of the same visible combat observations."""
+    header = _ACTION_HEADER
+
+    @staticmethod
+    def shapes():
+        from .attention import ACTION_SHAPES
+        return ACTION_SHAPES
+
+
 def version(model):
+    if isinstance(model, ActionPolicy):
+        return ACTION_VERSION
     if isinstance(model, CombatPolicy):
         return COMBAT_VERSION
     if isinstance(model, ContextPolicy):
@@ -166,7 +180,7 @@ def version(model):
 
 def pack(model):
     """Preserve the legacy C-order float64 stream. Tag the extended layout."""
-    if type(model) in (AttentionPolicy, ContextPolicy, CombatPolicy):
+    if type(model) in (AttentionPolicy, ContextPolicy, CombatPolicy, ActionPolicy):
         model._topology()
         return model.header + b"".join(p.astype("<f8", copy=False).tobytes() for p in model._parameters())
     inputs = MENU_INPUTS if isinstance(model, MenuPolicy) else INPUTS
@@ -181,11 +195,14 @@ def pack(model):
 
 def unpack(data):
     _require(type(data) is bytes, "Invalid Act weight payload")
-    if data.startswith((_ATTENTION_HEADER, _CONTEXT_HEADER, _COMBAT_HEADER)):
-        from .attention import POLICY_BYTES as attention_size, CONTEXT_BYTES, COMBAT_BYTES
-        cls, size = ((CombatPolicy, COMBAT_BYTES) if data.startswith(_COMBAT_HEADER) else
-                     (ContextPolicy, CONTEXT_BYTES) if data.startswith(_CONTEXT_HEADER)
-                     else (AttentionPolicy, attention_size))
+    if data.startswith((_ATTENTION_HEADER, _CONTEXT_HEADER, _COMBAT_HEADER, _ACTION_HEADER)):
+        from . import attention
+        cls, size = {
+            _ACTION_HEADER: (ActionPolicy, attention.ACTION_BYTES),
+            _COMBAT_HEADER: (CombatPolicy, attention.COMBAT_BYTES),
+            _CONTEXT_HEADER: (ContextPolicy, attention.CONTEXT_BYTES),
+            _ATTENTION_HEADER: (AttentionPolicy, attention.POLICY_BYTES),
+        }[data[:len(_ATTENTION_HEADER)]]
         _require(len(data) == size, "Invalid attention payload")
         model = cls.__new__(cls)
         offset = len(cls.header)

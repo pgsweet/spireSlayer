@@ -1,0 +1,166 @@
+"""V8 action-conditioned outcome and numeric attention checks, on synthetic observations."""
+from hashlib import sha256
+from threading import Event
+from unittest import TestCase
+
+import numpy as np
+
+from src.training import act_policy as act, attention, ppo, ppo_net
+from tests.test_ppo_math import frames
+
+
+class ActionAttentionTests(TestCase):
+    def setUp(self):
+        self.rng = np.random.default_rng(82)
+        self.state = ppo.initialize(act.ActionPolicy(17))
+        self.state.critic[:] = self.rng.normal(0, 0.1, self.state.critic.shape)
+        self.frames = frames()
+
+    def samples(self, state):
+        return [ppo_net.encode(state, frame, frame["legal_actions"][0]["action_id"])
+                for frame in self.frames]
+
+    def test_upgrade_copies_actor_moments_and_predictions_without_first_move_shift(self):
+        old = ppo.initialize(act.CombatPolicy(17))
+        old.step = 43
+        for array in (old.critic, *old.first, *old.second):
+            array[:] = self.rng.random(array.shape)
+        original = ppo.pack(old)
+        new = ppo.upgrade_action(old)
+        self.assertEqual(8, act.version(new.actor))
+        self.assertEqual(ppo.pack(ppo.unpack(ppo.pack(new))), ppo.pack(new))
+        self.assertEqual(new.step, old.step)
+        for before, after in ((old.parameters(), new.parameters()), (old.first, new.first), (old.second, new.second)):
+            for left, right in zip(before[:-1], after[:len(before)-1], strict=True):
+                np.testing.assert_array_equal(left, right)
+                self.assertFalse(np.shares_memory(left, right))
+            np.testing.assert_array_equal(before[-1], after[-1][:, :11])
+            self.assertFalse(np.shares_memory(before[-1], after[-1]))
+            self.assertFalse(after[-1][:, 11:].any())
+            self.assertFalse(any(p.any() for p in after[len(before)-1:-1]))
+        previous, current = [attention.Batch(s, self.samples(s)) for s in (old, new)]
+        for field in ("old", "values", "probs"):
+            np.testing.assert_array_equal(getattr(previous, field), getattr(current, field))
+        np.testing.assert_array_equal(previous.outcomes, current.outcomes[:, :10])
+        self.assertFalse(current.outcomes[:, 10:].any())
+        self.assertEqual(ppo.pack(old), original)
+        for wrong in (new, ppo.initialize(act.ContextPolicy(4))):
+            with self.assertRaisesRegex(ValueError, "Only V7"):
+                ppo.upgrade_action(wrong)
+        with self.assertRaises(ValueError):
+            act.unpack(act._COMBAT_HEADER + act.pack(new.actor)[8:])
+
+    def test_selected_action_affects_only_immediate_outcomes(self):
+        frame = self.frames[0]
+        samples = [ppo_net.encode(self.state, frame, a) for a in ("block", "end", "left", "right")]
+        batch = attention.Batch(self.state, samples)
+        np.testing.assert_allclose(batch.old, batch.probs, atol=1e-13, rtol=0)
+        for i in range(1, len(samples)):
+            self.assertAlmostEqual(batch.values[0], batch.values[i], places=13)
+            np.testing.assert_allclose(batch.probs[0], batch.probs[i], atol=1e-13, rtol=0)
+            np.testing.assert_allclose(batch.outcomes[0, :10], batch.outcomes[i, :10], atol=1e-13, rtol=0)
+            self.assertGreater(np.linalg.norm(batch.outcomes[i-1, 10:] - batch.outcomes[i, 10:]), 1e-4)
+
+        # Isolate the auxiliary signal. It should train the selected choice
+        # representation without assigning a target policy or value.
+        derivative = np.zeros_like(batch.outcomes)
+        derivative[:, -3:] = 1
+        gradients = batch.backward(np.zeros_like(batch.probs), np.zeros_like(batch.values), derivative)
+        by_name = dict(zip([*attention.ACTION_SHAPES, "critic"], gradients, strict=True))
+        self.assertTrue(by_name["move_numbers"].any())
+        self.assertTrue(by_name["token"].any())
+        self.assertFalse(by_name["score"].any())
+        self.assertFalse(by_name["critic"][:, :-3].any())
+
+    def test_unit_resolution_follows_the_target_and_card_in_any_display_order(self):
+        frame = self.frames[0]
+        combat = frame["observation"]["combat"]
+        player, left, right = combat["creatures"]
+        player["block"] = 4
+        left.update(hp=6, block=1)
+        right["next_move"] = dict(intents=[dict(intent_type="Attack", damage=8, repeats=3)])
+        combat["piles"][0]["cards"][0]["upgrades"] = 1
+        actor = self.state.actor
+
+        def results():
+            decision = act.encode_act(frame, campaign=True, model=actor)
+            f = attention.Forward(actor, decision.vector[None], decision.mask[None])
+            np.testing.assert_array_equal(f.player_numbers[0].reshape(3, -1), attention._BINS[[70, 4, 2]])
+            numbers = dict(zip((decision.slots[j] for j in f.legal[1]), f.move_numbers, strict=True))
+            for choice, units in (("left", [1, 1, 6, 1, 12, 1]), ("right", [1, 1, 7, 0, 8, 3]),
+                                  ("block", [0, 1, 0, 0, 0, 0]), ("end", [0] * 6)):
+                np.testing.assert_array_equal(numbers[choice].reshape(6, -1), attention._BINS[units])
+            return {decision.slots[j]: f.probs[0, j] for j in f.legal[1]}
+
+        self.assertEqual(np.count_nonzero(attention._BINS[6] != attention._BINS[7]), 1)
+        before = results()
+        combat["creatures"][1:] = [right, left]
+        combat["piles"][0]["cards"].reverse()
+        combat["playable_targets"].reverse()
+        frame["legal_actions"].reverse()
+        after = results()
+        for key in before:
+            self.assertAlmostEqual(before[key], after[key], places=13)
+
+    def test_menu_only_gradient_preserves_combat_parameters(self):
+        batch = attention.Batch(self.state, self.samples(self.state)[1:])
+        derivative = np.ones_like(batch.outcomes)
+        derivative[:, -3:] = 0
+        gradients = batch.backward(np.ones_like(batch.probs), np.ones_like(batch.values), derivative)
+        for name, gradient, param in zip([*attention.ACTION_SHAPES, "critic"], gradients,
+                                         self.state.parameters(), strict=True):
+            self.assertEqual(gradient.shape, param.shape)
+            if name == "critic":
+                self.assertFalse(gradient[:, -3:].any())
+            elif name not in attention.CONTEXT_SHAPES:
+                self.assertFalse(gradient.any(), name)
+
+    def test_mixed_batch_numeric_and_chosen_action_gradients(self):
+        samples = self.samples(self.state)
+        weights = self.rng.normal(size=(len(samples), 14))
+        weights[1:, -3:] = 0
+
+        def objective():
+            batch = attention.Batch(self.state, samples)
+            logits = np.column_stack((batch.values, batch.outcomes))
+            return np.log(batch.probs[batch.actions]).sum() + (logits * weights).sum()
+
+        batch = attention.Batch(self.state, samples)
+        dl = -batch.probs
+        dl[batch.actions] += 1
+        grads = batch.backward(dl, weights[:, 0], weights[:, 1:])
+        matrices = dict(zip([*attention.ACTION_SHAPES, "critic"], self.state.parameters(), strict=True))
+        for (name, param), grad in zip(matrices.items(), grads, strict=True):
+            if name in attention.COMBAT_SHAPES and name not in ("token", "mix", "state", "combat_key"):
+                continue
+            if name == "critic":
+                param, grad = param[:, -3:], grad[:, -3:]
+            self.assertTrue(grad.any(), name)
+            for i in np.argsort(abs(grad).ravel())[-3:]:
+                value = param.flat[i]
+                param.flat[i] = value + 1e-6
+                high = objective()
+                param.flat[i] = value - 1e-6
+                low = objective()
+                param.flat[i] = value
+                self.assertAlmostEqual((high - low) / 2e-6, grad.flat[i], msg=name, delta=1e-7)
+
+    def test_masked_action_targets_and_rejected_values(self):
+        state = ppo.upgrade_action(ppo.initialize(act.CombatPolicy(17)))
+        samples = self.samples(state)[:2]
+        labels = [[1, 1, 1, 0.7, 1, 1, 0.6, 1, 0, 0.3, 0.4, 0.0, 1],
+                  [-1, 1, 1, 0.8, 1, 1, 0.4, -1, -1, -1, -1, -1, -1]]
+        trajectory = ppo.Prepared(sha256(act.pack(state.actor)).hexdigest(), state.critic.copy(),
+                                  samples, [12, 0], [1], (), labels)
+        original = ppo.pack(state)
+        trained, metrics = ppo.update(state, [trajectory], 78, Event())
+        self.assertEqual(metrics["decisions"], 2)
+        self.assertTrue(trained.critic[:, -3:].any(axis=0).all())
+        self.assertTrue(any(getattr(trained.actor, name).any() for name in attention.ACTION_OUTPUTS))
+        for index, value in ((-1, 0.4), (-2, 1.1), (-3, float("nan")), (-3, -2), (-2, -1), (7, 0)):
+            old = labels[0][index]
+            labels[0][index] = value
+            with self.assertRaisesRegex(ValueError, "action outcomes"):
+                ppo.update(state, [trajectory], 78, Event())
+            labels[0][index] = old
+        self.assertEqual(ppo.pack(state), original)

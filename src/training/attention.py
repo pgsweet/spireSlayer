@@ -51,6 +51,23 @@ COMBAT_SHAPES = dict(CONTEXT_SHAPES, hand_encoder=(_CARD, _UNIT), foe_encoder=(_
                      combat_state=(3 * _UNIT, HIDDEN), combat_key=(_UNIT, KEY))
 COMBAT_OUTPUTS = ("combat_state", "combat_key")
 COMBAT_BYTES = len(act._COMBAT_HEADER) + 8 * sum(map(prod, COMBAT_SHAPES.values()))
+# V8 retains the continuous features. Each extra channel is a cumulative
+# piecewise-linear encoding of one observed count. Use unit steps at the
+# low end, then progressively wider steps. A missing item stays all zero.
+_EDGES = np.r_[0:17, 20, 24, 32, 40, 48, 64, 96, 128]
+_BINS = np.clip((np.arange(_EDGES[-1] + 1)[:, None] - _EDGES[:-1]) / np.diff(_EDGES), 0, 1)
+_FOE_HP = 3 * BITS + len(linked.ENEMIES)
+_FOE_NUMBERS = np.array([_FOE_HP, _FOE_HP + 2, _FOE - 2, _FOE - 1])
+_FOE_SCALES = np.array([100, 20, 20, 5])  # HP, block, damage and repeats
+_MOVE_NUMBERS = np.r_[_CARD - 2, _CARD - 1, _ITEM + _FOE_NUMBERS]
+_MOVE_SCALES = np.r_[1, 5, _FOE_SCALES]  # upgrade, energy cost and target
+_PLAYER_NUMBERS = np.array([6, 8, 3]) - _RESOURCES.start
+_PLAYER_SCALES = np.array([100, 20, 10])  # HP, block and energy
+ACTION_SHAPES = dict(COMBAT_SHAPES, player_numbers=(len(_PLAYER_NUMBERS) * _BINS.shape[1], _UNIT),
+                     enemy_numbers=(len(_FOE_NUMBERS) * _BINS.shape[1], _UNIT),
+                     move_numbers=(len(_MOVE_NUMBERS) * _BINS.shape[1], _UNIT))
+ACTION_OUTPUTS = ("player_numbers", "enemy_numbers", "move_numbers")
+ACTION_BYTES = len(act._ACTION_HEADER) + 8 * sum(map(prod, ACTION_SHAPES.values()))
 # Position of the pooled learned deck and relic vectors in the shared input.
 _DECK = linked.HEADER + 4 + BITS
 _RELICS = _DECK + 2 * BITS
@@ -101,6 +118,14 @@ def _layout():
 
 
 _COLUMNS, _KINDS, _HAND_COLS, _ENEMY_COLS = _layout()
+
+
+def _numbers(rows, columns, scales):
+    # Restore integral units before indexing. Inference sees float32 and
+    # PPO minibatches reconstruct those same observations in float64.
+    units = np.rint(rows.take(columns, axis=-1) * scales)
+    values = _BINS.take(units.astype(np.intp), axis=0, mode="clip")
+    return values.reshape(*rows.shape[:-1], -1)
 
 
 class Forward:
@@ -224,10 +249,16 @@ class Forward:
         self.resources = x[c, _RESOURCES]
         # No biases here. Absent cards, enemies and targets contribute exactly zero.
         self.cards = np.tanh(hand @ model.hand_encoder)
-        self.enemies = np.tanh(foes @ model.foe_encoder)
+        enemy_features = foes @ model.foe_encoder
+        resources = self.resources @ model.resource_encoder
+        if isinstance(model, act.ActionPolicy):
+            self.player_numbers = _numbers(self.resources, _PLAYER_NUMBERS, _PLAYER_SCALES)
+            self.enemy_numbers = _numbers(foes, _FOE_NUMBERS, _FOE_SCALES)
+            resources += self.player_numbers @ model.player_numbers
+            enemy_features += self.enemy_numbers @ model.enemy_numbers
+        self.enemies = np.tanh(enemy_features)
         cards = self.cards.sum(axis=1) / _HAND_DIVISOR
         enemies = self.enemies.sum(axis=1) / _FOE_DIVISOR
-        resources = self.resources @ model.resource_encoder
         self.battle = np.concatenate((cards, enemies, resources), axis=1)
         base[c] += self.battle @ model.combat_state
         if c.size == len(x):
@@ -240,6 +271,9 @@ class Forward:
         moves = self.tokens[self.moves]
         self.items, self.targets = moves[:, :_CARD], moves[:, _ITEM:]
         pairs = self.items @ model.hand_encoder + self.targets @ model.foe_encoder
+        if isinstance(model, act.ActionPolicy):
+            self.move_numbers = _numbers(moves, _MOVE_NUMBERS, _MOVE_SCALES)
+            pairs += self.move_numbers @ model.move_numbers
         self.cross = np.tanh(pairs + (cards + enemies + resources)[owner])
         keys[self.moves] += self.cross @ model.combat_key
 
@@ -269,18 +303,38 @@ class Batch(Forward):
         self.table = _Table(samples)
         self.table.insert(x, state.actor._embeddings)
         super().__init__(state.actor, x, self.mask)
-        predictions = self.hidden @ self.critic[:-1] + self.critic[-1]
+        if isinstance(state.actor, act.ActionPolicy):
+            # The value baseline and all V7 targets see state only. For the
+            # immediate targets replace the pooled keys by the selected
+            # contextual choice, after scoring every legal option.
+            owners, slots = self.legal
+            self.chosen = np.flatnonzero(slots == self.actions[1][owners])
+            _require(len(self.chosen) == len(samples), "Missing chosen legal action")
+            self.action_features = np.column_stack((self.h, self.choices[self.chosen]))
+            predictions = np.column_stack((self.hidden @ self.critic[:-1, :-3],
+                                           self.action_features @ self.critic[:-1, -3:])) + self.critic[-1]
+        else:
+            predictions = self.hidden @ self.critic[:-1] + self.critic[-1]
         self.values, self.outcomes = predictions[:, 0], predictions[:, 1:]
 
     def backward(self, dlogits, dvalue, doutcomes):
         model = self.model
         owner = self.legal[0]
         dv = np.column_stack((dvalue, doutcomes))
-        critic = np.vstack((self.hidden.T @ dv, dv.sum(axis=0)))
-        dh = dv @ self.critic[:-1].T
         logits = dlogits[self.legal]
         dscore = logits @ self.choices
-        dz = logits[:, None] * model.score * (1 - self.choices ** 2)
+        dz = logits[:, None] * model.score
+        if isinstance(model, act.ActionPolicy):
+            critic = np.column_stack((self.hidden.T @ dv[:, :-3], self.action_features.T @ dv[:, -3:]))
+            dh = dv[:, :-3] @ self.critic[:-1, :-3].T
+            da = dv[:, -3:] @ self.critic[:-1, -3:].T
+            dh[:, :HIDDEN] += da[:, :HIDDEN]
+            dz[self.chosen] += da[:, HIDDEN:]
+        else:
+            critic = self.hidden.T @ dv
+            dh = dv @ self.critic[:-1].T
+        critic = np.vstack((critic, dv.sum(axis=0)))
+        dz *= 1 - self.choices ** 2
         shared = self.reduce(dz)
         dstate = self.h.T @ shared
         dmix = self.pool.T @ shared
@@ -321,7 +375,7 @@ class Batch(Forward):
     def _combat_gradient(self, base, dk, item):
         model, c = self.model, self.combat
         if not c.size:
-            return tuple(np.zeros(shape) for name, shape in COMBAT_SHAPES.items()
+            return tuple(np.zeros(shape) for name, shape in model.shapes().items()
                          if name not in CONTEXT_SHAPES), None
         dbase, dkeys = base[c], dk[self.moves]
         dpair = (dkeys @ model.combat_key.T) * (1 - self.cross ** 2)
@@ -335,6 +389,11 @@ class Batch(Forward):
         resources = self.resources.T @ pooled[:, 2]
         item[self.moves] += dpair @ model.hand_encoder[:BITS].T
         gradients = hand, foe, resources, self.battle.T @ dbase, self.cross.T @ dkeys
+        if isinstance(model, act.ActionPolicy):
+            enemy = self.enemy_numbers.reshape(-1, self.enemy_numbers.shape[-1])
+            gradients += (self.player_numbers.T @ pooled[:, 2],
+                          enemy.T @ denemies.reshape(-1, _UNIT),
+                          self.move_numbers.T @ dpair)
         return gradients, dcards @ model.hand_encoder[:BITS].T
 
     def _embedding_gradient(self, g, item, hand_delta):
