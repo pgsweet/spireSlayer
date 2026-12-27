@@ -8,6 +8,10 @@ Zero prior runs repeat introductory card rewards across seeds. Use
 `--returning-player` for a separate frozen evaluation of ordinary rewards
 in Overgrowth and `--underdocks` for the alternate starting area.
 The learner and its existing checkpoint still use the original environment.
+The [live V8 audit](plan.md#live-v8-audit) found four Act 1 clears in
+13 ordinary games. Preserve update 1,976 as the baseline. Compare fresh
+and resumed weights on varied player histories and both first areas
+before committing to a longer training run.
 
 ### Earlier update 1,600 baseline
 Read [AGENTS.md](../AGENTS.md) and check the dashboard before acting.

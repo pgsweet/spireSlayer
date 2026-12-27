@@ -19,7 +19,9 @@ what we can demonstrate when those pieces work together.
   prior run count to one produced 40 different first card menus in
   40 runs. The five detailed comparisons had identical observations and
   selected actions until the first rewards. Introductory rewards can
-  repeat even on held-out maps.
+  repeat even on held-out maps. On the 39 previously seen maps with
+  valid results in both settings, the same actor and archived draws
+  cleared Act 1 in 37 games with zero prior runs and 14 with one.
 - [x] Add an [independent CLI check](../README.md#ppo-training) for
   returning players. On 2026-12-27, frozen V8 update 1,976 ran on groups
   1–5 with 50 maps each and action draw 73001. Each host reproduced
@@ -65,6 +67,51 @@ progressing player.
   Retain the original host for replay and label historical results.
   Compare fresh training and a warm start on the same varied rewards,
   keeping independent panels out of optimization.
+
+## Live V8 audit
+
+On 2026-12-27, frozen PPO update 1,976 played 14 solo Ironclad games at
+Ascension 0 on a separate modded profile. The introductory run cleared
+Act 1 and ended on floor 31. Its locked opening required selecting the
+only starting fight. The following results exclude that run. Standard
+offered no seed entry and Custom remained locked. The profile gained
+unlocks between games, so these are descriptive results on random seeds.
+
+| First area | Games | Reached first boss | Cleared Act 1 | Cleared Act 2 | Won |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Overgrowth | 11 | 7 | 4 | 1 | 0 |
+| Underdocks | 2 | 2 | 0 | 0 | 0 |
+
+The longest run reached floor 44. The 13 ordinary runs needed no manual
+strategy choices after starting the pilot. The companion sent 3,753
+actions, including 2,836 decisions with multiple options, plus 171 separate
+navigation actions. It handled both successive Precarious Shears removals
+and the card prompt after Neow's Fury. Menu navigation and mandatory
+postgame unlocks were manual.
+
+- The model took 97 of 126 room gold rewards and left 544 gold behind.
+  All 126 subsequent balance changes matched. Take Gold had the highest
+  individual probability in 13 of the 29 skips.
+- At all three full-health rest sites offering Smith, the model chose
+  Heal with at least 99.8% probability. HP and deck stayed unchanged.
+- Of 224 decisions with a legal Defend and only known nonattacking
+  intents, 46 played Defend. Strike was available in 36. In eight cases
+  it spent the last energy on Defend and ended the turn. Block fell to
+  zero and both sides' HP stayed unchanged. Defend was the most probable
+  individual action in five of the eight.
+- The [basic Strike check](../src/training/decision_stats.py) found nine
+  possible finishes and the model chose a finishing Strike in all nine.
+  This estimate excludes fights with active powers or multiple living
+  enemies and only considers damage from one or two basic Strikes.
+  In the introductory run it blocked before killing a Twig Slime that turn.
+
+Across all 14 runs, applying the training observation filter preserved
+the input vector, legal mask and action slots on 4,313 live offers.
+All 4,312 dispatched actions had positive probability under the frozen
+model. One preview was interrupted by a player pause. Reformatting 1,420
+combat decisions from five known simulator seeds as live offers also
+preserved the vectors, masks and action mappings. These checks cannot
+establish full game parity or verify every native effect.
 
 ## Where we are
 
