@@ -1017,6 +1017,53 @@ attempts, boss encounters and deaths separately. No replacement, scoring
 of partial games, dashboard write or optimizer step occurs. See
 [panel boundary tests](tests/test_ppo_evaluation.py).
 
+#### V10 targeted replay
+
+The [V10 actor](src/training/act_policy.py) extends the V8 action policy
+with a 255 × 64 projection. [Attention](src/training/attention.py)
+interpolates current HP, maximum HP, their ratio, block, energy, maximum
+energy and pooled enemy numbers from existing observations. The projection
+adds a query for both attention pooling and per-option scores. Keep
+[Torch](src/training/ppo_torch.py) and NumPy in sync, including the gradient
+through both paths. Actor version 10 uses 4,903,816 bytes. The
+[`ppo-v7` learner](src/training/ppo.py) uses 14,802,440 bytes including
+the required turn projection and Adam moments. A dashboard transfer calls
+`initialize` before `upgrade_v10` so the optimizer and training heads start
+fresh and the added projection is zero. Existing V10 weights transfer intact.
+
+[PPOTraining](src/ppo_training.py) accepts a single objective on a new
+expanded mixed job. `slow=true` selects lower-rate V8 (schema 15).
+`v10=true` selects schema 16. Both use 0.00003, including on CUDA.
+Schema 16 pins the replay protocol, attempts per area and credit rule.
+The [store](src/ppo_checkpoint.py) verifies every batch's replay counters
+and binds the original actor fingerprint before any conversion. Resume
+infers settings from the saved run. A V10 parent cannot warm-start V8.
+
+[Replay](src/training/counterfactual.py) uses `ppo-strata-v1` on the first
+four slots per area, including any replacements. A separate RNG chooses full
+HP rest (3/8), injured rest (1/8), a card reward menu (1/8), elite (1/8)
+or boss (2/8). For the last three, draw Act 2 or Act 3 with probabilities
+1/3 and 2/3, then a nonforced occurrence. Rest targets use the first match
+in any act. The worker and verifier locate the same prompt independently.
+The alternative is uniform among the other legal actions. Retain the original
+PPO path even if the alternative fails. Credit uses only the signed difference
+in completed campaign fitness. Divide each rest contrast by the number of
+verified pairs in its HP band in the batch. Never impute missing pairs.
+
+The [worker pool](src/act_worker.py) reserves two of the 64 host games
+before each paired request and releases one slot only on an explicit
+missed target. Failed alternatives retire the host. An ordinary V10 rollout
+can reuse the previous paired request's immutable actor bytes on that pipe
+with matching version and fingerprint. The next trial rebuilds the policy
+and validates the new request and payload normally.
+
+Check [numeric gradients and transfer](tests/test_v10_policy.py),
+[replay strata](tests/test_v10_replay.py), [archive and corruption](tests/test_v10_checkpoint.py),
+[dashboard lifecycle](tests/test_mixed_training.py) and [backend parity](tests/check_ppo_torch.py).
+The [restricted comparison](tests/check_v10.py) checks exact first-batch
+equality, repeated interventions, reload and positions 951–1000 of each
+independent group in both areas. Those positions are now development data.
+
 #### Mixed V8 training
 
 The [learner archive](src/ppo_archive.py) lists complete states and
@@ -1033,7 +1080,7 @@ New dashboard jobs in both areas can opt into `v9=true`. This preserves the
 The [checkpoint store](src/ppo_checkpoint.py) pins the learning objective
 and constants in schema 14. Resume uses the saved schema. For a warm start,
 `from_update` selects an earlier assessed actor from the active run
-with an explicit `v9` boolean (false for a V8 control).
+with an explicit objective (`v9=false` for standard V8).
 Omit it to use the latest. Verify the selected policy before collection
 and check the parent head, retention and fingerprint again in the first
 write transaction. Existing V8 jobs retain their original objective.
@@ -1048,7 +1095,7 @@ Check [gradients and credit](tests/test_v9_learning.py) and
 [backend equivalence](tests/check_ppo_torch.py).
 
 [PPOTraining](src/ppo_training.py) accepts `mixed=true` only for a fresh,
-expanded V8 job with the relic bonus off. Optional `warm=true` copies the
+expanded action policy job with the relic bonus off. Optional `warm=true` copies the
 selected expanded actor through `ppo.initialize` and initializes
 the training-only turn projection. Reset Adam and the critic. The first
 transaction checks the source run, update and actor digest, and inserts a
@@ -1061,7 +1108,7 @@ use Overgrowth, odd slots Underdocks. Draw 40 primary maps and seven reserve
 rounds without replacement from the V8 pool. A failed slot keeps its area.
 [The mixed pool](src/act_worker.py) shares 16 workers across two pinned builds
 and one replay encoder pool. Each area queues and recycles its own workers.
-Its [child mode](src/benchmark_worker.py) accepts V8 training rollouts and
+Its [child mode](src/benchmark_worker.py) accepts V8 and V10 training rollouts and
 recurring campaign checks only. Compute per-area counts from restored slot
 order before discarding invalid assessments. The original Act 1 panel is
 unchanged. See [worker](tests/test_mixed_worker.py), [store](tests/test_mixed_store.py),

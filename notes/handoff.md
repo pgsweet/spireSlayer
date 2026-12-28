@@ -12,7 +12,7 @@ Act 3 entries and wins in all three schedules. It matched the source's
 The isolated learners are in `runs/learning-1976002/`,
 `runs/learning-2016002/` and `runs/learning-2056002/`. Ignore the incomplete
 1976003 control with overlapping draws. No experimental weights were
-deployed. The lower rate is available only in the isolated runner.
+deployed. The lower rate is available as **V8 · Lower rate** and in V10.
 See [next steps](next-steps.md#before-the-next-training-run).
 
 Keep the [prompt pilot](mixed-regression.md#frozen-prompt-comparison)
@@ -22,11 +22,19 @@ comparisons. On 498 matched campaigns it reached 38 final bosses versus
 per warm update and reinforced full-health healing. The 47 archived menu
 probes are offline predictions. No new live games were played.
 
-An optional V9 comparison
-can start with **Warm start** and **Source checkpoint** set to update
-500 of the mixed run and **Experimental V9 training** checked. The
-selector defaults to the latest checkpoint. Leave V9 unchecked for a
-V8 control. Neither earlier ten-update branch improved Act 1 clears over update 500.
+The [25-update V10 pilot](mixed-regression.md#frozen-v10-comparison)
+cleared Act 1 on 307/500 versus 299/500 for update 500, but reached
+Act 3 on 79 versus 111. It still healed at every observed full-HP rest
+with Smith available. Retain the baseline. Results under
+`runs/v10-test-2136002/` are isolated. Group positions 951–1000 are
+now development maps. No live V10 run has been measured.
+
+For a short [V10 experiment](../README.md#v10-targeted-replay), select
+**Warm start**, **Update 500** under **Source checkpoint**, **V10 · Targeted replay**
+under **Training objective** and 100 updates. The selector defaults to
+the latest checkpoint, so check the source before starting. Standard V8,
+lower-rate V8 and experimental V9 are separate options. Neither earlier
+ten-update branch improved Act 1 clears over update 500.
 Use **Continue** only to resume an existing learner with its saved
 objective. See [recovered trials and pilot](plan.md#mixed-recovery-and-v9). Check
 [current status](#check-the-dashboard) before acting. Leave busy jobs running
@@ -70,7 +78,7 @@ have used their 50-map prefixes. Keep the separate fresh panel in reserve.
 
 [CUDA learning](../README.md#optional-cuda-learning) is a local dashboard
 launch option. Use the project interpreter with `runs/torch-prototype`
-on `PYTHONPATH` and `--ppo-cuda` for the experimental V8 learner.
+on `PYTHONPATH` and `--ppo-cuda` for V8, V9 and V10.
 Check `ppo.v8_backend` after a restart. The default is NumPy. Both
 load the same learner, with small numerical differences during training.
 See the [matched timings](plan.md#v8-cuda-and-native-profiling). The
@@ -136,7 +144,7 @@ saved on full updates and report measured percentage gains frequently.
   The older V4 run `1855907281086845` finished at update 1500.
   **Continue** retains the saved player history. **New run** starts
   from scratch and defaults to returning players in both areas.
-  Live Play lists policies in the V8 format. Keep all baseline copies separate.
+  Live Play lists the active V8 or V10 policy. Keep all baseline copies separate.
 - V4 update 1492 previously exhausted its three reserve maps. The final
   attempt (`SPIREP239`, draw `4231494953`) hit an unsupported popup in
   Trial → Double Down. Commit `fd4449f` extended per-slot recovery to

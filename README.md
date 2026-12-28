@@ -7,8 +7,8 @@ and [code bible](CODE_BIBLE.md).
 Keep update 500 as the reference. Across [three independent training schedules](notes/mixed-regression.md#independent-rate-replications)
 the lower learning rate averaged 65.3% Act 1 clears, compared to 55.8%
 for standard V8 and 62.7% for the reference on 496 shared campaigns.
-The [training controls](#ppo-training) retain their existing defaults.
-The lower rate is an isolated experiment, separate from experimental V9.
+The [training controls](#ppo-training) now offer that lower rate as a V8
+control alongside [V10 targeted replay](#v10-targeted-replay).
 
 Spire Slayer is a Python project to build an AI that can win a single-player
 run of Slay the Spire 2. It captures the game, replays local PNGs and reads HP,
@@ -18,8 +18,8 @@ combat screen. This screenshot reader sends no game input.
 The separate [Spire Observer campaign pilot](live/README.md) uses a
 frozen model for solo Ironclad decisions. On the game PC, open
 [Live Play](http://127.0.0.1:8766/#live) and click **Launch game**.
-The PPO tab lists only V8 and defaults to its latest saved update. You can
-pick an earlier evaluated V8 checkpoint or switch to **Campaign** for the top ten
+The PPO tab shows the active V8 or V10 policy and defaults to its latest saved update.
+Pick an earlier evaluated checkpoint or switch to **Campaign** for the top ten
 champions. Keep the server running during play. The standalone
 `live\Play.cmd` keeps its Campaign default.
 Start a Standard Ascension 0 run and press F8 at the opening. F8 pauses
@@ -252,10 +252,10 @@ Open [Simulator](http://127.0.0.1:8766/#simulator). Choose **Start training**
 for a first run, **Upgrade to V8** for a saved V7 learner or **Continue**
 to keep the saved objective and optimizer. **New run** starts from scratch.
 Versions before V7 cannot upgrade directly. The dashboard leaves the
-separate Campaign population alone. **Live Play** lists the latest V8
-update and evaluated V8 updates in the current run, newest first.
+separate Campaign population alone. **Live Play** lists the latest
+update and evaluated action policies in the current run, newest first.
 
-**Warm start** is available on expanded V8 and V9 runs. Choose the latest
+**Warm start** is available on expanded V8, V9 and V10 runs. Choose the latest
 or an earlier assessed policy in **Source checkpoint**. It copies that
 policy into a new run at update 1, resetting the value
 estimates, turn projection and optimizer. Confirm **Start new run from policy**.
@@ -263,8 +263,9 @@ After the first save, use **Continue** to resume that run. Starting fresh also
 defaults to **Returning · both areas** and offers **Original · Overgrowth**
 for V8 reproduction. The player history is fixed for the life of the run.
 
-The **Experimental V9 training** checkbox defaults to the saved version
-for a new returning-player run. Leave it off for the V8 control.
+**Training objective** offers standard V8 (0.0001), lower-rate V8
+(0.00003), experimental V9 (0.00006) and V10 (0.00003).
+Warm starts from V10 keep the V10 architecture. New runs default to standard V8.
 V9 uses the same V8 policy format in Live Play. During training it predicts longer-term
 outcomes for the action taken, carries more credit across room decisions,
 and discourages both premature loss of legal alternatives and abrupt changes
@@ -352,6 +353,33 @@ limit, **Run evaluation** can finish a missing final assessment.
 **New run** and **Warm start** change the resumable PPO run only after the first save.
 Earlier PPO runs stay on disk. Restarting the dashboard never starts training.
 
+#### V10 targeted replay
+
+To try V10 from the completed mixed V8 run, open **Simulator** → **PPO V8**
+→ **Warm start**. Select **Update 500** under **Source checkpoint**,
+**V10 · Targeted replay** under **Training objective** and **100** updates.
+Leave **Returning · both areas** selected. Confirm **Start new run from policy**.
+After the first save the tab reads **PPO V10**. Use **Continue** for further
+updates. The previous run stays on disk, but only the active run is selectable.
+Keep the [verified backup](notes/handoff.md#resume-safely) for comparisons.
+
+V10 learns how visible numbers such as HP, block and energy affect the relative
+probability of each legal choice. Transferring V8 weights initially leaves
+those probabilities unchanged. Each batch of 40 training games assigns eight
+possible replays across the two areas. A replay requires a specific opportunity
+at full or injured HP at a rest site, or a later elite fight, boss fight or
+reward menu offering cards. The simulator reruns the same campaign, changes
+one random legal choice and compares both final outcomes. Every original
+campaign still counts once. Only verified alternatives contribute extra credit.
+There are no scripted choices or reward changes.
+
+**Targeted replay** shows how often the assigned opportunities occurred and
+how many alternatives finished verification. Compare those counts with
+**Combat choices** and the returning-player campaign checks. Use replay
+counts to judge coverage and frozen campaigns to judge playing strength.
+See the [25-update pilot](notes/mixed-regression.md#frozen-v10-comparison)
+before committing to a longer run.
+
 #### Compare and restore PPO checkpoints
 
 In **Compare campaign checkpoints**, choose two recurring mixed campaign
@@ -375,13 +403,13 @@ job stays selected.
 ```
 
 Add `--run-id` to choose an earlier run. Each archive point adds about
-14 MB for a V8 learner. An exported directory contains just the selected
+14 MB for a V8 learner or 14.8 MB for V10. An exported directory contains just the selected
 full learner and its history. Old actor snapshots still support warm
 starts and frozen evaluation. They cannot recover missing optimizer state.
 
 #### Optional CUDA learning
 
-The default is NumPy. With the local `--ppo-cuda` flag, V8 and V9 use
+The default is NumPy. With the local `--ppo-cuda` flag, V8, V9 and V10 use
 PyTorch on the GPU. Campaigns, action sampling, replay and frozen evaluations
 still run on the CPU. Either backend can resume the same checkpoint.
 GPU reductions can round differently and produce different later decisions.

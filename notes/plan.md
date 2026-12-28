@@ -152,6 +152,23 @@ $env:PYTHONPATH = (Resolve-Path runs/torch-prototype).Path
   Median warm training took 6.10 s and the matched Act 1 gate passed
   at 63.44×. This mode is isolated from the dashboard.
 
+## V10 training
+
+- [x] Transfer the V8 actor without changing initial probabilities. The
+  [numeric attention projection](../CODE_BIBLE.md#v10-targeted-replay)
+  adds 16,320 learned parameters. NumPy, Torch CPU and CUDA agree on
+  shuffled menus, combat, rest alternatives and optimizer updates.
+- [x] Expose lower-rate V8 and V10 in the [dashboard](../README.md#v10-targeted-replay).
+  Preserve existing V8 and V9 resumes. Verify active and retained sources,
+  cancellation, archive export, reload and frozen observer replies.
+- [x] Run the [isolated comparison](mixed-regression.md#v10-pilot).
+  On 1,000 V10 campaigns, 54 verified pairs included 18 full-HP rests,
+  24 injured rests, five elites, five bosses and two later card menus.
+  All 408 full-HP opportunities with Smith available still selected Heal.
+- [ ] Check full-HP and combat behavior over a longer run. Compare
+  returning-player clears and wins at a predetermined checkpoint on a
+  separate panel. Keep the 500 reserved maps out of development.
+
 ## Mixed recovery and V9
 
 Mixed V8 run `4060282957518679` reached 2,500 updates. The following

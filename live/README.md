@@ -1,8 +1,9 @@
 # Spire Observer campaign pilot
 
 With Steam open and the game closed, use [Live Play](http://127.0.0.1:8766/#live)
-on the game PC. Choose **PPO V8** for the latest saved V8 update or
-an earlier evaluated V8 update. Save a V8 update in Simulator first.
+on the game PC. Choose **PPO V8** or **PPO V10**, depending on the
+active learner. Select its latest save or an earlier evaluated update.
+V9 uses the V8 policy format. V10 uses the same observer and legal commands.
 Choose **Campaign** for the current run's top champions. Click **Launch game**.
 Keep the dashboard server running for the whole session. The phone view is
 for browsing only. Use a separate test profile and choose solo Ironclad
@@ -123,7 +124,7 @@ starting the game or running a simulator. See the
 
 Observer 0.7.0 supplies the displayed gold amount, upgrade counts on
 offered cards, and the next connected map symbols at rewards and rest
-sites. Question marks stay unknown. PPO V6 through V8 use these fields when
+sites. Question marks stay unknown. PPO V6 through V10 use these fields when
 available. Observer 0.6.0 still works with PPO. The extra fields are
 unknown on that build and in older recordings. Earlier models ignore them.
 

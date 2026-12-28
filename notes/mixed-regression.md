@@ -565,3 +565,106 @@ pooled batch 4.254 s. The median of five warm evaluations was 0.585 s
 (63.44× against a 50× requirement). Warm training with breeding and
 saves took 0.822 s at the median. Both trace equality and checkpoint
 reload passed. These are distinct from the three-act CUDA update timings.
+
+## V10 pilot
+
+The [matched runner](../tests/check_v10.py) took the policy from mixed
+V8 update 500 and reset both optimizers and training heads. Both learners
+used 0.00003, CUDA, run ID 2136002 and the same 1,000 training slots
+across 25 updates. All 40 initial campaign records matched exactly.
+Neither learner needed a replacement. Both reloaded with identical
+weights, optimizer state, history and assessments.
+
+| Training observation | Lower-rate V8 | V10 |
+| --- | ---: | ---: |
+| Act 1 clears | 614/1,000 | 667/1,000 |
+| Defend with no displayed attack | 4,469/22,899 | 4,380/22,741 |
+| Defend on a possible Strike finish | 285/1,136 | 309/1,165 |
+| Heal at full HP with Smith available | 376/380 | 408/408 |
+| Gold taken / skipped | 8,990 / 4,199 | 9,505 / 4,074 |
+| Frozen introductory Act 1 check | 46/50 | 48/50 |
+
+The first five rows describe changing collectors. Finish opportunities
+are estimates using one or two basic Strikes. The introductory check
+uses a different reward environment from the returning-player test.
+Of 200 preassigned V10 replay targets, 54 were reached and all 54
+verified. They included 18 full-HP and 24 injured rests, five elites,
+five bosses and two reward menus offering cards. A menu can include
+other choices. No action identity influenced the credit.
+
+On the same 47 archived rest menus, the frozen V10 policy gave Heal
+99.67% probability at quarter HP and 99.59% at full HP. Full-HP
+probability was 99.76% for the source and 99.51% for lower-rate V8.
+These offline probes vary only HP. The new policy can represent the
+difference, but this pilot did not learn a useful distinction.
+
+### Frozen V10 comparison
+
+Use positions 951–1000 of each of the five staged groups, draw 73001.
+These 250 seeds in two starting areas are distinct from the earlier
+50-map prefixes, training pool, recurring checks and reserved final panel.
+All 1,500 returning-player campaigns produced valid terminal results.
+
+| Frozen policy | Overgrowth Act 1 | Underdocks Act 1 | Act 1 clears | Act 2 boss | Act 3 entry | Final boss | Wins |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Mixed update 500 | 161/250 | 138/250 | 299/500 | 171 | 111 | 29 | 4 |
+| Lower-rate V8 | 153/250 | 137/250 | 290/500 | 130 | 72 | 14 | 0 |
+| V10 | 167/250 | 140/250 | 307/500 | 140 | 79 | 23 | 1 |
+
+Against the source, V10 alone reached Act 3 on 43 campaigns and the
+source alone on 75. The largest gap was in Overgrowth (47 versus 66).
+Grouping outcomes by seed across areas, the approximate 95% interval
+for V10's Act 3 difference is −10.7 to −2.1 percentage points.
+The Act 1 difference is +1.6 points with an interval of −3.9 to +7.1.
+These paired intervals use the standard error of the 250 per-seed mean
+differences. They describe one training schedule and omit variation
+between training runs. There are too few final wins to infer a gain.
+Keep update 500 for comparison. Stop the first dashboard experiment
+at 100 updates and review returning-player results before extending it.
+
+### V10 timings
+
+All times are in seconds. Setup includes the two training builds and a
+separate Act 1 assessment build. The first update includes cold workers,
+learning and the first save. The 24 warm updates include worker turnover.
+Each full job includes the assessment at 25.
+
+| Learner | Setup | First update | Warm median | Warm mean | Assessment | Total |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Lower-rate V8 | 17.39 | 11.30 | 5.32 | 5.46 | 7.19 | 170.31 |
+| V10 initial | 18.33 | 13.71 | 5.81 | 6.05 | 6.71 | 187.41 |
+| V10 repeat | 17.71 | 13.71 | 5.84 | 6.17 | 6.95 | 189.75 |
+
+The repeat released the second host slot on missed replay targets and
+allowed ordinary collection to reuse identical weights after a pair.
+It averaged 4.22 s in rollouts, 0.20 s waiting for replay, 1.62 s
+learning and 0.10 s saving. Warm throughput was 2,610 on-policy steps/s.
+The slowest update took 12.43 s. The median met six seconds, but the
+mean missed. There was no measured speedup from those two changes.
+Keep the 64-game cap. Measure restart time separately before further tuning.
+
+The repeat matched all 1,000 training cases including trace hashes, all
+replay counts and all 50 introductory assessment cases. Each saved state
+reloaded byte-for-byte. Across the two CUDA training jobs, final actor
+weights differed by at most 0.00000344 and combat probe probabilities
+by at most 0.00000702. The frozen comparison used the initial V10 actor.
+
+The separate matched Act 1 gate passed at 70.01× against 50× required.
+Build and verification took 5.826 s, fresh processes 43.845 s and the
+first pooled batch 4.442 s. The median of five warm evaluations was
+0.626 s. Warm training with breeding and saves took 0.855 s at the
+median. Trace equality and checkpoint reload passed.
+
+### Reproduce the V10 pilot
+
+Use new output directories under `runs/`. The comparison runs on restricted
+hosts and writes only to the experiment directory. The second command
+repeats V10 and checks all campaign records against the first run.
+
+```powershell
+$env:PYTHONPATH=(Resolve-Path runs/torch-prototype).Path
+$game="D:\Steam\steamapps\common\Slay the Spire 2"
+$history="runs/ppo-baseline-4060282957518679-u2500"
+.\.venv\Scripts\python.exe -B -u -W error -m tests.check_v10 --isolated-simulator $game --history $history --folder runs/v10-comparison --cuda
+.\.venv\Scripts\python.exe -B -u -W error -m tests.check_v10 --isolated-simulator $game --history $history --folder runs/v10-repeat --repeat-v10 runs/v10-comparison --cuda
+```

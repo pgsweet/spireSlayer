@@ -10,9 +10,9 @@ unchanged throughout speed work.
 The [baseline](handoff.md#resume-safely) is preserved. Mixed V8 reached
 2,500. The [two additional replications](mixed-regression.md#independent-rate-replications)
 support a lower rate for future V8 training. Keep 0.00003 distinct from
-the V9 objective and its 0.00006 rate. Before adding a dashboard control,
-pin the chosen rate to a new learner specification and verify old resumes,
-archive exports and uninterrupted continuation. Use the [isolated runner](mixed-regression.md#matched-training-experiment)
+the V9 objective and its 0.00006 rate. [V10](../README.md#v10-targeted-replay)
+and its lower-rate V8 control now have pinned, resumable specifications.
+Use the [isolated runner](mixed-regression.md#matched-training-experiment)
 to check every draw including reserves. Consecutive IDs overlap.
 Reproduce the Act 3 unexpected combat end at Overgrowth `SPIREQ4223`,
 draw 73001, with the frozen 1976002 or 2056002 rate policy. Both showed
@@ -36,9 +36,9 @@ cancel and abandon semantics before it can be supported. Check the
 4. Use the [live audit](plan.md#live-v8-audit) to track behavior alongside
    outcomes. Measure nonattacking blocks and missed lethal opportunities.
 5. Use the [rest and late-combat experiment](mixed-regression.md#rest-and-late-combat-experiment)
-   as the baseline for further paired tests. Check how strongly injured
-   states dominate the update. Test balancing the paired sample across
-   health ranges after collection. Keep HP out of the legal mask and
+   as the baseline for V10. Compare the verified full and injured rest
+   counts and check whether the balance within each batch survives across
+   batches with only one band present. Keep HP out of the legal mask and
    rewards. Compare on the same menus at low, nearly full and full HP.
 6. For late-game survival, measure room visits as well as deaths. Separate
    elite encounters, ordinary fights, Kaiser Crab and Test Subject. Compare
@@ -72,8 +72,10 @@ separate while seed entry is locked.
 2. **Worker scheduling.** See the [CPU sweep](plan.md#v8-cpu-scheduling-and-attention)
    for the matched worker comparisons. Keep automatic CPU placement.
    The scheduler already sends pending games to free workers. For the
-   next test, follow multiple 64-trial worker lifetimes. Measure the
-   extra time for coordinated restarts, failed lanes and uneven capacity
+   [V10 repeat](mixed-regression.md#v10-timings), the warm median was
+   5.84 s but the mean reached 6.17 s. Follow multiple 64-trial worker
+   lifetimes. Measure the extra time for coordinated restarts,
+   failed lanes and uneven capacity
    separately. Keep draw assignments, result order, isolation and the cap.
 3. **GPU learning.** Profile backpropagation and kernel launches. Test
    larger minibatches (512 and 1,024 versus 256), mixed precision and
