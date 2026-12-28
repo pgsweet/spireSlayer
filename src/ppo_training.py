@@ -10,7 +10,7 @@ from threading import Event, Thread
 from . import act_worker, behavior_probe, holdout, measurements
 from . import ppo_checkpoint as store
 from .ppo_profile import Profile, record, timed
-from .training import act_policy, ppo, ppo_inventory
+from .training import act_policy, counterfactual, ppo, ppo_inventory
 from .training.act_one import _require
 
 
@@ -50,6 +50,8 @@ class PPOTraining:
         self.relic_bonus = row.get("relic_bonus", False)
         self.mixed = row.get("mixed", False)
         self.v9 = row.get("v9", False)
+        self.slow = row.get("slow", False)
+        self.v10 = row.get("v10", False)
         self.source = row.get("source")
 
     @property
@@ -68,6 +70,8 @@ class PPOTraining:
                     context=self.context, combat=self.combat, action=self.action,
                     turn=self.state is not None and self.state.turn is not None,
                     v8_backend=self.v8_backend, mixed=self.mixed, source=self.source, v9=self.v9,
+                    slow=self.slow, v10=self.v10, learning_rate=ppo.rate(v10=self.v10, v9=self.v9, slow=self.slow),
+                    replay_targets_per_update=2 * counterfactual.V10_PER_AREA,
                     baseline_probe=baseline, campaign_interval=store.CAMPAIGN_INTERVAL,
                     error=self.error, history=[{k: v for k, v in row.items() if not k.startswith("_")}
                                                for row in self.history],
@@ -98,14 +102,16 @@ class PPOTraining:
 
     def request(self, update, run_id, *, fresh=False, updates=None, stop=False, extended=None, relic_bonus=None,
                 attention=None, context=None, combat=None, action=None, mixed=None, warm=None,
-                v9=None, from_update=None):
+                v9=None, from_update=None, slow=None, v10=None):
         _require(mixed is None or (mixed is True and fresh and not stop and action is True
                                    and extended is True and relic_bonus is False),
-                 "Mixed training requires a new expanded V8 run without a relic bonus")
+                 "Mixed training requires a new expanded action policy without a relic bonus")
         _require(warm is None or (warm is True and mixed is True), "Warm start requires a new mixed run")
-        _require(v9 is None or (type(v9) is bool and mixed is True and (v9 or warm)),
+        selected = sum(flag is not None for flag in (v9, slow, v10))
+        _require(selected <= 1 and (v9 is None or (type(v9) is bool and mixed is True and (v9 or warm)))
+                 and all(flag is None or (flag is True and mixed is True) for flag in (slow, v10)),
                  "Learning objective selection requires a new mixed run")
-        _require(from_update is None or (v9 is not None and warm and type(from_update) is int),
+        _require(from_update is None or (selected and warm and type(from_update) is int),
                  "Checkpoint selection requires a warm start and an explicit objective")
         _require(action is None or (action is True and not stop and combat is context is None
                                     and attention is not False), "Invalid V8 selection")
@@ -142,12 +148,12 @@ class PPOTraining:
                 _require(extended is not False and relic_bonus is not True,
                          "Cannot change mixed training settings on resume")
             if warm:
-                _require(self.state is not None and self.action and self.extended and (not self.mixed or v9 is not None)
-                         and self.update, "Warm start requires a compatible expanded policy")
+                _require(self.state is not None and self.action and self.extended and (not self.mixed or selected)
+                         and (not self.v10 or v10) and self.update, "Warm start requires a compatible expanded policy")
                 if from_update is not None:
                     _require(0 < from_update < update and self.history[from_update - 1].get("action")
                              and any(a["update"] == from_update for a in self.assessments),
-                             "Expected an earlier retained V8 policy")
+                             "Expected an earlier retained action policy")
             if action and not fresh:
                 _require(self.state is not None and type(self.state.actor) is act_policy.CombatPolicy and updates,
                          "Only a V7 learner can upgrade to V8")
@@ -169,6 +175,8 @@ class PPOTraining:
                         self.source = dict(run_id=run_id, update=from_update, parent_update=update)
                 self.mixed = mixed is True
                 self.v9 = v9 is True
+                self.slow = slow is True
+                self.v10 = v10 is True
                 self.previous = self.run_id, self.state, self.history, self.assessments
                 self.run_id, self.state, self.history, self.assessments = new_id, None, [], []
             elif self.state is None or (updates == 0 and not self._due()):
@@ -250,10 +258,14 @@ class PPOTraining:
         if state is None:
             # Match slot zero in the 25-network comparison for a given run ID.
             seed = self.run_id * 25
-            actor = (act_policy.ActionPolicy(seed) if self.action else act_policy.CombatPolicy(seed) if self.combat else
+            actor = (act_policy.V10Policy(seed) if self.v10 else act_policy.ActionPolicy(seed) if self.action else
+                     act_policy.CombatPolicy(seed) if self.combat else
                      act_policy.ContextPolicy(seed) if self.context else act_policy.AttentionPolicy(seed) if self.attention
                      else act_policy.policy(seed, embeddings=True, shared_menu=True))
             state = ppo.initialize(actor)
+        if self.v10 and type(state.actor) is act_policy.ActionPolicy:
+            state = ppo.upgrade_v10(state)
+        _require(self.v10 == (type(state.actor) is act_policy.V10Policy), "Wrong policy for selected learner")
         if self.action and state.turn is None:
             state = ppo.upgrade_turn(state)
 
@@ -266,6 +278,8 @@ class PPOTraining:
         options = dict(history=curriculum, context=self.context, combat=self.combat, action=self.action)
         if self.mixed:
             options["mixed"] = True
+        replay = (dict(pairs_per_area=counterfactual.V10_PER_AREA, pair_version=counterfactual.V10)
+                  if self.v10 else {})
         for retry in range(store.RETRIES + 1):
             with self.runs.lock:
                 self._check_stop()
@@ -275,7 +289,7 @@ class PPOTraining:
                 reserves = ([store.schedule(self.run_id, n, i, **options)
                              for i in range(1, act_worker.PPO_RESERVES + 1)] if self.extended else ())
                 rows = act_worker.run_rollouts(lanes, state.actor, schedule, report, self.cancelled,
-                                               reserves=reserves, critic=state.critic)
+                                               reserves=reserves, critic=state.critic, **replay)
                 if self.extended:
                     depth = {draw: i for i, batch in enumerate([schedule, *reserves]) for _, draw in batch}
                     retry = max((depth[case["draw"]] for case, _ in rows), default=0)
@@ -297,6 +311,7 @@ class PPOTraining:
             if self.extended:
                 pickups += len(trajectory.pickups if ready else ppo.relic_pickups(trajectory))
             trajectories.append(trajectory)
+        pairs = counterfactual.counts(trajectories) if self.v10 else None
         with self.runs.lock:
             self._check_stop()
             self.phase = "learning"
@@ -305,7 +320,7 @@ class PPOTraining:
             record("cuda", int(backend == "cuda"))
             learned, stats = ppo.update(state, trajectories, [self.run_id, n], self.cancelled,
                                         extended=self.extended, relic_bonus=self.relic_bonus, backend=backend,
-                                        v9=self.v9)
+                                        v9=self.v9, slow=self.slow)
         _require(stats["decisions"] == sum(map(len, trajectories)) and learned.step > state.step,
                  "Incomplete PPO update")
         decisions = None
@@ -318,7 +333,8 @@ class PPOTraining:
                 row = self.store.save(self.run_id, n, learned, retry, cases, stats,
                                       history=curriculum, relic_bonus=self.relic_bonus, pickups=pickups,
                                       upgrade=upgrading, decisions=decisions, baseline=baseline,
-                                      mixed=self.mixed, source=self.source, v9=self.v9)
+                                      mixed=self.mixed, source=self.source, v9=self.v9,
+                                      slow=self.slow, v10=self.v10, pairs=pairs)
             self.state, self.previous = learned, None
             self.history = [*self.history, row]
             self.phase = None

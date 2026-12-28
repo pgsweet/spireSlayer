@@ -82,16 +82,19 @@
   margin: 4px 0 0;
   font-size: 12px;
 }
-#trainingLaunch fieldset p:not(#speciesNote, #ppoEnvironmentNote) {
+#trainingLaunch fieldset p:not(#speciesNote, #ppoEnvironmentNote, #ppoObjectiveNote) {
   margin-left: 24px;
 }
 #trainingLaunch fieldset label:has(input:disabled) {
   color: var(--sub);
   cursor: default;
 }
-#campaignSettings label[for="actSize"], #ppoEnvironmentLabel, #ppoFromLabel {
+#campaignSettings label[for="actSize"], #ppoSettings .row {
   flex-wrap: wrap;
   justify-content: space-between;
+}
+#ppoSettings .select {
+  width: 190px;
 }
 #trainingPreview {
   font-size: 13px;
@@ -123,13 +126,13 @@
   color: var(--gold);
   margin-bottom: 12px;
 }
-#ppoAreaPanel {
+#ppoAreaPanel, #ppoPairs {
   margin-top: 22px;
 }
-#ppoAreaPanel h3 {
+#ppoAreaPanel h3, #ppoPairs h3 {
   font-size: 15px;
 }
-#ppoAreaPanel p, #ppoComparison p {
+#ppoAreaPanel p, #ppoComparison p, #ppoPairs p {
   color: var(--sub);
   font-size: 12px;
   margin: 6px 0 12px;
@@ -1241,7 +1244,7 @@
 #actTraining table :is(th, td):nth-child(-n+7) {
   white-space: nowrap;
 }
-:is(#actStats, #decisionStats, #ppoStats) {
+:is(#actStats, #decisionStats, #ppoStats, #ppoPairStats) {
   display: flex;
   flex-wrap: wrap;
   gap: 10px 20px;
@@ -1250,11 +1253,11 @@
   padding-block: 12px;
   border-block: 1px solid var(--line);
 }
-:is(#actStats, #decisionStats, #ppoStats) dt {
+:is(#actStats, #decisionStats, #ppoStats, #ppoPairStats) dt {
   font-size: 12px;
   color: var(--sub);
 }
-:is(#actStats, #decisionStats, #ppoStats) dd {
+:is(#actStats, #decisionStats, #ppoStats, #ppoPairStats) dd {
   font-weight: 600;
   margin: 2px 0 0;
 }
@@ -1383,13 +1386,18 @@
   }
 }
 @media (max-width: 740px) {
+  #ppoSettings .select {
+    width: 210px;
+    height: 40px;
+    font-size: 14px;
+  }
   :is(#simMode, #liveSource) {
     margin-top: 14px;
   }
   :is(#simMode, #liveSource) button {
     padding: 9px 12px;
   }
-  :is(#actStats, #decisionStats, #ppoStats) {
+  :is(#actStats, #decisionStats, #ppoStats, #ppoPairStats) {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(135px, 1fr));
     column-gap: 12px;
@@ -1487,6 +1495,9 @@
   }
 }
 @media (max-width: 440px) {
+  #ppoSettings .select {
+    width: 100%;
+  }
   #ppoTraining .actions:has(#warmPpo:not([hidden])) {
     display: grid;
     width: 100%;

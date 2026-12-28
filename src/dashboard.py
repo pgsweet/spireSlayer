@@ -409,13 +409,19 @@ class Handler(BaseHTTPRequestHandler):
                             if args[model] is not True:
                                 return self._error(400)
                             expected.add(model)
-                    if "v9" in args:
-                        if type(args["v9"]) is not bool or not (args["v9"] or args.get("warm") is True):
+                    objectives = args.keys() & {"v9", "slow", "v10"}
+                    if objectives:
+                        if len(objectives) != 1 or args.get("fresh") is not True or args.get("mixed") is not True:
                             return self._error(400)
-                        expected.add("v9")
+                        objective, = objectives
+                        # An explicit v9=false selects standard V8 on a warm start.
+                        control = objective == "v9" and args[objective] is False and args.get("warm") is True
+                        if args[objective] is not True and not control:
+                            return self._error(400)
+                        expected.add(objective)
                     if "from_update" in args:
-                        if (args.get("warm") is not True or "v9" not in args
-                                or type(args["from_update"]) is not int):
+                        if (args.get("warm") is not True or not objectives
+                                or type(args["from_update"]) is not int or args["from_update"] < 1):
                             return self._error(400)
                         expected.add("from_update")
                 if not stop and isinstance(args, dict) and "extended" in args:
@@ -514,7 +520,7 @@ def main(argv=None):
     parser.add_argument("--isolated-simulator", type=Path, metavar="GAME_ROOT",
                         help="enable simulator jobs only under OS isolation protecting game and saves")
     parser.add_argument("--ppo-cuda", action="store_true",
-                        help="use experimental PyTorch CUDA learning for V8 only")
+                        help="use experimental PyTorch CUDA learning for V8, V9 and V10")
     args = parser.parse_args(argv)
     if not 1 <= args.port <= 65535:
         parser.error("Port must be in 1..65535")

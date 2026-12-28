@@ -72,6 +72,20 @@ test("Live Play defaults to the latest PPO actor even when an older actor won mo
   assert.deepEqual(requests, [["/api/live/play", "POST", { run_id: 91, update: 50 }]]);
 });
 
+test("Live Play distinguishes V10 and V8 actors without changing the checkpoint request", async () => {
+  for (const objective of ["v10", "slow", "v9"]) {
+    const { $, livePlay, act, simulator, requests } = fixture();
+    simulator.data.ppo = { ...savedPpo(), [objective]: true };
+    livePlay.render(act);
+    const actor = objective === "v10" ? "V10" : "V8";
+    assert.equal($("#livePpo").textContent, "PPO " + actor);
+    assert.ok($("#liveBoardTitle").textContent.includes(actor));
+    livePlay.select(25);
+    await livePlay.launch();
+    assert.deepEqual(requests, [["/api/live/play", "POST", { run_id: 91, update: 25 }]]);
+  }
+});
+
 test("PPO snapshots stay selected across polls, including with no campaign champions", async () => {
   const { $, livePlay, act, simulator, requests } = fixture();
   act.live_play.top_generations = [];

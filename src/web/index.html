@@ -504,6 +504,12 @@
             </div>
             <p id="ppoDeltaNote"></p>
             <p id="ppoChoiceNote">Combat counts require a playable Defend. A possible finish uses one or two basic Strikes against a single enemy without active powers. Relics or card effects can change the result. Full HP heals count only when Smith was available.</p>
+            <section id="ppoPairs" aria-labelledby="ppoPairTitle" hidden>
+              <h3 id="ppoPairTitle">Targeted replay</h3>
+              <p id="ppoPairSummary"></p>
+              <dl id="ppoPairStats" aria-label="Verified pairs by decision"></dl>
+              <p id="ppoPairNote"></p>
+            </section>
             <section id="ppoAreaPanel" aria-labelledby="ppoAreaTitle" hidden>
               <h3 id="ppoAreaTitle">Results by starting area</h3>
               <p>Act 1 win rates use valid games. Training follows the selected update window.</p>
@@ -897,6 +903,18 @@
             </span>
           </label>
           <p id="ppoEnvironmentNote"></p>
+          <label for="ppoObjective" id="ppoObjectiveLabel" class="row" hidden>
+            Training objective
+            <span class="select small">
+              <select id="ppoObjective" aria-describedby="ppoObjectiveNote">
+                <option value="v8">V8 · Standard</option>
+                <option value="slow">V8 · Lower rate</option>
+                <option value="v9">V9 · Experimental</option>
+                <option value="v10">V10 · Targeted replay</option>
+              </select><i data-icon="chevron-down"></i>
+            </span>
+          </label>
+          <p id="ppoObjectiveNote" hidden></p>
           <label id="ppoV9Label" hidden><input type="checkbox" id="ppoV9" />Experimental V9 training</label>
           <div id="ppoOriginalSettings">
             <label><input type="checkbox" id="ppoExtended" aria-describedby="ppoExtendedNote" />Expanded training</label>

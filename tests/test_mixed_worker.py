@@ -108,6 +108,22 @@ class MixedWorkerTests(TestCase):
             worker.run_rollouts(lanes, self.model, list(zip(worker.ACTION_POOL[:2], range(2))), self.fail, stop)
         self.assertFalse(self.calls)
 
+    def test_missed_target_releases_capacity_but_real_replay_reserves_two_games(self):
+        request = ["seed", 2, 0, act.V10_VERSION, "digest", cf.V10, b"actor"]
+        with (worker.prepared_mixed("root") as lanes, patch.object(worker, "LANE_LIMIT", 4),
+              patch.object(bridge, "_lane") as launch):
+            send = launch.return_value.__enter__.return_value
+            send.side_effect = [[{}, "digest", "base", alt] for alt in ([], ["played"], [], None)]
+            lanes.send(0, request)
+            self.assertEqual(lanes.lanes[0]["count"], 1)
+            lanes.send(0, request)
+            self.assertEqual(lanes.lanes[0]["count"], 3)
+            lanes.send(0, request)
+            self.assertEqual(launch.call_count, 2)
+            self.assertEqual(lanes.lanes[0]["count"], 1)
+            lanes.send(0, request)
+            self.assertEqual(lanes.lanes[0]["count"], 3)
+
     def test_failed_alternative_retires_only_its_worker_and_preserves_control(self):
         schedule = list(zip(worker.ACTION_POOL[:4], range(4)))
         with (worker.prepared_mixed("root") as lanes, patch.object(lanes, "replay_pool") as replay,

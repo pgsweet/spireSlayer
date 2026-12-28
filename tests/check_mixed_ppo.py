@@ -76,7 +76,7 @@ def _arm(root, folder, run, updates, cuda, source=None):
     return baseline, *_finish(job, root, folder, run, updates, cuda, "warm" if source else "fresh")
 
 
-def _compare(root, folder, run, updates, cuda, selection, v9):
+def _compare(root, folder, run, updates, cuda, selection, v9=False, *, v10=False, slow=False):
     # Import the same actor into two empty stores. Unlike a dashboard warm
     # start, the V8 control may also import a mixed policy for this comparison.
     parent, n, actor = selection
@@ -87,9 +87,10 @@ def _compare(root, folder, run, updates, cuda, selection, v9):
     job.source = dict(run_id=parent, update=n, actor_sha256=sha256(act_policy.pack(actor)).hexdigest())
     job.state = ppo.initialize(actor)
     job.extended = job.attention = job.context = job.combat = job.action = job.mixed = True
-    job.v9 = v9
+    job.v9, job.v10, job.slow = v9, v10, slow
+    name = "v10" if v10 else "slow" if slow else "v9" if v9 else "v8"
     _require(job.request(0, run, updates=updates) == run, "Pilot did not start")
-    return _finish(job, root, folder, run, updates, cuda, "v9" if v9 else "v8")
+    return _finish(job, root, folder, run, updates, cuda, name)
 
 
 def _finish(job, root, folder, run, updates, cuda, name):
@@ -97,6 +98,7 @@ def _finish(job, root, folder, run, updates, cuda, name):
     _require(job.status == "completed" and job.update == updates, job.error or "Incomplete job")
     restored = PPOTraining(Runs(folder), (root,), cuda=cuda)
     _require(restored.run_id == run and restored.mixed and restored.v9 == job.v9 and restored.source == job.source
+             and restored.v10 == job.v10 and restored.slow == job.slow
              and ppo.pack(restored.state) == ppo.pack(job.state) and restored.history == job.history
              and restored.assessments == job.assessments, "Changed mixed learner after reload")
     summary = job.profile.view()
@@ -107,13 +109,14 @@ def _finish(job, root, folder, run, updates, cuda, name):
             "SELECT record FROM batches WHERE run=? ORDER BY n", (run,))
                  for case in json.loads(raw)["cases"]]
     _require(len(slots) == updates * store.GAMES, "Incomplete paired schedule")
-    choices = Counter()
+    choices, pairs = Counter(), Counter()
     for row in job.history:
         choices.update(row["behavior"])
+        pairs.update(row.get("pairs", {}))
     _emit(arm=name, run=run, source=job.source, updates=updates,
           backend=job.v8_backend, games=len(slots), steps=steps, steps_s=steps/sum(job.profile.times),
           retries=sum(r["replacements"] for r in job.history), phases=summary["phases"],
-          clears=sum(r["clears"] for r in job.history), behavior=choices, reload=True, **timing)
+          clears=sum(r["clears"] for r in job.history), behavior=choices, pairs=pairs, reload=True, **timing)
     return restored.state.actor, slots
 
 

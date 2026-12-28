@@ -48,6 +48,19 @@ class MapTests(TestCase):
         with self.assertRaises(ValueError):
             worker.validate_case(campaign_case(panel[0], 1, 0), ppo_eval=True, ppo=True)
 
+    def test_v10_pilot_uses_a_disjoint_panel_for_every_model(self):
+        from tests.check_v10 import panel
+        source = act.ActionPolicy(1)
+        seeds = panel(source)
+        self.assertEqual(len(seeds), 250)
+        self.assertEqual(len(set(seeds)), 250)
+        self.assertEqual(panel(act.V10Policy(2)), seeds)
+        for other in (worker.FRESH_MAPS, worker.ACTION_POOL, worker.COMBAT_HOLDOUTS, worker.COMBAT_TEST_MAPS):
+            self.assertTrue(set(seeds).isdisjoint(other))
+        for group in worker.PPO_GROUP_IDS:
+            prefix = worker.evaluation_panel(source, group=group, per_group=200)
+            self.assertTrue(set(seeds).isdisjoint(prefix))
+
     def test_previous_campaign_host_still_loads_the_same_hybrid_config(self):
         current = act_training.campaign_spec(True, True, 50, selective=True, archive=True, exposure=(), hybrid=True)
         prior = dict(current, host=PRE_PPO_MAPS_CAMPAIGN)

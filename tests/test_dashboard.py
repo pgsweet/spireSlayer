@@ -67,6 +67,31 @@ class DashboardTests(unittest.TestCase):
         worker.join(10)
         self.assertFalse(worker.is_alive())
 
+    def test_mixed_ppo_objectives_are_exclusive_and_only_for_new_learners(self):
+        self.restart((Path("fake"),))
+        path = "/api/ppo-training"
+        position = dict(update=2500, run_id=47)
+        params = dict(position, fresh=True, updates=1, attention=True, action=True,
+                      extended=True, relic_bonus=False, mixed=True)
+        with patch.object(self.server.benchmarks.ppo, "request", return_value=9) as request:
+            for mode in ("v10", "slow"):
+                new = params | {mode: True}
+                for payload in (new, dict(new, warm=True), dict(new, warm=True, from_update=500)):
+                    with self.subTest(payload=payload):
+                        self.assertEqual(self.post(json.dumps(payload), path)[0], 201)
+                        request.assert_called_once_with(**payload, stop=False)
+                        request.reset_mock()
+                for change in ({mode: 1}, {mode: False}, {mode: None}, {"v9": True}, {"v9": False, "warm": True},
+                               {"slow": True, "v10": True}, {"learning_rate": 0.00003}, {"fresh": False},
+                               {"from_update": 500}, {"from_update": True, "warm": True},
+                               {"from_update": 0, "warm": True}):
+                    with self.subTest(mode=mode, change=change):
+                        self.assertEqual(self.post(json.dumps(new | change), path)[0], 400)
+                original = {key: value for key, value in new.items() if key != "mixed"}
+                self.assertEqual(self.post(json.dumps(original), path)[0], 400)
+                self.assertEqual(self.post(json.dumps(position | {mode: True}), path + "/cancel")[0], 400)
+                request.assert_not_called()
+
     def test_static_allowlist_and_host(self):
         for name in ("index.html", "app.js", "benchmark.js", "style.css", "benchmark.css",
                      "icons.svg", "inter.woff2"):

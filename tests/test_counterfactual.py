@@ -148,6 +148,29 @@ class PairTests(TestCase):
         self.assertEqual(cf.position(5), cf.position(5))
         self.assertGreater(len({cf.position(i) for i in range(10)}), 1)
 
+    def test_v10_following_rollout_reuses_only_the_identical_training_snapshot(self):
+        from src.training import rollout
+        weights = act_policy.pack(act_policy.V10Policy(5))
+        first = [worker.ACTION_POOL[0], 7, 0, act_policy.V10_VERSION, sha256(weights).hexdigest(), cf.V10, weights]
+        second = [worker.ACTION_POOL[1], 8, *first[2:5], rollout.VERSION, weights]
+        stream = BytesIO()
+        cached = worker.write_request(stream, first)
+        offset = stream.tell()
+        worker.write_request(stream, second, cached)
+        self.assertLess(stream.tell() - offset, 512)
+        stream.seek(0)
+        previous = worker.read_request(stream, allow_practice=True)
+        current = worker.read_request(stream, allow_practice=True, previous=previous)
+        self.assertEqual(current, second)
+        self.assertIs(current[-1], previous[-1])
+        worker.validate_mixed_request(current)
+        for index, value in ((3, act_policy.ACTION_VERSION), (4, "0"*64), (5, worker.PPO_EVAL), (5, cf.PROMPTS)):
+            stale = previous.copy()
+            stale[index] = value
+            stream.seek(offset)
+            with self.assertRaises(ValueError):
+                worker.read_request(stream, allow_practice=True, previous=stale)
+
     def test_paired_protocol_excludes_panels_and_legacy_versions(self):
         for version in cf.VERSIONS:
             model = act_policy.V10Policy(1) if version == cf.V10 else act_policy.ActionPolicy(1)

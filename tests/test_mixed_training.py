@@ -12,7 +12,7 @@ from unittest.mock import patch
 from src import act_worker, holdout, ppo_checkpoint as store
 from src.dashboard import Runs
 from src.ppo_training import PPOTraining
-from src.training import act_policy, ppo
+from src.training import act_policy, counterfactual, ppo
 from tests import test_dashboard
 from tests.test_act_speed import campaign_case
 from tests.test_ppo_training import attention_rollouts
@@ -161,6 +161,89 @@ class MixedJobTests(TestCase):
             self.assertNotEqual(self.run_job(job, **MIXED, warm=True, v9=True), old)
             self.assertEqual(ppo.pack(learn.call_args.args[0]), ppo.pack(expected))
         self.assertTrue(self.load().v9)
+
+    def test_v10_transfer_reload_and_objective_lock(self):
+        job = self.load()
+        old = self.run_job(job, **MIXED)
+        actor = job.state.actor
+        expected = ppo.upgrade_v10(ppo.initialize(actor))
+        before = job.store.path.read_bytes()
+        for flags in (dict(v10=True, slow=True), dict(v10=True, v9=False), dict(slow=False), dict(v10=1)):
+            with self.assertRaises(ValueError):
+                job.request(1, old, **MIXED, warm=True, **flags)
+        self.assertEqual(job.store.path.read_bytes(), before)
+
+        def rollouts(*args, pairs_per_area, pair_version, **kw):
+            self.assertEqual((pairs_per_area, pair_version), (counterfactual.V10_PER_AREA, counterfactual.V10))
+            return attention_rollouts(*args, **kw)
+
+        self.collect.side_effect = rollouts
+        with patch.object(ppo, "update", wraps=ppo.update) as learn:
+            new = self.run_job(job, **MIXED, warm=True, v10=True)
+            self.assertEqual(ppo.pack(learn.call_args.args[0]), ppo.pack(expected))
+        self.assertEqual(job.source["actor_sha256"], sha256(act_policy.pack(actor)).hexdigest())
+        job = self.load()
+        self.assertTrue(job.view()["v10"])
+        self.assertEqual(job.view()["learning_rate"], 0.00003)
+        self.assertEqual(job.history[0]["pairs"]["verified"], 0)
+        for options in (dict(v10=True), dict(slow=True), dict(MIXED, warm=True, slow=True)):
+            with self.assertRaises(ValueError):
+                job.request(1, new, **(dict(updates=1) | options))
+        self.run_job(job, updates=1)
+        restored = self.load()
+        self.assertEqual(ppo.pack(restored.state), ppo.pack(job.state))
+        self.assertTrue(restored.v10)
+        self.run_job(restored, **MIXED, warm=True, v10=True)
+        self.assertTrue(self.load().v10)
+
+    def test_slow_control_restores_lower_rate_without_replay(self):
+        job = self.load()
+        self.run_job(job, **MIXED, slow=True)
+        job = self.load()
+        self.assertTrue(job.view()["slow"])
+        self.assertFalse(job.view()["v10"])
+        self.assertEqual(job.view()["learning_rate"], 0.00003)
+        with patch.object(ppo, "update", wraps=ppo.update) as learn:
+            self.run_job(job, updates=1)
+            self.assertTrue(learn.call_args.kwargs["slow"])
+        pilot, _ = ppo.update(*learn.call_args.args, extended=True, experiment="rate")
+        self.assertEqual(ppo.pack(job.state), ppo.pack(pilot))
+        self.assertNotIn("pairs_per_area", self.collect.call_args.kwargs)
+        self.assertNotIn("pairs", self.load().history[-1])
+
+    def test_v10_retained_source_rollback_and_retry(self):
+        self.enterContext(patch.object(store, "INTERVAL", 2))
+        rows = [dict(generation=2, seed=s, outcome="invalid") for s in act_worker.HOLDOUTS]
+        self.enterContext(patch.object(holdout, "compare", return_value=rows))
+        job = self.load()
+        old = self.run_job(job, **dict(MIXED, updates=3), slow=True)
+        expected = ppo.upgrade_v10(ppo.initialize(job.store.load_actor(old, 2)[2]))
+        before = job.store.path.read_bytes()
+        options = dict(MIXED, warm=True, from_update=2, v10=True)
+
+        def cancel(*args, **kwargs):
+            self.assertEqual(job.request(0, job.run_id, stop=True), job.run_id)
+            job._check_stop()
+            self.fail("Expected collection to stop")
+
+        self.collect.side_effect = cancel
+        self.assertIsNotNone(job.request(3, old, **options))
+        job.runs.worker.join(15)
+        self.assertEqual((job.run_id, job.update, job.status, job.v10, job.slow), (old, 3, "cancelled", False, True))
+        self.assertEqual(job.store.path.read_bytes(), before)
+
+        def rollouts(*args, pairs_per_area, pair_version, **kw):
+            return attention_rollouts(*args, **kw)
+
+        self.collect.side_effect = rollouts
+        with patch.object(ppo, "update", wraps=ppo.update) as learn:
+            self.run_job(job, **options)
+            self.assertEqual(ppo.pack(learn.call_args.args[0]), ppo.pack(expected))
+        restored = self.load()
+        self.assertTrue(restored.v10)
+        self.assertFalse(restored.slow)
+        self.assertEqual(restored.source["update"], 2)
+        self.assertEqual(restored.source["parent_update"], 3)
 
     def test_warm_start_preserves_policy_only_and_rolls_back_on_failure(self):
         job = self.load()

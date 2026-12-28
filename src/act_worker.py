@@ -156,7 +156,12 @@ class _Lanes:
             lane["send"] = lane["stack"].enter_context(
                 bridge._lane(root, directory, **options))
         lane["count"] += budget
-        return lane["send"](request)
+        reply = lane["send"](request)
+        # Reserve space for both games before dispatch. Only an explicit
+        # missed target ran one game. A failed alternative retires the worker.
+        if budget == 2 and isinstance(reply, list) and len(reply) == 4 and reply[3] == []:
+            lane["count"] -= 1
+        return reply
 
     def __enter__(self):
         self.lanes = [dict(count=0, stack=self.stack.enter_context(ExitStack())) for _ in range(self.workers)]
@@ -262,19 +267,28 @@ def validate_mixed_request(request):
              "Invalid mixed training request")
 
 
+def _same_snapshot(header, previous):
+    if previous is None or len(previous) != 7 or header[3:5] != previous[3:5]:
+        return False
+    # A V10 intervention may be followed by ordinary on-policy collection.
+    # Share only the immutable weights. Every request rebuilds its own actor.
+    return (header[5] == previous[5] or
+            (header[3] == act.V10_VERSION and header[5] == rollout.VERSION and previous[5] == counterfactual.V10))
+
+
 def write_request(stream, request, previous=None):
     """Reuse the last immutable PPO snapshot only within this open pipe."""
     header, payload = request[:-1], request[-1]
     cacheable = (len(header) == 6 and header[5] in (rollout.VERSION, PPO_EVAL, PPO_TEST)
                  and type(payload) is bytes)
-    reuse = (cacheable and previous is not None and previous[-1] is payload
-             and previous[3:6] == header[3:6])
+    reuse = cacheable and _same_snapshot(header, previous) and previous[-1] is payload
     if reuse:
         header = [*header, "reuse"]
     stream.write(json.dumps(header).encode() + b"\n")
     if not reuse:
         stream.write(payload)
-    return request if cacheable else None
+    paired = len(header) == 6 and header[5] == counterfactual.V10 and type(payload) is bytes
+    return request if cacheable or paired else None
 
 
 def read_request(stream, *, allow_practice=False, previous=None):
@@ -287,9 +301,8 @@ def read_request(stream, *, allow_practice=False, previous=None):
     reuse = isinstance(header, list) and len(header) == 7 and header[-1] == "reuse"
     if reuse:
         header.pop()
-        _require(allow_practice and previous is not None and len(previous) == 7
-                 and header[5] in (rollout.VERSION, PPO_EVAL, PPO_TEST)
-                 and header[3:6] == previous[3:6], "Missing or stale PPO snapshot")
+        _require(allow_practice and header[5] in (rollout.VERSION, PPO_EVAL, PPO_TEST)
+                 and _same_snapshot(header, previous), "Missing or stale PPO snapshot")
     _require(isinstance(header, list) and (len(header) == 5 or
              (allow_practice and len(header) == 6 and _valid_extension(header))), "Invalid Act header")
     size = _payload_size(header[3])

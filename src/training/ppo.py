@@ -480,7 +480,7 @@ def update(state, trajectories, seed, cancelled, *, extended=False, relic_bonus=
     condition = v9 or experiment == "outcomes"
     _require(backend in ("numpy", "torch-cpu", "cuda"), "Unknown PPO backend")
     if backend != "numpy":
-        _require(state.turn is not None, "Torch requires turn predictions")
+        _require(state.turn is not None, "Torch requires V8 turn predictions")
     seed_parts = seed if isinstance(seed, (tuple, list)) else (seed,)
     _require(seed_parts and all(type(n) is int and n >= 0 for n in seed_parts)
              and isinstance(trajectories, (tuple, list)) and trajectories,
