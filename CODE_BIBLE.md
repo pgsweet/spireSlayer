@@ -1105,6 +1105,14 @@ subtract `4 tanh((original - alternative) / 1000)` times the log probability
 ratio of those two actions from the loss before minibatch averaging.
 The shared normalizer cancels. Equal outcomes give zero. This is an
 experimental auxiliary objective and does not change game rules or rewards.
+
+[Survival analysis](tests/analyze_survival.py) uses the [verified learners
+and frozen cases](tests/analyze_learning.py) from each experiment. Compare
+common valid area and seed pairs, preserving pre-boss deaths and boss entry
+measurements. Reject mismatched sources, repeated run IDs or inconsistent
+training slots. Check the action RNG schedules before starting independent
+replications. See [reproduction](notes/mixed-regression.md#matched-training-experiment)
+and [tests](tests/test_analyze_survival.py).
 See [protocol checks](tests/test_counterfactual.py), [lane tests](tests/test_mixed_worker.py)
 and [NumPy and PyTorch comparisons](tests/check_ppo_torch.py).
 

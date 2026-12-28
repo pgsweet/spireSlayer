@@ -7,7 +7,7 @@ import json
 from pathlib import Path
 from statistics import mean, median
 
-from src import act_worker as worker
+from src import act_worker as worker, ppo_checkpoint
 from src.training import act_policy
 from src.training.act_one import _require
 from tests.check_learning import _load, comparison_modes
@@ -34,7 +34,8 @@ def _training(records):
     return summary
 
 
-def _panel(folder, area, name, actor):
+def panel_cases(folder, area, name, actor):
+    """Return the full frozen panel, including explicitly unscored attempts."""
     panel = json.loads((folder / f"{area}-{name}.json").read_text())
     _require(panel["area"] == area and panel["host"] == RETURNING_HOSTS[area] and panel["mode"] == name
              and panel["actor"] == sha256(act_policy.pack(actor)).hexdigest(), "Wrong evaluation lineage")
@@ -42,12 +43,22 @@ def _panel(folder, area, name, actor):
                 for seed in worker.evaluation_panel(actor, group=group, per_group=50)]
     rows = {}
     for seed, case in zip(expected, panel["cases"], strict=True):
-        _require(case["seed"] == seed and case["draw"] == worker.PPO_GROUP_DRAW, "Changed evaluation map")
+        _require(case["seed"] == seed and seed not in rows and type(case["draw"]) is int
+                 and case["draw"] == worker.PPO_GROUP_DRAW, "Changed evaluation map")
         if case["outcome"] == "invalid":
-            continue
-        worker.validate_case(case, ppo_eval=True, independent=True, action=True)
-        rows[seed] = (case["clears"], len(case["acts"]) == 3 and case["route"][-1]["point_type"] == "Boss")
+            _require(case.keys() == {"seed", "draw", "outcome", "reason"}
+                     and case["reason"] in worker.EvaluationFailure.REASONS + ("worker_exchange",),
+                     "Invalid evaluation failure")
+        else:
+            worker.validate_case(case, ppo_eval=True, independent=True, action=True)
+        rows[seed] = case
     return rows
+
+
+def _panel(folder, area, name, actor):
+    cases = panel_cases(folder, area, name, actor)
+    return {seed: (c["clears"], len(c["acts"]) == 3 and c["acts"][-1]["route"][-1]["point_type"] == "Boss")
+            for seed, c in cases.items() if c["outcome"] != "invalid"}
 
 
 def _paired(rows):
@@ -62,19 +73,28 @@ def _paired(rows):
                    lost_vs_control=sum(rows["control"][s][0] > 0 and results[s][0] == 0 for s in common))
 
 
-def analyze(folder, *, rate_only=False):
-    actors = {}
+def learners(folder, *, rate_only):
+    """Verify aligned histories and load the exact source and final actors."""
+    actors, histories = {}, {}
     for mode in comparison_modes(rate_only):
         sub = folder / mode
         info, *records = [json.loads(line) for line in (sub / "results.jsonl").read_text().splitlines()]
         key = tuple(info[k] for k in ("source", "run", "backend", "updates"))
+        _require(info["mode"] == mode and type(info["updates"]) is int and 1 < info["updates"] == len(records)
+                 and [r["update"] for r in records] == list(range(1, info["updates"] + 1))
+                 and all(len(r["cases"]) == ppo_checkpoint.GAMES for r in records), "Mismatched learning histories")
         if mode == "control":
-            baseline, first = key, records[0]["cases"]
+            baseline, first, reference = key, records[0]["cases"], info
             actors["source"] = _load(sub, "initial", info["source"]).actor
-        _require(key == baseline and info["mode"] == mode and records[0]["cases"] == first
-                 and info["updates"] > 1 and [r["update"] for r in records] == list(range(1, info["updates"] + 1))
-                 and all(len(r["cases"]) == 40 for r in records), "Mismatched learning histories")
+        _require(key == baseline and records[0]["cases"] == first, "Mismatched learning histories")
         actors[mode] = _load(sub, info["updates"], records[-1]["checkpoint"]).actor
+        histories[mode] = records
+    return reference, actors, histories
+
+
+def analyze(folder, *, rate_only=False):
+    _, actors, histories = learners(folder, rate_only=rate_only)
+    for mode, records in histories.items():
         print(json.dumps(dict(arm=mode, **_training(records))))
     for area in worker.MIXED_AREAS:
         rows = {name: _panel(folder, area, name, actor) for name, actor in actors.items()}

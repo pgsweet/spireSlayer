@@ -181,11 +181,16 @@ four arms' completed batches. The historical actor may have seen those maps.
 The outcomes measured there reflect the reference policy's future choices.
 
 For a rate-only replication, keep the setup variables above and choose a
-new run ID and folder. This changes the scheduled games and learning draws.
-Use the same ID for each command in that replication.
+new run ID and folder. Use the same ID for each command in that replication.
+Adjacent run IDs shuffle the maps but reuse 39 of 40 primary action draws
+per update. Check all 32,000 possible draws per run, including reserves.
+The first command below checks the original and two new schedules. Repeat
+the training and assessment commands with the other new ID in its own folder.
 
 ```powershell
-$id = 1976003
+.\.venv\Scripts\python.exe -B -m tests.analyze_survival --check-schedules 1976002 2016002 2056002
+if ($LASTEXITCODE) { throw "Overlapping schedule" }
+$id = 2016002
 $folder = "runs/learning-$id"
 foreach ($mode in 'control','rate') {
     .\.venv\Scripts\python.exe -B -u -W error -m tests.check_learning --folder $folder --isolated-simulator $game --history $source --mode $mode --backend cuda --run-id $id
@@ -194,6 +199,15 @@ foreach ($mode in 'control','rate') {
 .\.venv\Scripts\python.exe -B -u -W error -m tests.check_learning --folder $folder --isolated-simulator $game --mode evaluate --backend cuda --run-id $id --rate-only
 if ($LASTEXITCODE) { throw "Evaluation failed" }
 .\.venv\Scripts\python.exe -B -m tests.analyze_learning --folder $folder --rate-only
+```
+
+After both replications finish, the [survival report](../tests/analyze_survival.py)
+checks the saved schedules, source, actors and panel identities. It drops
+invalid area and seed pairs across all compared policies, counts the same
+frozen source once and reports the results of each learner separately.
+
+```powershell
+.\.venv\Scripts\python.exe -B -m tests.analyze_survival runs/learning-1976002 runs/learning-2016002 runs/learning-2056002
 ```
 
 ### Collection results
