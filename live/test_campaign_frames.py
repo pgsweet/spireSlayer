@@ -81,6 +81,9 @@ class CampaignFrameTests(TestCase):
     def test_v8_generated_and_pile_choices_bind_to_only_current_controls(self):
         self._check_generated_and_pile_choices(act_policy.ActionPolicy(5))
 
+    def test_v10_generated_and_pile_choices_bind_to_only_current_controls(self):
+        self._check_generated_and_pile_choices(act_policy.V10Policy(5))
+
     def _check_generated_and_pile_choices(self, model):
         actor = PPOActor(9, 17, model)
         for name, expected in (("skill", ["cards:0", "cards:1"]),

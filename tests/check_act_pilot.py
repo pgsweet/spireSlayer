@@ -354,7 +354,7 @@ def play(call, model, seed, draw, *, verbose=False, limit=ACT_STEPS, network=Non
             if profiling:
                 ppo_profile.record("inference", perf_counter() - start)
             if recorder is not None and not decision.forced:
-                if intervention is not None and intervention.matches(len(recorder.rows), act_index, kind):
+                if intervention is not None and intervention.matches(len(recorder.rows), act_index, kind, obs, route):
                     choice = intervention.choose(trace, decision.slots, choice)
                 if recorder.long_term:
                     _require(max(0, _number(obs["visible"]["floor"]) - 1) == len(route),

@@ -91,7 +91,7 @@ def training_request(call, request):
             result, digest = _play_campaign(call, trial, ppo_eval=True, independent=request[5] == act_worker.PPO_TEST)
             return training_case(result), digest
         if request[5] == rollout.VERSION:
-            action = request[3] == act_policy.ACTION_VERSION
+            action = request[3] in (act_policy.ACTION_VERSION, act_policy.V10_VERSION)
             combat = action or request[3] == act_policy.COMBAT_VERSION
             context = combat or request[3] == act_policy.CONTEXT_VERSION
             recorder = rollout.Recorder(outcomes=context or request[3] == act_policy.ATTENTION_VERSION,

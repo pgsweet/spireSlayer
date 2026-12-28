@@ -149,18 +149,19 @@ class PairTests(TestCase):
         self.assertGreater(len({cf.position(i) for i in range(10)}), 1)
 
     def test_paired_protocol_excludes_panels_and_legacy_versions(self):
-        weights = act_policy.pack(act_policy.ActionPolicy(1))
-        req = [worker.ACTION_POOL[0], 3, 0, act_policy.ACTION_VERSION, sha256(weights).hexdigest(),
-               cf.VERSION, weights]
         for version in cf.VERSIONS:
-            req[5] = version
+            model = act_policy.V10Policy(1) if version == cf.V10 else act_policy.ActionPolicy(1)
+            weights = act_policy.pack(model)
+            req = [worker.ACTION_POOL[0], 3, 0, act_policy.version(model), sha256(weights).hexdigest(),
+                   version, weights]
             stream = BytesIO()
             worker.write_request(stream, req)
             stream.seek(0)
             self.assertEqual(worker.read_request(stream, allow_practice=True), req)
             worker.validate_mixed_request(req)
+            wrong = act_policy.ACTION_VERSION if version == cf.V10 else act_policy.V10_VERSION
             for key, value in ((0, worker.COMBAT_HOLDOUTS[0]), (0, worker.FRESH_MAPS[0]), (2, 1),
-                               (1, -1), (1, True), (3, act_policy.COMBAT_VERSION), (5, "unknown")):
+                               (1, -1), (1, True), (3, act_policy.COMBAT_VERSION), (5, "unknown"), (3, wrong)):
                 bad = req.copy()
                 bad[key] = value
                 with self.assertRaises(ValueError):

@@ -53,8 +53,9 @@ _ACTION_TEST_MAPS = _GROUP_MAPS.union(COMBAT_TEST_MAPS, FRESH_MAPS)
 _ACTION_TRAINING = frozenset(TRAINING_POOL + ACTION_POOL)
 _PPO_TRAINING = TRAINING_POOL + PPO_POOL
 _COMBAT_TRAINING = TRAINING_POOL + COMBAT_POOL
-_PPO_MODELS = (act.MenuPolicy, act.AttentionPolicy, act.ContextPolicy, act.CombatPolicy, act.ActionPolicy)
-_PPO_VERSIONS = (act.MENU_VERSION, act.ATTENTION_VERSION, act.CONTEXT_VERSION, act.COMBAT_VERSION, act.ACTION_VERSION)
+_ACTION_VERSIONS = (act.ACTION_VERSION, act.V10_VERSION)
+_PPO_MODELS = (act.MenuPolicy, act.AttentionPolicy, act.ContextPolicy, act.CombatPolicy, act.ActionPolicy, act.V10Policy)
+_PPO_VERSIONS = (act.MENU_VERSION, act.ATTENTION_VERSION, act.CONTEXT_VERSION, act.COMBAT_VERSION, *_ACTION_VERSIONS)
 
 
 NETWORKS = 25
@@ -200,8 +201,10 @@ def _read_lease(root):
 
 
 def _payload_size(version):
-    if type(version) is int and version in (act.ATTENTION_VERSION, act.CONTEXT_VERSION, act.COMBAT_VERSION, act.ACTION_VERSION):
+    if type(version) is int and version in (act.ATTENTION_VERSION, act.CONTEXT_VERSION, act.COMBAT_VERSION, *_ACTION_VERSIONS):
         from .training import attention
+        if version == act.V10_VERSION:
+            return attention.V10_BYTES
         if version == act.ACTION_VERSION:
             return attention.ACTION_BYTES
         if version == act.COMBAT_VERSION:
@@ -213,6 +216,8 @@ def _payload_size(version):
 
 
 def payload_version(data):
+    if data.startswith(act._V10_HEADER):
+        return act.V10_VERSION
     if data.startswith(act._ACTION_HEADER):
         return act.ACTION_VERSION
     if data.startswith(act._COMBAT_HEADER):
@@ -237,20 +242,21 @@ def _valid_extension(header):
     if mode == PRACTICE:
         return seed in TRAINING_POOL and version == act.MENU_VERSION
     if mode in counterfactual.VERSIONS:
-        return (version == act.ACTION_VERSION and type(network) is int and network == 0
+        actor = act.V10_VERSION if mode == counterfactual.V10 else act.ACTION_VERSION
+        return (version == actor and type(network) is int and network == 0
                 and type(draw) is int and 0 <= draw < 2**32 and isinstance(seed, str)
                 and seed in _ACTION_TRAINING)
     if mode not in (rollout.VERSION, PPO_EVAL, PPO_TEST):
         return False
     pool = _seed_pool(False, mode == rollout.VERSION, mode != rollout.VERSION, mode == PPO_TEST,
-                      combat=version >= act.COMBAT_VERSION, action=version == act.ACTION_VERSION)
+                      combat=version >= act.COMBAT_VERSION, action=version in _ACTION_VERSIONS)
     return (type(network) is int and network == 0 and isinstance(seed, str) and seed in pool
             and (mode != PPO_TEST or _test_draw(seed, draw)))
 
 
 def validate_mixed_request(request):
     """Additional parent/child gate for the returning-player training builds."""
-    _require(len(request) == 7 and request[3] == act.ACTION_VERSION and _valid_extension(request[:6])
+    _require(len(request) == 7 and request[3] in _ACTION_VERSIONS and _valid_extension(request[:6])
              and (request[5] == PPO_EVAL or request[5] in (rollout.VERSION, *counterfactual.VERSIONS)
                   and request[0] in ACTION_POOL),
              "Invalid mixed training request")
@@ -317,7 +323,7 @@ def _trial(play, call, request, *, holdout=False, campaign=False, ppo=False, ppo
                  "Invalid PPO request")
     _require(type(version) is int and isinstance(seed, str)
              and seed in _seed_pool(holdout, ppo, ppo_eval, independent, combat=version >= act.COMBAT_VERSION,
-                                    action=version == act.ACTION_VERSION)
+                                    action=version in _ACTION_VERSIONS)
              and type(draw) is int and 0 <= draw < 2**32
              and (not independent or _test_draw(seed, draw))
              and type(network) is int and 0 <= network < limit, "Invalid Act request")
@@ -477,9 +483,10 @@ def run_rollouts(runtime, model, schedule, progress, cancelled, *, reserves=(), 
              and len({draw for _, draw in schedule}) == len(schedule), "Invalid PPO rollout schedule")
     pairs = tuple((seed, draw) for seed, draw in schedule)
     _require(pair_version in counterfactual.VERSIONS
+             and (not pairs_per_area or (pair_version == counterfactual.V10) == (type(model) is act.V10Policy))
              and type(pairs_per_area) is int and 0 <= pairs_per_area <= len(pairs) // 2
              and (not pairs_per_area or runtime.mixed and critic is not None and action),
-             "Counterfactual collection needs mixed V8 training with replay")
+             "Counterfactual collection requires a matching mixed policy and replay protocol")
     _require(len(reserves) <= PPO_RESERVES and all(len(batch) == len(pairs) and
              all(seed in pool and type(draw) is int and 0 <= draw < 2**32 for seed, draw in batch)
              for batch in reserves), "Invalid PPO reserve schedule")
@@ -572,11 +579,11 @@ def _run_trials(runtime, models, draw, progress, cancelled, seeds, *, practice=F
              "Returning player requires independent evaluation")
     if lanes and lanes.mixed:
         _require(not independent and not practice and models.keys() == {0}
-                 and type(models[0]) is act.ActionPolicy
+                 and type(models[0]) in (act.ActionPolicy, act.V10Policy)
                  and ((ppo_eval and not rollouts and seeds == COMBAT_HOLDOUTS)
                       or (rollouts and not ppo_eval and len(rollouts) % len(MIXED_AREAS) == 0
                           and all(seed in ACTION_POOL for seed, _ in rollouts))),
-                 "Expected mixed V8 rollouts or recurring campaign evaluation")
+                 "Expected mixed action policy rollouts or recurring campaign evaluation")
     hosts = lanes.hosts if lanes else ((runtime, None),)
     for (root, directory, digest), area in hosts:
         bridge.verify_sources(directory, act=True, campaign=bool(lanes and lanes.campaign), returning_area=area)
@@ -651,7 +658,7 @@ def _run_trials(runtime, models, draw, progress, cancelled, seeds, *, practice=F
         _require(isinstance(case, dict) and ("acts" in case) == bool(lanes and lanes.campaign),
                  "Unexpected training horizon")
         validate_case(case, ppo=bool(rollouts), ppo_eval=ppo_eval, independent=independent,
-                      action=version == act.ACTION_VERSION)
+                      action=version in _ACTION_VERSIONS)
         _require((case["seed"], case["draw"], case["network"]) == (seed, trial_draw, network),
                  "Wrong Act case returned by restricted worker")
         if rollouts:

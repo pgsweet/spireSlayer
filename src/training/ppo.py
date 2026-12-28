@@ -20,11 +20,13 @@ CONTEXT_VERSION = "ppo-v3"
 COMBAT_VERSION = "ppo-v4"
 ACTION_VERSION = "ppo-v5"
 TURN_VERSION = "ppo-v6"
+V10_VERSION = "ppo-v7"
 OUTCOME_WEIGHT = 0.1
 EPOCHS = 3
 MINIBATCH = 256
 LEARNING_RATE = 0.0001
 PILOT_RATE = 0.00003
+V10_RATE = PILOT_RATE
 # V9 uses the V8 actor unchanged. The checkpoint spec pins these training settings.
 V9_RATE = 0.00006
 EXPLORATION = 0.01
@@ -69,7 +71,11 @@ _TURN_TAG = TURN_VERSION.encode().ljust(8, b"\0")
 _TURN = (attention.KEY, 3)
 _TURN_SIZE = int(np.prod(_TURN))
 TURN_BYTES = ACTION_BYTES + 3 * 8 * _TURN_SIZE  # residual projection and both Adam moments
+_V10_TAG = V10_VERSION.encode().ljust(8, b"\0")
+_V10_PARAMETERS = (attention.V10_BYTES - len(act._V10_HEADER)) // 8 + _ACTION_SIZE + _TURN_SIZE
+V10_BYTES = _HEADER.size + attention.V10_BYTES + 8 * (_ACTION_SIZE + _TURN_SIZE + 2 * _V10_PARAMETERS) + 32
 _FORMATS = {
+    act.V10Policy: (_V10_TAG, V10_BYTES, attention.V10_BYTES, _ACTION, _V10_PARAMETERS),
     act.ActionPolicy: (_ACTION_TAG, ACTION_BYTES, attention.ACTION_BYTES, _ACTION, _V8_PARAMETERS),
     act.CombatPolicy: (_COMBAT_TAG, COMBAT_BYTES, attention.COMBAT_BYTES, _COMBAT, _V7_PARAMETERS),
     act.MenuPolicy: (_TAG, STATE_BYTES, act.MENU_BYTES, (_CRITIC,), _PARAMETERS),
@@ -100,8 +106,9 @@ class State:
                  and type(self.critic) is np.ndarray and self.critic.shape == _FORMATS[type(self.actor)][3],
                  "Invalid PPO state")
         params = self.parameters()
-        _require(self.turn is None or (type(self.actor) is act.ActionPolicy and type(self.turn) is np.ndarray
-                                       and self.turn.shape == _TURN), "Invalid V8 turn projection")
+        _require((self.turn is None and type(self.actor) is not act.V10Policy) or
+                 (isinstance(self.actor, act.ActionPolicy) and type(self.turn) is np.ndarray
+                  and self.turn.shape == _TURN), "Invalid turn projection")
         _require(len(params) == len(self.first) == len(self.second), "Invalid PPO optimizer size")
         for weight, m, v in zip(params, self.first, self.second, strict=True):
             _require(all(type(p) is np.ndarray and p.dtype == np.float64 and p.shape == weight.shape
@@ -114,8 +121,10 @@ def initialize(actor):
     """Start a fresh optimizer. Do not attach training state to the supplied policy."""
     _require(type(actor) in _FORMATS, "Expected a PPO policy")
     critic = np.zeros(_FORMATS[type(actor)][3])
-    params = (*actor._parameters(), critic)
-    state = State(deepcopy(actor), critic, *(tuple(np.zeros_like(w) for w in params) for _ in range(2)))
+    turn = np.zeros(_TURN) if type(actor) is act.V10Policy else None
+    heads = (critic,) if turn is None else (critic, turn)
+    params = (*actor._parameters(), *heads)
+    state = State(deepcopy(actor), critic, *(tuple(np.zeros_like(w) for w in params) for _ in range(2)), turn=turn)
     state.validate()
     return state
 
@@ -153,6 +162,29 @@ def upgrade_turn(state):
     return result
 
 
+def upgrade_v10(state):
+    """Extend a V8 state with a neutral numeric query, retaining independent copies of both heads."""
+    state.validate()
+    _require(type(state.actor) is act.ActionPolicy, "V10 transfer requires a V8 state")
+    if state.turn is None:
+        state = upgrade_turn(state)
+    actor = act.V10Policy(seed=0)
+    for name in state.actor.shapes():
+        setattr(actor, name, getattr(state.actor, name).copy())
+    for name in attention.V10_OUTPUTS:
+        getattr(actor, name).fill(0)
+    added = actor._parameters()[len(state.actor.shapes()):]
+
+    def expand(moments):
+        return (*(v.copy() for v in moments[:-2]), *(np.zeros_like(v) for v in added),
+                moments[-2].copy(), moments[-1].copy())
+
+    result = State(actor, state.critic.copy(), expand(state.first), expand(state.second),
+                   state.step, state.turn.copy())
+    result.validate()
+    return result
+
+
 def _extend(state, cls, outputs):
     actor = cls(seed=0)
     old = state.actor.shapes()
@@ -178,7 +210,8 @@ def _extend(state, cls, outputs):
 def pack(state):
     """Fixed-width, checksummed actor, critic and Adam moments in little-endian order."""
     state.validate()
-    tag = _TURN_TAG if state.turn is not None else _FORMATS[type(state.actor)][0]
+    tag = (_TURN_TAG if state.turn is not None and type(state.actor) is act.ActionPolicy
+           else _FORMATS[type(state.actor)][0])
     heads = (state.critic,) if state.turn is None else (state.critic, state.turn)
     data = b"".join([_HEADER.pack(tag, state.step), act.pack(state.actor),
                      *(memoryview(w.astype("<f8", order="C", copy=False))
@@ -201,11 +234,12 @@ def unpack(data):
     actor = act.unpack(data[_HEADER.size:start])
     _require(type(actor) is cls, "Mismatched PPO checkpoint")
     size = int(np.prod(shape))
-    heads = size + (_TURN_SIZE if revised else 0)
+    has_turn = revised or cls is act.V10Policy
+    heads = size + (_TURN_SIZE if has_turn else 0)
     values = np.frombuffer(data, "<f8", count=heads + 2 * count, offset=start).astype(np.float64, copy=True)
     critic = values[:size].reshape(shape)
-    turn = values[size:heads].reshape(_TURN) if revised else None
-    params = (*actor._parameters(), critic, turn) if revised else (*actor._parameters(), critic)
+    turn = values[size:heads].reshape(_TURN) if has_turn else None
+    params = (*actor._parameters(), critic, turn) if has_turn else (*actor._parameters(), critic)
     offsets = np.cumsum([w.size for w in params[:-1]])
 
     def moments(block):
@@ -415,8 +449,16 @@ def _check_cancel(cancelled):
         raise InterruptedError
 
 
+def rate(*, v10=False, v9=False, slow=False):
+    if v10:
+        return V10_RATE
+    if v9:
+        return V9_RATE
+    return PILOT_RATE if slow else LEARNING_RATE
+
+
 def update(state, trajectories, seed, cancelled, *, extended=False, relic_bonus=False, backend="numpy",
-           v9=False, experiment=None):
+           v9=False, slow=False, experiment=None):
     """Learn from complete, independently terminated on-policy episodes on a private copy."""
     _check_cancel(cancelled)
     _require(type(extended) is bool and type(relic_bonus) is bool, "Invalid PPO credit settings")
@@ -427,12 +469,18 @@ def update(state, trajectories, seed, cancelled, *, extended=False, relic_bonus=
     # component against V8 without changing its menu credit, reward or schedule.
     _require(experiment is None or (experiment in ("rate", "outcomes", "branches", "prompts") and not v9
              and state.turn is not None and extended and not relic_bonus), "Invalid learning experiment")
-    learning_rate = V9_RATE if v9 else PILOT_RATE if experiment in ("rate", "prompts") else LEARNING_RATE
-    paired = experiment in ("branches", "prompts")
+    v10 = type(state.actor) is act.V10Policy
+    _require(not v10 or (extended and not relic_bonus and not v9 and experiment is None),
+             "V10 requires its own expanded outcome-only objective")
+    _require(type(slow) is bool and (not slow or (type(state.actor) is act.ActionPolicy
+             and state.turn is not None and extended and not relic_bonus and not v9 and experiment is None)),
+             "Lower-rate V8 requires its own expanded outcome-only objective")
+    learning_rate = rate(v10=v10, v9=v9, slow=slow or experiment in ("rate", "prompts"))
+    paired = v10 or experiment in ("branches", "prompts")
     condition = v9 or experiment == "outcomes"
     _require(backend in ("numpy", "torch-cpu", "cuda"), "Unknown PPO backend")
     if backend != "numpy":
-        _require(state.turn is not None, "Torch requires V8 turn predictions")
+        _require(state.turn is not None, "Torch requires turn predictions")
     seed_parts = seed if isinstance(seed, (tuple, list)) else (seed,)
     _require(seed_parts and all(type(n) is int and n >= 0 for n in seed_parts)
              and isinstance(trajectories, (tuple, list)) and trajectories,
@@ -452,7 +500,7 @@ def update(state, trajectories, seed, cancelled, *, extended=False, relic_bonus=
             fingerprint = fingerprint or sha256(act.pack(state.actor)).hexdigest()
             _require(path.actor_hash == fingerprint and np.array_equal(path.critic, state.critic)
                      and len(path) == len(path.rewards) > 0, "Stale PPO replay")
-            _require(path.contrast is None or paired and (path.contrast.details is not None) == (experiment == "prompts"),
+            _require(path.contrast is None or paired and (path.contrast.details is not None) == (v10 or experiment == "prompts"),
                      "Unexpected intervention in PPO replay")
             samples.extend(path.samples)
             advantages.extend(_advantages(path, [s.value for s in path.samples],
@@ -497,7 +545,7 @@ def update(state, trajectories, seed, cancelled, *, extended=False, relic_bonus=
     std = adv.std()
     if std > 1e-8:
         adv = (adv - adv.mean()) / std
-    contrasts = counterfactual.coefficients(trajectories, REWARD_SCALE) if paired else None
+    contrasts = counterfactual.coefficients(trajectories, REWARD_SCALE, balance=v10) if paired else None
     result = deepcopy(state)
     if backend != "numpy":
         from . import ppo_torch

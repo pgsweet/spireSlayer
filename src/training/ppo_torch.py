@@ -1,4 +1,4 @@
-"""Optional V8 PPO prototype. Only the private learner runs on the accelerator."""
+"""Optional PPO backend. Only the private learner runs on the accelerator."""
 
 from math import sqrt
 from types import SimpleNamespace
@@ -93,6 +93,19 @@ class Replay:
         units = (data.detach().index_select(-1, cols) * scale).round().long()
         return self.bins[units.clamp_(0, len(self.bins) - 1)].flatten(-2)
 
+    def gauges(self, inputs):
+        if not hasattr(self, "gauge_bins"):
+            self.gauge_bins = self.put(a._GAUGE_BINS)
+            self.gauge_cols = self.put(a._GAUGE_NUMBERS)
+            self.gauge_scales = self.put(a._GAUGE_SCALES)
+            self.hp_edges = self.put(a._HP_EDGES[:-1])
+            self.hp_steps = self.put(np.diff(a._HP_EDGES))
+        units = (inputs.detach().index_select(1, self.gauge_cols) * self.gauge_scales).round()
+        counts = self.gauge_bins[units.long().clamp_(0, len(self.gauge_bins) - 1)]
+        fraction = units[:, :1] / units[:, 1:2].clamp_min(1)
+        ramps = ((fraction - self.hp_edges) / self.hp_steps).clamp_(0, 1)
+        return torch.cat((counts.flatten(1), ramps[:, :-1] - ramps[:, 1:], ramps[:, -1:]), 1)
+
 
 def _pool(data, owner, n):
     return data.new_zeros((n, *data.shape[1:])).index_add_(0, owner, data)
@@ -155,6 +168,8 @@ def _forward(w, data, batch, *, v9=False, condition=False):
     cross = (pair + (cards + enemies + resources)[owner]).tanh() * combat[owner]
     keys = (keys + cross @ w.combat_key).tanh()
     queries = (h @ w.query) / sqrt(a.WIDTH)
+    if hasattr(w, "gauge_query"):
+        queries = queries + data.gauges(inputs) @ w.gauge_query
     dots = (keys * queries[owner]).reshape(-1, a.HEADS, a.WIDTH).sum(2)
     alpha = _softmax(dots, owner, n)
     pool = _pool((keys.view(-1, a.HEADS, a.WIDTH) * alpha.unsqueeze(-1)).flatten(1), owner, n)
@@ -226,7 +241,7 @@ def learn(result, samples, advantages, targets, labels, rng, cancelled, *, devic
     groups = result.parameters(), result.first, result.second
     weights, first, second = vectors = tuple(data.put(np.concatenate([p.ravel() for p in g])) for g in groups)
     weights.requires_grad_()
-    names = [*a.ACTION_SHAPES, "critic", "turn"]
+    names = [*result.actor.shapes(), "critic", "turn"]
     shapes = [p.shape for p in groups[0]]
     sizes = [p.size for p in groups[0]]
     totals = np.zeros(5)

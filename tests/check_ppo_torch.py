@@ -1,4 +1,4 @@
-"""Optional CPU/CUDA parity checks for V8. Uses synthetic decisions only."""
+"""Optional CPU/CUDA parity checks for V8 through V10. Uses synthetic decisions only."""
 
 from hashlib import sha256
 from threading import Event
@@ -11,7 +11,8 @@ import torch
 
 from src import ppo_profile
 from src.training import act_policy as act, attention, counterfactual as cf, ppo, ppo_net, ppo_torch
-from tests.test_act_policy import card_prompt
+from tests.test_act_menus import rest
+from tests.test_act_policy import card_prompt, visible
 from tests.test_event_regressions import sphere
 from tests.test_ppo_math import frames
 from tests.test_room_choices import action
@@ -32,6 +33,11 @@ def _episode(state, mode="mixed"):
         menus.append(sphere("Small"))
         choices.extend((frame, frame["legal_actions"][-1]["action_id"]) for frame in menus)
         choices.append((card_prompt(127), "choose_cards:q:pick:126"))
+        if isinstance(state.actor, act.V10Policy):
+            for hp in (149, 150):
+                site = visible(rest())
+                site["observation"]["visible"].update(current_hp=hp, max_hp=150)
+                choices.append((site, site["legal_actions"][0]["action_id"]))
     samples = [ppo_net.encode(state, frame, key) for frame, key in choices]
     # Include fractional targets, a masked combat head and repeated embedding references.
     fight = [1, 1, 1, 0.7, 1, 1, 0.6, 1, 0, 0.3, 0.4, 0.0, 1]
@@ -59,6 +65,11 @@ class TorchParityTests(unittest.TestCase):
     def check_update(self, mode, multiple=False, v9=False, experiment=None):
         state = self.state
         path = _episode(state, mode)
+        if isinstance(state.actor, act.V10Policy) and mode != "combat":
+            site = path.samples[-1]
+            other, = (int(i) for i in np.flatnonzero(site.mask) if i != site.action)
+            path.contrast = cf.Contrast(len(path) - 1, other, 100, "rest_choice", "b"*64,
+                                        dict(hp=150, maximum=150))
         if experiment in ("branches", "prompts"):
             sample = path.samples[0]
             other = next(int(i) for i in np.flatnonzero(sample.mask) if i != sample.action)
@@ -90,7 +101,7 @@ class TorchParityTests(unittest.TestCase):
                 for group, got, want in (("weights", learned.parameters(), expected.parameters()),
                                          ("first", learned.first, expected.first),
                                          ("second", learned.second, expected.second)):
-                    for name, a, b in zip([*attention.ACTION_SHAPES, "critic", "turn"], got, want, strict=True):
+                    for name, a, b in zip([*state.actor.shapes(), "critic", "turn"], got, want, strict=True):
                         np.testing.assert_allclose(a, b, atol=2e-10, rtol=2e-8, err_msg=f"{group} {name}")
                 saved = ppo.pack(learned)
                 self.assertEqual(ppo.pack(ppo.unpack(saved)), saved)
@@ -100,6 +111,11 @@ class TorchParityTests(unittest.TestCase):
 
     def test_v9_action_conditioning_and_regularized_update(self):
         self.check_update("mixed", multiple=True, v9=True)
+
+    def test_v10_transfer_learns_from_rest_pairs_in_mixed_and_menu_batches(self):
+        self.state = ppo.upgrade_v10(self.state)
+        self.check_update("mixed", multiple=True)
+        self.check_update("menu")
 
     def test_isolated_learning_arms(self):
         for experiment in ("rate", "outcomes", "branches", "prompts"):
@@ -125,6 +141,14 @@ class TorchParityTests(unittest.TestCase):
                 ppo.update(*args, **(dict(extended=True, experiment="rate") | wrong))
 
     def test_all_legal_probabilities_and_predictions_match_after_shuffling(self):
+        self.check_shuffled()
+
+    def test_v10_nonzero_numeric_query_matches_after_shuffling(self):
+        self.state = ppo.upgrade_v10(self.state)
+        self.state.actor.gauge_query[:] = act.V10Policy(43).gauge_query
+        self.check_shuffled()
+
+    def check_shuffled(self):
         path = _episode(self.state)
         ids = np.random.default_rng(31).permutation(len(path))
         cpu = attention.Batch(self.state, [path.samples[i] for i in ids])
@@ -133,7 +157,7 @@ class TorchParityTests(unittest.TestCase):
                 device = "cuda" if backend == "cuda" else "cpu"
                 data = ppo_torch.Replay(path.samples, np.zeros(len(path)), np.zeros(len(path)),
                                         path.outcomes, device)
-                names = [*attention.ACTION_SHAPES, "critic", "turn"]
+                names = [*self.state.actor.shapes(), "critic", "turn"]
                 w = SimpleNamespace(**{name: data.put(p) for name, p in
                                        zip(names, self.state.parameters(), strict=True)})
                 batch = data.batch(ids, w._embeddings)

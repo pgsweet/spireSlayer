@@ -85,6 +85,9 @@ class LaunchTests(TestCase):
     def test_current_observer_v8_combat_and_menu_match_frozen_policy(self):
         self._check_frozen_policy(act_policy.ActionPolicy(31), act_policy.ACTION_VERSION)
 
+    def test_current_observer_v10_combat_and_menu_match_frozen_policy(self):
+        self._check_frozen_policy(act_policy.V10Policy(31), act_policy.V10_VERSION)
+
     def _check_frozen_policy(self, original, version):
         manifest = Path(__file__).with_name("SpireObserver.json")
         self.manifest.write_bytes(manifest.read_bytes())

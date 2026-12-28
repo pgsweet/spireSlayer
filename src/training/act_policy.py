@@ -23,6 +23,7 @@ ATTENTION_VERSION = 5
 CONTEXT_VERSION = 6
 COMBAT_VERSION = 7
 ACTION_VERSION = 8
+V10_VERSION = 10
 KINDS = ROOM_KINDS + PROMPTS
 BITS = act_embeddings.WIDTH
 MAX_MENU = 128
@@ -58,6 +59,7 @@ CONTEXT_INPUTS = ATTENTION_INPUTS + context.SHARED + MAX_MENU * context.DETAIL
 _CONTEXT_HEADER = b"ACT6CX\xf8\x7f"
 _COMBAT_HEADER = b"ACT7BT\xf8\x7f"
 _ACTION_HEADER = b"ACT8AC\xf8\x7f"
+_V10_HEADER = b"ACT10Q\xf8\x7f"
 
 
 class MenuPolicy(EmbeddingPolicy):
@@ -164,7 +166,19 @@ class ActionPolicy(CombatPolicy):
         return ACTION_SHAPES
 
 
+class V10Policy(ActionPolicy):
+    """V10 conditions attention over every legal action on visible numeric context."""
+    header = _V10_HEADER
+
+    @staticmethod
+    def shapes():
+        from .attention import V10_SHAPES
+        return V10_SHAPES
+
+
 def version(model):
+    if isinstance(model, V10Policy):
+        return V10_VERSION
     if isinstance(model, ActionPolicy):
         return ACTION_VERSION
     if isinstance(model, CombatPolicy):
@@ -180,7 +194,7 @@ def version(model):
 
 def pack(model):
     """Preserve the legacy C-order float64 stream. Tag the extended layout."""
-    if type(model) in (AttentionPolicy, ContextPolicy, CombatPolicy, ActionPolicy):
+    if type(model) in (AttentionPolicy, ContextPolicy, CombatPolicy, ActionPolicy, V10Policy):
         model._topology()
         return b"".join([model.header, *(memoryview(p.astype("<f8", order="C", copy=False))
                                         for p in model._parameters())])
@@ -196,9 +210,10 @@ def pack(model):
 
 def unpack(data):
     _require(type(data) is bytes, "Invalid Act weight payload")
-    if data.startswith((_ATTENTION_HEADER, _CONTEXT_HEADER, _COMBAT_HEADER, _ACTION_HEADER)):
+    if data.startswith((_ATTENTION_HEADER, _CONTEXT_HEADER, _COMBAT_HEADER, _ACTION_HEADER, _V10_HEADER)):
         from . import attention
         cls, size = {
+            _V10_HEADER: (V10Policy, attention.V10_BYTES),
             _ACTION_HEADER: (ActionPolicy, attention.ACTION_BYTES),
             _COMBAT_HEADER: (CombatPolicy, attention.COMBAT_BYTES),
             _CONTEXT_HEADER: (ContextPolicy, attention.CONTEXT_BYTES),

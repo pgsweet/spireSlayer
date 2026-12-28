@@ -1,5 +1,6 @@
 """Shared legal-action attention. The collector and PPO use the same forward pass."""
 
+from functools import lru_cache
 from math import prod
 
 import numpy as np
@@ -68,6 +69,19 @@ ACTION_SHAPES = dict(COMBAT_SHAPES, player_numbers=(len(_PLAYER_NUMBERS) * _BINS
                      move_numbers=(len(_MOVE_NUMBERS) * _BINS.shape[1], _UNIT))
 ACTION_OUTPUTS = ("player_numbers", "enemy_numbers", "move_numbers")
 ACTION_BYTES = len(act._ACTION_HEADER) + 8 * sum(map(prod, ACTION_SHAPES.values()))
+# V10 interpolates observations between numeric knots. The raw, continuous
+# inputs remain available beyond the final knot. Use player HP and maximum
+# on every decision, then player block, energy, max energy and pooled foes.
+_GAUGE_EDGES = np.array([0, 1, 2, 3, 4, 6, 8, 12, 16, 20, 24, 32, 48, 64,
+                         80, 96, 112, 120, 124, 126, 127, 128, 160, 192, 256, 384, 512])
+_GAUGE_NUMBERS = np.r_[linked.HEADER, linked.HEADER + 1, 8, 3, 4,
+                       _BASE + BITS + _CARD + _FOE_NUMBERS]
+_GAUGE_SCALES = np.r_[100, 100, 20, 10, 10, _FOE_DIVISOR * _FOE_SCALES]
+_HP_EDGES = _GAUGE_EDGES[_GAUGE_EDGES <= 128] / 128
+_GAUGE_WIDTH = len(_GAUGE_NUMBERS) * (len(_GAUGE_EDGES) - 1) + len(_HP_EDGES) - 1
+V10_SHAPES = dict(ACTION_SHAPES, gauge_query=(_GAUGE_WIDTH, KEY))
+V10_OUTPUTS = ("gauge_query",)
+V10_BYTES = len(act._V10_HEADER) + 8 * sum(map(prod, V10_SHAPES.values()))
 # Position of the pooled learned deck and relic vectors in the shared input.
 _DECK = linked.HEADER + 4 + BITS
 _RELICS = _DECK + 2 * BITS
@@ -119,6 +133,38 @@ def _layout():
 
 _COLUMNS, _KINDS, _HAND_COLS, _ENEMY_COLS = _layout()
 _KIND_BINS = np.arange(prod(SHAPES["kind"])).reshape(SHAPES["kind"])
+
+
+def _interpolate(values, edges):
+    # Differences of adjacent ramps leave at most two active knots. Omit
+    # the knot at zero so that missing combat fields contribute nothing.
+    ramps = np.clip((values - edges[:-1]) / np.diff(edges), 0, 1)
+    ramps[:, :-1] -= ramps[:, 1:]
+    return ramps
+
+
+_GAUGE_BINS = _interpolate(np.arange(_GAUGE_EDGES[-1] + 1)[:, None], _GAUGE_EDGES)
+
+
+@lru_cache(maxsize=1024)
+def _hp_row(hp, maximum):
+    # Several consecutive decisions usually have the same HP. Cache only
+    # the fixed basis so learned weights always take effect immediately.
+    row = _interpolate(np.array([[hp / max(1, maximum)]]), _HP_EDGES)
+    row.flags.writeable = False
+    return row
+
+
+def _gauges(inputs):
+    # All columns are fixed observation fields. Restore the integral units
+    # before dividing so float32 reconstruction cannot shift an HP boundary.
+    units = np.rint(inputs.take(_GAUGE_NUMBERS, axis=1) * _GAUGE_SCALES)
+    counts = _GAUGE_BINS.take(units.astype(np.intp), axis=0, mode="clip")
+    if len(inputs) == 1:
+        hp = _hp_row(units[0, 0], units[0, 1])
+    else:
+        hp = _interpolate(units[:, :1] / np.maximum(1, units[:, 1:2]), _HP_EDGES)
+    return np.concatenate((counts.reshape(len(inputs), -1), hp), axis=1)
 
 
 def _entities(x, combat):
@@ -244,6 +290,11 @@ class Forward:
         h = self.h = np.tanh(base)
         self.keys = np.tanh(keys)
         self.q = (h @ model.query) / np.sqrt(WIDTH)
+        if isinstance(model, act.V10Policy):
+            # This residual interacts directly with each option's learned
+            # key, both in attention pooling and in the legal action logits.
+            self.gauges = _gauges(g)
+            self.q += self.gauges @ model.gauge_query
         dots = (self.keys * self.q[expand]).reshape(-1, HEADS, WIDTH).sum(axis=2)
         weights = np.exp(dots - np.maximum.reduceat(dots, self.starts, axis=0)[expand])
         self.alpha = weights / self.reduce(weights)[expand]
@@ -401,7 +452,8 @@ class Batch(Forward):
         ddot = self.alpha * diff.reshape(-1, HEADS, WIDTH).sum(axis=2)
         ddot += HEAD_SCALE * logits[:, None]
         scalar = np.repeat(ddot, WIDTH, axis=1)
-        dq = self.reduce(scalar * self.keys) / np.sqrt(WIDTH)
+        dqueries = self.reduce(scalar * self.keys)
+        dq = dqueries / np.sqrt(WIDTH)
         dquery = self.h.T @ dq
         dk = (dz + self.weighted(dp[owner]) + scalar * self.q[owner]) * (1 - self.keys ** 2)
         # Bins accumulate in legal-action order, including repeated actions of one kind.
@@ -427,6 +479,8 @@ class Batch(Forward):
         if isinstance(model, act.CombatPolicy):
             combat, hand_delta = self._combat_gradient(base, dk, item)
             extra += combat
+        if isinstance(model, act.V10Policy):
+            extra += (self.gauges.T @ dqueries,)
         table = self._embedding_gradient(g, item, hand_delta)
         gradients = context, spatial, base.sum(axis=0), dtoken, dkind, dquery, dstate, dmix, dscore, table, *extra, critic
         if self.turn is not None:
@@ -437,7 +491,7 @@ class Batch(Forward):
         model, c = self.model, self.combat
         if not c.size:
             return tuple(np.zeros(shape) for name, shape in model.shapes().items()
-                         if name not in CONTEXT_SHAPES), None
+                         if name in ACTION_SHAPES and name not in CONTEXT_SHAPES), None
         dbase, dkeys = base[c], dk[self.moves]
         dpair = (dkeys @ model.combat_key.T) * (1 - self.cross ** 2)
         # Each pool feeds both the state projection and every action in that state.
