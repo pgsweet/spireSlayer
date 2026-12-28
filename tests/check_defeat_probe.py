@@ -37,6 +37,13 @@ def main():
             cwd=directory, text=True, timeout=90)
         if json.loads(area) != outcomes:
             raise AssertionError("Underdocks probe changed the legacy enemy ledger")
+        subprocess.run(["git", "apply", f"--include={source}", patch.with_name("divine-recovery.patch")],
+                       cwd=directory, check=True)
+        recovery = subprocess.check_output(
+            ["dotnet", "run", "-p:DefineConstants=CAMPAIGN%3BUNDERDOCKS%3BRECOVERY", "--", "--json"],
+            cwd=directory, text=True, timeout=90)
+        if json.loads(recovery) != outcomes:
+            raise AssertionError("Gas Bomb recovery changed the legacy enemy ledger")
     frames = trace(loss=True)
     player, *enemies = frames[-2]["observation"]["combat"]["creatures"]
     survivor = dict(enemies[0], combat_id=1, model_id="B")

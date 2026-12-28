@@ -137,6 +137,36 @@ foreach (string error in new[] { "hp", "third", "revival", "summon", "identity",
     Reject(() => probe.Finish(), error == "identity" ? "identity" : "sequence");
     Check(!enemy.Hooked && !battle.Hooked, "invalid duplicate leaked");
 }
+#if RECOVERY
+// A summoned Gas Bomb can die twice while Living Fog is dying in the same action.
+foreach (string scenario in new[] { "duplicate", "opening", "other fight", "ally", "hp", "third", "revival", "identity" })
+{
+    var fog = new Creature(1, scenario == "other fight" ? "OTHER" : "LIVING_FOG");
+    var bomb = new Creature(3, "GAS_BOMB", scenario == "ally" ? Side.Player : Side.Enemy);
+    var battle = new State(fog);
+    if (scenario == "opening") battle.Creatures.Add(bomb);
+    using var probe = new DeathProbe(battle, trackSummons: true);
+    if (scenario != "opening") { battle.Creatures.Add(bomb); battle.Changed(); }
+    fog.SetHp(0);
+    fog.Die();
+    if (scenario != "hp") bomb.SetHp(0);
+    bomb.Die();
+    if (scenario == "identity") bomb.CombatId++;
+    bomb.Die();
+    if (scenario == "third") bomb.Die();
+    if (scenario == "revival") bomb.Revive();
+    if (scenario == "duplicate")
+    {
+        Check(probe.TakeEnemySummons() is [ { combat_id: 3, model_id: "GAS_BOMB" } ], "gas bomb summon count");
+        Check(probe.Finish().SequenceEqual([
+            new DeathProbe.Result(1, "LIVING_FOG", "defeated"),
+            new DeathProbe.Result(3, "GAS_BOMB", "defeated")
+        ]), "duplicate gas bomb kill");
+    }
+    else Reject(() => probe.Finish(), scenario == "identity" ? "identity" : "sequence");
+    Check(!bomb.Hooked && !fog.Hooked && !battle.Hooked, "gas bomb callback leaked");
+}
+#endif
 #endif
 Reject(() => new DeathProbe(new State(new Creature(1, "A"), new Creature(1, "B"))), "duplicate");
 Reject(() => new DeathProbe(new State(new Creature(uint.MaxValue, "A"))), "identity");

@@ -1,0 +1,24 @@
+Underdocks death observation. Apply after divine-underdocks.patch.
+See divine-campaign.patch for upstream copyright and MIT license.
+
+--- a/src/Sts2.NativeSim.Core/DeathProbe.cs
++++ b/src/Sts2.NativeSim.Core/DeathProbe.cs
+@@ -161,10 +161,13 @@
+-    private static void Transition(object creature, Member member, bool dead)
++    private bool CanRepeatDeath(Member member) => member.Initial.Side == "Enemy" &&
++        ((!member.Summoned && member.Initial.Model == "WATERFALL_GIANT") ||
++         (member.Summoned && member.Initial.Model == "GAS_BOMB" &&
++          roster.Values.Any(m => !m.Summoned && m.Initial is { Side: "Enemy", Model: "LIVING_FOG" })));
++
++    private void Transition(object creature, Member member, bool dead)
+     {
+         if (member.Escaped) throw new InvalidOperationException("Life event after escape");
+-        // The Underdocks boss can signal Died twice for one terminal state.
++        // Giant and Living Fog's summoned bomb can each signal Died twice.
+         // Keep the first confirmed death and require the same dead creature.
+         if (member.RepeatedDeath) throw new InvalidOperationException("Invalid death/revival sequence");
+-        if (member.Dead && dead && !member.Summoned &&
+-            member.Initial is { Side: "Enemy", Model: "WATERFALL_GIANT" } &&
+-            Read(creature, "CurrentHp") is 0)
++        if (member.Dead && dead && CanRepeatDeath(member) && Read(creature, "CurrentHp") is 0)
+         {

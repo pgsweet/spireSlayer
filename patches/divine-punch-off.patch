@@ -1,0 +1,26 @@
+Underdocks Punch Off event combat. Apply after divine-underdocks.patch.
+See divine-campaign.patch for upstream copyright and MIT license.
+
+--- a/src/Sts2.NativeSim.Core/PersistentNativeCombatEnvironment.cs
++++ b/src/Sts2.NativeSim.Core/PersistentNativeCombatEnvironment.cs
+@@ -1690,4 +1690,10 @@
+         bool lanternFight = _eventId == "THE_LANTERN_KEY" && ReflectionTools.Get(_run!, "CurrentActIndex") is 1 &&
+             ReflectionTools.Get(option, "TextKey") is "THE_LANTERN_KEY.pages.KEEP_THE_KEY.options.FIGHT";
++        // Punch Off supplies its own extra rewards and does not resume the parent event.
++        bool punchFight = _eventId == "PUNCH_OFF" && ReflectionTools.Get(_run!, "CurrentActIndex") is 0 &&
++            ReflectionTools.Get(option, "TextKey") is "PUNCH_OFF.pages.I_CAN_TAKE_THEM.options.FIGHT" &&
++            ReflectionTools.Get(room, "ShouldResumeParentEventAfterCombat") is false &&
++            ReflectionTools.Get(room, "Encounter") is { } punch && punch.GetType().Name == "PunchOffEventEncounter" &&
++            ReflectionTools.Get(punch, "ShouldGiveRewards") is true;
+         bool dummyFight = _eventId == "BATTLEWORN_DUMMY" && ReflectionTools.Get(_run!, "CurrentActIndex") is 2 &&
+             ReflectionTools.Get(room, "ShouldResumeParentEventAfterCombat") is true &&
+@@ -1699,3 +1705,3 @@
+                 ("BATTLEWORN_DUMMY.pages.INITIAL.options.SETTING_3", "BattlewornDummyEventV3Encounter"));
+-        if ((!dummyFight && !lanternFight && _eventId != "DENSE_VEGETATION") ||
++        if ((!dummyFight && !lanternFight && !punchFight && _eventId != "DENSE_VEGETATION") ||
+             ReflectionTools.Get(room, "RoomType")?.ToString() != "Monster" ||
+@@ -1847,3 +1853,3 @@
+     {
+-        bool nested = _eventId is "DENSE_VEGETATION" or "THE_LANTERN_KEY";
++        bool nested = _eventId is "DENSE_VEGETATION" or "THE_LANTERN_KEY" or "PUNCH_OFF";
+         if (_roomRewardsSet == null || _rewardCompletion == null ||

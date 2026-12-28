@@ -38,6 +38,8 @@ def _event_fight(previous, action, route, *, campaign, act_index):
     event, key = previous["event"]["model_id"], action["parameters"]["text_key"]
     if event == "DENSE_VEGETATION":
         return key == "DENSE_VEGETATION.pages.REST.options.FIGHT"
+    if event == "PUNCH_OFF":
+        return campaign and act_index == 0 and key == "PUNCH_OFF.pages.I_CAN_TAKE_THEM.options.FIGHT"
     if event == "BATTLEWORN_DUMMY":
         return campaign and act_index == 2 and key in (
             "BATTLEWORN_DUMMY.pages.INITIAL.options.SETTING_1",

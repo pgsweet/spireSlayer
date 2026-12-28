@@ -336,6 +336,29 @@ class CampaignTests(unittest.TestCase):
         self.assertEqual(death["acts"][0]["kills"], 0)
         self.assertNotIn("generate_room_rewards", self.calls)
 
+    def test_punch_off_credits_the_fight_on_the_same_node_and_requires_a_terminal_ledger(self):
+        def punch(loss):
+            frames = campaign(loss=loss, event_fight=True)
+            event, fight = frames[3:5]
+            key = "PUNCH_OFF.pages.I_CAN_TAKE_THEM.options.FIGHT"
+            event["observation"]["event"]["model_id"] = "PUNCH_OFF"
+            event["observation"]["event"]["options"][0]["text_key"] = key
+            choice = event["legal_actions"][0]
+            choice["parameters"]["text_key"] = key
+            choice["action_id"] = fight["transition"]["action_id"] = "choose_event:0:" + key
+            return frames
+
+        first = self.attempt(punch(None))["acts"][0]
+        self.assertEqual([node["point_type"] for node in first["route"]], ["Unknown", "Boss"])
+        self.assertEqual((first["fights"], first["kills"], first["elites"]), (2, 4, 0))
+        self.assertEqual(self.calls[5:8], ["end", "generate_room_rewards", "leave_room_rewards"])
+        self.assertEqual(self.attempt(punch(0))["outcome"], "death")
+        self.assertNotIn("generate_room_rewards", self.calls)
+        broken = punch(0)
+        broken[-1]["enemy_outcomes"].pop()
+        with self.assertRaisesRegex(ValueError, "Incomplete enemy feed"):
+            self.attempt(broken)
+
     def test_lantern_key_fight_keeps_the_act_two_node_and_credits_only_verified_kills(self):
         result = self.attempt(campaign(lantern_act=1))
         second = result["acts"][1]

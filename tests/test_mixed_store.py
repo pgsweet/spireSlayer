@@ -82,6 +82,24 @@ class MixedStoreTests(TestCase):
         with closing(sqlite3.connect(self.db.path)) as db:
             self.assertEqual(db.execute("SELECT count(*) FROM batches").fetchone()[0], 1)
 
+    def test_pre_recovery_history_loads_and_next_update_binds_corrected_hosts(self):
+        first = self.save([])
+        with closing(sqlite3.connect(self.db.path)) as db, db:
+            spec, payload, raw, fp = db.execute(
+                "SELECT spec,state,record,fingerprint FROM learners JOIN batches USING(run,n)").fetchone()
+            record = json.loads(raw)
+            self.assertEqual(record.pop("area_hosts"), RETURNING_HOSTS)
+            raw = store._json(record)
+            spec = store._json(dict(json.loads(spec), area_hosts=store.PRE_RECOVERY_HOSTS))
+            db.execute("UPDATE learners SET spec=?,digest=?", (spec, store._digest(17, 1, spec, "", payload)))
+            db.execute("UPDATE batches SET record=?,digest=?", (raw, store._digest(17, 1, spec, raw, fp)))
+        self.assertEqual(self.db.load()[2], [first])
+        second = self.save([first])
+        self.assertEqual(self.db.load()[2], [first, second])
+        with closing(sqlite3.connect(self.db.path)) as db:
+            spec = json.loads(db.execute("SELECT spec FROM learners").fetchone()[0])
+            self.assertEqual(spec["area_hosts"], RETURNING_HOSTS)
+
     def test_legacy_learner_cannot_be_relabelled(self):
         row = self.save([], mixed=False)
         with self.assertRaises(ValueError):

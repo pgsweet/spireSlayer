@@ -12,8 +12,11 @@ from tests.check_divine_catalog import RUNS, VENDOR
 
 ROOT = RUNS.parent
 CAMPAIGN_PIN = "22900C3B5F8353B24D999810E7492615C8BF560EC2C84A1EBB0B69C7C0AFBBC7"
-RETURNING_PLAYER_PIN = "9176811988694BBC12FB73812F950495F162F6345F558A1309AB499EB05637B7"
-UNDERDOCKS_PIN = "42F1FBC5F42DB987E0B63F320F40211BE209F2AABCBD6D9092A829EB427E6C1B"
+PRE_RECOVERY_HOSTS = {"overgrowth": "9176811988694BBC12FB73812F950495F162F6345F558A1309AB499EB05637B7",
+                      "underdocks": "42F1FBC5F42DB987E0B63F320F40211BE209F2AABCBD6D9092A829EB427E6C1B"}
+PUNCH_PIN = "E53D44FBE61CE67C2F1C9EBAEDABAC2C24410028BCCA616E0649FBCD4B0C732A"
+RETURNING_PLAYER_PIN = "4CD4D04303D1EBA84D9DC91B4D549C94D3D8894E13C1FDF9D9B79EE3AF22F4B5"
+UNDERDOCKS_PIN = "9D267C6540661CAF34D8ECDFCE523B2E787273A1E3A40254B8CD1E4450301DB1"
 RETURNING_HOSTS = {"overgrowth": RETURNING_PLAYER_PIN, "underdocks": UNDERDOCKS_PIN}
 PRE_PROFILE_CAMPAIGN = "DCF0687FDA6F8CC8433D243835313596489C4E59040E5CF8BFE70C6A727F79BE"
 PRE_GROUP_CAMPAIGN = "D0342637478CFFAABC1FF8F7A41A5907C90ABBF9CCAA517574E5CAE12A510595"
@@ -55,7 +58,7 @@ def verify_sources(directory, *, act=False, campaign=False, returning_area=None)
     if campaign:
         pins["Core/DeathProbe.cs"] = "353AD84809454B3A92A5E0D380B7442D6C3C1CF8B83753BA8922A65E546D016B"
     if returning_area == "underdocks":
-        pins["Core/DeathProbe.cs"] = "BFD3D9CA5B23CDFDF8861D0B190F77B887B7EA15243BE438E980447481A7E79F"
+        pins["Core/DeathProbe.cs"] = "E0C74AECA20E6F9BE1206F9D5B10250EEB7375C6A0560ED813B8D2208B0D49AF"
     if act:
         pins["Core/ReflectionTools.cs"] = ("82E7E66AEAB8A41F9D9F81A21380D2CC7C529CF6C7DBAD04B18E8972F2E82262"
                                            if campaign else
@@ -128,10 +131,24 @@ def build(directory, *, act=False, campaign=False, returning_area=None):
         verify_sources(directory, act=True, campaign=campaign)
         if returning_area:
             subprocess.run(["git", "apply", ROOT / "patches/divine-returning-player.patch"], cwd=directory, check=True)
-            verify_sources(directory, act=True, campaign=True, returning_area="overgrowth")
+            if hashlib.sha256(core.read_bytes().replace(b"\r\n", b"\n")).hexdigest().upper() != PRE_RECOVERY_HOSTS["overgrowth"]:
+                raise ValueError("Changed intermediate Overgrowth source")
             if returning_area == "underdocks":
                 subprocess.run(["git", "apply", ROOT / "patches/divine-underdocks.patch"], cwd=directory, check=True)
-                verify_sources(directory, act=True, campaign=True, returning_area="underdocks")
+                death = core.with_name("DeathProbe.cs")
+                if (hashlib.sha256(core.read_bytes().replace(b"\r\n", b"\n")).hexdigest().upper()
+                        != PRE_RECOVERY_HOSTS["underdocks"] or
+                        hashlib.sha256(death.read_bytes().replace(b"\r\n", b"\n")).hexdigest().upper()
+                        != "BFD3D9CA5B23CDFDF8861D0B190F77B887B7EA15243BE438E980447481A7E79F"):
+                    raise ValueError("Changed intermediate Underdocks source")
+                for patch in ("punch-off", "recovery"):
+                    subprocess.run(["git", "apply", ROOT / "patches" / f"divine-{patch}.patch"],
+                                   cwd=directory, check=True)
+                if hashlib.sha256(core.read_bytes().replace(b"\r\n", b"\n")).hexdigest().upper() != PUNCH_PIN:
+                    raise ValueError("Changed intermediate Punch Off source")
+            subprocess.run(["git", "apply", ROOT / "patches/divine-reward-continuation.patch"],
+                           cwd=directory, check=True)
+            verify_sources(directory, act=True, campaign=True, returning_area=returning_area)
     project = "src/Sts2.NativeSim.GodotHost/Sts2.NativeSim.GodotHost.csproj"
     subprocess.run(["dotnet", "build", project, "-c", "Debug", "-m:1",
                     "-p:UseSharedCompilation=false", "-p:Optimize=true"], cwd=directory, check=True, timeout=120)

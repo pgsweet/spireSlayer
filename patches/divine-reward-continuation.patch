@@ -1,0 +1,44 @@
+Continue the native shop purchase after a completed custom card reward set.
+Apply on both returning-player areas. See divine-campaign.patch for upstream copyright and MIT license.
+
+--- a/src/Sts2.NativeSim.Core/PersistentNativeCombatEnvironment.cs
++++ b/src/Sts2.NativeSim.Core/PersistentNativeCombatEnvironment.cs
+@@ -244,3 +244,3 @@
+         _treasureRoom = null; _treasureSynchronizer = null; _treasureOpened = false; _treasureResolved = false;
+-        _merchantRoom = null; _merchantInventory = null; _merchantEntryIdentities.Clear();
++        _merchantRoom = null; _merchantInventory = null; _merchantEntryIdentities.Clear(); _parasolPurchase = null;
+         _rewardMode = false; _cardReward = null; _rewardSelectionIndex = null; _rewardCompleted = false;
+@@ -1947,3 +1947,3 @@
+         _treasureRoom = null; _treasureSynchronizer = null; _treasureOpened = false; _treasureResolved = false;
+-        _merchantRoom = null; _merchantInventory = null; _merchantEntryIdentities.Clear(); _runStage = "map";
++        _merchantRoom = null; _merchantInventory = null; _merchantEntryIdentities.Clear(); _parasolPurchase = null; _runStage = "map";
+     }
+@@ -2107,5 +2107,7 @@
+         var env = _activeEnvironment!;
+-        env._continuationTask = env.FinishParasolAsync(__result);
+-    }
+-
++        env._parasolPurchase = env.FinishParasolAsync(__result);
++        env._continuationTask = env._parasolPurchase;
++    }
++
++    private Task? _parasolPurchase;
+     private int _removalsBeforeParasol;
+@@ -2336,2 +2338,17 @@
+         await WaitForDecisionOrCompletionAsync();
++        // Completing the last card reward can synchronously resume PurchaseEverything.
++        // Its next card picker belongs to the purchase, not to SelectLocalReward.
++        if (_runStage == "shop" && ReferenceEquals(offer, _parasolPurchase) && !offer.IsCompleted &&
++            _pendingChoice is { DecisionKind: "card_choice" } && _pendingRewardsSet == null &&
++            _pendingRewardSelection is { IsLinked: false, Parent: null } pending &&
++            reward.GetType().Name == "CardReward" && ReflectionTools.Get(reward, "SuccessfullySelected") is true &&
++            ReflectionTools.Get(pending.Set, "AllRewardsSuccessfullySelected") is true &&
++            ReflectionTools.Invoke(synchronizer, "IsRewardsSetCompleted", pending.Set) is true)
++        {
++            if (_continuationTask != null) await _continuationTask.WaitAsync(TimeSpan.FromSeconds(5));
++            _pendingRewardSelection = null;
++            _rewardSelectionIndex = null;
++            _continuationTask = offer;
++            return;
++        }
+         if (_continuationTask == null) await FinalizeCustomRewardSelectionAsync();
