@@ -7,34 +7,24 @@ unchanged throughout speed work.
 
 ## Before the next training run
 
-**Defer a long run at V8 update 1,976.** The
-[paired evaluation](plan.md#returning-player-evaluation) found a large
-drop even on familiar maps when introductory rewards stopped repeating.
-Changing the network or adding seeds alone leaves that mismatch in place.
-The steps below are proposed work. The current dashboard has no
-returning-player training switch.
+The [baseline](handoff.md#resume-safely) is preserved and the
+[mixed comparison](plan.md#mixed-v8-training) is complete. From the original
+1,976 checkpoint, use **Warm start** once. After the first save, **Continue**
+will resume the mixed learner. The short pilot used separate stores.
 
-1. [Preserve the learner](handoff.md#resume-safely) with its optimizer.
-   Give the new training environment a separate identity in checkpoints
-   and reports. Keep old runs reproducible and reject incompatible resumes.
-2. Start with one prior run and cover Overgrowth and Underdocks using
-   native reward generation. Record each area's share and unlock state.
-   Vary other unlocks in a separate experiment. Verify diverse early
-   rewards, correct area and boss, cold versus reused traces and reload.
-3. Run a short comparison on separate stores. Give fresh V8 and a copy
-   initialized from 1,976 the same training seeds, area schedule, action
-   draws and game budget. Record whether optimizer state carries over.
-   Compare setup, warm seconds per update, steps per second, retries
-   and total time including assessments. Keep the original speed gates.
-4. At fixed checkpoints, [evaluate both areas](../README.md#frozen-ppo-evaluation)
-   separately on groups 1–5 with 50 maps each. Report Act 1 clears,
-   later boss reach, wins and invalid attempts against the frozen baseline.
-   Compare common valid pairs within each area. Keep evaluation data out
-   of gradients, curriculum and checkpoint selection. Reserve `--fresh`.
-5. Before an overnight run, verify the intended history and area on
-   actual training trials, successful restart and timing. Investigate
-   any new invalid cases or unexplained slowdown. Use the
-   [live audit](plan.md#live-v8-audit) to track behavior alongside outcomes.
+1. Review the mixed campaign checks every 100 updates. Compare the two
+   starting areas separately. Track replacements, Act 1 clears, Act 3 reach
+   and wins. A high introductory Act 1 score alone gives little evidence
+   about the [returning-player gap](plan.md#returning-player-evaluation).
+2. At predetermined checkpoints, [evaluate both areas](../README.md#frozen-ppo-evaluation)
+   on groups 1–5 with 50 maps each. Compare common valid pairs within each
+   area against 1,976. Report boss reach, wins and invalid attempts. Keep
+   panel data out of gradients and curriculum. Reserve `--fresh`.
+3. Investigate unsupported event combat, the Trial abandon confirmation
+   and mismatched enemy identity evidence. Preserve rejection of ambiguous
+   results. Test additional unlock states separately from area selection.
+4. Use the [live audit](plan.md#live-v8-audit) to track behavior alongside
+   outcomes. Measure nonattacking blocks and missed lethal opportunities.
 
 For a direct simulator comparison, match build, unlocks, area and seed
 when supported. Replay recorded legal choices and locate the first

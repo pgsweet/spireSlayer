@@ -48,6 +48,8 @@ class PPOTraining:
         self.context = self.state is not None and isinstance(self.state.actor, act_policy.ContextPolicy)
         self.extended = row.get("extended", False)
         self.relic_bonus = row.get("relic_bonus", False)
+        self.mixed = row.get("mixed", False)
+        self.source = row.get("source")
 
     @property
     def update(self):
@@ -64,7 +66,7 @@ class PPOTraining:
                     extended=self.extended, relic_bonus=self.relic_bonus, attention=self.attention,
                     context=self.context, combat=self.combat, action=self.action,
                     turn=self.state is not None and self.state.turn is not None,
-                    v8_backend=self.v8_backend,
+                    v8_backend=self.v8_backend, mixed=self.mixed, source=self.source,
                     baseline_probe=baseline, campaign_interval=store.CAMPAIGN_INTERVAL,
                     error=self.error, history=[{k: v for k, v in row.items() if not k.startswith("_")}
                                                for row in self.history],
@@ -94,7 +96,11 @@ class PPOTraining:
         return dict(report, run_id=run, update=latest["update"], first=rows[0]["update"])
 
     def request(self, update, run_id, *, fresh=False, updates=None, stop=False, extended=None, relic_bonus=None,
-                attention=None, context=None, combat=None, action=None):
+                attention=None, context=None, combat=None, action=None, mixed=None, warm=None):
+        _require(mixed is None or (mixed is True and fresh and not stop and action is True
+                                   and extended is True and relic_bonus is False),
+                 "Mixed training requires a new expanded V8 run without a relic bonus")
+        _require(warm is None or (warm is True and mixed is True), "Warm start requires a new mixed run")
         _require(action is None or (action is True and not stop and combat is context is None
                                     and attention is not False), "Invalid V8 selection")
         _require(combat is None or (combat is True and not stop and context is None and attention is not False),
@@ -126,6 +132,12 @@ class PPOTraining:
                 return self.run_id
             if self.runs.worker and self.runs.worker.is_alive():
                 return None
+            if self.mixed and not fresh:
+                _require(extended is not False and relic_bonus is not True,
+                         "Cannot change mixed training settings on resume")
+            if warm:
+                _require(self.state is not None and self.action and self.extended and not self.mixed and self.update,
+                         "Warm start requires an expanded original V8 checkpoint")
             if action and not fresh:
                 _require(self.state is not None and type(self.state.actor) is act_policy.CombatPolicy and updates,
                          "Only a V7 learner can upgrade to V8")
@@ -138,6 +150,10 @@ class PPOTraining:
             if fresh:
                 new_id = secrets.randbelow(2**52 - 1) + 1
                 _require(new_id != self.run_id, "PPO run ID collision")
+                self.source = (dict(run_id=run_id, update=update,
+                                    actor_sha256=sha256(act_policy.pack(self.state.actor)).hexdigest())
+                               if warm else None)
+                self.mixed = mixed is True
                 self.previous = self.run_id, self.state, self.history, self.assessments
                 self.run_id, self.state, self.history, self.assessments = new_id, None, [], []
             elif self.state is None or (updates == 0 and not self._due()):
@@ -186,7 +202,12 @@ class PPOTraining:
         if self.cancelled.is_set() or self.runs.closed:
             raise InterruptedError
 
+    def _check_environment(self, lanes):
+        mixed = isinstance(lanes, act_worker._Lanes) and lanes.mixed
+        _require(mixed == self.mixed, "Wrong campaign environment for this PPO checkpoint")
+
     def _batch(self, lanes):
+        self._check_environment(lanes)
         n = self.update + 1
         state = self.state
         baseline = None
@@ -199,6 +220,10 @@ class PPOTraining:
             elif self.context and type(state.actor) is act_policy.AttentionPolicy:
                 state = ppo.upgrade(state)
         upgrading = state is not self.state
+        if state is None and self.source is not None:
+            # Transfer the policy once. Keep predictions, Adam moments and
+            # optimizer steps tied to the environment they were learned in.
+            state = ppo.initialize(self.previous[1].actor)
         if state is None:
             # Match slot zero in the 25-network comparison for a given run ID.
             seed = self.run_id * 25
@@ -216,6 +241,8 @@ class PPOTraining:
 
         curriculum = self.history if self.extended else None
         options = dict(history=curriculum, context=self.context, combat=self.combat, action=self.action)
+        if self.mixed:
+            options["mixed"] = True
         for retry in range(store.RETRIES + 1):
             with self.runs.lock:
                 self._check_stop()
@@ -266,7 +293,8 @@ class PPOTraining:
             with timed("save"):
                 row = self.store.save(self.run_id, n, learned, retry, cases, stats,
                                       history=curriculum, relic_bonus=self.relic_bonus, pickups=pickups,
-                                      upgrade=upgrading, decisions=decisions, baseline=baseline)
+                                      upgrade=upgrading, decisions=decisions, baseline=baseline,
+                                      mixed=self.mixed, source=self.source)
             self.state, self.previous = learned, None
             self.history = [*self.history, row]
             self.phase = None
@@ -281,6 +309,8 @@ class PPOTraining:
     def _assess(self, lanes, campaign=None):
         # This phase starts only after saving. A stop leaves a resumable update.
         self._check_stop()
+        if self._campaign_due():
+            self._check_environment(campaign)
         weights = act_policy.pack(self.state.actor)
         fingerprint = sha256(weights)
         models = [(dict(generation=self.update, network=0), fingerprint.hexdigest(), weights)]
@@ -319,6 +349,8 @@ class PPOTraining:
 
         def prepare(campaign):
             with profile.measure("setup", self.update, campaign=campaign):
+                if campaign and self.mixed:
+                    return pools.enter_context(act_worker.prepared_mixed(self.runtime[0]))
                 return pools.enter_context(act_worker.prepared(self.runtime[0], campaign=campaign))
 
         try:

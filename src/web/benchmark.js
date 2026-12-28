@@ -18,6 +18,14 @@ const ppoModel = (t) => {
 // The server can still read older checkpoints. Only combat attention can upgrade directly.
 const supportsV8 = (t) => typeof t.action === "boolean" && typeof t.extended === "boolean";
 const canTrainV8 = (t, fresh) => supportsV8(t) && (fresh || t.action || t.combat === true);
+const canWarmStart = (t) => t.update > 0 && t.mixed === false && t.action && t.extended &&
+  t.status !== "running" && !t.blocked;
+const mixedSchedule = "20 Overgrowth and 20 Underdocks games per update, drawn uniformly from 8,000 maps";
+
+function usesMixedTraining({ training, fresh, warm }) {
+  if (!fresh) return !!training.mixed;
+  return warm || (typeof training.mixed === "boolean" && $("#ppoEnvironment").value === "mixed");
+}
 
 function ppoControls(t) {
   const final = finalPpoAssessment(t);
@@ -25,6 +33,9 @@ function ppoControls(t) {
   const limit = t.update >= t.limit;
   trainingControls("Ppo", t, saved, limit, final);
   const start = $("#startPpo");
+  const warm = canWarmStart(t);
+  show("#warmPpo", warm);
+  $("#warmPpo").disabled = !warm || $("#newPpo").disabled;
   const note = $("#ppoLaunchNote");
   let message = "";
   show("#startPpo", true);
@@ -33,6 +44,9 @@ function ppoControls(t) {
       $("#newPpo").disabled = true;
       if (!final) start.disabled = true;
       message = "Restart the dashboard server to enable V8 training.";
+    } else if (warm) {
+      message = "Warm start is recommended for varied rewards in both areas.";
+      if (!limit) message += " Continue keeps the original player history.";
     } else if (saved && !limit) {
       if (!canTrainV8(t, false)) {
         show("#startPpo", false);
@@ -40,6 +54,8 @@ function ppoControls(t) {
       } else if (!t.action) start.innerHTML = icon("play") + "Upgrade to V8";
     }
   }
+  if (!message && t.mixed === undefined && t.status !== "running" && !t.blocked)
+    message = "Restart the dashboard server to enable returning-player training.";
   note.textContent = message;
   show("#ppoLaunchNote", !!message);
 }
@@ -188,6 +204,7 @@ const simulator = {
     $("#newAct").disabled = true;
     $("#startPpo").disabled = true;
     $("#newPpo").disabled = true;
+    $("#warmPpo").disabled = true;
     $("#startTraining").disabled = true;
     $("#newTraining").disabled = true;
     $("#startBench").disabled = true;
@@ -205,25 +222,28 @@ const simulator = {
     return "/api/benchmarks" + (this.selected ? "/" + this.selected : "") +
       (this.generation ? "?generation=" + this.generation : "");
   },
-  openLaunch(fresh, kind = "training") {
+  openLaunch(fresh, kind = "training", warm = false) {
     const t = this.data[kind];
     const act = kind === "act";
     const ppo = kind === "ppo";
     if (ppo && !canTrainV8(t, fresh)) return;
+    if (warm && (!ppo || !fresh || !canWarmStart(t) || this.locked || this.data.busy)) return;
     const upgrade = ppo && !fresh && !t.action;
     const replacing = fresh && (ppo ? t.update > 0 : act ? t.run_id !== 0 : hasCheckpoint(t));
     const start = fresh ? 0 : ppo ? t.update : t.generation;
     const max = t.limit - start;
-    this.launch = { training: t, fresh, kind };
+    this.launch = { training: t, fresh, kind, warm };
     $("#trainingUnit").textContent = ppo ? "Updates" : "Generations";
     $("#trainingLaunchTitle").textContent = ppo
-      ? fresh ? "New V8 run" : upgrade ? "Upgrade to V8" : "Continue V8 training"
+      ? warm ? "Warm start V8" : fresh ? "New V8 run" : upgrade ? "Upgrade to V8" : "Continue V8 training"
       : act
       ? fresh ? "New campaign" : "Continue campaign"
       : fresh ? "New simulator run" : "Continue training";
     const summary = $("#trainingSummary");
     if (ppo) {
-      summary.textContent = fresh
+      summary.textContent = warm
+        ? `Copy the policy from update ${fmt(t.update)}. Reset the optimizer and value predictions, then start at update 1.`
+        : fresh
         ? "Start a V8 policy with new weights. It learns to predict HP loss and enemy defeats after each combat action."
         : upgrade
         ? `Keep the weights and optimizer history from update ${fmt(t.update)}. After the first save, this run can only continue in V8.`
@@ -241,6 +261,10 @@ const simulator = {
     const settings = act && fresh && !!t.schedule;
     show("#ppoSettings", ppo);
     if (ppo) {
+      const environment = $("#ppoEnvironment");
+      show("#ppoEnvironmentLabel", typeof t.mixed === "boolean");
+      environment.disabled = !fresh || warm;
+      environment.value = (fresh ? typeof t.mixed === "boolean" : t.mixed) ? "mixed" : "original";
       $("#ppoExtended").checked = fresh || t.extended;
       $("#ppoRelicBonus").checked = !fresh && t.relic_bonus;
     }
@@ -276,9 +300,16 @@ const simulator = {
       const preview = (ppo || (act && t.schedule)) && input.validity.valid;
       show("#trainingPreview", preview);
       if (ppo) {
-        const { extended } = this.trainingOptions();
-        $("#ppoRelicBonus").disabled = !extended;
-        if (!extended) $("#ppoRelicBonus").checked = false;
+        const mixed = usesMixedTraining(this.launch);
+        show("#ppoOriginalSettings", !mixed);
+        $("#ppoExtended").disabled = mixed;
+        if (mixed) $("#ppoExtended").checked = true;
+        const extended = $("#ppoExtended").checked;
+        $("#ppoRelicBonus").disabled = mixed || !extended;
+        if (mixed || !extended) $("#ppoRelicBonus").checked = false;
+        $("#ppoEnvironmentNote").textContent = mixed
+          ? `One prior run with varied rewards. ${mixedSchedule}. No targeted revisits or relic bonus.`
+          : "Zero prior runs. Overgrowth only, with repeated introductory card rewards.";
         if (preview) $("#trainingPreview").textContent = ppoBudget(t, start, target, extended);
         return;
       }
@@ -310,22 +341,26 @@ const simulator = {
     $("#actCurriculum").onchange = input.oninput;
     $("#actHybrid").onchange = input.oninput;
     $("#ppoExtended").onchange = input.oninput;
+    $("#ppoEnvironment").onchange = input.oninput;
     $("#actSize").onchange = input.oninput;
     $("#add400").onclick = () => {
       input.value = 400;
       input.oninput();
     };
     input.oninput();
-    $("#confirmTraining").textContent = upgrade ? "Upgrade and train"
+    $("#confirmTraining").textContent = warm ? "Start new run from policy" : upgrade ? "Upgrade and train"
       : replacing ? "Start new run" : fresh ? "Start training" : "Continue training";
     $("#trainingLaunch").showModal();
     this.updateLaunch();
   },
   trainingOptions() {
-    const { training, fresh, kind } = this.launch;
+    const { training, fresh, kind, warm } = this.launch;
     if (kind === "ppo") {
+      const mixed = usesMixedTraining(this.launch);
       const options = { fresh, kind, updates: $("#trainingGenerations").valueAsNumber,
-        ...ppoSettings(training, $("#ppoExtended").checked, $("#ppoRelicBonus").checked) };
+        ...ppoSettings(training, mixed || $("#ppoExtended").checked, !mixed && $("#ppoRelicBonus").checked) };
+      if (fresh && mixed) Object.assign(options, { mixed: true, attention: true });
+      if (warm) options.warm = true;
       // A true action flag selects V8 for fresh runs or migrates an older policy once.
       if (fresh || !training.action) options.action = true;
       return options;
@@ -352,7 +387,7 @@ const simulator = {
       !t ||
       (kind === "ppo" && (t.blocked || !canTrainV8(t, fresh) || t.extended !== training.extended ||
         t.relic_bonus !== training.relic_bonus || t.attention !== training.attention || t.context !== training.context ||
-        t.combat !== training.combat || t.action !== training.action ||
+        t.combat !== training.combat || t.action !== training.action || t.mixed !== training.mixed ||
         t.assessments.length !== training.assessments.length ||
         t.campaign_assessments?.length !== training.campaign_assessments?.length)) ||
       t.run_id !== training.run_id ||
@@ -1170,7 +1205,7 @@ const livePlay = {
     const chosen = rows[index];
     $("#liveBoardTitle").textContent = ppo ? "V8 checkpoints" : "Top champions";
     $("#liveBoardNote").textContent = ppo
-      ? "Act 1 evaluations on unseen maps, newest first. Only valid games count toward wins."
+      ? "Act 1 evaluations use original Overgrowth rewards on unseen maps. Only valid games count toward wins."
       : "Up to 10 distinct models across " + fmt(t.history.length) +
       (t.history.length === 1 ? " generation" : " generations") + " in this run. " +
       (t.selective
@@ -1481,6 +1516,8 @@ function ppoCampaignResults(t) {
   show("#ppoCampaignPanel", t.extended || pending || last);
   if (!t.extended && !pending && !last) return;
   $("#ppoCampaignInterval").textContent = t.campaign_interval;
+  $("#ppoCampaignAreaNote").textContent = t.mixed
+    ? "The 100 games alternate between Overgrowth and Underdocks with returning-player rewards." : "";
   show("#ppoCampaignScores", !!last);
   $("#ppoCampaignEvaluation").textContent = pending ? "Pending at update " + t.update
     : last ? (last.valid ? pct(last.victories / last.valid) + " wins" : "No valid games") + " at update " + last.update
@@ -1620,8 +1657,9 @@ function ppoHoldouts(t) {
     const count = last?.valid ? last[field] + " / " + last.valid : "No valid games";
     const note = last ? `${count} · ${last.invalid} invalid · Update ${last.update}`
       : field !== "wins" && !t.extended ? "Requires expanded training" : "Awaiting evaluation";
+    const environment = field === "wins" ? "Original Overgrowth" : "Returning · both areas";
     row.append(actNode("span", label), spark, actNode("strong", last?.valid ? pct(last[field] / last.valid) : "—"),
-      actNode("small", note));
+      actNode("small", t.mixed ? environment + " · " + note : note));
     return row;
   }));
 }
@@ -1637,11 +1675,28 @@ function ppoTotals(rows) {
   return totals;
 }
 
-function ppoBreakdown(history) {
+function ppoAreas(rows, campaign) {
+  const visible = rows.every((row) => row.areas);
+  show("#ppoAreaPanel", visible);
+  if (!visible) return;
+  const summarize = (samples) => ["overgrowth", "underdocks"].map((area) => {
+    const sum = (field) => samples.reduce((n, row) => n + row.areas[area][field], 0);
+    const valid = sum("valid");
+    return [title(area), fmt(valid), valid ? pct(sum("clears") / valid) : "—",
+      fmt(sum("act3")), fmt(sum("victories")), fmt(sum("invalid"))];
+  });
+  renderRows("#ppoTrainingAreas", summarize(rows));
+  $("#ppoCampaignAreaLabel").textContent = campaign?.areas
+    ? "Full campaign evaluation · Update " + fmt(campaign.update) : "Awaiting full campaign evaluation";
+  renderRows("#ppoCampaignAreas", campaign?.areas ? summarize([campaign]) : []);
+}
+
+function ppoBreakdown(history, campaign) {
   const choice = $("#ppoWindow").value || "100";
   const width = choice === "all" ? history.length : Number(choice);
   const rows = history.slice(-width);
   const now = ppoTotals(rows);
+  ppoAreas(rows, campaign);
   const before = history.length >= width * 2 ? ppoTotals(history.slice(-2 * width, -width)) : null;
   const range = rows[0].update === rows.at(-1).update ? "Update " + rows[0].update
     : `Updates ${rows[0].update}–${rows.at(-1).update}`;
@@ -1910,14 +1965,17 @@ const ppoView = {
       t.extended ? "Expanded training with 500 new maps" +
       (t.context ? " and up to 16 later-act revisits" : "") : "Original training on 20 maps";
     const reward = t.relic_bonus ? "Experimental relic bonus on" : "Outcome rewards only";
+    const environment = t.mixed ? `Returning player · ${mixedSchedule}`
+      : `Original Overgrowth · ${t.games_per_update} campaigns per update · ${schedule}`;
     $("#ppoConfig").textContent = t.update || running
-      ? `${ppoModel(t)} · ${t.games_per_update} campaigns per update · ${schedule} · ${reward}.`
+      ? `${ppoModel(t)} · ${environment} · ${reward}.`
       : `V8 action outcomes · ${t.games_per_update} campaigns per update. Live Play can launch a saved update.`;
+    if (t.source) $("#ppoConfig").textContent += ` Warm start from update ${fmt(t.source.update)}.`;
     if (t.v8_backend === "cuda") $("#ppoConfig").textContent += " V8 learning uses CUDA (experimental).";
     ppoTiming(t);
     // Saved rows are immutable. Keep the selected chart point during progress polls.
     const key = [t.run_id, t.update, t.assessments.length, t.campaign_assessments?.length,
-      t.extended, t.action, t.baseline_probe?.update].join(":");
+      t.extended, t.action, t.mixed, t.baseline_probe?.update].join(":");
     if (this.historyKey === key) return;
     this.historyKey = key;
     const latest = t.history.at(-1);
@@ -1929,7 +1987,7 @@ const ppoView = {
     const reports = Number.isFinite(latest.boss2);
     show("#ppoReport", reports);
     $("#ppoWindow").onchange = () => {
-      ppoBreakdown(t.history);
+      ppoBreakdown(t.history, t.campaign_assessments.at(-1));
       if (reports) ppoReport.load(t);
     };
     $("#ppoWindow").onchange();
@@ -1973,7 +2031,7 @@ const ppoView = {
       : ppoAssessmentDue(t) ? "Pending at update " + t.update
       : "Next at update " + (Math.floor(t.update / t.interval) + 1) * t.interval;
     $("#ppoEvaluationNote").textContent = `Every ${t.interval} updates, the frozen policy plays the same 50 unseen maps. ` +
-      "Only valid games count. Evaluation results never affect training.";
+      "This test uses the original Overgrowth setup with zero prior runs. Only valid games count. Evaluation results never affect training.";
     renderRows("#ppoAssessments", t.assessments.slice().reverse().map((s) => [
       s.update, s.wins + " / " + s.valid, s.bosses, s.floor, s.kills, s.invalid,
     ]));
@@ -2251,6 +2309,7 @@ document.addEventListener("DOMContentLoaded", () => {
     simulator.openLaunch(t.update === 0, "ppo");
   };
   $("#newPpo").onclick = () => simulator.openLaunch(true, "ppo");
+  $("#warmPpo").onclick = () => simulator.openLaunch(true, "ppo", true);
   $("#ppoDecisionOptions").replaceChildren(...ppoChoices.map(([name, key]) => {
     const option = actNode("option", name);
     option.value = key;

@@ -61,10 +61,11 @@ separate from measured results.
 
 ## Learning boundary
 
-- V8 dashboard training still uses zero prior runs and Overgrowth.
-  The [returning-player and Underdocks options](README.md#frozen-ppo-evaluation)
-  apply only to independent frozen evaluation. Keep those results,
-  historical training assessments and [live trials](notes/plan.md#live-v8-audit)
+- [Mixed V8 training](README.md#ppo-training) uses one prior run and equal
+  Overgrowth and Underdocks slots. Preserve the original zero-run environment
+  on resume. Keep the introductory Act 1 panel, mixed campaign panel,
+  [independent frozen evaluations](README.md#frozen-ppo-evaluation)
+  and [live trials](notes/plan.md#live-v8-audit)
   separate. Matching action encodings alone cannot establish game parity.
 
 - Objective: [Ironclad campaign through the Act 3 boss](README.md#three-act-training).

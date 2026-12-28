@@ -48,6 +48,7 @@ def measure(root, state, schedules, *, expected=None):
 def frozen_panels(directory, batches):
     run, state, history, _ = ppo_checkpoint.Checkpoints(directory).load()
     _require(history and history[-1].get("extended"), "Expected expanded training")
+    _require(not history[-1].get("mixed"), "This single-host benchmark requires an original V8 run")
     # Replay recent training panels with the same frozen actor throughout.
     _require(len(history) >= batches, "Insufficient training history")
     schedules = [[ppo_checkpoint.schedule(run, n, retry, history=history[:n-1], context=True, combat=True, action=True)

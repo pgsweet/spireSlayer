@@ -19,10 +19,12 @@ from tests.check_divine_catalog import RUNS
 
 def _collect(root, run, state, history):
     n = len(history) + 1
-    options = dict(history=history, context=True, combat=True, action=True)
+    mixed = history[-1].get("mixed", False)
+    options = dict(history=history, context=True, combat=True, action=True, mixed=mixed)
     batches = [store.schedule(run, n, i, **options) for i in range(act_worker.PPO_RESERVES + 1)]
     start = perf_counter()
-    with act_worker.prepared(root, campaign=True) as lanes, ppo_profile.collect() as profile:
+    pool = act_worker.prepared_mixed(root) if mixed else act_worker.prepared(root, campaign=True)
+    with pool as lanes, ppo_profile.collect() as profile:
         setup = perf_counter() - start
         rows = act_worker.run_rollouts(lanes, state.actor, batches[0], lambda *_: None, Event(),
                                        reserves=batches[1:], critic=state.critic)

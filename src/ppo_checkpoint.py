@@ -4,6 +4,7 @@ from contextlib import closing, contextmanager
 from hashlib import sha256
 import json
 import math
+import re
 import sqlite3
 
 from . import act_worker, behavior_probe, measurements
@@ -15,7 +16,7 @@ from tests.check_divine_catalog import BUILD
 from tests.check_linked_build import (ACT_PIN, CAMPAIGN_PIN, PRE_ACTION_CAMPAIGN, PRE_COMBAT_CAMPAIGN,
                                       PRE_CONTEXT_ACT, PRE_CONTEXT_CAMPAIGN,
                                       PRE_ENCOUNTERS_CAMPAIGN, PRE_FAST_ACT, PRE_FAST_CAMPAIGN, PRE_GROUP_CAMPAIGN,
-                                      PRE_PROFILE_CAMPAIGN)
+                                      PRE_PROFILE_CAMPAIGN, RETURNING_HOSTS)
 
 LIMIT = 2500
 REPEATS = 2
@@ -27,6 +28,7 @@ CAMPAIGN_DRAW = 72001
 WINDOW = 25
 REVISITS = 10
 METRICS = ("policy_loss", "value_loss", "entropy", "kl", "decisions")
+MIXED_SCHEMA = 13
 
 
 def _json(value):
@@ -39,8 +41,25 @@ _CONTEXT_HOSTS = (PRE_COMBAT_CAMPAIGN, *_COMBAT_HOSTS)
 _EVALUATORS = {PRE_CONTEXT_CAMPAIGN: PRE_CONTEXT_ACT, **dict.fromkeys(_CONTEXT_HOSTS, ACT_PIN)}
 
 
+def _check_source(run, source):
+    if source is not None:
+        _require(isinstance(source, dict) and source.keys() == {"run_id", "update", "actor_sha256"}
+                 and type(source["run_id"]) is int and 0 < source["run_id"] < 2**52 and source["run_id"] != run
+                 and type(source["update"]) is int and 1 <= source["update"] <= LIMIT
+                 and isinstance(source["actor_sha256"], str) and re.fullmatch("[0-9a-f]{64}", source["actor_sha256"]),
+                 "Invalid mixed PPO source")
+
+
+def _check_active_source(db, source):
+    """An empty comparison store can import a separate learner. A live store must still match."""
+    active = db.execute("SELECT run,n,fingerprint FROM learners LEFT JOIN batches USING(run,n) "
+                        "ORDER BY learners.id DESC LIMIT 1").fetchone()
+    _require(active is None or active == (source["run_id"], source["update"], bytes.fromhex(source["actor_sha256"])),
+             "Stale PPO warm start")
+
+
 def _spec(campaign=CAMPAIGN_PIN, *, extended=False, relic_bonus=False, overflow=False, attention=False,
-          context=False, combat=False, action=False):
+          context=False, combat=False, action=False, mixed=False, source=None):
     spec = dict(schema=1, learning=ppo.VERSION, policy=act_policy.MENU_VERSION, build=BUILD,
                 campaign=campaign, evaluation=_EVALUATORS.get(campaign, PRE_FAST_ACT),
                 reward="campaign-progress-v1",
@@ -74,11 +93,22 @@ def _spec(campaign=CAMPAIGN_PIN, *, extended=False, relic_bonus=False, overflow=
             spec.update(schema=12 if extended else 11, learning=ppo.TURN_VERSION)
         if extended:
             spec.update(schedule=practice_maps.ACTION_VERSION, pool=act_worker.ACTION_POOL)
+    if mixed:
+        _require(action and extended and not relic_bonus and campaign == CAMPAIGN_PIN, "Invalid mixed PPO settings")
+        # Keep the common base pin, and bind both derived builds in slot order.
+        # Act 1 assessments retain their historical pin and player history.
+        spec.update(schema=MIXED_SCHEMA, schedule="uniform-mixed-v1", revisits=0, window=0,
+                    prior_runs=1, slot_order=act_worker.MIXED_AREAS, area_hosts=RETURNING_HOSTS, source=source)
     return _json(spec)
 
 
-def _specs(attention=False, context=False, combat=False, action=False):
+def _specs(attention=False, context=False, combat=False, action=False, *, mixed=False, source=None):
     """Canonical checkpoint specs keyed by the recording host and training options."""
+    if mixed:
+        return {(CAMPAIGN_PIN, True, False, overflow):
+                _spec(extended=True, overflow=overflow, attention=attention, context=context,
+                      combat=combat, action=action, mixed=True, source=source)
+                for overflow in (False, True)}
     if attention:
         hosts = _ACTION_HOSTS if action else _COMBAT_HOSTS if combat else _CONTEXT_HOSTS if context else _EVALUATORS
         return {(host, expanded, bonus, overflow):
@@ -101,9 +131,16 @@ def _saved_spec(db, run, n):
     """Validate the active learner under the write transaction before updating it."""
     row = db.execute("SELECT spec FROM learners WHERE run=? AND n=? AND id=(SELECT max(id) FROM learners)",
                      (run, n)).fetchone()
-    formats = (_specs(), _specs(True), _specs(True, True), _specs(True, True, True), _specs(True, True, True, True))
-    _require(row and any(row[0] in specs.values() for specs in formats),
-             "Stale PPO checkpoint")
+    _require(row, "Stale PPO checkpoint")
+    saved = json.loads(row[0], object_pairs_hook=unique_fields)
+    _require(isinstance(saved, dict), "Stale PPO checkpoint")
+    if saved.get("schema") == MIXED_SCHEMA:
+        source = saved.get("source")
+        _check_source(run, source)
+        formats = (_specs(True, True, True, True, mixed=True, source=source),)
+    else:
+        formats = (_specs(), _specs(True), _specs(True, True), _specs(True, True, True), _specs(True, True, True, True))
+    _require(any(row[0] in specs.values() for specs in formats), "Stale PPO checkpoint")
     return row[0]
 
 
@@ -136,11 +173,13 @@ def _practice(run, n, retry, history, context, combat, action):
     return _maps(run, n, retry, history)
 
 
-def schedule(run, n, retry, *, history=None, context=False, combat=False, action=False):
+def schedule(run, n, retry, *, history=None, context=False, combat=False, action=False, mixed=False):
     """A distinct action stream per slot and attempt, preserving all historical draws."""
     limit = RETRIES if history is None else act_worker.PPO_RESERVES
     _require(type(run) is int and 0 < run < 2**52 and type(n) is int and 1 <= n <= LIMIT
              and type(retry) is int and 0 <= retry <= limit, "Invalid PPO schedule")
+    _require(type(mixed) is bool and (not mixed or (action is True and history is not None and len(history) == n - 1)),
+             "Invalid mixed PPO schedule")
     if retry <= RETRIES:
         offset = ((n - 1) * (1 + RETRIES) + retry) * GAMES
         start = 1_000_000 + run % (2**32 - 1_000_000 - LIMIT * (1 + RETRIES) * GAMES)
@@ -150,16 +189,21 @@ def schedule(run, n, retry, *, history=None, context=False, combat=False, action
         extra = act_worker.PPO_RESERVES - RETRIES
         offset = ((n - 1) * extra + retry - RETRIES - 1) * GAMES
         start = 100_000 + run % (900_000 - LIMIT * extra * GAMES)
-    seeds = (act_worker.TRAINING_POOL * REPEATS if history is None
-             else _practice(run, n, retry, history, context, combat, action)[0])
+    if mixed:
+        # Draw one permutation for all slots and reserves. History-dependent
+        # revisits would break the pairing between fresh and transferred actors.
+        seeds = practice_maps._action_order(run, n)[retry * GAMES:(retry + 1) * GAMES]
+    else:
+        seeds = (act_worker.TRAINING_POOL * REPEATS if history is None
+                 else _practice(run, n, retry, history, context, combat, action)[0])
     return [(seed, start + offset + i) for i, seed in enumerate(seeds)]
 
 
-def validate_batch(run, n, retry, cases, *, history=None, context=False, combat=False, action=False):
+def validate_batch(run, n, retry, cases, *, history=None, context=False, combat=False, action=False, mixed=False):
     _require(len(cases) == GAMES, "Incomplete PPO batch")
-    final = schedule(run, n, retry, history=history, context=context, combat=combat, action=action)
-    rounds = ([schedule(run, n, i, history=history, context=context, combat=combat, action=action) for i in range(retry)]
-              if history is not None else [])
+    options = dict(history=history, context=context, combat=combat, action=action, mixed=mixed)
+    final = schedule(run, n, retry, **options)
+    rounds = [schedule(run, n, i, **options) for i in range(retry)] if history is not None else []
     rounds.append(final)
     attempts = []
     for i, case in enumerate(cases):
@@ -171,12 +215,28 @@ def validate_batch(run, n, retry, cases, *, history=None, context=False, combat=
         attempts.append(choices.index(pair))
     _require(max(attempts) == len(rounds) - 1, "Inconsistent PPO retry count")
     if history is not None:
-        width = _practice(run, n, 0, history, context, combat, action)[1]
+        width = 0 if mixed else _practice(run, n, 0, history, context, combat, action)[1]
         return dict(curriculum=attempts[:width].count(0), replacements=sum(attempts))
 
 
+def _campaign_counts(rows):
+    valid = [case for case in rows if case["outcome"] != "invalid"]
+    return dict(valid=len(valid), invalid=len(rows) - len(valid),
+                clears=sum(c["acts"][0]["cleared"] for c in valid),
+                act3=sum(len(c["acts"]) == 3 for c in valid),
+                victories=sum(c["outcome"] == "victory" for c in valid))
+
+
+def _areas(rows):
+    # Slice before filtering invalid campaigns so the original area is preserved.
+    width = len(act_worker.MIXED_AREAS)
+    groups = (rows[i::width] for i in range(width))
+    return {name: dict(games=len(group), **_campaign_counts(group))
+            for name, group in zip(act_worker.MIXED_AREAS, groups, strict=True)}
+
+
 def summary(n, retry, cases, metrics, plan=None, *, attention=False, context=False, combat=False,
-            action=False, decisions=None, baseline=None):
+            action=False, decisions=None, baseline=None, mixed=False, source=None):
     """Results describe the frozen collector, before this update's optimizer step."""
     steps = sum(c["steps"] for c in cases)
     expected = set(METRICS) | ({"outcome_loss"} if attention else set())
@@ -204,6 +264,7 @@ def summary(n, retry, cases, metrics, plan=None, *, attention=False, context=Fal
     if all("metrics" in c for c in cases):
         offers = {k: sum(c["metrics"][k] for c in cases) for k in ("relic_offered", "relic_skipped")}
     return dict(update=n, games=len(cases), steps=steps, retries=retry, _late=late, **offers,
+                **(dict(mixed=True, source=source, areas=_areas(cases)) if mixed else {}),
                 **practice_maps.summary(cases), **({"context": True} if context else {}),
                 **({"combat": True, "behavior": decisions} if combat else {}),
                 **({"action": True} if action else {}),
@@ -215,32 +276,27 @@ def summary(n, retry, cases, metrics, plan=None, *, attention=False, context=Fal
                 victories=sum(c["outcome"] == "victory" for c in cases), **metrics, **(plan or {}))
 
 
-def campaign_summary(n, rows, *, combat=False):
+def campaign_summary(n, rows, *, combat=False, mixed=False):
     panel = act_worker.COMBAT_HOLDOUTS if combat else act_worker.PPO_HOLDOUTS
     _require(isinstance(rows, list) and len(rows) == len(panel),
              "Incomplete campaign assessment")
-    valid = []
     for case, seed in zip(rows, panel, strict=True):
         _require(isinstance(case, dict) and case.get("seed") == seed, "Unexpected campaign assessment seed")
         if case == dict(seed=seed, outcome="invalid"):
             continue
         act_worker.validate_case(case, ppo_eval=True)
         _require(case["network"] == 0 and case["draw"] == CAMPAIGN_DRAW, "Wrong campaign assessment draw")
-        valid.append(case)
-    return dict(update=n, valid=len(valid), invalid=len(rows) - len(valid),
-                clears=sum(c["acts"][0]["cleared"] for c in valid),
-                act3=sum(len(c["acts"]) == 3 for c in valid),
-                victories=sum(c["outcome"] == "victory" for c in valid))
+    return dict(update=n, **_campaign_counts(rows), **(dict(mixed=True, areas=_areas(rows)) if mixed else {}))
 
 
-def _assessment(n, rows, *, full=False, combat=False, action=False):
+def _assessment(n, rows, *, full=False, combat=False, action=False, mixed=False):
     if action:
         _require(isinstance(rows, dict) and rows.keys() == {"probe", "results"}, "Missing combat probe")
         behavior_probe.validate(rows["probe"])
-        return dict(_assessment(n, rows["results"], full=full, combat=True), probe=rows["probe"])
+        return dict(_assessment(n, rows["results"], full=full, combat=True, mixed=mixed), probe=rows["probe"])
     if full:
         _require(isinstance(rows, dict) and rows.keys() == {"act1", "campaign"}, "Missing campaign panel")
-        campaign = campaign_summary(n, rows["campaign"], combat=combat)
+        campaign = campaign_summary(n, rows["campaign"], combat=combat, mixed=mixed)
         valid = [case for case in rows["campaign"] if case["outcome"] != "invalid"]
         report = ppo_inventory.combine([ppo_inventory.summarize(valid)])
         return dict(_assessment(n, rows["act1"]), campaign=campaign, _inventory=report)
@@ -265,7 +321,7 @@ class Checkpoints:
         return db
 
     def save(self, run, n, state, retry, cases, metrics, *, history=None, relic_bonus=False, pickups=0,
-             upgrade=False, decisions=None, baseline=None):
+             upgrade=False, decisions=None, baseline=None, mixed=False, source=None):
         action = isinstance(state.actor, act_policy.ActionPolicy)
         _require(not action or state.turn is not None, "Missing V8 turn projection")
         _require((baseline is not None) == (action and upgrade), "Missing or unexpected V8 baseline")
@@ -273,7 +329,10 @@ class Checkpoints:
         attention = isinstance(state.actor, act_policy.AttentionPolicy)
         context = isinstance(state.actor, act_policy.ContextPolicy)
         _require(type(upgrade) is bool and (not upgrade or (context and n > 1)), "Invalid PPO upgrade")
-        counts = validate_batch(run, n, retry, cases, history=history, context=context, combat=combat, action=action)
+        _require((mixed or source is None) and not (mixed and (upgrade or relic_bonus)), "Invalid mixed PPO settings")
+        _check_source(run, source)
+        counts = validate_batch(run, n, retry, cases, history=history, context=context, combat=combat, action=action,
+                                mixed=mixed)
         extended = history is not None
         _require(type(relic_bonus) is bool and (extended or not relic_bonus)
                  and type(pickups) is int and 0 <= pickups <= metrics["decisions"], "Invalid PPO options")
@@ -287,10 +346,12 @@ class Checkpoints:
             record["decisions"] = decisions
         if baseline is not None:
             record["baseline"] = baseline
+        if mixed:
+            record.update(mixed=True, source=source)
         stats = summary(n, retry, cases, metrics, record["plan"], attention=attention, context=context,
-                        combat=combat, decisions=decisions, action=action, baseline=baseline)
+                        combat=combat, decisions=decisions, action=action, baseline=baseline, mixed=mixed, source=source)
         spec = _spec(extended=extended, relic_bonus=relic_bonus, overflow=retry > RETRIES,
-                     attention=attention, context=context, combat=combat, action=action)
+                     attention=attention, context=context, combat=combat, action=action, mixed=mixed, source=source)
         raw = _json(record)
         payload = ppo.pack(state)
         actor = act_policy.pack(state.actor)
@@ -305,13 +366,15 @@ class Checkpoints:
                        "assessment TEXT, assessment_digest BLOB, PRIMARY KEY(run,n))")
             data = (n, spec, payload, _digest(run, n, spec, "", payload), run)
             if n == 1:
+                if source is not None:
+                    _check_active_source(db, source)
                 db.execute("INSERT INTO learners(n,spec,state,digest,run) VALUES (?,?,?,?,?)", data)
             else:
                 previous = _saved_spec(db, run, n - 1)
                 previous_version = act_policy.version(state.actor) - int(upgrade)
                 formats = _specs(attention, previous_version >= act_policy.CONTEXT_VERSION,
                                  previous_version >= act_policy.COMBAT_VERSION,
-                                 previous_version == act_policy.ACTION_VERSION)
+                                 previous_version == act_policy.ACTION_VERSION, mixed=mixed, source=source)
                 _require(previous in formats.values(), "Cannot change PPO model on resume")
                 changed = db.execute("UPDATE learners SET n=?, spec=?, state=?, digest=? WHERE run=? AND n=? AND spec=?",
                                      (*data, n - 1, previous))
@@ -328,7 +391,7 @@ class Checkpoints:
             saved = json.loads(spec)
             full = "campaign_interval" in saved and n % CAMPAIGN_INTERVAL == 0
             stats = _assessment(n, rows, full=full, combat=saved["policy"] >= act_policy.COMBAT_VERSION,
-                                action=saved["policy"] == act_policy.ACTION_VERSION)
+                                action=saved["policy"] == act_policy.ACTION_VERSION, mixed=saved["schema"] == MIXED_SCHEMA)
             # A pending panel can outlive an upgrade. Bind the actual evaluation
             # hosts to the report without rewriting the original collector spec.
             if saved["evaluation"] != ACT_PIN or (full and saved["campaign"] != CAMPAIGN_PIN):
@@ -391,11 +454,16 @@ class Checkpoints:
             specs = _specs(attention)
             v6 = _specs(True, True) if context else specs
             v7 = _specs(True, True, True) if combat else v6
-            current = _specs(True, True, True, True) if action else v7
+            saved = json.loads(spec, object_pairs_hook=unique_fields)
+            _require(isinstance(saved, dict), "Invalid PPO state")
+            mixed = saved.get("schema") == MIXED_SCHEMA
+            source = saved.get("source")
+            _check_source(run, source)
+            current = _specs(True, True, True, True, mixed=mixed, source=source) if action else v7
             _require(spec in current.values() and digest == _digest(run, last, spec, "", payload), "Invalid PPO state")
             state = ppo.unpack(payload)
             if action:
-                _require((state.turn is not None) == (json.loads(spec)["learning"] == ppo.TURN_VERSION),
+                _require((state.turn is not None) == (saved["learning"] == ppo.TURN_VERSION),
                          "Inconsistent V8 turn projection")
             history, assessments = [], []
             records = db.execute("SELECT n,record,actor,fingerprint,digest,assessment,assessment_digest "
@@ -414,6 +482,12 @@ class Checkpoints:
                 default = act_policy.ATTENTION_VERSION if attention else act_policy.MENU_VERSION
                 version = record.get("policy", default)
                 immediate = version == act_policy.ACTION_VERSION
+                if mixed:
+                    _check_source(run, record.get("source"))
+                    _require(immediate and record.get("mixed") is True and "source" in record
+                             and record["source"] == source, "Invalid mixed PPO history")
+                else:
+                    _require("mixed" not in record and "source" not in record, "Unexpected mixed PPO history")
                 tactical = immediate or version == act_policy.COMBAT_VERSION
                 _require(type(version) is int and (not detailed or version in
                          (act_policy.CONTEXT_VERSION, act_policy.COMBAT_VERSION, act_policy.ACTION_VERSION))
@@ -446,12 +520,12 @@ class Checkpoints:
                          "Invalid PPO history")
                 cases = record["cases"]
                 counts = validate_batch(run, n, retry, cases, history=history if extended else None,
-                                        context=detailed, combat=tactical, action=immediate)
+                                        context=detailed, combat=tactical, action=immediate, mixed=mixed)
                 if extended:
                     _require(counts.items() <= plan.items(), "Mismatched PPO curriculum counts")
                 history.append(summary(n, retry, cases, record["metrics"], plan, attention=attention, context=detailed,
                                        combat=tactical, decisions=record.get("decisions"), action=immediate,
-                                       baseline=record.get("baseline")))
+                                       baseline=record.get("baseline"), mixed=mixed, source=source))
                 if n == last:
                     _require(batch_spec == spec and sha256(act_policy.pack(state.actor)).digest() == fingerprint,
                              "Changed PPO actor or host")
@@ -467,7 +541,7 @@ class Checkpoints:
                                          for host, evaluator in _EVALUATORS.items()),
                                  "Invalid resumed assessment host")
                         rows = rows["rows"]
-                    assessments.append(_assessment(n, rows, full=full, combat=tactical, action=immediate))
+                    assessments.append(_assessment(n, rows, full=full, combat=tactical, action=immediate, mixed=mixed))
                 else:
                     _require(check is None and (n == last or frozen is None), "Missing PPO assessment")
             _require(len(history) == last, "Incomplete PPO history")

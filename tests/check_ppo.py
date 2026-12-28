@@ -34,6 +34,7 @@ def replay(root, run, directory, draws, *, extended=None):
             source.backup(target)
         saved, state, history, _ = copy.load()
     _require(run == saved and state is not None, "Wrong PPO run")
+    _require(not history[-1].get("mixed"), "Single-host draw replay requires an original PPO run")
     n = len(history) + 1
     if extended is None:
         extended = history[-1].get("extended", False)
@@ -70,6 +71,7 @@ def compare_bonus(root, run, directory, updates):
                 with closing(sqlite3.connect(store.Checkpoints(folder).path)) as db:
                     source.backup(db)
                 job = PPOTraining(Runs(folder), (root,))
+                _require(not job.mixed, "Mixed training excludes the relic bonus")
                 _require(job.run_id == run and job.state and not job._due()
                          and job.update + updates <= store.LIMIT, "Expected a complete resumable PPO update")
                 job.extended, job.relic_bonus = True, name == "bonus"

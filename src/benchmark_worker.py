@@ -115,8 +115,10 @@ def _restrict(root, scratch):
         raise RuntimeError("Unexpected simulator directory permissions")
 
 
-def _child(root, directory, scratch, *, act=False, pooled=False, campaign=False, returning_area=None):
+def _child(root, directory, scratch, *, act=False, pooled=False, campaign=False, returning_area=None, mixed=False):
     _restrict(root, scratch)
+    if mixed and returning_area not in _MIXED_POOLS:
+        raise ValueError("Missing mixed training area")
     if returning_area and not (act and pooled and campaign):
         raise ValueError("Returning player requires a campaign pool")
     verify_sources(directory, act=act, campaign=campaign, returning_area=returning_area)
@@ -131,7 +133,8 @@ def _child(root, directory, scratch, *, act=False, pooled=False, campaign=False,
                 print(json.dumps(frozen_request(call, request), allow_nan=False), flush=True)
             return
         if pooled:
-            from src.act_worker import HOLDOUTS, PPO_TEST, EvaluationFailure, _trial as act_trial, read_request
+            from src.act_worker import (HOLDOUTS, PPO_TEST, EvaluationFailure, _trial as act_trial, read_request,
+                                        validate_mixed_request)
             from src.campaign import profiled_request, training_request
             from src.training import rollout
             from tests.check_act_pilot import play
@@ -141,7 +144,9 @@ def _child(root, directory, scratch, *, act=False, pooled=False, campaign=False,
                     request = read_request(sys.stdin.buffer, allow_practice=campaign, previous=previous)
                 if request is None:
                     return
-                if returning_area and (len(request) != 7 or request[5] != PPO_TEST):
+                if mixed:
+                    validate_mixed_request(request)
+                elif returning_area and (len(request) != 7 or request[5] != PPO_TEST):
                     raise ValueError("Returning player requires independent evaluation")
                 try:
                     if not campaign:
@@ -204,10 +209,13 @@ def _host_digest(directory):
 
 
 _AREA_POOLS = {"overgrowth": "--returning-player-pool", "underdocks": "--underdocks-pool"}
+_MIXED_POOLS = {"overgrowth": "--mixed-overgrowth-pool", "underdocks": "--mixed-underdocks-pool"}
 
 
 @contextmanager
-def _lane(root, directory, *, act=False, pooled=False, campaign=False, returning_area=None):
+def _lane(root, directory, *, act=False, pooled=False, campaign=False, returning_area=None, mixed=False):
+    if mixed and returning_area not in _MIXED_POOLS:
+        raise ValueError("Missing mixed training area")
     with TemporaryDirectory(dir=RUNS, prefix="profiles-") as scratch:
         subprocess.run([str(Path(os.environ["SystemRoot"]) / "System32/icacls.exe"),
                         scratch, "/setintegritylevel", "(OI)(CI)L"], check=True,
@@ -217,7 +225,7 @@ def _lane(root, directory, *, act=False, pooled=False, campaign=False, returning
         if returning_area:
             if not (act and pooled and campaign):
                 raise ValueError("Returning player requires a campaign pool")
-            command.append(_AREA_POOLS[returning_area])
+            command.append((_MIXED_POOLS if mixed else _AREA_POOLS)[returning_area])
         elif campaign:
             command.append("--campaign-pool" if pooled else "--campaign")
         elif act:
@@ -359,10 +367,12 @@ def run_population(runtime, population, draws, progress, cancelled):
 
 if __name__ == "__main__":
     mode = sys.argv[4:]
-    area = next((name for name, flag in _AREA_POOLS.items() if mode == [flag]), None)
+    mixed = len(mode) == 1 and mode[0] in _MIXED_POOLS.values()
+    flags = _MIXED_POOLS if mixed else _AREA_POOLS
+    area = next((name for name, flag in flags.items() if mode == [flag]), None)
     returning = area is not None
     _child(*(Path(arg) for arg in sys.argv[1:4]),
            act=returning or mode in (["--act"], ["--act-pool"], ["--campaign"], ["--campaign-pool"]),
            pooled=returning or mode in (["--act-pool"], ["--campaign-pool"]),
            campaign=returning or mode in (["--campaign"], ["--campaign-pool"]),
-           returning_area=area)
+           returning_area=area, mixed=mixed)

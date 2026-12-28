@@ -2,22 +2,23 @@
 
 ## Start here
 
-**Hold off on both Continue and New V8 run.** The last verified local
-checkpoint is PPO V8 update **1,976** of run `3322684396578780`.
-The dashboard was offline during the documentation review. A read-only
-reload verified the learner, training-only turn projection and assessments.
-Check [current status](#check-the-dashboard) before acting.
+**Use Simulator → PPO V8 → Warm start** from update **1,976** of run
+`3322684396578780` for the first mixed run. Confirm **Start new run from policy**.
+Use **Continue** once the mixed run has saved. Check [current status](#check-the-dashboard)
+before acting. The dashboard was offline during the isolated pilot.
 
-Training still starts every campaign in Overgrowth with zero prior runs.
+The original run starts every campaign in Overgrowth with zero prior runs.
 On the same 246 valid independent map pairs, changing the prior run count
 to one cut Act 1 clears from 203 to 71. The [live V8 audit](plan.md#live-v8-audit)
 found four clears in 13 ordinary random games. We have no matched live
 replay proving full simulator parity. See the [controlled results](plan.md#returning-player-evaluation).
 
-The [frozen CLI](../README.md#frozen-ppo-evaluation) supports
-`--returning-player` and `--underdocks` for evaluation only. First
-[preserve the checkpoint](#resume-safely), then follow the
-[proposed training comparison](next-steps.md#before-the-next-training-run).
+The [mixed V8 pilot](plan.md#mixed-v8-training) used disposable stores.
+The dashboard starts its own run with the policy from the current original
+checkpoint and fresh optimizer and value estimates. Each update draws 20
+games per area with one prior run. Use campaign results by area and the
+[frozen CLI](../README.md#frozen-ppo-evaluation) to judge progress.
+The frequent Act 1 panel still uses introductory rewards.
 The overnight test ended with no unfinished run on Profile 2. The game
 and companion exited normally. Profile 1 was untouched.
 
@@ -83,10 +84,11 @@ saved on full updates and report measured percentage gains frequently.
   [Dashboard](http://127.0.0.1:8766/#simulator) on the PC, or the existing
   private [Tailscale route](../README.md#phone-access) on the phone. No
   live game window required. Never send live input or change the game save.
-- Update 1,976 is available **only as the latest learner**.
-  Before resuming or starting a new run, make a separate SQLite backup of
-  the entire PPO database under `runs/`. Verify the copy with
-  `Checkpoints.load()` and `load_actor(3322684396578780, 1976)`.
+- Update 1,976 has a verified full SQLite backup in
+  `runs/ppo-baseline-3322684396578780-u1976/`. SQLite integrity,
+  `Checkpoints.load()` and `load_actor(3322684396578780, 1976)` passed.
+  Optimizer step 349,881. Actor SHA-256
+  `cb290e947eafb847fa8c5bc357e273dbf5a53fe82595bd579b96abf85c4589e9`.
   The next save replaces the latest learner on continuation, or changes
   the active run on a fresh start. An actor export alone cannot restore
   the optimizer. Use `--history` for frozen evaluation of a verified copy.
@@ -101,8 +103,8 @@ saved on full updates and report measured percentage gains frequently.
   `ppo-baseline-3322684396578780-u1000/` for V6 and
   `ppo-baseline-3322684396578780-u500/` for V5.
   The older V4 run `1855907281086845` finished at update 1500.
-  **Simulator → PPO V8 → Continue** accepts additional updates under the
-  original settings. **New V8 run** starts from scratch in that same environment.
+  **Continue** retains the saved player history. **New V8 run** starts
+  from scratch and defaults to returning players in both areas.
   The PPO tab in Live Play only lists V8. Keep all baseline copies separate.
 - V4 update 1492 previously exhausted its three reserve maps. The final
   attempt (`SPIREP239`, draw `4231494953`) hit an unsupported popup in
@@ -216,7 +218,7 @@ completed generation.
 ```powershell
 $s = Invoke-RestMethod http://127.0.0.1:8766/api/benchmarks
 $s.busy
-$s.ppo | Select-Object run_id,status,update,target,action,turn,v8_backend,extended,relic_bonus,blocked,error
+$s.ppo | Select-Object run_id,status,update,target,action,turn,v8_backend,extended,mixed,source,relic_bonus,blocked,error
 $s.ppo.assessments | Select-Object -Last 1
 $s.ppo.campaign_assessments | Format-Table update,valid,invalid,clears,act3,victories
 $s.act | Select-Object status,generation,target,limit,error

@@ -492,6 +492,7 @@ async function refresh() {
     $("#startAct").disabled = true;
     $("#startPpo").disabled = true;
     $("#newPpo").disabled = true;
+    $("#warmPpo").disabled = true;
     $("#testChampion").disabled = true;
     $("#newAct").disabled = true;
     $("#liveLaunch").disabled = true;

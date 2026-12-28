@@ -3,12 +3,10 @@
 New to the codebase? Start with the [current handoff](notes/handoff.md)
 and [code bible](CODE_BIBLE.md).
 
-**V8 training recommendation.** Keep update 1,976 as a baseline and
-postpone long training runs. Both **Continue** and **New V8 run** use
-Overgrowth with zero prior runs. That repeats introductory rewards even
-on unfamiliar maps. [Frozen evaluations](#frozen-ppo-evaluation) can
-already test ordinary rewards and Underdocks. Training with those
-settings is [planned](notes/next-steps.md#before-the-next-training-run).
+**V8 training recommendation.** From the original update 1,976, use
+[**Warm start**](#ppo-training) to train with varied card rewards in both
+Overgrowth and Underdocks. **Continue** always keeps the saved player history.
+See the [pilot results](notes/plan.md#mixed-v8-training).
 
 Spire Slayer is a Python project to build an AI that can win a single-player
 run of Slay the Spire 2. It captures the game, replays local PNGs and reads HP,
@@ -245,9 +243,8 @@ with 8 HP remaining. This was reproduced in isolation, not in the live game.
 
 Before changing the active run, [preserve the baseline](notes/handoff.md#resume-safely).
 Only the latest update and assessed actors from the active run are selectable.
-Update 1,976 falls between assessments. A successful continuation would
-make it unavailable from the active store. **Expanded training** increases
-map diversity while keeping the same initial player history.
+The local backup of update 1,976 includes the entire optimizer. This update
+falls between assessments and will disappear from the active picker on save.
 
 Open [Simulator](http://127.0.0.1:8766/#simulator). **PPO V8** is the default
 when idle. Choose **Start training** for a first run, **Upgrade to V8** for
@@ -256,9 +253,26 @@ Versions before V7 cannot upgrade directly. The dashboard leaves the
 separate Campaign population alone. **Live Play** lists the latest V8
 update and evaluated V8 updates in the current run, newest first.
 
+**Warm start** is available on a saved original V8 run with expanded training.
+It copies the current policy into a new run at update 1, resetting the value
+estimates, turn projection and optimizer. Confirm **Start new run from policy**.
+After the first save, use **Continue** to resume that run. Starting fresh also
+defaults to **Returning · both areas** and offers **Original · Overgrowth**
+for reproduction. The player history is fixed for the life of the run.
+
+Returning players have one prior run. Each update uses 20 Overgrowth and
+20 Underdocks games, uniformly sampled from 8,000 maps. Only the Underdocks
+half has the Underdocks epoch unlocked. The native game generates rewards.
+There are no targeted revisits or relic bonus. Replacements stay in the
+same area. **Results by starting area** shows training and the latest
+100-game campaign check, split 50/50. The separate 50-game Act 1 check
+every 25 updates retains introductory Overgrowth rewards for historical
+comparison. Use the campaign check every 100 updates and
+[independent panels](#frozen-ppo-evaluation) to assess transfer.
+
 The default 100 expanded updates starting at a multiple of 100 run 4,000
 training games, 100 campaign evaluation games and 200 Act 1 evaluation
-games before retries. **Expanded training** draws 40 distinct maps per
+games before retries. In the original environment **Expanded training** draws 40 distinct maps per
 update from 8,000, with up to eight Act 3 revisits. All campaigns start at Neow.
 If a native worker fails, only that slot retries on up to seven reserved
 maps. The policy stays fixed until 40 complete campaigns pass validation.
@@ -325,7 +339,7 @@ never updates or selects the policy or supplies curriculum maps.
 value estimator and optimizer from `runs/simulator-dashboard/ppo-training.sqlite3`.
 An interrupted assessment runs before the next batch. At the 2,500-update
 limit, **Run evaluation** can finish a missing final assessment.
-**New V8 run** changes the resumable PPO run only after its first save.
+**New V8 run** and **Warm start** change the resumable PPO run only after the first save.
 Earlier PPO runs stay on disk. Restarting the dashboard never starts training.
 
 #### Optional CUDA learning
@@ -540,7 +554,7 @@ to `src.ppo_evaluation`.
 For a quick V8 comparison, test one frozen checkpoint on five disjoint
 groups of maps. The command below runs 50 maps per group, 250 in total.
 Use the same groups, size and player history when comparing checkpoints.
-The training simulator initializes a player with zero prior runs. This
+The default frozen evaluator initializes a player with zero prior runs. This
 repeats introductory card rewards across different maps. For a better
 estimate of ordinary play, use the returning-player check below.
 
@@ -561,7 +575,7 @@ report. The same seed generates a different map when the area changes.
 Keep each area's results separate. Neither option changes training.
 
 To reproduce the [update 1,976 comparison](notes/plan.md#returning-player-evaluation),
-use `--run-id 3322684396578780 --update 1976` with the grouped command
+add `--history runs/ppo-baseline-3322684396578780-u1976 --run-id 3322684396578780 --update 1976` to the grouped command
 above. Run once without either player flag, once with `--returning-player`
 and once with `--underdocks`. Keep the same checkpoint and group sizes.
 Compare clears on the same valid pairs and report invalid attempts separately.

@@ -1,4 +1,4 @@
-Independent returning-player evaluation only. Apply after divine-returning-player.patch.
+Returning-player evaluation and mixed V8 training. Apply after divine-returning-player.patch.
 See divine-campaign.patch for upstream copyright and MIT license.
 
 --- a/src/Sts2.NativeSim.Core/PersistentNativeCombatEnvironment.cs

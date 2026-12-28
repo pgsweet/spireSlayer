@@ -1016,11 +1016,33 @@ attempts, boss encounters and deaths separately. No replacement, scoring
 of partial games, dashboard write or optimizer step occurs. See
 [panel boundary tests](tests/test_ppo_evaluation.py).
 
+#### Mixed V8 training
+
+[PPOTraining](src/ppo_training.py) accepts `mixed=true` only for a fresh,
+expanded V8 job with the relic bonus off. Optional `warm=true` copies the
+active original expanded V8 actor through `ppo.initialize` and initializes
+the training-only turn projection. Reset Adam and the critic. The first
+transaction checks the source run, update and actor digest, and inserts a
+new learner. Failure before that save restores the original selection.
+On resume the saved environment controls both training and campaign checks.
+
+[Schema 13](src/ppo_checkpoint.py) binds both derived host pins, one prior
+run, slot order, uniform schedule and optional source identity. Even slots
+use Overgrowth, odd slots Underdocks. Draw 40 primary maps and seven reserve
+rounds without replacement from the V8 pool. A failed slot keeps its area.
+[The mixed pool](src/act_worker.py) shares 16 workers across two pinned builds
+and one replay encoder pool. Each area queues and recycles its own workers.
+Its [child mode](src/benchmark_worker.py) accepts V8 training rollouts and
+recurring campaign checks only. Compute per-area counts from restored slot
+order before discarding invalid assessments. The original Act 1 panel is
+unchanged. See [worker](tests/test_mixed_worker.py), [store](tests/test_mixed_store.py),
+[job](tests/test_mixed_training.py) and [native pilot](tests/check_mixed_ppo.py) checks.
+
 #### Player history in frozen evaluation
 
 The [PPO evaluator](src/ppo_evaluation.py) passes `returning_area` into
-`act_worker.prepared`. Dashboard PPO training and routine campaign checks
-use the original zero-run Overgrowth host. A larger seed pool leaves
+`act_worker.prepared`. Original PPO runs and their routine campaign checks
+use the zero-run Overgrowth host. A larger seed pool leaves
 `UnlockState` unchanged. Compare `first_area`, `prior_runs`, `campaign_host`,
 model identity, maps and draws before combining reports. See the
 [frozen commands](README.md#frozen-ppo-evaluation) and

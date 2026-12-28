@@ -95,6 +95,108 @@ test("The V8 launcher has no older model choices or opt-in switch", () => {
     ["ppoExtended", "ppoRelicBonus"]);
 });
 
+test("Warm start copies only the policy into a new mixed run", async () => {
+  const { $, requests, submit } = fixture(extendedRun({ mixed: false, turn: false, relic_bonus: true }));
+  assert.equal($("#warmPpo").hidden, false);
+  assert.equal($("#warmPpo").disabled, false);
+  assert.match($("#ppoLaunchNote").textContent, /Warm start.*Continue.*original/i);
+  $("#warmPpo").onclick();
+  assert.match($("#trainingLaunchTitle").textContent, /Warm start/);
+  assert.match($("#trainingSummary").textContent, /500.*optimizer.*first save/i);
+  assert.equal($("#trainingGenerations").max, 2500);
+  assert.equal($("#ppoEnvironment").value, "mixed");
+  assert.equal($("#ppoEnvironment").disabled, true);
+  assert.equal($("#ppoExtended").disabled, true);
+  assert.equal($("#ppoRelicBonus").disabled, true);
+  assert.equal($("#ppoRelicBonus").checked, false);
+  assert.match($("#ppoEnvironmentNote").textContent, /20 Overgrowth.*20 Underdocks/);
+  assert.match($("#trainingPreview").textContent, /4,000 training games.*100 full campaign/);
+  await submit();
+  assert.deepEqual(requests[0][2], { update: 500, run_id: 9, fresh: true, updates: 100,
+    extended: true, relic_bonus: false, action: true, attention: true, mixed: true, warm: true });
+  assert.equal($("#warmPpo").disabled, true);
+});
+
+test("Fresh V8 defaults to returning players with a separate original environment option", async () => {
+  for (const original of [false, true]) {
+    const { $, requests, submit } = fixture({ mixed: false });
+    assert.equal($("#warmPpo").hidden, true);
+    $("#startPpo").onclick();
+    assert.equal($("#ppoEnvironment").disabled, false);
+    assert.equal($("#ppoEnvironment").value, "mixed");
+    if (original) {
+      $("#ppoEnvironment").value = "original";
+      $("#ppoEnvironment").onchange();
+      assert.equal($("#ppoExtended").disabled, false);
+      assert.equal($("#ppoRelicBonus").disabled, false);
+      assert.match($("#ppoEnvironmentNote").textContent, /introductory/);
+    }
+    await submit();
+    assert.deepEqual(requests[0][2], { update: 0, run_id: 0, fresh: true, updates: 100,
+      extended: true, relic_bonus: false, action: true, ...(original ? {} : { mixed: true, attention: true }) });
+  }
+});
+
+test("Continue locks the saved environment and never posts warm or mixed flags", async () => {
+  for (const mixed of [true, false]) {
+    const { $, requests, submit } = fixture(extendedRun({ mixed }));
+    $("#startPpo").onclick();
+    assert.equal($("#ppoEnvironment").disabled, true);
+    assert.equal($("#ppoEnvironment").value, mixed ? "mixed" : "original");
+    assert.equal($("#ppoExtended").disabled, mixed);
+    assert.equal($("#ppoRelicBonus").disabled, mixed);
+    await submit();
+    assert.deepEqual(requests[0][2], { update: 500, run_id: 9, fresh: false, updates: 100,
+      extended: true, relic_bonus: false });
+  }
+});
+
+test("Warm start is limited to idle expanded original V8 and stale previews cannot post", async () => {
+  for (const state of [{ mixed: true }, { action: false }, { extended: false }, { mixed: undefined },
+    { blocked: true }, { status: "running" }]) {
+    const { $ } = fixture(extendedRun({ mixed: false, ...state }));
+    assert.equal($("#warmPpo").hidden, true);
+    $("#warmPpo").onclick();
+    assert.ok(!$("#trainingLaunch").open);
+  }
+  const { $, simulator, submit, requests } = fixture(extendedRun({ mixed: false }));
+  simulator.data.busy = true;
+  simulator.render();
+  assert.equal($("#warmPpo").disabled, true);
+  simulator.data.busy = false;
+  simulator.render();
+  $("#warmPpo").onclick();
+  simulator.data.ppo = { ...simulator.data.ppo, mixed: undefined };
+  await submit();
+  assert.equal(requests.length, 0);
+  assert.match($("#trainingNotice").textContent, /checkpoint changed/);
+});
+
+test("Mixed area breakdown pools training windows separately from valid full campaign results", () => {
+  const t = extendedRun({ mixed: true, source: { update: 1976 }, update: 100 });
+  const area = (games, clears, invalid = 0) => ({ games, clears, invalid, valid: games - invalid,
+    act3: Math.min(1, clears), victories: 0 });
+  const row = t.history[0];
+  t.history = Array.from({ length: 26 }, (_, i) => ({ ...row, update: 75 + i,
+    areas: { overgrowth: area(20, i ? 10 : 0), underdocks: area(20, 1) } }));
+  t.campaign_assessments = [{ update: 100, valid: 49, invalid: 51, clears: 20, act3: 1, victories: 0,
+    areas: { overgrowth: area(50, 20, 1), underdocks: area(50, 0, 50) } }];
+  const { $ } = fixture(t);
+  assert.match($("#ppoConfig").textContent, /20 Overgrowth.*20 Underdocks.*1,976/);
+  assert.doesNotMatch($("#ppoConfig").textContent, /up to 8/);
+  assert.match($("#ppoEvaluationNote").textContent, /original.*Overgrowth/i);
+  assert.equal($("#ppoAreaPanel").hidden, false);
+  const rowCells = (id) => $(id).children.map((r) => r.children.map((c) => c.textContent));
+  assert.deepEqual(rowCells("#ppoTrainingAreas")[0], ["Overgrowth", "520", "48.1%", "25", "0", "0"]);
+  $("#ppoWindow").value = "25";
+  $("#ppoWindow").onchange();
+  assert.deepEqual(rowCells("#ppoTrainingAreas")[0], ["Overgrowth", "500", "50.0%", "25", "0", "0"]);
+  assert.deepEqual(rowCells("#ppoCampaignAreas"), [
+    ["Overgrowth", "49", "40.8%", "1", "0", "1"], ["Underdocks", "0", "—", "0", "0", "50"],
+  ]);
+  assert.equal(fixture(extendedRun({ mixed: false })).$("#ppoAreaPanel").hidden, true);
+});
+
 test("Job timings refresh during an unchanged update and distinguish missing counters from zero", () => {
   const { $, simulator } = fixture(extendedRun({ status: "running", target: 510 }));
   assert.equal($("#ppoTiming").hidden, true);

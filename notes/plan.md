@@ -63,11 +63,64 @@ These are separate scenarios. Area selection changes the maps, encounters
 and available content. Neither simulates the full unlock history of a
 progressing player.
 
-- [ ] Version the training environment before changing its player history.
-  Retain the original host for replay and label historical results.
-  Follow the [proposed comparison](next-steps.md#before-the-next-training-run)
-  on varied rewards in both areas. Both dashboard training options still
-  initialize a new player on every campaign.
+## Mixed V8 training
+
+- [x] Preserve [update 1,976](handoff.md#resume-safely) and introduce
+  [schema 13](../CODE_BIBLE.md#mixed-v8-training) for a separate returning-player
+  learner. Split each 40-game update evenly between Overgrowth and Underdocks.
+  Keep seven reserves per slot, disable targeted revisits and relic bonuses,
+  and preserve original settings when resuming older checkpoints.
+- [x] Verify native rewards and reuse on 2026-12-28. Each area produced eight
+  distinct first card menus in eight games and all three expected first bosses.
+  All 16 complete traces matched on reuse with zero replacements. The original
+  actor on the new recurring panel cleared Act 1 in 18/50 Overgrowth and
+  3/50 Underdocks games. All 100 were valid. Three reached Act 3, none won.
+- [x] Compare two 25-update CUDA runs on temporary stores with the same
+  run ID `1976001`. Warm start copied only the policy from 1,976. Both
+  reloaded with identical learner bytes, histories and assessments. All
+  1,000 primary slots matched by area, seed and draw. After replacements,
+  992 matched. Four abandon confirmations, three nested event fights and
+  one combat ID mismatch were rejected during training.
+
+| Start | Act 1 clears in training | Replacements | Setup | First update | Later mean | Steps/s | Evaluation | Total |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Policy from 1,976 | 283/1,000 | 5 | 17.99 s | 16.00 s | 4.77 s | 2,142 | 7.51 s | 159.39 s |
+| Fresh | 1/1,000 | 3 | 18.11 s | 6.72 s | 2.06 s | 1,814 | 6.04 s | 83.73 s |
+
+Steps/s uses update time only. Total includes simulator setup and the
+25-update Act 1 assessment. The separate independent panels below ran after
+timing. The warm start played 279,770 steps versus 102,084 from scratch.
+The separate matched Act 1 speed check passed the 50× gate at 64.23×.
+Build and verification took 6.505 s, fresh execution 42.623 s, first pooled
+execution 5.281 s, warm median 0.664 s and warm training with save 0.880 s.
+
+**Independent simulator results.** Five groups of 50 maps per area, draw
+73001. Boss entries are counts for Acts 1, 2 and 3 respectively.
+
+| Area | Policy | Valid | Invalid | Boss entries | Act 1 clears | Act 2 clears | Wins |
+| --- | --- | ---: | ---: | --- | ---: | ---: | ---: |
+| Overgrowth | Original 1,976 | 250 | 0 | 134 / 35 / 9 | 72 | 18 | 0 |
+| Overgrowth | Warm 25 | 248 | 2 | 159 / 39 / 9 | 91 | 23 | 1 |
+| Overgrowth | Fresh 25 | 250 | 0 | 7 / 0 / 0 | 0 | 0 | 0 |
+| Underdocks | Original 1,976 | 250 | 0 | 92 / 9 / 2 | 22 | 4 | 0 |
+| Underdocks | Warm 25 | 247 | 3 | 131 / 20 / 2 | 42 | 8 | 1 |
+| Underdocks | Fresh 25 | 250 | 0 | 13 / 0 / 0 | 0 | 0 | 0 |
+
+On common valid maps, the warm start improved Act 1 clears from 71 to 91
+of 248 in Overgrowth and 22 to 42 of 247 in Underdocks. Two abandon
+confirmations and three nested event fights were excluded without replacement.
+This is one short run per initialization on previously inspected groups.
+The two wins are too few to establish a reliable win rate. Live transfer
+and the effects of further unlocks remain open.
+
+Reproduce the [pilot](../tests/check_mixed_ppo.py) from the verified backup.
+The second command checks traces, rewards and the recurring panel only.
+
+```powershell
+$env:PYTHONPATH = (Resolve-Path runs/torch-prototype).Path
+.\.venv\Scripts\python.exe -B -u -W error -m tests.check_mixed_ppo --isolated-simulator "D:\Steam\steamapps\common\Slay the Spire 2" --history runs/ppo-baseline-3322684396578780-u1976 --cuda --updates 25
+.\.venv\Scripts\python.exe -B -u -W error -m tests.check_mixed_ppo --isolated-simulator "D:\Steam\steamapps\common\Slay the Spire 2" --history runs/ppo-baseline-3322684396578780-u1976 --verify-only
+```
 
 ## Live V8 audit
 

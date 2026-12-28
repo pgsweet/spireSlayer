@@ -387,7 +387,7 @@ class Handler(BaseHTTPRequestHandler):
                         return self._error(400)
                     expected.add("attention")
                 if not stop and isinstance(args, dict):
-                    for model in ("context", "combat", "action"):
+                    for model in ("context", "combat", "action", "mixed", "warm"):
                         if model in args:
                             if args[model] is not True:
                                 return self._error(400)

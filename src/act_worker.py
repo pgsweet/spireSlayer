@@ -1,6 +1,7 @@
 """Act 1 population bridge. Only finished trials can reset a restricted host."""
 
 import base64
+from collections import deque
 from contextlib import ExitStack, contextmanager
 from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, ThreadPoolExecutor, wait
 from hashlib import sha256
@@ -41,6 +42,7 @@ COMBAT_POOL = PPO_POOL + tuple(f"SPIREZ{i:04d}" for i in range(1500))
 COMBAT_HOLDOUTS = PPO_HOLDOUTS + tuple(f"SPIREW{i:03d}" for i in range(50))
 COMBAT_TEST_MAPS = PPO_TEST_MAPS + tuple(f"SPIREV{i:03d}" for i in range(300))
 ACTION_POOL = COMBAT_POOL + tuple(f"SPIREZ{i:04d}" for i in range(1500, 7500))
+MIXED_AREAS = ("overgrowth", "underdocks")
 FRESH_MAPS = tuple(f"SPIREU{i:03d}" for i in range(500))
 PPO_GROUP_IDS = range(1, 6)
 PPO_GROUP_SIZES = (50, 200, 1000)
@@ -97,8 +99,15 @@ class _Lanes:
 
     replay_workers = 4
 
-    def __init__(self, runtime, workers, *, campaign=False, returning_area=None):
+    def __init__(self, runtime, workers, *, campaign=False, returning_area=None, mixed=False):
         _require(not returning_area or campaign, "Returning player requires a campaign pool")
+        if mixed:
+            _require(campaign and returning_area is None and workers >= len(MIXED_AREAS),
+                     "Mixed training requires a campaign worker per area")
+            self.hosts = tuple(zip(runtime, MIXED_AREAS, strict=True))
+        else:
+            self.hosts = ((runtime, returning_area),)
+        self.mixed = mixed
         self.returning_area = returning_area
         self.campaign = campaign
         self.runtime = runtime
@@ -135,10 +144,12 @@ class _Lanes:
         if lane["count"] == LANE_LIMIT:
             self.recycle(index)
         if not lane["count"]:
-            root, directory, _ = self.runtime
+            (root, directory, _), area = self.hosts[index % len(self.hosts)]
             options = dict(act=True, pooled=True, campaign=self.campaign)
-            if self.returning_area:
-                options["returning_area"] = self.returning_area
+            if area:
+                options["returning_area"] = area
+            if self.mixed:
+                options["mixed"] = True
             lane["send"] = lane["stack"].enter_context(
                 bridge._lane(root, directory, **options))
         lane["count"] += 1
@@ -159,6 +170,16 @@ def prepared(root, *, campaign=False, returning_area=None):
           _Lanes(runtime, CAMPAIGN_WORKERS if campaign else POOL_SIZE, campaign=campaign,
                  returning_area=returning_area) as lanes):
         yield lanes
+
+
+@contextmanager
+def prepared_mixed(root):
+    """Share the campaign worker budget, lease and replay pool across two pinned builds."""
+    with _read_lease(root), ExitStack() as builds:
+        runtimes = [builds.enter_context(bridge.prepared(root, act=True, campaign=True, returning_area=area))
+                    for area in MIXED_AREAS]
+        with _Lanes(runtimes, CAMPAIGN_WORKERS, campaign=True, mixed=True) as lanes:
+            yield lanes
 
 
 @contextmanager
@@ -219,6 +240,13 @@ def _valid_extension(header):
                       combat=version >= act.COMBAT_VERSION, action=version == act.ACTION_VERSION)
     return (type(network) is int and network == 0 and isinstance(seed, str) and seed in pool
             and (mode != PPO_TEST or _test_draw(seed, draw)))
+
+
+def validate_mixed_request(request):
+    """Additional parent/child gate for the returning-player training builds."""
+    _require(len(request) == 7 and request[3] == act.ACTION_VERSION and _valid_extension(request[:6])
+             and (request[5] == PPO_EVAL or request[5] == rollout.VERSION and request[0] in ACTION_POOL),
+             "Invalid mixed training request")
 
 
 def write_request(stream, request, previous=None):
@@ -526,12 +554,20 @@ def _run_trials(runtime, models, draw, progress, cancelled, seeds, *, practice=F
     lanes = runtime if isinstance(runtime, _Lanes) else None
     if cancelled.is_set():
         raise InterruptedError
-    root, directory, digest = lanes.runtime if lanes else runtime
     returning = lanes.returning_area if lanes else None
     _require(not returning or (independent and ppo_eval and not rollouts and not practice),
              "Returning player requires independent evaluation")
-    bridge.verify_sources(directory, act=True, campaign=bool(lanes and lanes.campaign), returning_area=returning)
-    _require(bridge._host_digest(directory) == digest, "Act host changed after startup")
+    if lanes and lanes.mixed:
+        _require(not independent and not practice and models.keys() == {0}
+                 and type(models[0]) is act.ActionPolicy
+                 and ((ppo_eval and not rollouts and seeds == COMBAT_HOLDOUTS)
+                      or (rollouts and not ppo_eval and len(rollouts) % len(MIXED_AREAS) == 0
+                          and all(seed in ACTION_POOL for seed, _ in rollouts))),
+                 "Expected mixed V8 rollouts or recurring campaign evaluation")
+    hosts = lanes.hosts if lanes else ((runtime, None),)
+    for (root, directory, digest), area in hosts:
+        bridge.verify_sources(directory, act=True, campaign=bool(lanes and lanes.campaign), returning_area=area)
+        _require(bridge._host_digest(directory) == digest, "Act host changed after startup")
     if not lanes:
         bridge.verified_runtime(root)
     def snapshot(model):
@@ -560,6 +596,8 @@ def _run_trials(runtime, models, draw, progress, cancelled, seeds, *, practice=F
         if extension:
             request.append(extension)
         request.append(payload)
+        if lanes and lanes.mixed:
+            validate_mixed_request(request)
         try:
             if lanes:
                 reply = lanes.send(index, request)
@@ -623,30 +661,42 @@ def _run_trials(runtime, models, draw, progress, cancelled, seeds, *, practice=F
         # A cold host costs more than a warm generation. Keep exhausted lanes
         # parked and restart the group together when capacity runs low.
         grouped = lanes is not None and lanes.campaign and workers > 1
-        available = list(range(workers))
-        if grouped and fallback:
-            # One cold replacement can hold up an entire 40-game PPO batch.
-            # Keep working with the warm pool if it has at least 75% of its
-            # lanes and enough trials left for the full primary schedule.
-            warm = [i for i in available if 0 < lanes.lanes[i]["count"] < LANE_LIMIT]
-            if (4 * len(warm) >= 3 * workers
-                    and sum(LANE_LIMIT - lanes.lanes[i]["count"] for i in warm) >= total):
-                available = warm
-        if grouped and any(lanes.lanes[i]["count"] >= LANE_LIMIT for i in available):
-            for future in [pool.submit(lanes.recycle, i) for i in range(workers)]:
-                future.result()
+        # Each area has its own queue. A retry keeps the slot's area even when
+        # the other area's workers are faster or a host needs recycling.
+        groups = len(hosts)
+        queues = [deque() for _ in hosts]
+        for position, args in enumerate(schedule):
+            queues[position % groups].append(args)
+        indices = [range(group, workers, groups) for group in range(groups)]
+        available = [list(group) for group in indices]
+        recycle = []
+        for group, slots in enumerate(indices):
+            if grouped and fallback:
+                # Avoid a cold start when 75% of the lanes can finish the schedule.
+                warm = [i for i in slots if 0 < lanes.lanes[i]["count"] < LANE_LIMIT]
+                if (4 * len(warm) >= 3 * len(slots)
+                        and sum(LANE_LIMIT - lanes.lanes[i]["count"] for i in warm) >= len(queues[group])):
+                    available[group] = warm
+            if grouped and any(lanes.lanes[i]["count"] >= LANE_LIMIT for i in available[group]):
+                recycle.extend(pool.submit(lanes.recycle, i) for i in slots)
+        for future in recycle:
+            future.result()
         pending = {}
-        retries = []
         while len(cases) < total:
             if cancelled.is_set():
                 raise InterruptedError
-            while available and len(cases) + len(pending) < total:
-                index = available.pop()
-                args = retries.pop() if retries else next(schedule)
-                pending[pool.submit(task, index, *args)] = index
+            for group, queue in enumerate(queues):
+                free = available[group]
+                if queue and not free and not any(i % groups == group for i in pending.values()):
+                    # All lanes in this area failed or hit the lifetime cap.
+                    free.extend(indices[group])
+                while free and queue:
+                    index = free.pop()
+                    pending[pool.submit(task, index, *queue.popleft())] = index
             done, _ = wait(pending, return_when=FIRST_COMPLETED)
             for future in done:
                 index = pending.pop(future)
+                group = index % groups
                 try:
                     result = future.result()
                 except TrialFailure as failure:
@@ -655,17 +705,14 @@ def _run_trials(runtime, models, draw, progress, cancelled, seeds, *, practice=F
                     # Park this failed process. Put its preassigned spare on
                     # the next warm lane to finish.
                     seed, new_draw = fallback[failure.draw]
-                    retries.append((seed, failure.network, new_draw))
+                    queues[group].appendleft((seed, failure.network, new_draw))
                     continue
                 if not grouped or lanes.lanes[index]["count"] < LANE_LIMIT:
-                    available.append(index)
+                    available[group].append(index)
                 if cancelled.is_set():
                     raise InterruptedError
                 cases.append(result)
                 progress(len(cases), total, result[0] if evidence else result)
-            if not pending and not available and len(cases) < total:
-                # Unusually uneven trials can exhaust every lane mid-batch.
-                available = list(range(workers))
     if cancelled.is_set():
         raise InterruptedError
     return cases

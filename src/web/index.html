@@ -364,6 +364,9 @@
                 <i data-icon="plus"></i>New V8 run
               </button>
               <button class="primary" id="startPpo" disabled>Start training</button>
+              <button class="primary" id="warmPpo" aria-haspopup="dialog" hidden disabled>
+                <i data-icon="play"></i>Warm start
+              </button>
             </div>
           </div>
           <p id="ppoError" role="alert" hidden></p>
@@ -475,6 +478,21 @@
             </div>
             <p id="ppoDeltaNote"></p>
             <p id="ppoChoiceNote">Combat counts require a playable Defend. A possible finish uses one or two basic Strikes against a single enemy without active powers. Relics or card effects can change the result. Full HP heals count only when Smith was available.</p>
+            <section id="ppoAreaPanel" aria-labelledby="ppoAreaTitle" hidden>
+              <h3 id="ppoAreaTitle">Results by starting area</h3>
+              <p>Act 1 win rates use valid games. Training follows the selected update window.</p>
+              <div class="generation-scroll" tabindex="0">
+                <table aria-labelledby="ppoAreaTitle">
+                  <thead><tr>
+                    <th>Area</th><th>Valid</th><th>Act 1 wins</th><th>Act 3 reached</th><th>Campaign wins</th><th>Invalid</th>
+                  </tr></thead>
+                  <tbody><tr><th colspan="6">Training</th></tr></tbody>
+                  <tbody id="ppoTrainingAreas"></tbody>
+                  <tbody><tr><th colspan="6" id="ppoCampaignAreaLabel"></th></tr></tbody>
+                  <tbody id="ppoCampaignAreas"></tbody>
+                </table>
+              </div>
+            </section>
             <section id="ppoReport" aria-labelledby="ppoReportTitle" hidden>
               <div class="row ppo-toolbar">
                 <h3 id="ppoReportTitle">Bosses, cards &amp; relics</h3>
@@ -552,7 +570,8 @@
             <details id="ppoCampaignPanel" hidden>
               <summary>Full campaign evaluation <span id="ppoCampaignEvaluation"></span></summary>
               <p>Every <span id="ppoCampaignInterval"></span> updates with expanded training, the frozen policy plays a separate set of unseen maps
-                through the Act 3 boss or defeat. Invalid games are excluded from the win rate.</p>
+                through the Act 3 boss or defeat. Invalid games are excluded from the win rate.
+                <span id="ppoCampaignAreaNote"></span></p>
               <div id="ppoCampaignScores" class="generation-scroll" tabindex="0" hidden>
                 <table aria-label="Frozen campaign evaluations">
                   <thead><tr>
@@ -836,12 +855,24 @@
         <p id="trainingSummary"></p>
         <fieldset id="ppoSettings" hidden>
           <legend>Training settings</legend>
-          <label><input type="checkbox" id="ppoExtended" aria-describedby="ppoExtendedNote" />Expanded training</label>
-          <p id="ppoExtendedNote">Draw 40 maps from a pool of 8,000, including up to 8 revisits to maps
-            that reached Act 3. Turn off to use the original 20 maps.</p>
-          <label><input type="checkbox" id="ppoRelicBonus" aria-describedby="ppoRelicNote" />Experimental relic bonus</label>
-          <p id="ppoRelicNote">Add 2 training points for each confirmed free relic pickup.
-            Reported fitness stays unchanged. Leave off to learn from outcomes alone.</p>
+          <label for="ppoEnvironment" id="ppoEnvironmentLabel" class="row" hidden>
+            Player history
+            <span class="select small">
+              <select id="ppoEnvironment" aria-describedby="ppoEnvironmentNote">
+                <option value="mixed">Returning · both areas</option>
+                <option value="original">Original · Overgrowth</option>
+              </select><i data-icon="chevron-down"></i>
+            </span>
+          </label>
+          <p id="ppoEnvironmentNote"></p>
+          <div id="ppoOriginalSettings">
+            <label><input type="checkbox" id="ppoExtended" aria-describedby="ppoExtendedNote" />Expanded training</label>
+            <p id="ppoExtendedNote">Draw 40 maps from a pool of 8,000, including up to 8 revisits to maps
+              that reached Act 3. Turn off to use the original 20 maps.</p>
+            <label><input type="checkbox" id="ppoRelicBonus" aria-describedby="ppoRelicNote" />Experimental relic bonus</label>
+            <p id="ppoRelicNote">Add 2 training points for each confirmed free relic pickup.
+              Reported fitness stays unchanged. Leave off to learn from outcomes alone.</p>
+          </div>
         </fieldset>
         <fieldset id="campaignSettings" hidden>
           <legend>New campaign settings</legend>
