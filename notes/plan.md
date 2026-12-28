@@ -1148,9 +1148,10 @@ including breeding and saves took 1.197 s.
 
 ## Act 1 boss
 
-Dashboard access: the optional [Tailscale route](../README.md#phone-access)
-returned the training page and generation 18 via Serve from the PC. Owner
-and origin checks are covered offline. Verify actual phone rendering separately.
+Every dashboard launch now requires the [Tailscale owner identity](../README.md#phone-access).
+The PC verified the private page and API through Serve at mixed V8 update
+441 and confirmed training advanced after resume. Owner and origin checks
+are covered offline. Verify actual phone rendering separately.
 Champion history has sortable numeric columns and chronological mean and
 maximum fitness charts. The Act 1 network picker replaces the live gradient
 grid. Verified both sort directions, chart rendering and seed inspection

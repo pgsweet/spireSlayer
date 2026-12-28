@@ -2,10 +2,11 @@
 
 ## Start here
 
-**Use Simulator → PPO V8 → Warm start** from update **1,976** of run
-`3322684396578780` for the first mixed run. Confirm **Start new run from policy**.
-Use **Continue** once the mixed run has saved. Check [current status](#check-the-dashboard)
-before acting. The dashboard was offline during the isolated pilot.
+**Use Continue** for the existing mixed V8 run `4060282957518679`.
+It started from update 1,976 of `3322684396578780` and targets 2,500.
+The dashboard restart for phone access used saved update 441. Check
+[current status](#check-the-dashboard) before acting. Leave busy jobs running
+unless the user requests a pause.
 
 The original run starts every campaign in Overgrowth with zero prior runs.
 On the same 246 valid independent map pairs, changing the prior run count
@@ -224,6 +225,9 @@ $s.ppo.campaign_assessments | Format-Table update,valid,invalid,clears,act3,vict
 $s.act | Select-Object status,generation,target,limit,error
 ```
 
+Always enable [private phone access](../README.md#phone-access). The CLI
+requires Tailscale even when the legacy flag is omitted. Verify the full
+Serve URL and `/api/benchmarks` through Tailscale after every restart.
 If the server is offline, see [Windows setup](../README.md#simulator-benchmark).
 The existing private server uses `--port 8766 --tailscale` with
 `--isolated-simulator "D:\Steam\steamapps\common\Slay the Spire 2"`.

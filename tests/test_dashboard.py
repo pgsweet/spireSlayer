@@ -171,6 +171,24 @@ class DashboardTests(unittest.TestCase):
         launch.assert_called_with(57, 25)
         campaign.assert_not_called()
 
+    def test_dashboard_launch_always_enables_owner_phone_access(self):
+        phone = ("pc.example.ts.net", "owner")
+        for args in ([], ["--port", "8766", "--isolated-simulator", "unused"], ["--tailscale"]):
+            with (self.subTest(args=args), patch.object(dashboard, "_phone_access", return_value=phone) as lookup,
+                  patch("src.benchmark_worker.prepared"), patch.object(dashboard, "DashboardServer") as server,
+                  patch("builtins.print")):
+                dashboard.main(args)
+                lookup.assert_called_once_with()
+                self.assertEqual(server.call_args.kwargs["phone"], phone)
+
+    def test_missing_phone_identity_stops_before_dashboard_startup(self):
+        with (patch.object(dashboard, "_phone_access", side_effect=ValueError("Missing owner")),
+              patch.object(dashboard, "DashboardServer") as server, patch("sys.stderr"),
+              self.assertRaises(SystemExit) as stop):
+            dashboard.main([])
+        self.assertEqual(stop.exception.code, 2)
+        server.assert_not_called()
+
     def test_phone_config_uses_local_owner_and_requires_magicdns(self):
         status = {"BackendState": "Running", "CurrentTailnet": {"MagicDNSEnabled": True},
                   "Self": {"DNSName": "PC.example.ts.net.", "UserID": 2},

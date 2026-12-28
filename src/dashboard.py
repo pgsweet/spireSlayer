@@ -484,7 +484,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--tailscale", action="store_true",
-                        help="accept owner requests via Tailscale Serve HTTP on the same port")
+                        help="accepted for compatibility, owner access via Tailscale Serve is always enabled")
     parser.add_argument("--isolated-simulator", type=Path, metavar="GAME_ROOT",
                         help="enable simulator jobs only under OS isolation protecting game and saves")
     parser.add_argument("--ppo-cuda", action="store_true",
@@ -502,7 +502,7 @@ def main(argv=None):
         except (ImportError, OSError, RuntimeError) as exc:
             parser.error(f"--ppo-cuda could not load CUDA PyTorch ({exc})")
     try:
-        phone = _phone_access() if args.tailscale else None
+        phone = _phone_access()
         runtime = nullcontext()
         if args.isolated_simulator:
             from .benchmark_worker import prepared
@@ -511,8 +511,7 @@ def main(argv=None):
         with runtime as simulator, DashboardServer(args.port, directory=history, simulator=simulator,
                                                   phone=phone, ppo_cuda=args.ppo_cuda) as server:
             print(f"http://127.0.0.1:{server.server_port}", flush=True)
-            if phone:
-                print(f"Tailscale Serve: http://{phone[0]}:{server.server_port}", flush=True)
+            print(f"Tailscale Serve: http://{phone[0]}:{server.server_port}", flush=True)
             server.serve_forever()
     except KeyboardInterrupt:
         pass

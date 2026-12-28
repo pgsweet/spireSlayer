@@ -6,6 +6,11 @@ before relying on any recorded generation number. If it is offline,
 verify saved progress with a read-only checkpoint load. See
 [resume safety](notes/handoff.md#resume-safely) before changing the active run.
 
+Always start the dashboard with [private phone access](README.md#phone-access).
+Keep the server bound to loopback, use the owner's Tailscale Serve route
+and verify both the private page and API before reporting it ready.
+Never fall back to a local-only launch.
+
 Start with the [code bible](CODE_BIBLE.md) for the implementation map,
 data contracts and focused tests. Read [the capability inventory](notes/plan.md)
 and [the CLI guide](README.md) for scope and commands. Update the code bible

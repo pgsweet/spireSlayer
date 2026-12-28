@@ -846,22 +846,28 @@ original untrained weights, not the checkpoint.
 
 ## Phone access
 
-Optional: sign into Tailscale on the PC and phone with the same account,
-enable MagicDNS, and keep the PC awake. Start the [simulator dashboard](#simulator-benchmark)
-with `--tailscale` appended to its command. In another PowerShell window,
-check `tailscale serve status` for conflicts, then set up the private route once:
+Dashboard launches always enable private phone access. Sign into Tailscale
+on the PC and phone with the same account, enable MagicDNS and keep the PC
+awake. Startup stops if the dashboard cannot verify the device name and
+owner. Existing commands with `--tailscale` still work.
+
+Check `tailscale serve status` first. If the simulator route is absent
+and the port is free, set up the private route once.
 
 ```powershell
 tailscale serve --bg --http=8766 http://127.0.0.1:8766
 ```
 
-Open the full `http://...` name printed by Serve with `/#simulator` on the
-phone. This is HTTP inside Tailscale, not a public link. The dashboard
-accepts only the PC owner's Tailscale login via Serve, with the same controls
-as the desktop. Do not bind to the LAN, use Funnel, or forward router ports.
+Start the [simulator dashboard](#simulator-benchmark). Open the full
+`http://...` name printed by Serve with `/#simulator` on the phone.
+Check that the current update loads through the private address. The dashboard
+accepts only the PC owner's Tailscale login via Serve. Training controls
+work on the phone. Launching live play requires the desktop.
+Do not bind to the LAN, use Funnel, or forward router ports.
 The route persists after the dashboard exits. Before reusing that port
 for anything else, remove it with `tailscale serve --http=8766 off`.
-Without `--tailscale`, the dashboard accepts only local browser requests.
+The dashboard never edits Serve routes. For a different dashboard port,
+use that same port on both sides of the Serve command.
 
 ## Simulator benchmark
 
@@ -869,7 +875,7 @@ Open [Simulator](http://127.0.0.1:8766/#simulator) and select **Two fights**, th
 If the server has stopped, use the Windows project environment from the repo root:
 
 ```powershell
-.\.venv\Scripts\python.exe -B -m src.dashboard --port 8766 --isolated-simulator "D:\Steam\steamapps\common\Slay the Spire 2"
+.\.venv\Scripts\python.exe -B -m src.dashboard --port 8766 --tailscale --isolated-simulator "D:\Steam\steamapps\common\Slay the Spire 2"
 ```
 
 Requires the local [linked build dependencies](notes/divine-two-fights.md#linked-build),
@@ -914,8 +920,9 @@ From the repository root, run:
 ```
 
 Open [the local dashboard](http://127.0.0.1:8765/) and choose **New run**.
-No game, Node installation, external service or model download is needed.
-Use `--port 8766` if necessary. Stop the server with Ctrl+C.
+[Phone access](#phone-access) requires Tailscale and a matching Serve route
+on port 8765. The synthetic dashboard needs no game or model download.
+Stop the server with Ctrl+C.
 
 - **Overview:** each generation evaluates 100 networks on 20 shared synthetic
   trials each. Success requires both choices to match a hidden pair. The

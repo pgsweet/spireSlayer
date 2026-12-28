@@ -8,9 +8,9 @@ unchanged throughout speed work.
 ## Before the next training run
 
 The [baseline](handoff.md#resume-safely) is preserved and the
-[mixed comparison](plan.md#mixed-v8-training) is complete. From the original
-1,976 checkpoint, use **Warm start** once. After the first save, **Continue**
-will resume the mixed learner. The short pilot used separate stores.
+[mixed comparison](plan.md#mixed-v8-training) is complete. The active run
+already started from update 1,976. Use **Continue** if paused. Check the
+[private phone route](../README.md#phone-access) on every dashboard launch.
 
 1. Review the mixed campaign checks every 100 updates. Compare the two
    starting areas separately. Track replacements, Act 1 clears, Act 3 reach
