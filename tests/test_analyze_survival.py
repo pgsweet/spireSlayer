@@ -23,6 +23,14 @@ def campaign(*rooms, hp=55, deck=3):
 
 
 class SurvivalTests(TestCase):
+    def test_room_deaths_use_all_visits_including_repeated_rooms(self):
+        first = campaign("Boss", "Boss", "Elite")
+        first["acts"][2]["route"][:0] = [dict(point_type="Monster"), dict(point_type="Elite")]
+        second = campaign("Boss", "Boss", "Monster")
+        result = survival.summary([first, second])["acts"][2]
+        self.assertEqual(result["room_visits"], {"Monster": 2, "Elite": 2})
+        self.assertEqual(result["deaths"], {"Monster": 1, "Elite": 1})
+
     def test_entry_is_measured_only_at_boss_and_room_counts_are_conditional(self):
         before = campaign("Boss", "Elite")
         lost = campaign("Boss", "Boss")

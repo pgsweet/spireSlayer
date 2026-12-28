@@ -59,10 +59,11 @@ class TorchParityTests(unittest.TestCase):
     def check_update(self, mode, multiple=False, v9=False, experiment=None):
         state = self.state
         path = _episode(state, mode)
-        if experiment == "branches":
+        if experiment in ("branches", "prompts"):
             sample = path.samples[0]
             other = next(int(i) for i in np.flatnonzero(sample.mask) if i != sample.action)
-            path.contrast = cf.Contrast(0, other, -100, "combat_action", "a"*64)
+            details = dict(act=3) if experiment == "prompts" else None
+            path.contrast = cf.Contrast(0, other, -100, "combat_action", "a"*64, details)
         paths = [path]
         if multiple:
             paths *= ppo.MINIBATCH // len(path) + 1
@@ -101,7 +102,7 @@ class TorchParityTests(unittest.TestCase):
         self.check_update("mixed", multiple=True, v9=True)
 
     def test_isolated_learning_arms(self):
-        for experiment in ("rate", "outcomes", "branches"):
+        for experiment in ("rate", "outcomes", "branches", "prompts"):
             with self.subTest(experiment=experiment):
                 self.check_update("mixed", experiment=experiment)
 
@@ -109,6 +110,9 @@ class TorchParityTests(unittest.TestCase):
         args = self.state, [_episode(self.state)], 1, Event()
         base, stats = ppo.update(*args, extended=True)
         slow, slow_stats = ppo.update(*args, extended=True, experiment="rate")
+        # With no verified pair the prompt experiment is exactly the lower-rate update.
+        no_pairs, _ = ppo.update(*args, extended=True, experiment="prompts")
+        self.assertEqual(ppo.pack(no_pairs), ppo.pack(slow))
         conditioned, prediction_stats = ppo.update(*args, extended=True, experiment="outcomes")
         self.assertEqual(base.step, slow.step)
         self.assertLess(np.linalg.norm(slow.critic - self.state.critic),

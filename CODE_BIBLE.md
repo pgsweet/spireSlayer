@@ -1106,6 +1106,26 @@ ratio of those two actions from the loss before minibatch averaging.
 The shared normalizer cancels. Equal outcomes give zero. This is an
 experimental auxiliary objective and does not change game rules or rewards.
 
+The experimental `ppo-prompt-v1` protocol pairs eight slots per area at
+the lower learning rate. A [separate sampler](src/training/counterfactual.py)
+chooses a prompt kind and occurrence from the draw before play. Half of
+draws in expectation select a rest in any act. One quarter each target
+Act 2 and Act 3 combat. The geometric occurrence has mean two for rests
+and 45 for combat actions. Count only nonforced decisions of the chosen
+kind and act. A missing prompt contributes no paired term. Selection
+never reads HP, action identities or future outcomes. The alternative
+remains uniform among the other legal choices.
+
+The parent independently locates the chosen prompt from the original
+verified packet and checks the new version in the paired checksum.
+Combat reports compare the map prefix through that room and both observed
+fight results. Only the signed fitness difference enters the paired loss.
+The [prompt analysis](tests/analyze_prompts.py) separates Heal versus Smith
+from other rest pairs, stratifies by HP after collection and can vary
+visible HP on archived menu copies. This never contacts the game. See
+[prompt tests](tests/test_analyze_prompts.py) and the [replay protocol
+checks](tests/test_counterfactual.py).
+
 [Survival analysis](tests/analyze_survival.py) uses the [verified learners
 and frozen cases](tests/analyze_learning.py) from each experiment. Compare
 common valid area and seed pairs, preserving pre-boss deaths and boss entry

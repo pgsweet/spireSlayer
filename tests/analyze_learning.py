@@ -73,10 +73,11 @@ def _paired(rows):
                    lost_vs_control=sum(rows["control"][s][0] > 0 and results[s][0] == 0 for s in common))
 
 
-def learners(folder, *, rate_only):
+def learners(folder, *, rate_only, include_prompts=False):
     """Verify aligned histories and load the exact source and final actors."""
     actors, histories = {}, {}
-    for mode in comparison_modes(rate_only):
+    modes = comparison_modes(rate_only) + (("prompts",) if include_prompts else ())
+    for mode in modes:
         sub = folder / mode
         info, *records = [json.loads(line) for line in (sub / "results.jsonl").read_text().splitlines()]
         key = tuple(info[k] for k in ("source", "run", "backend", "updates"))

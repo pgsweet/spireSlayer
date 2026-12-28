@@ -42,12 +42,15 @@ def comparison_modes(rate_only):
 
 def _evaluate(args):
     actors = {}
-    for mode in comparison_modes(args.rate_only):
+    modes = ("prompts",) if args.mode == "evaluate-prompts" else comparison_modes(args.rate_only)
+    for mode in modes:
         folder = args.folder / mode
         info, *rows = [json.loads(line) for line in (folder / "results.jsonl").read_text().splitlines()]
         if not actors:
             source = info["source"]
-            actors["source"] = _load(folder, "initial", source).actor
+            initial = _load(folder, "initial", source)
+            if args.mode != "evaluate-prompts":
+                actors["source"] = initial.actor
         _require(info["source"] == source and info["mode"] == mode and info["run"] == args.run_id
                  and info["backend"] == args.backend and info["updates"] == args.updates
                  and [r["update"] for r in rows] == list(range(1, args.updates + 1)),
@@ -70,18 +73,22 @@ def _evaluate(args):
 
 def _verify(args, state):
     """Check that enabling a fork never changes a sampled control trial."""
-    schedule = store.schedule(args.run_id, 1, 0, history=[], action=True, mixed=True)[:16]
+    count = cf.PROMPTS_PER_AREA
+    schedule = store.schedule(args.run_id, 1, 0, history=[], action=True, mixed=True)[:count * 2]
+    version = cf.PROMPTS if args.mode == "verify-prompts" else cf.VERSION
     with act_worker.prepared_mixed(args.isolated_simulator) as lanes:
         def collect(pairs):
             rows = act_worker.run_rollouts(lanes, state.actor, schedule, lambda *_: None, Event(),
-                                           critic=state.critic, pairs_per_area=pairs)
+                                           critic=state.critic, pairs_per_area=pairs, pair_version=version)
+            _require(not any(path.failed_alternative for _, path in rows), "Unverified alternative during replay")
             return [case for case, _ in rows], [path.contrast for _, path in rows if path.contrast]
-        first = collect(8)
+        first = collect(count)
         control = collect(0)
-        repeat = collect(8)
+        repeat = collect(count)
         _require(first == repeat and first[1] and first[0] == control[0] and not control[1],
                  "Missing pairs or changed native replay")
-        print("Verified", len(control[0]), "controls,", len(first[1]), "paired interventions")
+        print("Verified", len(control[0]), "controls,", len(first[1]), "paired interventions",
+              dict(Counter(p.kind for p in first[1])))
 
 
 def _reset_variants(state, paths):
@@ -191,9 +198,11 @@ def _run(args, folder, state):
                 begin = perf_counter()
                 options = dict(history=history, context=True, combat=True, action=True, mixed=True)
                 batches = [store.schedule(run, n, i, **options) for i in range(act_worker.PPO_RESERVES + 1)]
-                paired = 4 if args.mode == "branches" else 0
+                paired = {"branches": 4, "prompts": cf.PROMPTS_PER_AREA}.get(args.mode, 0)
+                version = cf.PROMPTS if args.mode == "prompts" else cf.VERSION
                 rows = act_worker.run_rollouts(lanes, state.actor, batches[0], lambda *_: None, cancel,
-                                               reserves=batches[1:], critic=state.critic, pairs_per_area=paired)
+                                               reserves=batches[1:], critic=state.critic,
+                                               pairs_per_area=paired, pair_version=version)
                 cases, paths = zip(*rows, strict=True)
                 depths = {draw: i for i, batch in enumerate(batches) for _, draw in batch}
                 depth = max(depths[c["draw"]] for c in cases)
@@ -205,7 +214,7 @@ def _run(args, folder, state):
                     choices.update(path.diagnostics)
                 pairs = [dict(slot=i, **vars(path.contrast)) for i, path in enumerate(paths)
                          if path.contrast is not None]
-                reached = sum(cf.position(c["draw"]) < len(p) for c, p in rows[:paired * 2])
+                reached = len(pairs) + sum(p.failed_alternative for p in paths)
                 collected = perf_counter()
                 extras = {}
                 if args.mode != "control":
@@ -229,7 +238,7 @@ def main():
     parser.add_argument("--isolated-simulator", type=Path, required=True)
     parser.add_argument("--folder", type=Path, required=True)
     parser.add_argument("--mode", choices=["control", "rate", "outcomes", "branches", "evaluate", "verify", "reset",
-                                           "predictions"],
+                                           "predictions", "prompts", "verify-prompts", "evaluate-prompts"],
                         required=True)
     parser.add_argument("--history", type=Path)
     parser.add_argument("--update", type=int, default=500)
@@ -242,7 +251,7 @@ def main():
         parser.error("--rate-only applies to evaluate and predictions")
     _require(args.folder.resolve().is_relative_to(RUNS.resolve()) and 1 <= args.updates <= 100,
              "Use an isolated runs directory and 1 to 100 updates")
-    if args.mode == "evaluate":
+    if args.mode in ("evaluate", "evaluate-prompts"):
         return _evaluate(args)
     if args.mode == "reset":
         return _reset_check(args)
@@ -261,7 +270,7 @@ def main():
         _require(info["run"] == args.run_id and info["updates"] == args.updates
                  and info["backend"] == args.backend, "Unmatched experiment")
         state = _load(control, "initial", info["source"])
-    if args.mode == "verify":
+    if args.mode in ("verify", "verify-prompts"):
         return _verify(args, state)
     folder.mkdir(parents=True)
     _run(args, folder, state)

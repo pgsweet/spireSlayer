@@ -131,6 +131,26 @@ class MixedWorkerTests(TestCase):
                     worker.run_rollouts(lanes, self.model, schedule, self.fail, Event(),
                                         critic=object(), pairs_per_area=count)
 
+    def test_prompt_schedule_has_separate_transport_and_replay_version(self):
+        schedule = list(zip(worker.ACTION_POOL[:4], range(4)))
+        with (worker.prepared_mixed("root") as lanes, patch.object(lanes, "replay_pool") as replay,
+              patch.object(lanes, "send") as send):
+            def reply(index, request):
+                seed, draw, slot, _, digest, mode, _ = request
+                self.assertEqual(mode, cf.PROMPTS if draw < 2 else rollout.VERSION)
+                result = [campaign_case(seed, draw, slot, track=True), digest, "packet"]
+                return result + ([[]] if draw < 2 else [])
+            send.side_effect = reply
+            with self.assertRaises(ValueError):
+                worker.run_rollouts(lanes, self.model, schedule, self.fail, Event(),
+                                    critic=object(), pairs_per_area=1, pair_version="invalid")
+            send.assert_not_called()
+            worker.run_rollouts(lanes, self.model, schedule, lambda *_: None, Event(),
+                                critic=object(), pairs_per_area=1, pair_version=cf.PROMPTS)
+            options = {c.args[1]["draw"]: c.kwargs for c in replay.return_value.submit.call_args_list}
+            prompt = {"paired": [], "pair_version": cf.PROMPTS}
+            self.assertEqual(options, {0: prompt, 1: prompt, 2: {}, 3: {}})
+
     def test_reject_wrong_policy_maps_modes_and_changed_build_before_dispatch(self):
         pairs = list(zip(worker.ACTION_POOL[:2], range(2)))
         with worker.prepared_mixed("root") as lanes:

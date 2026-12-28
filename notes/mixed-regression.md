@@ -328,3 +328,44 @@ pooled batch. Across five repetitions the warm evaluation median was
 Warm training including breeding and checkpoint saves took 0.843 s
 at the median. Trace comparison and checkpoint reload passed. Use the
 [collection table](#collection-results) for three-act PPO timings.
+
+## Rest and late-combat experiment
+
+The previous branch experiment sampled only eight rests. The [prompt
+experiment](../CODE_BIBLE.md#isolated-learning-experiments) reserves eight
+slots per starting area, preselecting a rest or a combat action in Act 2
+or Act 3. It uses the same lower rate, 100 updates, starting state and
+schedule as the 1976002 rate learner. The only added training signal is
+the bounded difference between the two completed returns. The ordinary
+learner still receives one on-policy trajectory per slot. An unreachable
+prompt and a rejected alternative both supply zero additional credit.
+Neither causes the original result to be replaced.
+
+Compare the final policy to the lower-rate learner and the source on
+common valid campaign maps. Measure Act 1 clears, Act 3 entries, boss
+reach and wins. Separately measure the changing collector's decisions,
+the number of alternative plays completed, current-fight survival and
+outcomes after the selected prompt. Any single action can change the
+entire sequence of future decisions. A change in campaign fitness alone
+cannot establish why a particular play helped.
+
+Use the original four-arm folder and setup above. The following commands
+add only the new arm and its frozen evaluations. Use a folder without
+existing prompt results. The verification replays 16 controls with and
+without the intervention and checks the repeated alternatives.
+
+```powershell
+$folder = "runs/learning-1976002"
+foreach ($mode in 'verify-prompts','prompts','evaluate-prompts') {
+    .\.venv\Scripts\python.exe -B -u -W error -m tests.check_learning --folder $folder --isolated-simulator $game --mode $mode --backend cuda --run-id 1976002
+    if ($LASTEXITCODE) { throw "Check failed in $mode" }
+}
+.\.venv\Scripts\python.exe -B -m tests.analyze_prompts $folder
+```
+
+Optionally append `--observer` and paths to complete local JSONL observer
+logs. For each dispatched rest offering exactly Heal and Smith, the
+[offline probe](../tests/analyze_prompts.py) checks the command bindings
+and varies only current HP on a copy of that observation. The three
+settings are a quarter of maximum HP rounded down, one HP short and full.
+These are predictions at fixed states. They provide no live outcome evidence.

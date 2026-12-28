@@ -269,6 +269,7 @@ class Prepared:
     diagnostics: dict | None = None
     timing: dict | None = field(default=None, compare=False, repr=False)
     contrast: counterfactual.Contrast | None = None
+    failed_alternative: bool = False
 
     def __len__(self):
         return len(self.samples)
@@ -293,17 +294,20 @@ def _frozen(payload, fingerprint):
     return actor
 
 
-def prepare_shared(case, fingerprint, packet, critic, *, profile=False, timing=None, paired=False):
+def prepare_shared(case, fingerprint, packet, critic, *, profile=False, timing=None, paired=False,
+                   pair_version=counterfactual.VERSION):
     if not profile:
-        return prepare(case, fingerprint, packet, _shared_actor(fingerprint), critic, paired=paired)
+        return prepare(case, fingerprint, packet, _shared_actor(fingerprint), critic,
+                       paired=paired, pair_version=pair_version)
     with collect() as data, timed("replay"):
         data.update(timing or {})
-        result = prepare(case, fingerprint, packet, _shared_actor(fingerprint), critic, paired=paired)
+        result = prepare(case, fingerprint, packet, _shared_actor(fingerprint), critic,
+                         paired=paired, pair_version=pair_version)
     result.timing = dict(data)
     return result
 
 
-def prepare(case, fingerprint, packet, actor, critic, *, paired=False):
+def prepare(case, fingerprint, packet, actor, critic, *, paired=False, pair_version=counterfactual.VERSION):
     """Verify a worker packet and encode it once, in parallel with later simulations."""
     from . import rollout
     frozen = SimpleNamespace(actor=actor, critic=critic)
@@ -314,9 +318,10 @@ def prepare(case, fingerprint, packet, actor, critic, *, paired=False):
     if isinstance(actor, act.CombatPolicy):
         from . import decision_stats
         diagnostics = decision_stats.count(path)
-    contrast = None if paired is False else counterfactual.verify(case, fingerprint, actor, path, paired)
+    contrast = (None if paired is False else
+                counterfactual.verify(case, fingerprint, actor, path, paired, version=pair_version, outcomes=outcomes))
     return Prepared(fingerprint, critic.copy(), samples, [row[2] for row in path], _menus(path),
-                    relic_pickups(path), outcomes, diagnostics, contrast=contrast)
+                    relic_pickups(path), outcomes, diagnostics, contrast=contrast, failed_alternative=paired is None)
 
 
 def _menus(path):
@@ -420,9 +425,10 @@ def update(state, trajectories, seed, cancelled, *, extended=False, relic_bonus=
              "V9 requires extended V8 trajectories and outcome-only rewards")
     # Experiments never enter the resumable dashboard learner. Vary a single
     # component against V8 without changing its menu credit, reward or schedule.
-    _require(experiment is None or (experiment in ("rate", "outcomes", "branches") and not v9
+    _require(experiment is None or (experiment in ("rate", "outcomes", "branches", "prompts") and not v9
              and state.turn is not None and extended and not relic_bonus), "Invalid learning experiment")
-    learning_rate = V9_RATE if v9 else PILOT_RATE if experiment == "rate" else LEARNING_RATE
+    learning_rate = V9_RATE if v9 else PILOT_RATE if experiment in ("rate", "prompts") else LEARNING_RATE
+    paired = experiment in ("branches", "prompts")
     condition = v9 or experiment == "outcomes"
     _require(backend in ("numpy", "torch-cpu", "cuda"), "Unknown PPO backend")
     if backend != "numpy":
@@ -446,7 +452,8 @@ def update(state, trajectories, seed, cancelled, *, extended=False, relic_bonus=
             fingerprint = fingerprint or sha256(act.pack(state.actor)).hexdigest()
             _require(path.actor_hash == fingerprint and np.array_equal(path.critic, state.critic)
                      and len(path) == len(path.rewards) > 0, "Stale PPO replay")
-            _require(path.contrast is None or experiment == "branches", "Unexpected intervention in PPO replay")
+            _require(path.contrast is None or paired and (path.contrast.details is not None) == (experiment == "prompts"),
+                     "Unexpected intervention in PPO replay")
             samples.extend(path.samples)
             advantages.extend(_advantages(path, [s.value for s in path.samples],
                                            extended=extended, relic_bonus=relic_bonus, v9=v9))
@@ -490,8 +497,7 @@ def update(state, trajectories, seed, cancelled, *, extended=False, relic_bonus=
     std = adv.std()
     if std > 1e-8:
         adv = (adv - adv.mean()) / std
-    contrasts = (counterfactual.coefficients(trajectories, REWARD_SCALE)
-                 if experiment == "branches" else None)
+    contrasts = counterfactual.coefficients(trajectories, REWARD_SCALE) if paired else None
     result = deepcopy(state)
     if backend != "numpy":
         from . import ppo_torch

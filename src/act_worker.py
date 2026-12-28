@@ -142,7 +142,7 @@ class _Lanes:
     def send(self, index, request):
         # One task per lane at a time, even when trials finish out of order.
         lane = self.lanes[index]
-        budget = 2 if len(request) == 7 and request[5] == counterfactual.VERSION else 1
+        budget = 2 if len(request) == 7 and request[5] in counterfactual.VERSIONS else 1
         if lane["count"] + budget > LANE_LIMIT:
             self.recycle(index)
         if not lane["count"]:
@@ -236,7 +236,7 @@ def _valid_extension(header):
         return False
     if mode == PRACTICE:
         return seed in TRAINING_POOL and version == act.MENU_VERSION
-    if mode == counterfactual.VERSION:
+    if mode in counterfactual.VERSIONS:
         return (version == act.ACTION_VERSION and type(network) is int and network == 0
                 and type(draw) is int and 0 <= draw < 2**32 and isinstance(seed, str)
                 and seed in _ACTION_TRAINING)
@@ -251,7 +251,7 @@ def _valid_extension(header):
 def validate_mixed_request(request):
     """Additional parent/child gate for the returning-player training builds."""
     _require(len(request) == 7 and request[3] == act.ACTION_VERSION and _valid_extension(request[:6])
-             and (request[5] == PPO_EVAL or request[5] in (rollout.VERSION, counterfactual.VERSION)
+             and (request[5] == PPO_EVAL or request[5] in (rollout.VERSION, *counterfactual.VERSIONS)
                   and request[0] in ACTION_POOL),
              "Invalid mixed training request")
 
@@ -458,7 +458,8 @@ def run_practice(runtime, population, seed, draw, progress, cancelled):
     return _run_trials(runtime, dict(enumerate(population)), draw, progress, cancelled, (seed,), practice=True)
 
 
-def run_rollouts(runtime, model, schedule, progress, cancelled, *, reserves=(), critic=None, pairs_per_area=0):
+def run_rollouts(runtime, model, schedule, progress, cancelled, *, reserves=(), critic=None, pairs_per_area=0,
+                 pair_version=counterfactual.VERSION):
     """Play independent draws using one frozen policy. Preserve schedule order for training."""
     attempts = [] if ppo_profile.active() else None
     if attempts is not None:
@@ -475,7 +476,8 @@ def run_rollouts(runtime, model, schedule, progress, cancelled, *, reserves=(), 
                      for item in schedule)
              and len({draw for _, draw in schedule}) == len(schedule), "Invalid PPO rollout schedule")
     pairs = tuple((seed, draw) for seed, draw in schedule)
-    _require(type(pairs_per_area) is int and 0 <= pairs_per_area <= len(pairs) // 2
+    _require(pair_version in counterfactual.VERSIONS
+             and type(pairs_per_area) is int and 0 <= pairs_per_area <= len(pairs) // 2
              and (not pairs_per_area or runtime.mixed and critic is not None and action),
              "Counterfactual collection needs mixed V8 training with replay")
     _require(len(reserves) <= PPO_RESERVES and all(len(batch) == len(pairs) and
@@ -486,7 +488,7 @@ def run_rollouts(runtime, model, schedule, progress, cancelled, *, reserves=(), 
     fallback = {draw: batch[i] for prev, batch in zip((pairs, *reserves), reserves)
                 for i, (_, draw) in enumerate(prev)}
     try:
-        paired = {draw for draw, index in order.items() if index < pairs_per_area * 2}
+        paired = {draw: pair_version for draw, index in order.items() if index < pairs_per_area * 2}
         rows = _run_trials(runtime, {0: model}, None, progress, cancelled, (), rollouts=pairs, fallback=fallback,
                            critic=critic, attempts=attempts, paired=paired)
     finally:
@@ -606,7 +608,7 @@ def _run_trials(runtime, models, draw, progress, cancelled, seeds, *, practice=F
         request = [seed, trial_draw, network, version, expected]
         branch = trial_draw in paired
         if extension:
-            request.append(counterfactual.VERSION if branch else extension)
+            request.append(paired[trial_draw] if branch else extension)
         request.append(payload)
         if lanes and lanes.mixed:
             validate_mixed_request(request)
@@ -657,6 +659,8 @@ def _run_trials(runtime, models, draw, progress, cancelled, seeds, *, practice=F
                 options = dict(profile=True, timing=timing) if attempts is not None else {}
                 if branch:
                     options["paired"] = alternate
+                    if paired[trial_draw] != counterfactual.VERSION:
+                        options["pair_version"] = paired[trial_draw]
                 return case, encoders.submit(prepare_shared, case, expected, reply[2], critic, **options)
             return case, rollout.unpack(case, expected, reply[2], models[network])
         return (case, _unpack_gradient(case, expected, reply[2])) if practice else case

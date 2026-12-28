@@ -151,7 +151,7 @@ def _child(root, directory, scratch, *, act=False, pooled=False, campaign=False,
                 try:
                     if not campaign:
                         result = act_trial(play, call, request, holdout=request[0] in HOLDOUTS)
-                    elif len(request) == 7 and request[5] == counterfactual.VERSION:
+                    elif len(request) == 7 and request[5] in counterfactual.VERSIONS:
                         if not mixed:
                             raise ValueError("Expected mixed training host")
                         result = paired_request(call, request)
@@ -258,13 +258,13 @@ def _lane(root, directory, *, act=False, pooled=False, campaign=False, returning
                         from src.training import counterfactual, rollout
                         if not (pooled and campaign and len(key) == 7
                                 and (key[5] in (PRACTICE, rollout.VERSION, PPO_EVAL, PPO_TEST)
-                                     or mixed and key[5] == counterfactual.VERSION)):
+                                     or mixed and key[5] in counterfactual.VERSIONS)):
                             raise ValueError("Invalid Act request extension")
                         if key[5] not in (PPO_EVAL, PPO_TEST):
                             limit += (GRADIENT_CHARS if key[5] == PRACTICE else rollout.MAX_CHARS) + 128
                             if key[5] == rollout.VERSION:
                                 limit += 256
-                            if key[5] == counterfactual.VERSION:
+                            if key[5] in counterfactual.VERSIONS:
                                 limit = 2 * limit + 256
                     previous = write_request(child.stdin, key, previous)
                 else:

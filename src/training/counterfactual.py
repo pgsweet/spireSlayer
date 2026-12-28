@@ -10,6 +10,9 @@ from .act_one import _require
 
 
 VERSION = "ppo-pair-v1"
+PROMPTS = "ppo-prompt-v1"
+VERSIONS = (VERSION, PROMPTS)
+PROMPTS_PER_AREA = 8
 MEAN_ROW = 160
 
 
@@ -25,12 +28,42 @@ def alternative(draw, slots, action):
     return others[np.random.default_rng([draw, 2]).integers(len(others))]
 
 
+@dataclass(frozen=True)
+class Target:
+    kind: str
+    act: int | None
+    skip: int
+
+
+def target(draw):
+    """Choose a prompt type and occurrence before seeing any states or actions."""
+    rng = np.random.default_rng([draw, 3])
+    bucket = rng.integers(4)
+    if bucket < 2:
+        return Target("rest_choice", None, int(rng.geometric(.5)) - 1)
+    return Target("combat_action", int(bucket) - 1, int(rng.geometric(1 / 45)) - 1)
+
+
 class Intervention:
-    def __init__(self, draw):
+    def __init__(self, draw, version=VERSION):
+        _require(version in VERSIONS, "Unknown intervention protocol")
         self.draw = draw
-        self.index = position(draw)
+        self.index = position(draw) if version == VERSION else None
+        self.target = target(draw) if version == PROMPTS else None
+        self.seen = 0
         self.original = None
         self.changed = False
+
+    def matches(self, index, act, kind):
+        # Only nonforced choices enter the recorder. Once selected, pin the
+        # absolute row for the second run, whose prefix is checked by choose().
+        if self.index is None:
+            t = self.target
+            if kind == t.kind and (t.act is None or act == t.act):
+                if self.seen == t.skip:
+                    self.index = index
+                self.seen += 1
+        return index == self.index
 
     def choose(self, trace, slots, action):
         evidence = (trace.hexdigest(), slots, action)
@@ -49,15 +82,22 @@ class Contrast:
     delta: int
     kind: str
     trace: str
+    details: dict | None = None
 
 
-def verify(case, digest, actor, path, paired):
+def verify(case, digest, actor, path, paired, *, version=VERSION, outcomes=None):
     """Validate the complete second campaign. Never mix its rows into on-policy PPO."""
     from ..act_worker import validate_case
     from . import act_policy, rollout
 
-    index = position(case["draw"])
-    if index >= len(path):
+    fork = Intervention(case["draw"], version)
+    if version == PROMPTS:
+        for i, (frame, _, _) in enumerate(path):
+            obs = frame["observation"]
+            if fork.matches(i, obs["run"]["act_index"], obs["decision"]["kind"]):
+                break
+    index = fork.index
+    if index is None or index >= len(path):
         _require(paired == [], "Unexpected counterfactual result")
         return None
     if paired is None:
@@ -68,8 +108,9 @@ def verify(case, digest, actor, path, paired):
     _require(other["seed"] == case["seed"] and other["draw"] == case["draw"]
              and other["trace_sha256"] != case["trace_sha256"]
              and isinstance(trace, str) and re.fullmatch("[0-9a-f]{64}", trace)
-             and checksum == binding(case, other, digest, trace), "Mismatched counterfactual evidence")
-    replay = rollout.unpack(other, digest, packet, actor)
+             and checksum == binding(case, other, digest, trace, version=version), "Mismatched counterfactual evidence")
+    other_outcomes = [] if version == PROMPTS else None
+    replay = rollout.unpack(other, digest, packet, actor, outcomes=other_outcomes)
     _require(index < len(replay) and all(a[:2] == b[:2] for a, b in zip(path[:index], replay[:index])),
              "Mismatched counterfactual history")
     frame, action, _ = path[index]
@@ -77,11 +118,26 @@ def verify(case, digest, actor, path, paired):
     slots = act_policy.encode_act(frame, act_index=obs["run"]["act_index"], campaign=True, model=actor).slots
     slot = alternative(case["draw"], slots, action)
     _require(replay[index][:2] == (frame, slots[slot]), "Mismatched counterfactual action")
-    return Contrast(index, slot, case["fitness"] - other["fitness"], obs["decision"]["kind"], trace)
+    details = None
+    if version == PROMPTS:
+        # Descriptive fields only. Neither action names nor HP enter the credit calculation.
+        details = dict(act=obs["run"]["act_index"] + 1, hp=obs["visible"]["current_hp"],
+                       maximum=obs["visible"]["max_hp"], chosen=action, alternative=slots[slot],
+                       clears=case["clears"], other_clears=other["clears"],
+                       other_trace=other["trace_sha256"], other_fitness=other["fitness"])
+        if obs["decision"]["kind"] == "combat_action":
+            act, depth = obs["run"]["act_index"], obs["visible"]["floor"] - 1
+            route, second = case["acts"][act]["route"], other["acts"][act]["route"]
+            _require(0 < depth <= min(len(route), len(second)) and route[:depth] == second[:depth],
+                     "Different route at combat intervention")
+            wins = (outcomes[index][0], other_outcomes[index][0])
+            _require(all(result in (0, 1) for result in wins), "Missing paired fight outcome")
+            details.update(room=route[depth - 1]["point_type"], fight=wins[0], other_fight=wins[1])
+    return Contrast(index, slot, case["fitness"] - other["fitness"], obs["decision"]["kind"], trace, details)
 
 
-def binding(case, other, digest, trace):
-    return sha256("|".join((VERSION, digest, case["trace_sha256"], other["trace_sha256"], trace)).encode()).hexdigest()
+def binding(case, other, digest, trace, *, version=VERSION):
+    return sha256("|".join((version, digest, case["trace_sha256"], other["trace_sha256"], trace)).encode()).hexdigest()
 
 
 def coefficients(paths, scale):

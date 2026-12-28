@@ -39,9 +39,9 @@ def paired_request(call, request):
     """Two complete native runs on one mixed training lane, one decision changed."""
     from src.training import counterfactual as cf, rollout
     act_worker.validate_mixed_request(request)
-    _require(request[5] == cf.VERSION, "Expected paired training request")
+    _require(request[5] in cf.VERSIONS, "Expected paired training request")
     trial = [*request[:5], request[-1]]
-    fork = cf.Intervention(request[1])
+    fork = cf.Intervention(request[1], request[5])
 
     def collect():
         recorder = rollout.Recorder(outcomes=True, long_term=True, combat=True, action=True)
@@ -61,7 +61,7 @@ def paired_request(call, request):
         raise IncompleteBranch(base) from exc
     _require(fork.changed and digest == base[1], "Missing counterfactual intervention")
     trace = fork.original[0]
-    return (*base, [other, packet, trace, cf.binding(base[0], other, digest, trace)])
+    return (*base, [other, packet, trace, cf.binding(base[0], other, digest, trace, version=request[5])])
 
 
 class IncompleteBranch(RuntimeError):

@@ -69,6 +69,8 @@ def summary(cases):
         reached = act["reached_boss"]
         act["boss_conversion"] = act["cleared"] / reached if reached else None
         act["deaths_before_boss"] = act["entered"] - reached
+        act["room_visits"] = Counter(point["point_type"] for c in cases if len(c["acts"]) > i
+                                     for point in c["acts"][i]["route"])
         visits = [(c["metrics"]["bosses"][i], c["acts"][i]) for c in cases
                   if len(c.get("metrics", {}).get("bosses", [])) > i]
         act["boss_entry"] = _entry([v for v, _ in visits])
@@ -128,7 +130,8 @@ def analyze(folders):
         "Training overlap compares completed slots in the same arm across runs.",
         "Entry HP and deck size cover measured boss visits only. Survivor groups differ by policy.",
         "Damage on losses is HP removed from the sole starting enemy, where measurable.",
-        "Deaths identify the final map room. Non-boss killers are unavailable.",
+        "Room visits include repeat visits to a room type. Deaths identify the final map room only.",
+        "Survival and route choices affect exposure. Non-boss killers are unavailable.",
     ])
 
 
