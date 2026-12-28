@@ -4,13 +4,23 @@
 
 Mixed V8 run `4060282957518679` finished at the 2,500-update limit.
 It started from update 1,976 of `3322684396578780`. Keep mixed update
-500 as the reference. The [four isolated experiments](mixed-regression.md#frozen-comparison-after-100-updates)
-ran for 100 updates apiece. A learning rate of 0.00003 matched the
-reference on Act 1 and beat the V8 control by 43 clears out of 499.
-Repeat with independent training schedules before a long job. See
-[next steps](next-steps.md#before-the-next-training-run). The experimental
-learners are in `runs/learning-1976002/`, outside dashboard history.
-No experimental weights were deployed.
+500 as the reference. After the [first comparison](mixed-regression.md#frozen-comparison-after-100-updates)
+we ran two [independent replications](mixed-regression.md#independent-rate-replications).
+The lower learning rate (0.00003) beat control (0.0001) on Act 1 clears,
+Act 3 entries and wins in all three schedules. It matched the source's
+31 final boss visits on average. Keep the fresh maps separate.
+The isolated learners are in `runs/learning-1976002/`,
+`runs/learning-2016002/` and `runs/learning-2056002/`. Ignore the incomplete
+1976003 control with overlapping draws. No experimental weights were
+deployed. The lower rate is available only in the isolated runner.
+See [next steps](next-steps.md#before-the-next-training-run).
+
+Keep the [prompt pilot](mixed-regression.md#frozen-prompt-comparison)
+experimental. Its 976 completed pairs included 660 Heal versus Smith
+comparisons. On 498 matched campaigns it reached 38 final bosses versus
+26 for the lower rate alone. It also cleared Act 1 less often, took 6.10 s
+per warm update and reinforced full-health healing. The 47 archived menu
+probes are offline predictions. No new live games were played.
 
 An optional V9 comparison
 can start with **Warm start** and **Source checkpoint** set to update

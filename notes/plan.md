@@ -136,6 +136,21 @@ $env:PYTHONPATH = (Resolve-Path runs/torch-prototype).Path
   on common returning-player maps. The lower rate tied the source for
   Act 1 clears and won four games versus two for the source. The evidence
   is too limited to change training defaults. Keep the fresh panel reserved.
+- [x] [Repeat the lower-rate comparison](mixed-regression.md#independent-rate-replications)
+  on two independent schedules, checking all possible replacement draws.
+  Rate 0.00003 beat control on both areas and reached Act 3 more often on
+  all three schedules. All seven distinct frozen policies share 496 valid
+  area and seed pairs. The source and rate policies averaged 31 final
+  boss visits each. Full-HP healing remained above 99% in training.
+- [x] [Measure late-game survival](mixed-regression.md#where-the-lower-rate-policies-died)
+  by map room, boss, entry HP and available damage evidence. About two
+  thirds of lower-rate Act 3 entries ended before the boss.
+- [x] [Collect rest and late-combat alternatives](mixed-regression.md#prompt-pilot-results)
+  and compare the frozen learner on 498 common campaigns. The pilot
+  reached more final bosses but won three games versus four for the
+  rate policy. Heal probability increased on the same 47 full-HP probes.
+  Median warm training took 6.10 s and the matched Act 1 gate passed
+  at 63.44×. This mode is isolated from the dashboard.
 
 ## Mixed recovery and V9
 

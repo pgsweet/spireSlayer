@@ -8,14 +8,16 @@ unchanged throughout speed work.
 ## Before the next training run
 
 The [baseline](handoff.md#resume-safely) is preserved. Mixed V8 reached
-2,500. In the [100-update experiment](mixed-regression.md#frozen-comparison-after-100-updates)
-only the lower rate matched the starting policy on Act 1. Use the
-[isolated runner](mixed-regression.md#matched-training-experiment) with
-two more independent run IDs for 100 updates each of control and rate.
-Use the same ID within each pair and a separate folder per ID. Use
-`--rate-only` for evaluation and analysis to compare those two learners
-and the reference on their common valid maps for each replication.
-Track the Act 3 unexpected combat end using the new replacement logs.
+2,500. The [two additional replications](mixed-regression.md#independent-rate-replications)
+support a lower rate for future V8 training. Keep 0.00003 distinct from
+the V9 objective and its 0.00006 rate. Before adding a dashboard control,
+pin the chosen rate to a new learner specification and verify old resumes,
+archive exports and uninterrupted continuation. Use the [isolated runner](mixed-regression.md#matched-training-experiment)
+to check every draw including reserves. Consecutive IDs overlap.
+Reproduce the Act 3 unexpected combat end at Overgrowth `SPIREQ4223`,
+draw 73001, with the frozen 1976002 or 2056002 rate policy. Both showed
+a 1-HP Fabricator and Thorns on End Turn. Verify native death and summon
+evidence before changing outcome checks.
 Trial Double Down still requires a native confirmation with verified
 cancel and abandon semantics before it can be supported. Check the
 [private phone route](../README.md#phone-access) on every dashboard launch.
@@ -33,10 +35,15 @@ cancel and abandon semantics before it can be supported. Check the
    results. Test additional unlock states separately from area selection.
 4. Use the [live audit](plan.md#live-v8-audit) to track behavior alongside
    outcomes. Measure nonattacking blocks and missed lethal opportunities.
-5. Test sampling decision types more evenly in the branch experiment.
-   Only eight of 631 verified pairs covered rests. Select a prompt category
-   before play and keep alternatives uniform among other legal actions.
-   Measure late-game survival and final boss conversion independently.
+5. Use the [rest and late-combat experiment](mixed-regression.md#rest-and-late-combat-experiment)
+   as the baseline for further paired tests. Check how strongly injured
+   states dominate the update. Test balancing the paired sample across
+   health ranges after collection. Keep HP out of the legal mask and
+   rewards. Compare on the same menus at low, nearly full and full HP.
+6. For late-game survival, measure room visits as well as deaths. Separate
+   elite encounters, ordinary fights, Kaiser Crab and Test Subject. Compare
+   short-term fight survival and later outcomes for each changed action.
+   Do not impose any route or move preference from these associations.
 
 For a direct simulator comparison, match build, unlocks, area and seed
 when supported. Replay recorded legal choices and locate the first

@@ -4,10 +4,11 @@ New to the codebase? Start with the [current handoff](notes/handoff.md)
 and [code bible](CODE_BIBLE.md).
 
 **Current results.** The mixed V8 run reached its 2,500-update limit.
-Keep update 500 as the reference. In the [100-update comparison](notes/mixed-regression.md#frozen-comparison-after-100-updates)
-the lower learning rate matched its 314 Act 1 clears in 499 comparable
-campaigns. No experiment established better full runs. The [training controls](#ppo-training)
-still use the existing defaults. The new experiments run separately.
+Keep update 500 as the reference. Across [three independent training schedules](notes/mixed-regression.md#independent-rate-replications)
+the lower learning rate averaged 65.3% Act 1 clears, compared to 55.8%
+for standard V8 and 62.7% for the reference on 496 shared campaigns.
+The [training controls](#ppo-training) retain their existing defaults.
+The lower rate is an isolated experiment, separate from experimental V9.
 
 Spire Slayer is a Python project to build an AI that can win a single-player
 run of Slay the Spire 2. It captures the game, replays local PNGs and reads HP,

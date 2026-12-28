@@ -329,6 +329,101 @@ Warm training including breeding and checkpoint saves took 0.843 s
 at the median. Trace comparison and checkpoint reload passed. Use the
 [collection table](#collection-results) for three-act PPO timings.
 
+## Independent rate replications
+
+On 2026-12-28, two new schedules each ran 100 updates of control and
+the lower learning rate from the same mixed update-500 actor. Verify
+the [schedules and panels](#matched-training-experiment) before comparing.
+The earlier 1976002 schedule is included for context. We stopped a partial
+1976003 control when the schedule check identified overlapping action
+draws. It contributes no data here.
+
+All three schedules started from identical learner bytes. No action
+draws overlapped across schedules, including the reserves. Within each
+schedule the first batch of 40 campaign traces matched exactly. Of 4,000
+training slots per arm, the numbers sharing a map and draw with control
+were 3,996, 4,000 and 3,997 respectively. Only replacements differed.
+The same map can recur in different schedules with different draws.
+
+### Training results
+
+| Schedule | Arm | Act 1 clears | Act 3 entries | Wins | Replacements | Full-HP Heal / offers | Median warm update |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1976002 | Control | 2,460 | 660 | 7 | 3 | 1,368 / 1,377 | 5.31 s |
+| 1976002 | Rate | 2,572 | 753 | 9 | 1 | 1,574 / 1,587 | 5.15 s |
+| 2016002 | Control | 2,375 | 573 | 5 | 0 | 1,292 / 1,304 | 4.99 s |
+| 2016002 | Rate | 2,633 | 746 | 13 | 0 | 1,644 / 1,656 | 5.29 s |
+| 2056002 | Control | 2,509 | 681 | 2 | 2 | 1,358 / 1,363 | 5.13 s |
+| 2056002 | Rate | 2,648 | 786 | 8 | 1 | 1,727 / 1,737 | 5.38 s |
+
+Each row is a changing policy over 4,000 games. Both rest options were
+available in the counted opportunities. Other actions can also be legal.
+The new lower-rate runs chose Smith just four times each on those offers.
+They took gold on 77.1% and 76.2% of opportunities, versus 68.1% and
+70.2% for control. Defend at a possible Strike finish changed from 32.3%
+to 29.5% on the first new schedule and from 28.8% to 33.9% on the second.
+The lower rate did not consistently improve combat choices. Background
+checks overlapped some training, so treat small timing differences cautiously.
+
+### Frozen results across all three schedules
+
+The same 250 map names were played in each starting area for every
+policy. The frozen source reproduced exactly on shared valid games.
+Of the 4,500 evaluation attempts across three schedules and three actors,
+five were invalid. Two failures shared the same area and map. Exclude
+all four affected pairs everywhere, leaving 248 per area. The earlier
+499-game table has a different comparison set.
+
+| Schedule | Policy | Overgrowth Act 1 | Underdocks Act 1 | All Act 1 | Act 2 boss | Act 3 | Act 3 boss | Wins |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Shared | Source | 177 | 134 | 311 | 157 | 89 | 31 | 2 |
+| 1976002 | Control | 154 | 115 | 269 | 136 | 75 | 9 | 0 |
+| 1976002 | Rate | 167 | 144 | 311 | 169 | 93 | 26 | 4 |
+| 2016002 | Control | 144 | 123 | 267 | 111 | 54 | 13 | 1 |
+| 2016002 | Rate | 188 | 154 | 342 | 183 | 110 | 37 | 4 |
+| 2056002 | Control | 159 | 136 | 295 | 151 | 87 | 15 | 1 |
+| 2056002 | Rate | 175 | 143 | 318 | 176 | 92 | 30 | 3 |
+
+Rate 0.00003 beat control 0.0001 on both Act 1 areas, Act 3 entries,
+final boss visits and wins on all three schedules. Act 1 clears averaged
+65.3% versus 55.8%, with 62.7% for the source. Act 3 entry averaged
+19.8% versus 14.5%, with 17.9% for the source. The lower rate matched
+the source's 31 final boss visits on average. Each lower-rate policy won
+three or four times. These comparisons share maps and a starting actor.
+They are evidence for preferring the lower rate over standard training,
+with limited evidence of better full campaigns on unseen maps. The fresh
+panel stayed sealed.
+
+The 11 lower-rate wins covered nine different area and map combinations
+on eight distinct seed names. Only one winning combination was also won
+by the source. For Act 1, the numbers of maps won only by the rate policy
+versus only by the source were 89 to 89, 100 to 69, and 99 to 92. A similar
+aggregate clear rate can hide substantial changes in which maps succeed.
+
+Three invalid evaluations ended unexpectedly after End Turn against a
+Fabricator at 1 HP while Ironclad had Thorns. The other two involved
+an unconfirmed first player decision after a card choice and Trial
+Double Down's abandon confirmation. These are simulator gaps. None
+of these outcomes was inferred or counted as a loss.
+
+### Where the lower-rate policies died
+
+| Schedule | Entered Act 3 | Died before boss | Elite deaths / visits | Monster deaths / visits | Final boss wins / visits |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1976002 | 93 | 67 | 36 / 70 | 29 / 391 | 4 / 26 |
+| 2016002 | 110 | 73 | 30 / 82 | 40 / 474 | 4 / 37 |
+| 2056002 | 92 | 62 | 29 / 63 | 30 / 405 | 3 / 30 |
+
+About two thirds of Act 3 entries ended before the boss. Elite rooms
+ended 37–51% of visits, versus 7–8% for Monster rooms. Room exposure
+depends on routing and survival. These counts cannot identify the enemy
+in an ordinary room or establish the value of avoiding it. In Act 2,
+Kaiser Crab conversion ranged from 16/60 to 23/55, while Knowledge Demon
+conversion ranged from 48/67 to 57/70. Against Test Subject the policies
+won once each. On measured Test Subject losses they removed 29.3%, 17.0%
+and 18.8% of starting HP on average (5, 12 and 10 losses). The damage
+metric excludes bosses with multiple starting enemies.
+
 ## Rest and late-combat experiment
 
 The previous branch experiment sampled only eight rests. The [prompt
@@ -369,3 +464,104 @@ logs. For each dispatched rest offering exactly Heal and Smith, the
 and varies only current HP on a copy of that observation. The three
 settings are a quarter of maximum HP rounded down, one HP short and full.
 These are predictions at fixed states. They provide no live outcome evidence.
+
+### When the rest preference appeared
+
+Two archived observer sessions from the [overnight audit](plan.md#live-v8-audit)
+contained 47 dispatched rest offers with exactly Heal and Smith. The old
+live actor took Heal on all 47. The three full-HP selections left visible
+HP and deck unchanged. We replayed all 47 menus offline with controlled
+HP changes for retained actors from both verified checkpoint backups.
+The following are mean probabilities of Heal, in percent.
+
+| Actor | Update | Quarter HP | One HP short | Full HP |
+| --- | ---: | ---: | ---: | ---: |
+| Earlier attention model | 25 | 64.66 | 64.58 | 64.58 |
+| Earlier attention model | 50 | 95.19 | 95.30 | 95.31 |
+| Earlier attention model | 100 | 98.28 | 98.39 | 98.39 |
+| Earlier attention model | 500 | 99.85 | 99.86 | 99.86 |
+| Original V8 | 1,975 | 99.94 | 99.91 | 99.91 |
+| Mixed V8 | 25 | 99.97 | 99.96 | 99.96 |
+| Mixed V8 | 100 | 98.93 | 98.44 | 98.43 |
+| Mixed V8 | 500 | 99.82 | 99.76 | 99.76 |
+
+Use `rest_frames` and `sensitivity` from [the offline probe](../tests/analyze_prompts.py)
+with the retained policies from runs 3322684396578780 and 4060282957518679.
+The first model had already developed the preference by update 50.
+Later warm starts inherited it. Mixed V8 reacts slightly to HP, but
+moving from one HP short to full changed its update-500 probability by
+only 0.001 percentage points. There is no evidence of swapped menu
+bindings in these examples. Healing can have other consequences, so
+these measurements do not determine the correct move for every rest.
+
+### Prompt pilot results
+
+The native verification reproduced all 16 original cases and all ten
+reached alternatives (six rests and four combat decisions). The first
+40 training traces matched the control exactly. Over 100 updates the
+pilot collected 4,000 complete campaigns, replacing one unconfirmed
+death or revival. It cleared Act 1 in 2,626 games, reached Act 3 in 795
+and won nine. The median warm update took 6.10 s versus 5.15 s for
+the rate comparison, above the six-second target. This is a separate
+measurement from the matched Act 1 simulator speed gate.
+
+Of 1,600 preselected slots, 825 targeted rest, 403 Act 2 combat and 372
+Act 3 combat. All 976 reached alternatives completed successfully.
+The policy originally chose Heal at all 668 paired rests. Eight alternatives
+were Dig, Hatch, Kindle or Lift. Of 660 Heal versus Smith pairs, only 69
+were at full HP.
+
+| Starting HP | Pairs | Heal scored higher | Smith scored higher | Ties | Current act cleared after Heal | After Smith |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Full | 69 | 30 | 39 | 0 | 50 | 56 |
+| Injured | 591 | 350 | 231 | 10 | 398 | 344 |
+
+At full HP the mean fitness difference favored Smith by 70.5 points,
+with a median of 18.5. Injured pairs favored Heal by 56.1 points on
+average, with a median of 4.6. In an exploratory breakdown, 280 pairs
+were missing at least 26 HP. Heal cleared the current act 62 more times
+than Smith in that group. These data explain a possible source of the
+imbalance. They do not identify the optimal action in an individual room.
+Across all training decisions the policy still healed at 1,657 of 1,660
+full-HP opportunities. More rest examples alone failed to correct it.
+
+| Combat choice | Pairs | Original scored higher | Alternative higher | Ties | Cleared act with original | With alternative |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Act 2 | 235 | 93 | 68 | 74 | 79 | 72 |
+| Act 3 | 73 | 22 | 30 | 21 | 1 | 1 |
+
+The individual fight changed from a loss to a win or vice versa in only
+seven of 308 combat pairs. Only five of the 73 Act 3 pairs were in elite
+rooms and one was at the boss. The learner still has little paired evidence
+from the hardest fights. Selecting a later act did not guarantee a late
+room in that act.
+
+### Frozen prompt comparison
+
+Here we compare only schedule 1976002. One unexpected combat end for
+the rate policy and one unsupported Trial Double Down confirmation for
+the prompt policy leave 498 common area and map pairs. These counts use
+a different denominator from the three-schedule results.
+
+| Frozen policy | Act 1 clear | Act 2 boss | Act 3 entry | Final boss | Wins | Mean Heal probability at full HP |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Mixed update 500 | 313 | 158 | 90 | 30 | 2 | 99.76% |
+| V8 control | 271 | 138 | 76 | 9 | 0 | 99.82% |
+| Rate 0.00003 | 314 | 171 | 95 | 26 | 4 | 99.12% |
+| Rate plus prompt pairs | 291 | 166 | 107 | 38 | 3 | >99.99% |
+
+The last column uses only the 47 archived menus. The prompt policy
+reached 12 more final bosses than the rate policy but cleared Act 1
+23 fewer times and won one fewer game. Its full-HP healing preference
+increased, and the original on-policy decisions included zero Smith
+selections at the 1,660 full-HP opportunities. Keep the pilot experimental.
+The next comparison should separate rest and combat credit, balance
+health ranges and collect more pairs in late rooms. Do not use the
+observed action names as labels, preferences or changes to legal moves.
+
+The separate matched Act 1 benchmark passed on the final code. Build
+and verification took 5.103 s, fresh processes 37.134 s and the first
+pooled batch 4.254 s. The median of five warm evaluations was 0.585 s
+(63.44× against a 50× requirement). Warm training with breeding and
+saves took 0.822 s at the median. Both trace equality and checkpoint
+reload passed. These are distinct from the three-act CUDA update timings.
