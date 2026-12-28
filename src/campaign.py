@@ -35,6 +35,39 @@ def frozen_request(call, request):
     return _play_campaign(call, request)
 
 
+def paired_request(call, request):
+    """Two complete native runs on one mixed training lane, one decision changed."""
+    from src.training import counterfactual as cf, rollout
+    act_worker.validate_mixed_request(request)
+    _require(request[5] == cf.VERSION, "Expected paired training request")
+    trial = [*request[:5], request[-1]]
+    fork = cf.Intervention(request[1])
+
+    def collect():
+        recorder = rollout.Recorder(outcomes=True, long_term=True, combat=True, action=True)
+        result, digest = _play_campaign(call, trial, ppo=True, recorder=recorder, intervention=fork)
+        case = training_case(result)
+        act_worker.validate_case(case, ppo=True, action=True)
+        return case, digest, recorder.pack(case, digest)
+
+    base = collect()
+    if fork.original is None:
+        return (*base, [])
+    try:
+        other, digest, packet = collect()
+    except (RuntimeError, ValueError) as exc:
+        # Keep the verified base when the second native trial failed. The
+        # caller must close the lane before scheduling another campaign.
+        raise IncompleteBranch(base) from exc
+    _require(fork.changed and digest == base[1], "Missing counterfactual intervention")
+    trace = fork.original[0]
+    return (*base, [other, packet, trace, cf.binding(base[0], other, digest, trace)])
+
+
+class IncompleteBranch(RuntimeError):
+    """An invalid alternative cannot invalidate the already completed control."""
+
+
 def profiled_request(call, request):
     """Add parallel diagnostics outside the signed case and compressed evidence."""
     from .ppo_profile import collect, timed

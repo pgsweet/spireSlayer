@@ -17,7 +17,7 @@ from time import perf_counter
 import numpy as np
 
 from src import benchmark_worker as bridge, ppo_profile
-from src.training import act_map, act_policy as act, rollout, species
+from src.training import act_map, act_policy as act, counterfactual, rollout, species
 from src.training.act_genetics import CAMPAIGN_WIDTHS
 from src.training.act_one import _require
 from src.training.reinforce import Gradient, SHAPE as GRADIENT_SHAPE
@@ -142,7 +142,8 @@ class _Lanes:
     def send(self, index, request):
         # One task per lane at a time, even when trials finish out of order.
         lane = self.lanes[index]
-        if lane["count"] == LANE_LIMIT:
+        budget = 2 if len(request) == 7 and request[5] == counterfactual.VERSION else 1
+        if lane["count"] + budget > LANE_LIMIT:
             self.recycle(index)
         if not lane["count"]:
             (root, directory, _), area = self.hosts[index % len(self.hosts)]
@@ -153,7 +154,7 @@ class _Lanes:
                 options["mixed"] = True
             lane["send"] = lane["stack"].enter_context(
                 bridge._lane(root, directory, **options))
-        lane["count"] += 1
+        lane["count"] += budget
         return lane["send"](request)
 
     def __enter__(self):
@@ -235,6 +236,10 @@ def _valid_extension(header):
         return False
     if mode == PRACTICE:
         return seed in TRAINING_POOL and version == act.MENU_VERSION
+    if mode == counterfactual.VERSION:
+        return (version == act.ACTION_VERSION and type(network) is int and network == 0
+                and type(draw) is int and 0 <= draw < 2**32 and isinstance(seed, str)
+                and seed in _ACTION_TRAINING)
     if mode not in (rollout.VERSION, PPO_EVAL, PPO_TEST):
         return False
     pool = _seed_pool(False, mode == rollout.VERSION, mode != rollout.VERSION, mode == PPO_TEST,
@@ -246,7 +251,8 @@ def _valid_extension(header):
 def validate_mixed_request(request):
     """Additional parent/child gate for the returning-player training builds."""
     _require(len(request) == 7 and request[3] == act.ACTION_VERSION and _valid_extension(request[:6])
-             and (request[5] == PPO_EVAL or request[5] == rollout.VERSION and request[0] in ACTION_POOL),
+             and (request[5] == PPO_EVAL or request[5] in (rollout.VERSION, counterfactual.VERSION)
+                  and request[0] in ACTION_POOL),
              "Invalid mixed training request")
 
 
@@ -452,7 +458,7 @@ def run_practice(runtime, population, seed, draw, progress, cancelled):
     return _run_trials(runtime, dict(enumerate(population)), draw, progress, cancelled, (seed,), practice=True)
 
 
-def run_rollouts(runtime, model, schedule, progress, cancelled, *, reserves=(), critic=None):
+def run_rollouts(runtime, model, schedule, progress, cancelled, *, reserves=(), critic=None, pairs_per_area=0):
     """Play independent draws using one frozen policy. Preserve schedule order for training."""
     attempts = [] if ppo_profile.active() else None
     if attempts is not None:
@@ -469,6 +475,9 @@ def run_rollouts(runtime, model, schedule, progress, cancelled, *, reserves=(), 
                      for item in schedule)
              and len({draw for _, draw in schedule}) == len(schedule), "Invalid PPO rollout schedule")
     pairs = tuple((seed, draw) for seed, draw in schedule)
+    _require(type(pairs_per_area) is int and 0 <= pairs_per_area <= len(pairs) // 2
+             and (not pairs_per_area or runtime.mixed and critic is not None and action),
+             "Counterfactual collection needs mixed V8 training with replay")
     _require(len(reserves) <= PPO_RESERVES and all(len(batch) == len(pairs) and
              all(seed in pool and type(draw) is int and 0 <= draw < 2**32 for seed, draw in batch)
              for batch in reserves), "Invalid PPO reserve schedule")
@@ -477,8 +486,9 @@ def run_rollouts(runtime, model, schedule, progress, cancelled, *, reserves=(), 
     fallback = {draw: batch[i] for prev, batch in zip((pairs, *reserves), reserves)
                 for i, (_, draw) in enumerate(prev)}
     try:
+        paired = {draw for draw, index in order.items() if index < pairs_per_area * 2}
         rows = _run_trials(runtime, {0: model}, None, progress, cancelled, (), rollouts=pairs, fallback=fallback,
-                           critic=critic, attempts=attempts)
+                           critic=critic, attempts=attempts, paired=paired)
     finally:
         if attempts is not None:
             joined = perf_counter()
@@ -550,7 +560,7 @@ def run_ppo_holdout(lanes, model, draw, progress, cancelled, *, independent=Fals
 
 
 def _run_trials(runtime, models, draw, progress, cancelled, seeds, *, practice=False, rollouts=None,
-                ppo_eval=False, independent=False, fallback=None, critic=None, attempts=None):
+                ppo_eval=False, independent=False, fallback=None, critic=None, attempts=None, paired=()):
     """Schedule validated slots and maps, preserving the original slot for single-model panels."""
     lanes = runtime if isinstance(runtime, _Lanes) else None
     if cancelled.is_set():
@@ -594,8 +604,9 @@ def _run_trials(runtime, models, draw, progress, cancelled, seeds, *, practice=F
             raise InterruptedError
         version, expected, payload = weights[network]
         request = [seed, trial_draw, network, version, expected]
+        branch = trial_draw in paired
         if extension:
-            request.append(extension)
+            request.append(counterfactual.VERSION if branch else extension)
         request.append(payload)
         if lanes and lanes.mixed:
             validate_mixed_request(request)
@@ -616,7 +627,14 @@ def _run_trials(runtime, models, draw, progress, cancelled, seeds, *, practice=F
                 return dict(seed=seed, outcome="invalid")
             raise TrialFailure(seed, trial_draw, network) from exc
         timing = None
-        if rollouts and isinstance(reply, list) and len(reply) == 4:
+        if branch:
+            _require(isinstance(reply, list) and len(reply) == 4, "Missing counterfactual envelope")
+            alternate = reply[3]
+            _require(alternate is None or isinstance(alternate, list), "Invalid counterfactual envelope")
+            reply = reply[:3]
+            if alternate is None:
+                lanes.recycle(index, RuntimeError("Incomplete alternative"))
+        elif rollouts and isinstance(reply, list) and len(reply) == 4:
             timing = ppo_profile.worker_metrics(reply[3])
             reply = reply[:3]
         _require(isinstance(reply, list) and len(reply) == (3 if evidence else 2) and reply[1] == expected,
@@ -637,6 +655,8 @@ def _run_trials(runtime, models, draw, progress, cancelled, seeds, *, practice=F
         if rollouts:
             if critic is not None:
                 options = dict(profile=True, timing=timing) if attempts is not None else {}
+                if branch:
+                    options["paired"] = alternate
                 return case, encoders.submit(prepare_shared, case, expected, reply[2], critic, **options)
             return case, rollout.unpack(case, expected, reply[2], models[network])
         return (case, _unpack_gradient(case, expected, reply[2])) if practice else case

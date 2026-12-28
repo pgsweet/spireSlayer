@@ -22,7 +22,7 @@ def _ranges(offsets, ids):
 class Replay:
     """Transfer fixed observations and embedding recipes once for all PPO passes."""
 
-    def __init__(self, samples, adv, targets, labels, device):
+    def __init__(self, samples, adv, targets, labels, device, contrasts=None):
         def put(data):
             return torch.from_numpy(data).to(device, non_blocking=True)
 
@@ -42,6 +42,7 @@ class Replay:
                  and mask[np.arange(n), actions].all(), "Missing chosen legal action")
         self.chosen = (mask & (np.arange(act.ACTIONS) < actions[:, None])).sum(axis=1)
         self.old = put(np.concatenate([s.old for s in samples]))
+        self.contrasts = None if contrasts is None else put(contrasts[mask])
         self.targets = put(np.column_stack((adv, targets, labels)).astype(float, copy=False))
         # Derive modes from the same fixed columns as the CPU forward pass.
         flags = np.zeros((n, 3))
@@ -83,6 +84,7 @@ class Replay:
         x.index_put_((holder[:, None], self.dest[refs]), features, accumulate=True)
         x = x.float().double()
         return SimpleNamespace(x=x, owner=owner, kinds=kinds, chosen=chosen,
+                               contrasts=None if self.contrasts is None else self.contrasts[legal],
                                maps=maps, menus=menus, spheres=spheres, cols=self.columns[legal],
                                slots=self.slots[legal], old=self.old[legal], targets=self.targets[ids])
 
@@ -106,7 +108,7 @@ def _softmax(data, owner, n, *, log=False):
     return shifted - sums.log()[owner] if log else weights / sums[owner]
 
 
-def _forward(w, data, batch, *, v9=False):
+def _forward(w, data, batch, *, v9=False, condition=False):
     x, owner, kinds = batch.x, batch.owner, batch.kinds
     n = len(x)
     fixed = x.detach()
@@ -158,6 +160,8 @@ def _forward(w, data, batch, *, v9=False):
     pool = _pool((keys.view(-1, a.HEADS, a.WIDTH) * alpha.unsqueeze(-1)).flatten(1), owner, n)
     choices = (keys + (h @ w.state + pool @ w.mix)[owner]).tanh()
     logits = choices @ w.score + a.HEAD_SCALE * dots.sum(1)
+    if batch.contrasts is not None:
+        batch.logits = logits
     if v9:
         batch.logp = _softmax(logits, owner, n, log=True)
         probs = batch.logp.exp()
@@ -166,7 +170,7 @@ def _forward(w, data, batch, *, v9=False):
     action = choices[batch.chosen]
     common = torch.cat((h, pool), 1) @ w.critic[:-1, :-3]
     selected = torch.cat((h, action), 1)
-    if v9:
+    if v9 or condition:
         common[:, 1:8] = selected @ w.critic[:-1, 1:8]
     immediate = selected @ w.critic[:-1, -3:]
     predictions = torch.cat((common, immediate), 1) + w.critic[-1]
@@ -189,6 +193,8 @@ def _loss(batch, probs, predictions, *, v9=False):
     errors = torch.nn.functional.binary_cross_entropy_with_logits(predictions[:, 1:], labels, reduction="none")
     auxiliary = (errors * mask).sum() / mask.sum()
     loss = policy + ppo.VALUE_WEIGHT * value - ppo.ENTROPY_BONUS * entropy + ppo.OUTCOME_WEIGHT * auxiliary
+    if batch.contrasts is not None:
+        loss = loss - (batch.logits * batch.contrasts).sum() / len(adv)
     if v9:
         # Each ragged row contains all and only legal choices. Use stable
         # log probabilities here, even for a choice rounded to probability zero.
@@ -200,22 +206,23 @@ def _loss(batch, probs, predictions, *, v9=False):
 
 
 @torch.no_grad()
-def _adam(weights, first, second, step, *, v9=False):
+def _adam(weights, first, second, step, *, learning_rate):
     gradient = weights.grad
     gradient.mul_(ppo.MAX_NORM / gradient.norm().clamp_min(ppo.MAX_NORM))
     first.mul_(0.9).add_(gradient, alpha=0.1)
     second.mul_(0.999).addcmul_(gradient, gradient, value=0.001)
     correction = sqrt(1 - 0.999**step)
-    rate = (ppo.V9_RATE if v9 else ppo.LEARNING_RATE) * correction / (1 - 0.9**step)
+    rate = learning_rate * correction / (1 - 0.9**step)
     weights.addcdiv_(first, second.sqrt().add_(1e-5 * correction), value=-rate)
     weights.grad = None
 
 
-def learn(result, samples, advantages, targets, labels, rng, cancelled, *, device, v9=False):
+def learn(result, samples, advantages, targets, labels, rng, cancelled, *, device, v9, condition, learning_rate,
+          contrasts):
     """Keep one flat parameter vector and both Adam moments resident throughout an update."""
     if device == "cuda":
         _require(torch.cuda.is_available(), "CUDA is unavailable")
-    data = Replay(samples, advantages, targets, labels, device)
+    data = Replay(samples, advantages, targets, labels, device, contrasts)
     groups = result.parameters(), result.first, result.second
     weights, first, second = vectors = tuple(data.put(np.concatenate([p.ravel() for p in g])) for g in groups)
     weights.requires_grad_()
@@ -242,7 +249,7 @@ def learn(result, samples, advantages, targets, labels, rng, cancelled, *, devic
             w = SimpleNamespace(**{k: t.view(shape) for k, t, shape in
                                    zip(names, weights.split(sizes), shapes, strict=True)})
             batch = data.batch(ids, w._embeddings)
-            predictions = _forward(w, data, batch, v9=v9)
+            predictions = _forward(w, data, batch, v9=v9, condition=condition)
             if profile:
                 times[1].record()
             loss, metrics = _loss(batch, *predictions, v9=v9)
@@ -256,7 +263,7 @@ def learn(result, samples, advantages, targets, labels, rng, cancelled, *, devic
             if profile:
                 times[3].record()
             result.step += 1
-            _adam(weights, first, second, result.step, v9=v9)
+            _adam(weights, first, second, result.step, learning_rate=learning_rate)
             if profile:
                 times[4].record()
         # Only synchronize on the initial policy check and at epoch boundaries.

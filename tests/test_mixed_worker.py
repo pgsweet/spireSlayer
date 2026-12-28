@@ -7,7 +7,7 @@ from unittest import TestCase
 from unittest.mock import Mock, patch
 
 from src import act_worker as worker, benchmark_worker as bridge, campaign, ppo_profile
-from src.training import act_policy as act, rollout
+from src.training import act_policy as act, counterfactual as cf, rollout
 from tests.test_act_speed import campaign_case
 
 
@@ -107,6 +107,29 @@ class MixedWorkerTests(TestCase):
         with worker.prepared_mixed("root") as lanes, self.assertRaises(InterruptedError):
             worker.run_rollouts(lanes, self.model, list(zip(worker.ACTION_POOL[:2], range(2))), self.fail, stop)
         self.assertFalse(self.calls)
+
+    def test_failed_alternative_retires_only_its_worker_and_preserves_control(self):
+        schedule = list(zip(worker.ACTION_POOL[:4], range(4)))
+        with (worker.prepared_mixed("root") as lanes, patch.object(lanes, "replay_pool") as replay,
+              patch.object(lanes, "send") as send, patch.object(lanes, "recycle") as recycle):
+            def reply(index, request):
+                seed, draw, slot, _, digest, mode, _ = request
+                self.assertEqual(index, draw % 2)
+                self.assertEqual(mode, cf.VERSION if draw < 2 else rollout.VERSION)
+                result = [campaign_case(seed, draw, slot, track=True), digest, "packet"]
+                return result + ([None] if draw == 0 else [[]] if draw == 1 else [])
+            send.side_effect = reply
+            rows = worker.run_rollouts(lanes, self.model, schedule, lambda *_: None, Event(),
+                                       critic=object(), pairs_per_area=1)
+            self.assertEqual([case["draw"] for case, _ in rows], list(range(4)))
+            recycle.assert_called_once()
+            self.assertEqual(recycle.call_args.args[0], 0)
+            options = {c.args[1]["draw"]: c.kwargs for c in replay.return_value.submit.call_args_list}
+            self.assertEqual(options, {0: {"paired": None}, 1: {"paired": []}, 2: {}, 3: {}})
+            for count in (True, -1, 3):
+                with self.assertRaises(ValueError):
+                    worker.run_rollouts(lanes, self.model, schedule, self.fail, Event(),
+                                        critic=object(), pairs_per_area=count)
 
     def test_reject_wrong_policy_maps_modes_and_changed_build_before_dispatch(self):
         pairs = list(zip(worker.ACTION_POOL[:2], range(2)))

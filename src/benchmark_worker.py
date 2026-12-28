@@ -135,8 +135,8 @@ def _child(root, directory, scratch, *, act=False, pooled=False, campaign=False,
         if pooled:
             from src.act_worker import (HOLDOUTS, PPO_TEST, EvaluationFailure, _trial as act_trial, read_request,
                                         validate_mixed_request)
-            from src.campaign import profiled_request, training_request
-            from src.training import rollout
+            from src.campaign import IncompleteBranch, paired_request, profiled_request, training_request
+            from src.training import counterfactual, rollout
             from tests.check_act_pilot import play
             previous = None
             while True:
@@ -151,10 +151,17 @@ def _child(root, directory, scratch, *, act=False, pooled=False, campaign=False,
                 try:
                     if not campaign:
                         result = act_trial(play, call, request, holdout=request[0] in HOLDOUTS)
+                    elif len(request) == 7 and request[5] == counterfactual.VERSION:
+                        if not mixed:
+                            raise ValueError("Expected mixed training host")
+                        result = paired_request(call, request)
                     elif len(request) == 7 and request[5] == rollout.VERSION and os.environ.get("SPIRE_PPO_TIMING") == "1":
                         result = profiled_request(call, request)
                     else:
                         result = training_request(call, request)
+                except IncompleteBranch as exc:
+                    print(json.dumps([*exc.args[0], None], allow_nan=False), flush=True)
+                    raise exc.__cause__ from None
                 except EvaluationFailure as exc:
                     # The trial has no verified terminal state. Report only its
                     # bounded category and terminate this host without a reset.
@@ -248,14 +255,17 @@ def _lane(root, directory, *, act=False, pooled=False, campaign=False, returning
                     from src.act_worker import write_request
                     if len(key) != 6:
                         from src.act_worker import GRADIENT_CHARS, PPO_EVAL, PPO_TEST, PRACTICE
-                        from src.training import rollout
+                        from src.training import counterfactual, rollout
                         if not (pooled and campaign and len(key) == 7
-                                and key[5] in (PRACTICE, rollout.VERSION, PPO_EVAL, PPO_TEST)):
+                                and (key[5] in (PRACTICE, rollout.VERSION, PPO_EVAL, PPO_TEST)
+                                     or mixed and key[5] == counterfactual.VERSION)):
                             raise ValueError("Invalid Act request extension")
                         if key[5] not in (PPO_EVAL, PPO_TEST):
                             limit += (GRADIENT_CHARS if key[5] == PRACTICE else rollout.MAX_CHARS) + 128
                             if key[5] == rollout.VERSION:
                                 limit += 256
+                            if key[5] == counterfactual.VERSION:
+                                limit = 2 * limit + 256
                     previous = write_request(child.stdin, key, previous)
                 else:
                     child.stdin.write(json.dumps(key).encode() + b"\n")

@@ -10,7 +10,7 @@ import numpy as np
 import torch
 
 from src import ppo_profile
-from src.training import act_policy as act, attention, ppo, ppo_net, ppo_torch
+from src.training import act_policy as act, attention, counterfactual as cf, ppo, ppo_net, ppo_torch
 from tests.test_act_policy import card_prompt
 from tests.test_event_regressions import sphere
 from tests.test_ppo_math import frames
@@ -56,9 +56,13 @@ class TorchParityTests(unittest.TestCase):
         for weight in (self.state.critic, self.state.turn):
             weight[:] = rng.normal(0, 0.1, weight.shape)
 
-    def check_update(self, mode, multiple=False, v9=False):
+    def check_update(self, mode, multiple=False, v9=False, experiment=None):
         state = self.state
         path = _episode(state, mode)
+        if experiment == "branches":
+            sample = path.samples[0]
+            other = next(int(i) for i in np.flatnonzero(sample.mask) if i != sample.action)
+            path.contrast = cf.Contrast(0, other, -100, "combat_action", "a"*64)
         paths = [path]
         if multiple:
             paths *= ppo.MINIBATCH // len(path) + 1
@@ -66,7 +70,8 @@ class TorchParityTests(unittest.TestCase):
                 paths.append(_episode(state, "combat"))
         original = ppo.pack(state)
         args = (state, paths, [133, 2], Event())
-        expected, metrics = ppo.update(*args, extended=True, v9=v9)
+        settings = dict(extended=True, v9=v9, experiment=experiment)
+        expected, metrics = ppo.update(*args, **settings)
         if multiple:
             self.assertGreater(metrics["decisions"], ppo.MINIBATCH)
             self.assertEqual(metrics["decisions"] % 2, 1)
@@ -74,7 +79,7 @@ class TorchParityTests(unittest.TestCase):
                 state.parameters(), expected.parameters(), strict=True)))
         for backend in self.backends:
             with self.subTest(backend=backend, mode=mode):
-                learned, actual = ppo.update(*args, extended=True, backend=backend, v9=v9)
+                learned, actual = ppo.update(*args, backend=backend, **settings)
                 self.assertEqual(ppo.pack(state), original)
                 self.assertEqual(learned.step, expected.step)
                 self.assertEqual(actual.keys(), metrics.keys())
@@ -94,6 +99,26 @@ class TorchParityTests(unittest.TestCase):
 
     def test_v9_action_conditioning_and_regularized_update(self):
         self.check_update("mixed", multiple=True, v9=True)
+
+    def test_isolated_learning_arms(self):
+        for experiment in ("rate", "outcomes", "branches"):
+            with self.subTest(experiment=experiment):
+                self.check_update("mixed", experiment=experiment)
+
+    def test_isolated_rate_and_prediction_change_only_the_requested_component(self):
+        args = self.state, [_episode(self.state)], 1, Event()
+        base, stats = ppo.update(*args, extended=True)
+        slow, slow_stats = ppo.update(*args, extended=True, experiment="rate")
+        conditioned, prediction_stats = ppo.update(*args, extended=True, experiment="outcomes")
+        self.assertEqual(base.step, slow.step)
+        self.assertLess(np.linalg.norm(slow.critic - self.state.critic),
+                        np.linalg.norm(base.critic - self.state.critic))
+        self.assertNotEqual(stats["outcome_loss"], prediction_stats["outcome_loss"])
+        self.assertEqual(slow_stats["decisions"], stats["decisions"])
+        self.assertEqual(conditioned.step, base.step)
+        for wrong in (dict(v9=True), dict(extended=False), dict(relic_bonus=True), dict(experiment="unknown")):
+            with self.assertRaises(ValueError):
+                ppo.update(*args, **(dict(extended=True, experiment="rate") | wrong))
 
     def test_all_legal_probabilities_and_predictions_match_after_shuffling(self):
         path = _episode(self.state)

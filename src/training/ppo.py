@@ -10,7 +10,7 @@ from types import SimpleNamespace
 
 import numpy as np
 
-from . import act_policy as act, attention, ppo_net
+from . import act_policy as act, attention, counterfactual, ppo_net
 from .act_one import _require
 from ..ppo_profile import collect, record, timed
 
@@ -24,6 +24,7 @@ OUTCOME_WEIGHT = 0.1
 EPOCHS = 3
 MINIBATCH = 256
 LEARNING_RATE = 0.0001
+PILOT_RATE = 0.00003
 # V9 uses the V8 actor unchanged. The checkpoint spec pins these training settings.
 V9_RATE = 0.00006
 EXPLORATION = 0.01
@@ -267,6 +268,7 @@ class Prepared:
     outcomes: list | None = None
     diagnostics: dict | None = None
     timing: dict | None = field(default=None, compare=False, repr=False)
+    contrast: counterfactual.Contrast | None = None
 
     def __len__(self):
         return len(self.samples)
@@ -291,17 +293,17 @@ def _frozen(payload, fingerprint):
     return actor
 
 
-def prepare_shared(case, fingerprint, packet, critic, *, profile=False, timing=None):
+def prepare_shared(case, fingerprint, packet, critic, *, profile=False, timing=None, paired=False):
     if not profile:
-        return prepare(case, fingerprint, packet, _shared_actor(fingerprint), critic)
+        return prepare(case, fingerprint, packet, _shared_actor(fingerprint), critic, paired=paired)
     with collect() as data, timed("replay"):
         data.update(timing or {})
-        result = prepare(case, fingerprint, packet, _shared_actor(fingerprint), critic)
+        result = prepare(case, fingerprint, packet, _shared_actor(fingerprint), critic, paired=paired)
     result.timing = dict(data)
     return result
 
 
-def prepare(case, fingerprint, packet, actor, critic):
+def prepare(case, fingerprint, packet, actor, critic, *, paired=False):
     """Verify a worker packet and encode it once, in parallel with later simulations."""
     from . import rollout
     frozen = SimpleNamespace(actor=actor, critic=critic)
@@ -312,8 +314,9 @@ def prepare(case, fingerprint, packet, actor, critic):
     if isinstance(actor, act.CombatPolicy):
         from . import decision_stats
         diagnostics = decision_stats.count(path)
+    contrast = None if paired is False else counterfactual.verify(case, fingerprint, actor, path, paired)
     return Prepared(fingerprint, critic.copy(), samples, [row[2] for row in path], _menus(path),
-                    relic_pickups(path), outcomes, diagnostics)
+                    relic_pickups(path), outcomes, diagnostics, contrast=contrast)
 
 
 def _menus(path):
@@ -378,14 +381,14 @@ def _outcome_loss(logits, labels):
     return loss, (probability - labels) * mask * (OUTCOME_WEIGHT / count)
 
 
-def _adam(state, grads, scratch, *, v9=False):
+def _adam(state, grads, scratch, *, learning_rate=LEARNING_RATE):
     """Consume the private gradients, sharing one temporary across all layers and minibatches."""
     norm = sqrt(sum((g * g).sum() for g in grads))
     _require(np.isfinite(norm), "Nonfinite PPO gradient")
     scale = MAX_NORM / max(norm, MAX_NORM)
     state.step += 1
     correction = sqrt(1 - 0.999**state.step)
-    rate = (V9_RATE if v9 else LEARNING_RATE) * correction / (1 - 0.9**state.step)
+    rate = learning_rate * correction / (1 - 0.9**state.step)
     for param, grad, m, v in zip(state.parameters(), grads, state.first, state.second, strict=True):
         tmp = scratch[:grad.size].reshape(grad.shape)
         grad *= scale
@@ -407,13 +410,20 @@ def _check_cancel(cancelled):
         raise InterruptedError
 
 
-def update(state, trajectories, seed, cancelled, *, extended=False, relic_bonus=False, backend="numpy", v9=False):
+def update(state, trajectories, seed, cancelled, *, extended=False, relic_bonus=False, backend="numpy",
+           v9=False, experiment=None):
     """Learn from complete, independently terminated on-policy episodes on a private copy."""
     _check_cancel(cancelled)
     _require(type(extended) is bool and type(relic_bonus) is bool, "Invalid PPO credit settings")
     state.validate()
     _require(type(v9) is bool and (not v9 or (state.turn is not None and extended and not relic_bonus)),
              "V9 requires extended V8 trajectories and outcome-only rewards")
+    # Experiments never enter the resumable dashboard learner. Vary a single
+    # component against V8 without changing its menu credit, reward or schedule.
+    _require(experiment is None or (experiment in ("rate", "outcomes", "branches") and not v9
+             and state.turn is not None and extended and not relic_bonus), "Invalid learning experiment")
+    learning_rate = V9_RATE if v9 else PILOT_RATE if experiment == "rate" else LEARNING_RATE
+    condition = v9 or experiment == "outcomes"
     _require(backend in ("numpy", "torch-cpu", "cuda"), "Unknown PPO backend")
     if backend != "numpy":
         _require(state.turn is not None, "Torch requires V8 turn predictions")
@@ -436,6 +446,7 @@ def update(state, trajectories, seed, cancelled, *, extended=False, relic_bonus=
             fingerprint = fingerprint or sha256(act.pack(state.actor)).hexdigest()
             _require(path.actor_hash == fingerprint and np.array_equal(path.critic, state.critic)
                      and len(path) == len(path.rewards) > 0, "Stale PPO replay")
+            _require(path.contrast is None or experiment == "branches", "Unexpected intervention in PPO replay")
             samples.extend(path.samples)
             advantages.extend(_advantages(path, [s.value for s in path.samples],
                                            extended=extended, relic_bonus=relic_bonus, v9=v9))
@@ -479,11 +490,14 @@ def update(state, trajectories, seed, cancelled, *, extended=False, relic_bonus=
     std = adv.std()
     if std > 1e-8:
         adv = (adv - adv.mean()) / std
+    contrasts = (counterfactual.coefficients(trajectories, REWARD_SCALE)
+                 if experiment == "branches" else None)
     result = deepcopy(state)
     if backend != "numpy":
         from . import ppo_torch
         return ppo_torch.learn(result, samples, adv, targets, labels, rng, cancelled,
-                               device="cpu" if backend == "torch-cpu" else "cuda", v9=v9)
+                               device="cpu" if backend == "torch-cpu" else "cuda", v9=v9,
+                               learning_rate=learning_rate, condition=condition, contrasts=contrasts)
     totals = np.zeros(4)
     auxiliary = 0.0
     # Forward and backward finish before the next minibatch. Reuse the large
@@ -500,10 +514,12 @@ def update(state, trajectories, seed, cancelled, *, extended=False, relic_bonus=
             record("minibatches", 1)
             with timed("forward"):
                 selected = [samples[i] for i in indices]
-                batch = (attention.Batch(result, selected, workspace=workspace, v9=v9) if larger
+                batch = (attention.Batch(result, selected, workspace=workspace, v9=condition) if larger
                          else ppo_net.Batch(result, selected))
             with timed("loss"):
                 metrics, dlogits, dvalue = _loss(batch, adv[indices], targets[indices], v9=v9)
+                if contrasts is not None:
+                    dlogits -= contrasts[indices] / len(indices)
                 if not seen:
                     _require(metrics[3] < 1e-8, "PPO rollout probability mismatch")
                 totals += metrics * len(indices)
@@ -516,7 +532,7 @@ def update(state, trajectories, seed, cancelled, *, extended=False, relic_bonus=
                 grads = (batch.backward(dlogits, dvalue, gradient) if larger
                          else batch.backward(dlogits, dvalue))
             with timed("adam"):
-                _adam(result, grads, scratch, v9=v9)
+                _adam(result, grads, scratch, learning_rate=learning_rate)
         # Measure drift over a complete pass. A single unusual minibatch must
         # never keep the remaining trajectories from contributing a gradient.
         if epoch_kl / len(samples) > MAX_KL:

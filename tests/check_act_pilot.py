@@ -73,8 +73,9 @@ def _terminal_inventory(frame, boss, won):
 
 
 def play(call, model, seed, draw, *, verbose=False, limit=ACT_STEPS, network=None, campaign=False, track=False,
-         gradient=None, recorder=None):
+         gradient=None, recorder=None, intervention=None):
     profiling = recorder is not None and ppo_profile.active()
+    _require(intervention is None or recorder is not None and recorder.action, "Intervention requires V8 evidence")
     if recorder is not None:
         _require(campaign and track and isinstance(model, MenuPolicy) and gradient is None,
                  "Invalid PPO rollout")
@@ -353,6 +354,8 @@ def play(call, model, seed, draw, *, verbose=False, limit=ACT_STEPS, network=Non
             if profiling:
                 ppo_profile.record("inference", perf_counter() - start)
             if recorder is not None and not decision.forced:
+                if intervention is not None and len(recorder.rows) == intervention.index:
+                    choice = intervention.choose(trace, decision.slots, choice)
                 if recorder.long_term:
                     _require(max(0, _number(obs["visible"]["floor"]) - 1) == len(route),
                              "Decision floor disagrees with route")

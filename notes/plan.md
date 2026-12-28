@@ -122,6 +122,21 @@ $env:PYTHONPATH = (Resolve-Path runs/torch-prototype).Path
 .\.venv\Scripts\python.exe -B -u -W error -m tests.check_mixed_ppo --isolated-simulator "D:\Steam\steamapps\common\Slay the Spire 2" --history runs/ppo-baseline-3322684396578780-u1976 --verify-only
 ```
 
+## Mixed V8 learning experiments
+
+- [x] [Analyze the mixed run](mixed-regression.md) by area, combat
+  decisions, boss entry, cards and relics. Archive full learner states
+  every 100 updates going forward. The dashboard compares recurring
+  campaign results and flags sustained declines.
+- [x] [Run four isolated experiments](mixed-regression.md#matched-training-experiment)
+  for 100 updates each. Compare V8, a lower learning rate, seven
+  action-conditioned predictions and one alternative play per selected
+  campaign. Check optimizer resets separately.
+- [x] [Evaluate five frozen policies](mixed-regression.md#frozen-comparison-after-100-updates)
+  on common returning-player maps. The lower rate tied the source for
+  Act 1 clears and won four games versus two for the source. The evidence
+  is too limited to change training defaults. Keep the fresh panel reserved.
+
 ## Mixed recovery and V9
 
 Mixed V8 run `4060282957518679` reached 2,500 updates. The following

@@ -3,11 +3,20 @@
 ## Start here
 
 Mixed V8 run `4060282957518679` finished at the 2,500-update limit.
-It started from update 1,976 of `3322684396578780`. A V9 comparison
+It started from update 1,976 of `3322684396578780`. Keep mixed update
+500 as the reference. The [four isolated experiments](mixed-regression.md#frozen-comparison-after-100-updates)
+ran for 100 updates apiece. A learning rate of 0.00003 matched the
+reference on Act 1 and beat the V8 control by 43 clears out of 499.
+Repeat with independent training schedules before a long job. See
+[next steps](next-steps.md#before-the-next-training-run). The experimental
+learners are in `runs/learning-1976002/`, outside dashboard history.
+No experimental weights were deployed.
+
+An optional V9 comparison
 can start with **Warm start** and **Source checkpoint** set to update
 500 of the mixed run and **Experimental V9 training** checked. The
 selector defaults to the latest checkpoint. Leave V9 unchecked for a
-V8 control. Neither short branch improved Act 1 clears over update 500.
+V8 control. Neither earlier ten-update branch improved Act 1 clears over update 500.
 Use **Continue** only to resume an existing learner with its saved
 objective. See [recovered trials and pilot](plan.md#mixed-recovery-and-v9). Check
 [current status](#check-the-dashboard) before acting. Leave busy jobs running

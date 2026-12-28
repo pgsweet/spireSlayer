@@ -147,3 +147,170 @@ No simulator or live game is involved. The printed window counters sum
 ```powershell
 .\.venv\Scripts\python.exe -B -W error -m tests.analyze_mixed --history runs/ppo-baseline-4060282957518679-u2500 --panels runs/mixed-analysis-4060282957518679
 ```
+
+## Matched training experiment
+
+The [isolated runner](../tests/check_learning.py) starts with only the
+mixed update-500 actor. The four learners share one fresh optimizer and
+value initialization, copied into separate processes. At 100 updates each
+receives 4,000 verified campaigns with a common schedule. Only invalid
+slots use reserve maps. Every 25 updates it writes a round-trip checked
+learner to a new experimental directory. Run each command in order from
+the project root, using a new path for each replication.
+
+```powershell
+$env:PYTHONPATH = (Resolve-Path runs/torch-prototype).Path
+$game = "D:\Steam\steamapps\common\Slay the Spire 2"
+$folder = "runs/learning-repeat"
+$source = "runs/ppo-baseline-4060282957518679-u2500"
+foreach ($mode in 'control','verify','rate','outcomes','branches','evaluate','reset','predictions') {
+    .\.venv\Scripts\python.exe -B -u -W error -m tests.check_learning --folder $folder --isolated-simulator $game --history $source --mode $mode --backend cuda
+    if ($LASTEXITCODE) { throw "Check failed in $mode" }
+}
+.\.venv\Scripts\python.exe -B -m tests.analyze_learning --folder $folder
+```
+
+The [method](../CODE_BIBLE.md#isolated-learning-experiments) changes one
+factor in each arm. Evaluation uses the five previously inspected 50-map
+prefixes per area. The reference and all four final policies are frozen
+before evaluation. The fresh final panel stays separate. The reset check
+replays the exact next control batch after updates 25, 50 and 75, measuring
+one update of policy drift and the recurring mixed campaign check.
+The prediction check uses the original actor on 40 maps outside the
+four arms' completed batches. The historical actor may have seen those maps.
+The outcomes measured there reflect the reference policy's future choices.
+
+For a rate-only replication, keep the setup variables above and choose a
+new run ID and folder. This changes the scheduled games and learning draws.
+Use the same ID for each command in that replication.
+
+```powershell
+$id = 1976003
+$folder = "runs/learning-$id"
+foreach ($mode in 'control','rate') {
+    .\.venv\Scripts\python.exe -B -u -W error -m tests.check_learning --folder $folder --isolated-simulator $game --history $source --mode $mode --backend cuda --run-id $id
+    if ($LASTEXITCODE) { throw "Check failed in $mode" }
+}
+.\.venv\Scripts\python.exe -B -u -W error -m tests.check_learning --folder $folder --isolated-simulator $game --mode evaluate --backend cuda --run-id $id --rate-only
+if ($LASTEXITCODE) { throw "Evaluation failed" }
+.\.venv\Scripts\python.exe -B -m tests.analyze_learning --folder $folder --rate-only
+```
+
+### Collection results
+
+Run ID 1976002 was used in isolated directories for all four arms.
+The initialized learner and first batch of 40 traces matched exactly.
+Of 4,000 control slots, 3,996 had the same map and draw for the lower
+rate, 3,994 for conditioned predictions and 3,994 for branches. All
+differences were reserve replacements. These counts describe the changing
+collectors during learning. The frozen policies are assessed separately.
+
+| Training arm | Act 1 clears | Act 3 entries | Wins | Replacements | Median warm update | Mean KL |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| V8 control | 2,460 | 660 | 7 | 3 | 5.31 s | 0.00470 |
+| Rate 0.00003 | 2,572 | 753 | 9 | 1 | 5.15 s | 0.00142 |
+| Conditioned predictions | 2,404 | 601 | 5 | 3 | 5.16 s | 0.00471 |
+| Branches | 2,332 | 647 | 6 | 3 | 5.45 s | 0.00468 |
+
+Median times exclude the first update. These CUDA trials include native
+collection, learning and periodic experiment saves. Some overlapped with
+software tests. The collector lengths also vary. Treat small differences
+as approximate. A separate replay check repeated 16 controls and 12
+interventions exactly across cold and reused workers.
+
+Of 800 attempted branch slots, 632 reached the preassigned choice.
+One alternative failed native validation, leaving 631 completed pairs.
+The sampled action scored higher on 237, the alternative on 206 and
+188 tied. Of the 631 pairs, 494 were combat decisions, 73 room rewards
+and only eight rest decisions. A pair can differ because of consequences
+much later in a campaign. These outcomes never authorize a move rule.
+
+| Collector | Gold taken | Defend on quiet turn | Defend at possible Strike finish | Heal at full HP |
+| --- | ---: | ---: | ---: | ---: |
+| V8 control | 74.2% | 18.2% | 29.1% | 99.4% |
+| Lower rate | 75.8% | 17.4% | 26.8% | 99.2% |
+| Conditioned predictions | 71.3% | 20.5% | 39.0% | 99.0% |
+| Branches | 83.5% | 20.1% | 25.5% | 98.9% |
+
+All four still overwhelmingly chose to heal at full HP. The branching
+experiment showed better gold and estimated finish decisions alongside
+more quiet defense. These are descriptive opportunity counts from one
+training run per configuration, with different hands and offers.
+
+### Frozen comparison after 100 updates
+
+The five policies finished 2,499 of 2,500 evaluation campaigns. One
+Overgrowth game with the lower rate returned an unexpected combat end.
+Exclude that map in Overgrowth for every policy. The two areas share
+the same 250 seed names, leaving 499 comparable area and seed pairs.
+This differs from the earlier 495-pair comparison with update 2,500.
+
+| Frozen policy | Overgrowth Act 1 / 249 | Underdocks Act 1 / 250 | Act 1 / 499 | Act 3 reached | Final boss reached | Wins |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Mixed V8 update 500 | 178 | 136 | 314 (62.9%) | 91 | 31 | 2 |
+| V8 control | 154 | 117 | 271 (54.3%) | 76 | 9 | 0 |
+| Rate 0.00003 | 168 | 146 | 314 (62.9%) | 95 | 26 | 4 |
+| Conditioned predictions | 150 | 126 | 276 (55.3%) | 75 | 13 | 0 |
+| Branches | 160 | 126 | 286 (57.3%) | 69 | 16 | 1 |
+
+Lowering the rate from 0.0001 to 0.00003 produced **43 more Act 1 clears**
+than control, up 8.6 percentage points. In Overgrowth it gained 55 games
+and lost 41 relative to control. In Underdocks it gained 61 and lost 32.
+Against the starting actor, ten fewer Overgrowth clears offset ten more
+in Underdocks. The lower rate also reached five fewer final bosses than
+the starting actor. Two extra wins are too few to establish an advantage.
+Keep update 500 as the reference. Repeat the rate comparison with multiple
+independent training schedules before spending a full overnight run on it.
+
+### Prediction check
+
+Each frozen learner predicted outcomes for the same 12,463 decisions in 40
+reference-policy games. One unconfirmed death or revival required a reserve.
+Each entry is the mean squared error on decisions with that outcome known.
+Smaller values are better. Decisions in the same campaign are correlated.
+
+| Policy | Fight | Act | Win | Fight HP | Boss | Five floors | Progress |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| V8 control | .04598 | .14955 | .0000034 | .02754 | .14646 | .13697 | .02890 |
+| Rate 0.00003 | .04236 | .13629 | .0001183 | .02844 | .14680 | .13054 | .02863 |
+| Conditioned predictions | .04503 | .14769 | .0001914 | .02748 | .14323 | .13004 | .02841 |
+| Branches | .04721 | .18074 | .0000078 | .02788 | .14182 | .15125 | .03764 |
+
+Conditioning on the action reduced six of seven errors relative to control.
+It raised win prediction error. The tiny sample of campaigns gives little
+evidence for such a rare outcome. The frozen comparison showed only five
+additional Act 1 clears and one fewer Act 3 entry than control.
+
+### One-step reset check
+
+At each retained control checkpoint we replayed all 40 next-update traces
+and verified their hashes. Each option used those same decisions and
+learning draws. The Adam reset kept the learned value estimates. The warm
+start kept only the actor and recomputed the learning targets with a
+fresh critic. The table reports the mean total variation distance between
+old and new action probabilities, expressed as a percentage. Zero means
+the probabilities stayed the same.
+
+| Checkpoint | Continue | Reset Adam | Warm start |
+| --- | ---: | ---: | ---: |
+| 25 | 3.73% | 3.68% | 4.14% |
+| 50 | 3.66% | 3.67% | 4.01% |
+| 75 | 3.65% | 3.60% | 4.13% |
+
+Resetting Adam alone had little effect on the size of the update. A full
+warm start moved the policy farther each time. On the recurring 100-game
+panel, the warm starts cleared Act 1 in 68, 58 and 55 games. Continuing
+cleared 62/100, 69/100 and 57/99. One Trial Double Down confirmation was
+unresolved. The results do not show a consistent benefit from either
+reset. They cannot recover what would have happened at mixed update 500,
+whose original optimizer state was never saved.
+
+### Separate simulator speed check
+
+The [matched Act 1 benchmark](../README.md#act-1-performance) took 5.745 s
+to build and verify, 43.169 s for fresh processes and 4.318 s for the first
+pooled batch. Across five repetitions the warm evaluation median was
+0.602 s, or 71.73× faster than fresh processes, above the 50× gate.
+Warm training including breeding and checkpoint saves took 0.843 s
+at the median. Trace comparison and checkpoint reload passed. Use the
+[collection table](#collection-results) for three-act PPO timings.

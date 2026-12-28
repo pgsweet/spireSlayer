@@ -1075,6 +1075,39 @@ Both current schemas record the host pair per batch. Legacy schema 13
 batches without the field retain the original pins. Failed rollout slots
 log scheduler-owned map, draw, area, actor digest and replacement.
 
+#### Isolated learning experiments
+
+[Matched arms](tests/check_learning.py) use their own directory, 40
+verified mixed campaigns per update, the same starting learner and the
+same run ID for scheduling. Each arm varies one part of V8. The rate arm
+uses 0.00003. The outcomes arm conditions the first seven predictions on
+the selected action. Branches add a randomized intervention. None of these
+CLI modes is a dashboard setting. See the [regression study](notes/mixed-regression.md).
+
+Only the mixed V8 rollout path accepts `ppo-pair-v1` on a training map.
+For four slots per area, [the worker](src/act_worker.py) reserves two
+campaigns from that lane's lifetime budget. The [pair collector](src/campaign.py)
+first completes an ordinary campaign. A separate draw selects a nonforced
+decision by geometric sampling with mean 160, before the first action.
+When reached, replay from the same seed and action RNG. Verify the trace
+through the current state (including forced steps), legal slots and
+sampled action before exchanging that action for a uniform legal alternative.
+The policy still consumes the original RNG draw and samples all follow-ups.
+An incomplete alternative retires the worker and supplies no extra credit.
+An incomplete control follows the normal reserve procedure.
+
+[The replay check](src/training/counterfactual.py) validates the second
+terminal case and packet with the same actor, map, draw, projected history
+and legal intervention. Only the original trajectory supplies PPO ratios,
+returns, value regression and prediction labels. A separate gradient uses
+the signed terminal fitness difference in integer tenths. At one row,
+subtract `4 tanh((original - alternative) / 1000)` times the log probability
+ratio of those two actions from the loss before minibatch averaging.
+The shared normalizer cancels. Equal outcomes give zero. This is an
+experimental auxiliary objective and does not change game rules or rewards.
+See [protocol checks](tests/test_counterfactual.py), [lane tests](tests/test_mixed_worker.py)
+and [NumPy and PyTorch comparisons](tests/check_ppo_torch.py).
+
 #### Player history in frozen evaluation
 
 The [PPO evaluator](src/ppo_evaluation.py) passes `returning_area` into

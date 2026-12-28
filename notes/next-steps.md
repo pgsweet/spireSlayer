@@ -7,10 +7,14 @@ unchanged throughout speed work.
 
 ## Before the next training run
 
-The [baseline](handoff.md#resume-safely) is preserved and the
-[mixed comparison](plan.md#mixed-v8-training) is complete. Mixed V8 reached
-2,500. Review the [V9 comparison](plan.md#mixed-recovery-and-v9) before
-a longer experiment. Use a separate set of maps for the final assessment.
+The [baseline](handoff.md#resume-safely) is preserved. Mixed V8 reached
+2,500. In the [100-update experiment](mixed-regression.md#frozen-comparison-after-100-updates)
+only the lower rate matched the starting policy on Act 1. Use the
+[isolated runner](mixed-regression.md#matched-training-experiment) with
+two more independent run IDs for 100 updates each of control and rate.
+Use the same ID within each pair and a separate folder per ID. Use
+`--rate-only` for evaluation and analysis to compare those two learners
+and the reference on their common valid maps for each replication.
 Track the Act 3 unexpected combat end using the new replacement logs.
 Trial Double Down still requires a native confirmation with verified
 cancel and abandon semantics before it can be supported. Check the
@@ -22,13 +26,17 @@ cancel and abandon semantics before it can be supported. Check the
    about the [returning-player gap](plan.md#returning-player-evaluation).
 2. At predetermined checkpoints, [evaluate both areas](../README.md#frozen-ppo-evaluation)
    on groups 1–5 with 50 maps each. Compare common valid pairs within each
-   area against 1,976. Report boss reach, wins and invalid attempts. Keep
+   area against mixed update 500. Report boss reach, wins and invalid attempts. Keep
    panel data out of gradients and curriculum. Reserve `--fresh`.
 3. Investigate unsupported event combat, the Trial abandon confirmation
    and mismatched enemy identity evidence. Preserve rejection of ambiguous
    results. Test additional unlock states separately from area selection.
 4. Use the [live audit](plan.md#live-v8-audit) to track behavior alongside
    outcomes. Measure nonattacking blocks and missed lethal opportunities.
+5. Test sampling decision types more evenly in the branch experiment.
+   Only eight of 631 verified pairs covered rests. Select a prompt category
+   before play and keep alternatives uniform among other legal actions.
+   Measure late-game survival and final boss conversion independently.
 
 For a direct simulator comparison, match build, unlocks, area and seed
 when supported. Replay recorded legal choices and locate the first
