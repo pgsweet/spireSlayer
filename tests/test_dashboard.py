@@ -1,11 +1,12 @@
 import gzip
 import json
 import unittest
-from http.client import HTTPConnection
+from http.client import HTTPConnection, HTTPMessage
+from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Event, Thread
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from src import dashboard
 from src.training.evolution_smoke import Rates, model_config
@@ -202,6 +203,34 @@ class DashboardTests(unittest.TestCase):
             del status["User"]["2"]
             with self.assertRaises(ValueError):
                 dashboard._phone_access()
+
+    def test_early_rejection_sends_forbidden_before_discarding_bounded_body(self):
+        handler = object.__new__(dashboard.Handler)
+        handler.server = self.server
+        handler.command = "POST"
+        handler.path = "/api/ppo-training"
+        handler.connection = Mock()
+        with patch.object(self.server.runs, "start") as start:
+            for lengths, transfer in ((["3"], False), (["3", "3"], False), (["3"], True),
+                                      (["999999999"], False), ([], False)):
+                handler.rfile = BytesIO(b"x" * 9000)
+                handler.headers = HTTPMessage()
+                for value in lengths:
+                    handler.headers.add_header("Content-Length", value)
+                if transfer:
+                    handler.headers.add_header("Transfer-Encoding", "chunked")
+                handler.connection.reset_mock()
+                def before_read(_):
+                    self.assertEqual(handler.rfile.tell(), 0)
+                    handler.connection.shutdown.assert_not_called()
+                with patch.object(handler, "_error", side_effect=before_read) as error:
+                    handler.do_POST()
+                    error.assert_called_once_with(403)
+                handler.connection.shutdown.assert_called_once_with(dashboard.socket.SHUT_WR)
+                handler.connection.settimeout.assert_called_once_with(0.25)
+                self.assertTrue(handler.close_connection)
+                self.assertEqual(handler.rfile.tell(), 8192)
+            start.assert_not_called()
 
     def test_private_phone_access_requires_owner_host_and_same_origin(self):
         host = f"my-pc.example.ts.net:{self.server.server_port}"

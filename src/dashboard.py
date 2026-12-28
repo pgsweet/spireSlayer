@@ -7,6 +7,7 @@ import json
 import logging
 import os
 import re
+import socket
 import subprocess
 import time
 from urllib.parse import parse_qsl
@@ -30,6 +31,7 @@ ASSETS = {
     "/inter.woff2": ("inter.woff2", "font/woff2"),
 }
 MAX_RUNS = 100
+MAX_REQUEST = 1024
 MAX_SNAPSHOT = 512 * 1024
 SUMMARY = ("id", "seed", "target", "started", "status", "elapsed", "completed", "rate")
 LOG = logging.getLogger(__name__)
@@ -338,9 +340,24 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, data, mime)
         self._error(404)
 
+    def _reject_post(self, status):
+        # Windows can reset the socket on close if the body arrived after
+        # the headers. Send the rejection first, then discard at most one
+        # bounded read without ever decoding an untrusted command.
+        self.close_connection = True
+        self._error(status)
+        try:
+            # End the response before draining. Even a malformed length or
+            # chunked body can still be in flight. Never trust its framing.
+            self.connection.shutdown(socket.SHUT_WR)
+            self.connection.settimeout(0.25)
+            self.rfile.read1(8192)
+        except OSError:
+            pass  # The client already left or did not send the body.
+
     def do_POST(self):
         if not self._trusted():
-            return self._error(403)
+            return self._reject_post(403)
         bench = re.fullmatch(r"/api/benchmarks(?:/([1-9][0-9]{0,9})/cancel)?", self.path)
         training = self.path in ("/api/training", "/api/training/cancel")
         act = self.path in ("/api/act-training", "/api/act-training/cancel")
@@ -348,19 +365,19 @@ class Handler(BaseHTTPRequestHandler):
         evaluation = self.path == "/api/campaign"
         play = self.path == "/api/live/play"
         if play and "X-Forwarded-Host" in self.headers:
-            return self._error(403)
+            return self._reject_post(403)
         if self.path != "/api/runs" and not ((bench or training or act or ppo or evaluation or play)
                                              and self.server.benchmarks):
-            return self._error(404)
+            return self._reject_post(404)
         if (len(self.headers.get_all("Content-Type", [])) != 1
                 or self.headers.get_content_type() != "application/json"):
-            return self._error(415)
+            return self._reject_post(415)
         length = self.headers.get("Content-Length", "")
         if ("Transfer-Encoding" in self.headers or self.headers.get_all("Content-Length") != [length]
                 or not re.fullmatch("[0-9]+", length)):
-            return self._error(400)
-        if len(length) > 4 or int(length) > 1024:
-            return self._error(413)
+            return self._reject_post(400)
+        if len(length) > 4 or int(length) > MAX_REQUEST:
+            return self._reject_post(413)
         try:
             body = self.rfile.read(int(length))
             if len(body) != int(length):
