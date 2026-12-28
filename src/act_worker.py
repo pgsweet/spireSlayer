@@ -7,6 +7,7 @@ from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, ThreadPoolE
 from hashlib import sha256
 from itertools import product
 import json
+import logging
 from math import prod
 import multiprocessing
 import os
@@ -705,6 +706,12 @@ def _run_trials(runtime, models, draw, progress, cancelled, seeds, *, practice=F
                     # Park this failed process. Put its preassigned spare on
                     # the next warm lane to finish.
                     seed, new_draw = fallback[failure.draw]
+                    # Log only scheduler data so a failed slot can be identified
+                    # even when its restricted worker exited without a result.
+                    logging.getLogger(__name__).warning(
+                        "Replacing %s trial %s draw %d (actor %s) with %s draw %d",
+                        hosts[group][1] or "original", failure.seed, failure.draw,
+                        weights[failure.network][1], seed, new_draw)
                     queues[group].appendleft((seed, failure.network, new_draw))
                     continue
                 if not grouped or lanes.lanes[index]["count"] < LANE_LIMIT:

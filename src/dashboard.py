@@ -392,6 +392,15 @@ class Handler(BaseHTTPRequestHandler):
                             if args[model] is not True:
                                 return self._error(400)
                             expected.add(model)
+                    if "v9" in args:
+                        if type(args["v9"]) is not bool or not (args["v9"] or args.get("warm") is True):
+                            return self._error(400)
+                        expected.add("v9")
+                    if "from_update" in args:
+                        if (args.get("warm") is not True or "v9" not in args
+                                or type(args["from_update"]) is not int):
+                            return self._error(400)
+                        expected.add("from_update")
                 if not stop and isinstance(args, dict) and "extended" in args:
                     expected |= {"extended", "relic_bonus"}
                     if type(args.get("extended")) is not bool or type(args.get("relic_bonus")) is not bool:

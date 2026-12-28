@@ -96,15 +96,17 @@ def _pool(data, owner, n):
     return data.new_zeros((n, *data.shape[1:])).index_add_(0, owner, data)
 
 
-def _softmax(data, owner, n):
+def _softmax(data, owner, n, *, log=False):
     maximum = data.new_full((n, *data.shape[1:]), -torch.inf)
     indices = owner if data.ndim == 1 else owner[:, None].expand_as(data)
     maximum.scatter_reduce_(0, indices, data.detach(), "amax")
-    weights = (data - maximum[owner]).exp()
-    return weights / _pool(weights, owner, n)[owner]
+    shifted = data - maximum[owner]
+    weights = shifted.exp()
+    sums = _pool(weights, owner, n)
+    return shifted - sums.log()[owner] if log else weights / sums[owner]
 
 
-def _forward(w, data, batch):
+def _forward(w, data, batch, *, v9=False):
     x, owner, kinds = batch.x, batch.owner, batch.kinds
     n = len(x)
     fixed = x.detach()
@@ -155,23 +157,31 @@ def _forward(w, data, batch):
     alpha = _softmax(dots, owner, n)
     pool = _pool((keys.view(-1, a.HEADS, a.WIDTH) * alpha.unsqueeze(-1)).flatten(1), owner, n)
     choices = (keys + (h @ w.state + pool @ w.mix)[owner]).tanh()
-    probs = _softmax(choices @ w.score + a.HEAD_SCALE * dots.sum(1), owner, n)
+    logits = choices @ w.score + a.HEAD_SCALE * dots.sum(1)
+    if v9:
+        batch.logp = _softmax(logits, owner, n, log=True)
+        probs = batch.logp.exp()
+    else:
+        probs = _softmax(logits, owner, n)
     action = choices[batch.chosen]
     common = torch.cat((h, pool), 1) @ w.critic[:-1, :-3]
-    immediate = torch.cat((h, action), 1) @ w.critic[:-1, -3:]
+    selected = torch.cat((h, action), 1)
+    if v9:
+        common[:, 1:8] = selected @ w.critic[:-1, 1:8]
+    immediate = selected @ w.critic[:-1, -3:]
     predictions = torch.cat((common, immediate), 1) + w.critic[-1]
     predictions[:, 8:11] += action @ w.turn
     return probs, predictions
 
 
-def _loss(batch, probs, predictions):
+def _loss(batch, probs, predictions, *, v9=False):
     adv, returns, labels = batch.targets[:, 0], batch.targets[:, 1], batch.targets[:, 2:]
     ratio = probs[batch.chosen] / batch.old[batch.chosen]
     raw = adv * ratio
     clipped = adv * ratio.clamp(1 - ppo.CLIP, 1 + ppo.CLIP)
     policy = -torch.where(raw <= clipped, raw, clipped).mean()
     tiny = torch.finfo(probs.dtype).tiny
-    logp = probs.clamp_min(tiny).log()
+    logp = batch.logp if v9 else probs.clamp_min(tiny).log()
     entropy = -(probs * logp).sum() / len(adv)
     kl = (batch.old * (batch.old.clamp_min(tiny).log() - logp.detach())).sum().clamp_min(0) / len(adv)
     value = 0.5 * (predictions[:, 0] - returns).square().mean()
@@ -179,22 +189,29 @@ def _loss(batch, probs, predictions):
     errors = torch.nn.functional.binary_cross_entropy_with_logits(predictions[:, 1:], labels, reduction="none")
     auxiliary = (errors * mask).sum() / mask.sum()
     loss = policy + ppo.VALUE_WEIGHT * value - ppo.ENTROPY_BONUS * entropy + ppo.OUTCOME_WEIGHT * auxiliary
+    if v9:
+        # Each ragged row contains all and only legal choices. Use stable
+        # log probabilities here, even for a choice rounded to probability zero.
+        count = _pool(torch.ones_like(probs), batch.owner, len(adv))
+        uniform = -(_pool(logp, batch.owner, len(adv)) / count + count.log()).mean()
+        drift = (batch.old * (batch.old.clamp_min(tiny).log() - logp)).sum() / len(adv)
+        loss = loss + ppo.EXPLORATION * uniform + ppo.DRIFT * drift
     return loss, torch.stack((policy, value, entropy, kl, auxiliary)).detach()
 
 
 @torch.no_grad()
-def _adam(weights, first, second, step):
+def _adam(weights, first, second, step, *, v9=False):
     gradient = weights.grad
     gradient.mul_(ppo.MAX_NORM / gradient.norm().clamp_min(ppo.MAX_NORM))
     first.mul_(0.9).add_(gradient, alpha=0.1)
     second.mul_(0.999).addcmul_(gradient, gradient, value=0.001)
     correction = sqrt(1 - 0.999**step)
-    rate = ppo.LEARNING_RATE * correction / (1 - 0.9**step)
+    rate = (ppo.V9_RATE if v9 else ppo.LEARNING_RATE) * correction / (1 - 0.9**step)
     weights.addcdiv_(first, second.sqrt().add_(1e-5 * correction), value=-rate)
     weights.grad = None
 
 
-def learn(result, samples, advantages, targets, labels, rng, cancelled, *, device):
+def learn(result, samples, advantages, targets, labels, rng, cancelled, *, device, v9=False):
     """Keep one flat parameter vector and both Adam moments resident throughout an update."""
     if device == "cuda":
         _require(torch.cuda.is_available(), "CUDA is unavailable")
@@ -225,10 +242,10 @@ def learn(result, samples, advantages, targets, labels, rng, cancelled, *, devic
             w = SimpleNamespace(**{k: t.view(shape) for k, t, shape in
                                    zip(names, weights.split(sizes), shapes, strict=True)})
             batch = data.batch(ids, w._embeddings)
-            predictions = _forward(w, data, batch)
+            predictions = _forward(w, data, batch, v9=v9)
             if profile:
                 times[1].record()
-            loss, metrics = _loss(batch, *predictions)
+            loss, metrics = _loss(batch, *predictions, v9=v9)
             if not seen:
                 _require(metrics[3].item() < 1e-8, "PPO rollout probability mismatch")
             epoch.add_(metrics, alpha=len(ids))
@@ -239,7 +256,7 @@ def learn(result, samples, advantages, targets, labels, rng, cancelled, *, devic
             if profile:
                 times[3].record()
             result.step += 1
-            _adam(weights, first, second, result.step)
+            _adam(weights, first, second, result.step, v9=v9)
             if profile:
                 times[4].record()
         # Only synchronize on the initial policy check and at epoch boundaries.

@@ -25,14 +25,27 @@ class MixedStoreTests(TestCase):
         return store.schedule(17, len(history) + 1, retry, history=history,
                               context=True, combat=True, action=True, mixed=mixed)
 
-    def save(self, history, *, mixed=True, source=None, bonus=False, retry=0):
+    def save(self, history, *, mixed=True, source=None, bonus=False, retry=0, v9=False):
         pairs = self.schedule(history, mixed=mixed)
         if retry:
             pairs[3] = self.schedule(history, retry, mixed)[3]
         cases = [campaign_case(seed, draw, 0, track=True) for seed, draw in pairs]
         metrics = dict(policy_loss=0, value_loss=0, entropy=0, kl=0, decisions=len(cases), outcome_loss=0)
         return self.db.save(17, len(history) + 1, self.state, retry, cases, metrics, history=history,
-                            decisions=decision_stats.count([]), mixed=mixed, source=source, relic_bonus=bonus)
+                            decisions=decision_stats.count([]), mixed=mixed, source=source, relic_bonus=bonus, v9=v9)
+
+    def test_learning_objective_is_fixed_for_the_entire_run(self):
+        first = self.save([], v9=True)
+        with self.assertRaisesRegex(ValueError, "Cannot change"):
+            self.save([first])
+        self.assertEqual(self.db.load()[2], [first])
+        second = self.save([first], v9=True)
+        self.assertEqual(self.db.load()[2], [first, second])
+        with closing(sqlite3.connect(self.db.path)) as db:
+            spec = json.loads(db.execute("SELECT spec FROM learners").fetchone()[0])
+        self.assertEqual(spec["schema"], 14)
+        self.assertEqual(spec["menu_lambda"], ppo.MENU_LAMBDA)
+        self.assertEqual(spec["rate"], ppo.V9_RATE)
 
     def test_uniform_draws_do_not_depend_on_previous_outcomes(self):
         a = [{"_late": {2: [], 3: []}}]
@@ -75,6 +88,7 @@ class MixedStoreTests(TestCase):
     def test_cannot_switch_environment_or_source_on_resume(self):
         row = self.save([], source=self.source)
         for changes in (dict(mixed=False), dict(source=None), dict(source=dict(self.source, update=2)),
+                        dict(source=self.source, v9=True),
                         dict(source=self.source, bonus=True)):
             with self.subTest(changes=changes), self.assertRaises(ValueError):
                 self.save([row], **changes)

@@ -56,7 +56,7 @@ class TorchParityTests(unittest.TestCase):
         for weight in (self.state.critic, self.state.turn):
             weight[:] = rng.normal(0, 0.1, weight.shape)
 
-    def check_update(self, mode, multiple=False):
+    def check_update(self, mode, multiple=False, v9=False):
         state = self.state
         path = _episode(state, mode)
         paths = [path]
@@ -66,7 +66,7 @@ class TorchParityTests(unittest.TestCase):
                 paths.append(_episode(state, "combat"))
         original = ppo.pack(state)
         args = (state, paths, [133, 2], Event())
-        expected, metrics = ppo.update(*args, extended=True)
+        expected, metrics = ppo.update(*args, extended=True, v9=v9)
         if multiple:
             self.assertGreater(metrics["decisions"], ppo.MINIBATCH)
             self.assertEqual(metrics["decisions"] % 2, 1)
@@ -74,7 +74,7 @@ class TorchParityTests(unittest.TestCase):
                 state.parameters(), expected.parameters(), strict=True)))
         for backend in self.backends:
             with self.subTest(backend=backend, mode=mode):
-                learned, actual = ppo.update(*args, extended=True, backend=backend)
+                learned, actual = ppo.update(*args, extended=True, backend=backend, v9=v9)
                 self.assertEqual(ppo.pack(state), original)
                 self.assertEqual(learned.step, expected.step)
                 self.assertEqual(actual.keys(), metrics.keys())
@@ -91,6 +91,9 @@ class TorchParityTests(unittest.TestCase):
 
     def test_mixed_minibatches_with_sparse_choices(self):
         self.check_update("mixed", multiple=True)
+
+    def test_v9_action_conditioning_and_regularized_update(self):
+        self.check_update("mixed", multiple=True, v9=True)
 
     def test_all_legal_probabilities_and_predictions_match_after_shuffling(self):
         path = _episode(self.state)

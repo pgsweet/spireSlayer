@@ -24,6 +24,11 @@ OUTCOME_WEIGHT = 0.1
 EPOCHS = 3
 MINIBATCH = 256
 LEARNING_RATE = 0.0001
+# V9 uses the V8 actor unchanged. The checkpoint spec pins these training settings.
+V9_RATE = 0.00006
+EXPLORATION = 0.01
+DRIFT = 0.5
+MENU_LAMBDA = 0.99
 CLIP = 0.2
 MAX_NORM = 0.5
 MAX_KL = 0.02
@@ -211,12 +216,12 @@ def unpack(data):
     return state
 
 
-def _gae(rewards, values):
+def _gae(rewards, values, decay=LAMBDA):
     """One complete episode with zero terminal bootstrap and undiscounted campaign return."""
     advantage = np.empty(len(values))
     next_value = carry = 0.0
     for i in reversed(range(len(values))):
-        carry = rewards[i] / REWARD_SCALE + next_value - values[i] + LAMBDA * carry
+        carry = rewards[i] / REWARD_SCALE + next_value - values[i] + decay * carry
         advantage[i] = carry
         next_value = values[i]
     return advantage
@@ -315,7 +320,7 @@ def _menus(path):
     return [i for i, (frame, _, _) in enumerate(path) if frame["observation"].get("combat") is None]
 
 
-def _advantages(path, values, *, extended, relic_bonus):
+def _advantages(path, values, *, extended, relic_bonus, v9=False):
     """Keep the raw trial rewards intact, including for the outcome-only control."""
     ready = isinstance(path, Prepared)
     rewards = path.rewards.copy() if ready else [row[2] for row in path]
@@ -330,11 +335,11 @@ def _advantages(path, values, *, extended, relic_bonus):
         menus = path.menus if ready else _menus(path)
         if menus:
             totals = [sum(rewards[i:j]) for i, j in zip(menus, menus[1:] + [len(path)], strict=True)]
-            advantages[menus] = _gae(totals, [values[i] for i in menus])
+            advantages[menus] = _gae(totals, [values[i] for i in menus], MENU_LAMBDA if v9 else LAMBDA)
     return advantages
 
 
-def _loss(batch, advantage, target):
+def _loss(batch, advantage, target, *, v9=False):
     """Derivatives of the clipped policy loss, value regression and entropy bonus."""
     p, old, picked = batch.probs, batch.old, batch.actions
     n = len(advantage)
@@ -350,6 +355,11 @@ def _loss(batch, advantage, target):
     logp = np.log(np.maximum(p, np.finfo(float).tiny))
     entropy = -(p * logp).sum(axis=1)
     dlogits += ENTROPY_BONUS / n * p * (logp + entropy[:, None])
+    if v9:
+        # Gradients of KL(uniform legal || policy) and KL(collector || policy).
+        # Include even legal actions whose probability underflowed to zero.
+        uniform = batch.mask / batch.mask.sum(axis=1, keepdims=True)
+        dlogits += (EXPLORATION * (p - uniform) + DRIFT * (p - old)) / n
     error = batch.values - target
     dvalue = VALUE_WEIGHT / n * error
     kl = (old * (np.log(np.maximum(old, np.finfo(float).tiny)) - logp)).sum() / n
@@ -368,14 +378,14 @@ def _outcome_loss(logits, labels):
     return loss, (probability - labels) * mask * (OUTCOME_WEIGHT / count)
 
 
-def _adam(state, grads, scratch):
+def _adam(state, grads, scratch, *, v9=False):
     """Consume the private gradients, sharing one temporary across all layers and minibatches."""
     norm = sqrt(sum((g * g).sum() for g in grads))
     _require(np.isfinite(norm), "Nonfinite PPO gradient")
     scale = MAX_NORM / max(norm, MAX_NORM)
     state.step += 1
     correction = sqrt(1 - 0.999**state.step)
-    rate = LEARNING_RATE * correction / (1 - 0.9**state.step)
+    rate = (V9_RATE if v9 else LEARNING_RATE) * correction / (1 - 0.9**state.step)
     for param, grad, m, v in zip(state.parameters(), grads, state.first, state.second, strict=True):
         tmp = scratch[:grad.size].reshape(grad.shape)
         grad *= scale
@@ -397,11 +407,13 @@ def _check_cancel(cancelled):
         raise InterruptedError
 
 
-def update(state, trajectories, seed, cancelled, *, extended=False, relic_bonus=False, backend="numpy"):
+def update(state, trajectories, seed, cancelled, *, extended=False, relic_bonus=False, backend="numpy", v9=False):
     """Learn from complete, independently terminated on-policy episodes on a private copy."""
     _check_cancel(cancelled)
     _require(type(extended) is bool and type(relic_bonus) is bool, "Invalid PPO credit settings")
     state.validate()
+    _require(type(v9) is bool and (not v9 or (state.turn is not None and extended and not relic_bonus)),
+             "V9 requires extended V8 trajectories and outcome-only rewards")
     _require(backend in ("numpy", "torch-cpu", "cuda"), "Unknown PPO backend")
     if backend != "numpy":
         _require(state.turn is not None, "Torch requires V8 turn predictions")
@@ -426,7 +438,7 @@ def update(state, trajectories, seed, cancelled, *, extended=False, relic_bonus=
                      and len(path) == len(path.rewards) > 0, "Stale PPO replay")
             samples.extend(path.samples)
             advantages.extend(_advantages(path, [s.value for s in path.samples],
-                                           extended=extended, relic_bonus=relic_bonus))
+                                           extended=extended, relic_bonus=relic_bonus, v9=v9))
             continue
         _require(isinstance(path, (tuple, list)) and path, "Empty PPO trajectory")
         values = []
@@ -471,7 +483,7 @@ def update(state, trajectories, seed, cancelled, *, extended=False, relic_bonus=
     if backend != "numpy":
         from . import ppo_torch
         return ppo_torch.learn(result, samples, adv, targets, labels, rng, cancelled,
-                               device="cpu" if backend == "torch-cpu" else "cuda")
+                               device="cpu" if backend == "torch-cpu" else "cuda", v9=v9)
     totals = np.zeros(4)
     auxiliary = 0.0
     # Forward and backward finish before the next minibatch. Reuse the large
@@ -488,10 +500,10 @@ def update(state, trajectories, seed, cancelled, *, extended=False, relic_bonus=
             record("minibatches", 1)
             with timed("forward"):
                 selected = [samples[i] for i in indices]
-                batch = (attention.Batch(result, selected, workspace=workspace) if larger
+                batch = (attention.Batch(result, selected, workspace=workspace, v9=v9) if larger
                          else ppo_net.Batch(result, selected))
             with timed("loss"):
-                metrics, dlogits, dvalue = _loss(batch, adv[indices], targets[indices])
+                metrics, dlogits, dvalue = _loss(batch, adv[indices], targets[indices], v9=v9)
                 if not seen:
                     _require(metrics[3] < 1e-8, "PPO rollout probability mismatch")
                 totals += metrics * len(indices)
@@ -504,7 +516,7 @@ def update(state, trajectories, seed, cancelled, *, extended=False, relic_bonus=
                 grads = (batch.backward(dlogits, dvalue, gradient) if larger
                          else batch.backward(dlogits, dvalue))
             with timed("adam"):
-                _adam(result, grads, scratch)
+                _adam(result, grads, scratch, v9=v9)
         # Measure drift over a complete pass. A single unusual minibatch must
         # never keep the remaining trajectories from contributing a gradient.
         if epoch_kl / len(samples) > MAX_KL:

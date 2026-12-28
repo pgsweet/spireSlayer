@@ -89,7 +89,7 @@
   color: var(--sub);
   cursor: default;
 }
-#campaignSettings label[for="actSize"], #ppoEnvironmentLabel {
+#campaignSettings label[for="actSize"], #ppoEnvironmentLabel, #ppoFromLabel {
   flex-wrap: wrap;
   justify-content: space-between;
 }

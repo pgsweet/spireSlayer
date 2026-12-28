@@ -3,10 +3,10 @@
 New to the codebase? Start with the [current handoff](notes/handoff.md)
 and [code bible](CODE_BIBLE.md).
 
-**V8 training recommendation.** From the original update 1,976, use
-[**Warm start**](#ppo-training) to train with varied card rewards in both
-Overgrowth and Underdocks. **Continue** always keeps the saved player history.
-See the [pilot results](notes/plan.md#mixed-v8-training).
+**Current results.** The mixed V8 run reached its 2,500-update limit.
+Keep update 500 as a reference. Neither ten-update branch improved its
+Act 1 clear count. See the [training controls](#ppo-training) and
+[replay results](notes/plan.md#mixed-recovery-and-v9).
 
 Spire Slayer is a Python project to build an AI that can win a single-player
 run of Slay the Spire 2. It captures the game, replays local PNGs and reads HP,
@@ -246,19 +246,27 @@ Only the latest update and assessed actors from the active run are selectable.
 The local backup of update 1,976 includes the entire optimizer. This update
 falls between assessments and will disappear from the active picker on save.
 
-Open [Simulator](http://127.0.0.1:8766/#simulator). **PPO V8** is the default
-when idle. Choose **Start training** for a first run, **Upgrade to V8** for
-a saved V7 learner or **Continue** for V8. **New V8 run** starts from scratch.
+Open [Simulator](http://127.0.0.1:8766/#simulator). Choose **Start training**
+for a first run, **Upgrade to V8** for a saved V7 learner or **Continue**
+to keep the saved objective and optimizer. **New run** starts from scratch.
 Versions before V7 cannot upgrade directly. The dashboard leaves the
 separate Campaign population alone. **Live Play** lists the latest V8
 update and evaluated V8 updates in the current run, newest first.
 
-**Warm start** is available on a saved original V8 run with expanded training.
-It copies the current policy into a new run at update 1, resetting the value
+**Warm start** is available on expanded V8 and V9 runs. Choose the latest
+or an earlier assessed policy in **Source checkpoint**. It copies that
+policy into a new run at update 1, resetting the value
 estimates, turn projection and optimizer. Confirm **Start new run from policy**.
 After the first save, use **Continue** to resume that run. Starting fresh also
 defaults to **Returning · both areas** and offers **Original · Overgrowth**
-for reproduction. The player history is fixed for the life of the run.
+for V8 reproduction. The player history is fixed for the life of the run.
+
+The **Experimental V9 training** checkbox defaults to the saved version
+for a new returning-player run. Leave it off for the V8 control.
+V9 uses the same V8 policy format in Live Play. During training it predicts longer-term
+outcomes for the action taken, carries more credit across room decisions,
+and discourages both premature loss of legal alternatives and abrupt changes
+in the policy. No move receives a scripted preference or extra reward.
 
 Returning players have one prior run. Each update uses 20 Overgrowth and
 20 Underdocks games, uniformly sampled from 8,000 maps. Only the Underdocks
@@ -339,12 +347,12 @@ never updates or selects the policy or supplies curriculum maps.
 value estimator and optimizer from `runs/simulator-dashboard/ppo-training.sqlite3`.
 An interrupted assessment runs before the next batch. At the 2,500-update
 limit, **Run evaluation** can finish a missing final assessment.
-**New V8 run** and **Warm start** change the resumable PPO run only after the first save.
+**New run** and **Warm start** change the resumable PPO run only after the first save.
 Earlier PPO runs stay on disk. Restarting the dashboard never starts training.
 
 #### Optional CUDA learning
 
-The default is NumPy. With the local `--ppo-cuda` flag, the V8 learner uses
+The default is NumPy. With the local `--ppo-cuda` flag, V8 and V9 use
 PyTorch on the GPU. Campaigns, action sampling, replay and frozen evaluations
 still run on the CPU. Either backend can resume the same checkpoint.
 GPU reductions can round differently and produce different later decisions.

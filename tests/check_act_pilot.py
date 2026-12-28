@@ -139,10 +139,15 @@ def play(call, model, seed, draw, *, verbose=False, limit=ACT_STEPS, network=Non
             except RuntimeError as exc:
                 exc.add_note(f"Act {act_index + 1}, step {i}, {kind}, action {choice}")
                 if ("combat" in obs and ("Unconfirmed combat result" in str(exc)
+                                         or "Unexpected combat end" in str(exc)
                                          or "Invalid death/revival sequence" in str(exc))):
                     enemies = [(c["combat_id"], c["model_id"], c["hp"], c.get("powers"))
                                for c in obs["combat"]["creatures"] if c["side"] == "Enemy"]
                     exc.add_note(f"Enemies before action: {enemies}")
+                    if "Unexpected combat end" in str(exc):
+                        actors = [(c["model_id"], c["hp"], c.get("block"), c.get("next_move"), c.get("powers"))
+                                  for c in obs["combat"]["creatures"]]
+                        exc.add_note(f"Final decision roster: {actors}")
                 if kind == "room_reward_choice" and choice in legal and "Reward not confirmed" in str(exc):
                     params = legal[choice]["parameters"]
                     exc.add_note(f"Reward {params.get('reward_kind')} {params.get('model_id')}, "

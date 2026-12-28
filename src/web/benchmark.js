@@ -12,13 +12,15 @@ const ppoCampaignDue = (t) => t.history.at(-1)?.extended && t.update % t.campaig
 const finalPpoAssessment = (t) => t.update === t.limit && (ppoAssessmentDue(t) || ppoCampaignDue(t));
 const ppoModel = (t) => {
   if (!t.action) return "Earlier checkpoint";
+  if (t.v9) return "V9 training · V8 policy for Live Play";
   if (t.turn) return "V8 action and turn outcomes";
   return t.turn === false ? "V8 · turn prediction upgrade on next save" : "V8 action outcomes";
 };
 // The server can still read older checkpoints. Only combat attention can upgrade directly.
 const supportsV8 = (t) => typeof t.action === "boolean" && typeof t.extended === "boolean";
 const canTrainV8 = (t, fresh) => supportsV8(t) && (fresh || t.action || t.combat === true);
-const canWarmStart = (t) => t.update > 0 && t.mixed === false && t.action && t.extended &&
+const supportsV9 = (t) => typeof t.v9 === "boolean" && typeof t.mixed === "boolean";
+const canWarmStart = (t) => t.update > 0 && (t.mixed === false || supportsV9(t)) && t.action && t.extended &&
   t.status !== "running" && !t.blocked;
 const mixedSchedule = "20 Overgrowth and 20 Underdocks games per update, drawn uniformly from 8,000 maps";
 
@@ -27,11 +29,37 @@ function usesMixedTraining({ training, fresh, warm }) {
   return warm || (typeof training.mixed === "boolean" && $("#ppoEnvironment").value === "mixed");
 }
 
+function ppoLaunchSummary({ training: t, fresh, warm }, mixed) {
+  const v9 = fresh ? mixed && supportsV9(t) && $("#ppoV9").checked : t.v9;
+  const version = v9 ? "V9" : "V8";
+  const from = warm && supportsV9(t) ? Number($("#ppoFrom").value) : t.update;
+  $("#trainingLaunchTitle").textContent = warm ? "Warm start " + version : fresh ? "New " + version + " run"
+    : t.action ? "Continue " + version + " training" : "Upgrade to V8";
+  let summary = warm
+    ? `Copy the policy from update ${fmt(from)}. Reset the optimizer and value predictions, then start at update 1.`
+    : fresh && v9
+    ? "Start with new policy weights."
+    : fresh
+    ? "Start a V8 policy with new weights. It learns to predict HP loss and enemy defeats after each combat action."
+    : !t.action
+    ? `Keep the weights and optimizer history from update ${fmt(t.update)}. After the first save, this run can only continue in V8.`
+    : `Resume ${version} training with the saved policy and optimizer at update ${fmt(t.update)}.`;
+  if (v9) summary += " V9 training keeps the V8 policy format for Live Play.";
+  if (fresh && t.update) summary += " After the first save, Continue opens this new run. Earlier runs stay on disk.";
+  $("#trainingSummary").textContent = summary;
+  $("#ppoEnvironmentNote").textContent = (mixed
+    ? `One prior run with varied rewards. ${mixedSchedule}. No targeted revisits or relic bonus.`
+    : "Zero prior runs. Overgrowth only, with repeated introductory card rewards.") + (v9
+    ? " V9 predicts longer-term outcomes for the chosen action, encourages exploration of legal choices and penalizes policy drift."
+    : "");
+}
+
 function ppoControls(t) {
   const final = finalPpoAssessment(t);
   const saved = t.update > 0;
   const limit = t.update >= t.limit;
   trainingControls("Ppo", t, saved, limit, final);
+  $("#newPpoLabel").textContent = supportsV9(t) ? "New run" : "New V8 run";
   const start = $("#startPpo");
   const warm = canWarmStart(t);
   show("#warmPpo", warm);
@@ -44,6 +72,9 @@ function ppoControls(t) {
       $("#newPpo").disabled = true;
       if (!final) start.disabled = true;
       message = "Restart the dashboard server to enable V8 training.";
+    } else if (warm && supportsV9(t)) {
+      message = "Warm start copies a saved policy into V8 or experimental V9 training.";
+      if (!limit) message += " Continue keeps the current training settings.";
     } else if (warm) {
       message = "Warm start is recommended for varied rewards in both areas.";
       if (!limit) message += " Continue keeps the original player history.";
@@ -234,21 +265,23 @@ const simulator = {
     const max = t.limit - start;
     this.launch = { training: t, fresh, kind, warm };
     $("#trainingUnit").textContent = ppo ? "Updates" : "Generations";
-    $("#trainingLaunchTitle").textContent = ppo
-      ? warm ? "Warm start V8" : fresh ? "New V8 run" : upgrade ? "Upgrade to V8" : "Continue V8 training"
-      : act
+    if (!ppo) $("#trainingLaunchTitle").textContent = act
       ? fresh ? "New campaign" : "Continue campaign"
       : fresh ? "New simulator run" : "Continue training";
     const summary = $("#trainingSummary");
     if (ppo) {
-      summary.textContent = warm
-        ? `Copy the policy from update ${fmt(t.update)}. Reset the optimizer and value predictions, then start at update 1.`
-        : fresh
-        ? "Start a V8 policy with new weights. It learns to predict HP loss and enemy defeats after each combat action."
-        : upgrade
-        ? `Keep the weights and optimizer history from update ${fmt(t.update)}. After the first save, this run can only continue in V8.`
-        : `Resume the saved V8 policy and optimizer at update ${fmt(t.update)}.`;
-      if (replacing) summary.textContent += " After the first save, Continue opens this new run. Earlier runs stay on disk.";
+      const select = $("#ppoFrom");
+      const choose = warm && supportsV9(t);
+      show("#ppoFromLabel", choose);
+      select.disabled = !choose;
+      if (choose) {
+        select.replaceChildren(...livePpoSnapshots(t).map(({ update }) => {
+          const option = actNode("option", "Update " + fmt(update) + (update === t.update ? " · Latest" : ""));
+          option.value = update;
+          return option;
+        }));
+        select.value = t.update;
+      }
     } else if (act && replacing)
       summary.textContent = "Start with a fresh population? The first save replaces your generation " + t.generation + " checkpoint.";
     else if (replacing)
@@ -265,6 +298,7 @@ const simulator = {
       show("#ppoEnvironmentLabel", typeof t.mixed === "boolean");
       environment.disabled = !fresh || warm;
       environment.value = (fresh ? typeof t.mixed === "boolean" : t.mixed) ? "mixed" : "original";
+      $("#ppoV9").checked = !!t.v9;
       $("#ppoExtended").checked = fresh || t.extended;
       $("#ppoRelicBonus").checked = !fresh && t.relic_bonus;
     }
@@ -301,15 +335,15 @@ const simulator = {
       show("#trainingPreview", preview);
       if (ppo) {
         const mixed = usesMixedTraining(this.launch);
+        show("#ppoV9Label", fresh && mixed && supportsV9(t));
+        $("#ppoV9").disabled = !fresh || !mixed || !supportsV9(t);
         show("#ppoOriginalSettings", !mixed);
         $("#ppoExtended").disabled = mixed;
         if (mixed) $("#ppoExtended").checked = true;
         const extended = $("#ppoExtended").checked;
         $("#ppoRelicBonus").disabled = mixed || !extended;
         if (mixed || !extended) $("#ppoRelicBonus").checked = false;
-        $("#ppoEnvironmentNote").textContent = mixed
-          ? `One prior run with varied rewards. ${mixedSchedule}. No targeted revisits or relic bonus.`
-          : "Zero prior runs. Overgrowth only, with repeated introductory card rewards.";
+        ppoLaunchSummary(this.launch, mixed);
         if (preview) $("#trainingPreview").textContent = ppoBudget(t, start, target, extended);
         return;
       }
@@ -342,6 +376,8 @@ const simulator = {
     $("#actHybrid").onchange = input.oninput;
     $("#ppoExtended").onchange = input.oninput;
     $("#ppoEnvironment").onchange = input.oninput;
+    $("#ppoV9").onchange = input.oninput;
+    $("#ppoFrom").onchange = () => { input.oninput(); this.updateLaunch(); };
     $("#actSize").onchange = input.oninput;
     $("#add400").onclick = () => {
       input.value = 400;
@@ -360,6 +396,10 @@ const simulator = {
       const options = { fresh, kind, updates: $("#trainingGenerations").valueAsNumber,
         ...ppoSettings(training, mixed || $("#ppoExtended").checked, !mixed && $("#ppoRelicBonus").checked) };
       if (fresh && mixed) Object.assign(options, { mixed: true, attention: true });
+      if (fresh && mixed && supportsV9(training)) {
+        if (warm || $("#ppoV9").checked) options.v9 = $("#ppoV9").checked;
+        if (warm && Number($("#ppoFrom").value) !== training.update) options.from_update = Number($("#ppoFrom").value);
+      }
       if (warm) options.warm = true;
       // A true action flag selects V8 for fresh runs or migrates an older policy once.
       if (fresh || !training.action) options.action = true;
@@ -379,7 +419,7 @@ const simulator = {
   },
   updateLaunch() {
     if (!$("#trainingLaunch").open) return;
-    const { training, fresh, kind } = this.launch;
+    const { training, fresh, kind, warm } = this.launch;
     const t = this.data?.[kind];
     let notice = "";
     if (!$("#problem").hidden) notice = "Disconnected. Waiting for an update.";
@@ -387,7 +427,8 @@ const simulator = {
       !t ||
       (kind === "ppo" && (t.blocked || !canTrainV8(t, fresh) || t.extended !== training.extended ||
         t.relic_bonus !== training.relic_bonus || t.attention !== training.attention || t.context !== training.context ||
-        t.combat !== training.combat || t.action !== training.action || t.mixed !== training.mixed ||
+        t.combat !== training.combat || t.action !== training.action || t.mixed !== training.mixed || t.v9 !== training.v9 ||
+        (warm && supportsV9(t) && !livePpoSnapshots(t).some((h) => h.update === Number($("#ppoFrom").value))) ||
         t.assessments.length !== training.assessments.length ||
         t.campaign_assessments?.length !== training.campaign_assessments?.length)) ||
       t.run_id !== training.run_id ||
@@ -510,6 +551,10 @@ const simulator = {
     const ppo = this.mode === "ppo";
     show("#actTraining", act);
     show("#ppoMode", !!this.data.ppo);
+    if (this.data.ppo) {
+      const t = this.data.ppo;
+      $("#ppoMode").textContent = t.v9 ? "PPO V9" : "PPO V8";
+    }
     show("#ppoTraining", ppo);
     show("#twoFights", !act && !ppo);
     $("#actMode").ariaPressed = String(act);
@@ -1203,7 +1248,7 @@ const livePlay = {
     this.selected ??= ppo ? learner.update : state.best_generation ?? rows[0].generation;
     const index = rows.findIndex((h) => id(h) === this.selected);
     const chosen = rows[index];
-    $("#liveBoardTitle").textContent = ppo ? "V8 checkpoints" : "Top champions";
+    $("#liveBoardTitle").textContent = ppo ? (learner.v9 ? "V9 checkpoints · V8 policy" : "V8 checkpoints") : "Top champions";
     $("#liveBoardNote").textContent = ppo
       ? "Act 1 evaluations use original Overgrowth rewards on unseen maps. Only valid games count toward wins."
       : "Up to 10 distinct models across " + fmt(t.history.length) +
@@ -1535,7 +1580,7 @@ function ppoCombatChecks(t) {
   if (t.baseline_probe) reports.unshift(t.baseline_probe);
   const previous = reports.at(-2);
   $("#ppoCheckUpdate").textContent = latest ? "Update " + latest.update :
-    "Waiting for the first V8 assessment";
+    `Waiting for the first ${t.v9 ? "V9" : "V8"} assessment`;
   const points = (difference, digits = 1) => {
     const value = (difference * 100).toFixed(digits);
     return Number(value) === 0 ? (0).toFixed(digits) : (difference > 0 ? "+" : "") + value;
@@ -1969,13 +2014,14 @@ const ppoView = {
       : `Original Overgrowth · ${t.games_per_update} campaigns per update · ${schedule}`;
     $("#ppoConfig").textContent = t.update || running
       ? `${ppoModel(t)} · ${environment} · ${reward}.`
+      : supportsV9(t) ? `V8 with optional experimental V9 training · ${mixedSchedule}.`
       : `V8 action outcomes · ${t.games_per_update} campaigns per update. Live Play can launch a saved update.`;
     if (t.source) $("#ppoConfig").textContent += ` Warm start from update ${fmt(t.source.update)}.`;
-    if (t.v8_backend === "cuda") $("#ppoConfig").textContent += " V8 learning uses CUDA (experimental).";
+    if (t.v8_backend === "cuda") $("#ppoConfig").textContent += " Learning uses CUDA (experimental).";
     ppoTiming(t);
     // Saved rows are immutable. Keep the selected chart point during progress polls.
     const key = [t.run_id, t.update, t.assessments.length, t.campaign_assessments?.length,
-      t.extended, t.action, t.mixed, t.baseline_probe?.update].join(":");
+      t.extended, t.action, t.mixed, t.v9, t.baseline_probe?.update].join(":");
     if (this.historyKey === key) return;
     this.historyKey = key;
     const latest = t.history.at(-1);
@@ -1983,7 +2029,7 @@ const ppoView = {
     show("#ppoResults", !!latest);
     if (!latest) return;
     t = ppoSnapshot(t);
-    $("#ppoScope").textContent = latest.action ? "V8 performance" : "Before upgrade";
+    $("#ppoScope").textContent = t.v9 ? "V9 performance" : latest.action ? "V8 performance" : "Before upgrade";
     const reports = Number.isFinite(latest.boss2);
     show("#ppoReport", reports);
     $("#ppoWindow").onchange = () => {

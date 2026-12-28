@@ -66,9 +66,11 @@ separate from measured results.
 
 ## Learning boundary
 
-- [Mixed V8 training](README.md#ppo-training) uses one prior run and equal
+- [Mixed V8 and V9 training](README.md#ppo-training) uses one prior run and equal
   Overgrowth and Underdocks slots. Preserve the original zero-run environment
-  on resume. Keep the introductory Act 1 panel, mixed campaign panel,
+  and saved learning objective on resume. V9 uses the V8 actor format.
+  Warm starts copy only the selected policy into a new learner.
+  Keep the introductory Act 1 panel, mixed campaign panel,
   [independent frozen evaluations](README.md#frozen-ppo-evaluation)
   and [live trials](notes/plan.md#live-v8-audit)
   separate. Matching action encodings alone cannot establish game parity.
@@ -171,7 +173,7 @@ It cannot validate a particular game's rendering, scaling or overlays.
 
 ## Next task
 
-See the [V8 training proposal](notes/next-steps.md#before-the-next-training-run)
+See the [training follow-ups](notes/next-steps.md#before-the-next-training-run)
 for the current priorities. The following procedures apply to earlier
 diagnostics and their regression checks.
 

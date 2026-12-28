@@ -361,7 +361,7 @@
             </div>
             <div class="actions">
               <button class="primary" id="newPpo" aria-haspopup="dialog" hidden disabled>
-                <i data-icon="plus"></i>New V8 run
+                <i data-icon="plus"></i><span id="newPpoLabel">New V8 run</span>
               </button>
               <button class="primary" id="startPpo" disabled>Start training</button>
               <button class="primary" id="warmPpo" aria-haspopup="dialog" hidden disabled>
@@ -855,6 +855,12 @@
         <p id="trainingSummary"></p>
         <fieldset id="ppoSettings" hidden>
           <legend>Training settings</legend>
+          <label for="ppoFrom" id="ppoFromLabel" class="row" hidden>
+            Source checkpoint
+            <span class="select small">
+              <select id="ppoFrom" aria-describedby="trainingSummary"></select><i data-icon="chevron-down"></i>
+            </span>
+          </label>
           <label for="ppoEnvironment" id="ppoEnvironmentLabel" class="row" hidden>
             Player history
             <span class="select small">
@@ -865,6 +871,7 @@
             </span>
           </label>
           <p id="ppoEnvironmentNote"></p>
+          <label id="ppoV9Label" hidden><input type="checkbox" id="ppoV9" />Experimental V9 training</label>
           <div id="ppoOriginalSettings">
             <label><input type="checkbox" id="ppoExtended" aria-describedby="ppoExtendedNote" />Expanded training</label>
             <p id="ppoExtendedNote">Draw 40 maps from a pool of 8,000, including up to 8 revisits to maps

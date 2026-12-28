@@ -65,7 +65,7 @@ def benchmark(root, directory, repeats):
     source = ppo.pack(state)
     paths, collection = _collect(root, run, state, history)
     seed = [run, len(history) + 1]
-    settings = dict(extended=True, relic_bonus=history[-1]["relic_bonus"])
+    settings = dict(extended=True, relic_bonus=history[-1]["relic_bonus"], v9=history[-1].get("v9", False))
     timings = {"numpy": [], "cuda": []}
     differences = []
     reference = None

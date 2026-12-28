@@ -1019,9 +1019,28 @@ of partial games, dashboard write or optimizer step occurs. See
 
 #### Mixed V8 training
 
+New dashboard jobs in both areas can opt into `v9=true`. This preserves the
+[V8 actor](src/training/act_policy.py) and the existing Live Play format.
+The [checkpoint store](src/ppo_checkpoint.py) pins the learning objective
+and constants in schema 14. Resume uses the saved schema. For a warm start,
+`from_update` selects an earlier assessed actor from the active run
+with an explicit `v9` boolean (false for a V8 control).
+Omit it to use the latest. Verify the selected policy before collection
+and check the parent head, retention and fingerprint again in the first
+write transaction. Existing V8 jobs retain their original objective.
+
+[V9 PPO](src/training/ppo.py) uses a 0.00006 learning rate, menu GAE
+lambda 0.99, and two legal-action penalties. KL from uniform to the new
+policy has weight 0.01. KL from the collector to the new policy has weight
+0.5. The [NumPy](src/training/attention.py) and [Torch](src/training/ppo_torch.py)
+paths use the selected action for the first seven auxiliary outcomes.
+The value baseline and policy remain independent of the sampled action.
+Check [gradients and credit](tests/test_v9_learning.py) and
+[backend equivalence](tests/check_ppo_torch.py).
+
 [PPOTraining](src/ppo_training.py) accepts `mixed=true` only for a fresh,
 expanded V8 job with the relic bonus off. Optional `warm=true` copies the
-active original expanded V8 actor through `ppo.initialize` and initializes
+selected expanded actor through `ppo.initialize` and initializes
 the training-only turn projection. Reset Adam and the critic. The first
 transaction checks the source run, update and actor digest, and inserts a
 new learner. Failure before that save restores the original selection.
@@ -1038,6 +1057,14 @@ recurring campaign checks only. Compute per-area counts from restored slot
 order before discarding invalid assessments. The original Act 1 panel is
 unchanged. See [worker](tests/test_mixed_worker.py), [store](tests/test_mixed_store.py),
 [job](tests/test_mixed_training.py) and [native pilot](tests/check_mixed_ppo.py) checks.
+
+The [returning builds](tests/check_linked_build.py) handle
+[Punch Off](patches/divine-punch-off.patch) in Underdocks,
+[duplicate summoned Gas Bomb death notifications](patches/divine-recovery.patch)
+and [Lord's Parasol follow-ups](patches/divine-reward-continuation.patch).
+Both current schemas record the host pair per batch. Legacy schema 13
+batches without the field retain the original pins. Failed rollout slots
+log scheduler-owned map, draw, area, actor digest and replacement.
 
 #### Player history in frozen evaluation
 

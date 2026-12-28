@@ -1,4 +1,4 @@
-# V8 follow-up experiments
+# Training follow-up experiments
 
 Start with the [handoff](handoff.md) and check the running dashboard.
 This backlog records ideas for later. It does not start training or authorize
@@ -8,8 +8,12 @@ unchanged throughout speed work.
 ## Before the next training run
 
 The [baseline](handoff.md#resume-safely) is preserved and the
-[mixed comparison](plan.md#mixed-v8-training) is complete. The active run
-already started from update 1,976. Use **Continue** if paused. Check the
+[mixed comparison](plan.md#mixed-v8-training) is complete. Mixed V8 reached
+2,500. Review the [V9 comparison](plan.md#mixed-recovery-and-v9) before
+a longer experiment. Use a separate set of maps for the final assessment.
+Track the Act 3 unexpected combat end using the new replacement logs.
+Trial Double Down still requires a native confirmation with verified
+cancel and abandon semantics before it can be supported. Check the
 [private phone route](../README.md#phone-access) on every dashboard launch.
 
 1. Review the mixed campaign checks every 100 updates. Compare the two

@@ -60,6 +60,7 @@ class MixedWorkerTests(TestCase):
             updates.append((done, total))
 
         with (worker.prepared_mixed("root") as lanes,
+              self.assertLogs(worker.__name__, level="WARNING") as log,
               patch.object(lanes, "replay_pool") as replay,
               ppo_profile.collect() as timings):
             replay.return_value.submit.return_value.result.return_value = Mock(timing=None)
@@ -67,6 +68,10 @@ class MixedWorkerTests(TestCase):
             replay.assert_called_once()
             self.assertEqual(lanes.workers, 2)
         self.assertEqual(timings["attempts"], 42)
+        self.assertEqual(len(log.output), 2)
+        for i, area in enumerate(worker.MIXED_AREAS):
+            self.assertTrue(any(f"Replacing {area} trial {seeds[i]} draw {i+1} " in line
+                                and line.endswith(f"with {seeds[i+40]} draw {i+41}") for line in log.output))
         self.assertEqual([(row["seed"], row["draw"]) for row, _ in rows], reserves[0][:2] + pairs[2:])
         self.assertEqual(updates, [(n, 40) for n in range(1, 41)])
         self.assertCountEqual(self.calls, [(s, ("overgrowth", "underdocks")[i % 2], rollout.VERSION)

@@ -49,6 +49,7 @@ class PPOTraining:
         self.extended = row.get("extended", False)
         self.relic_bonus = row.get("relic_bonus", False)
         self.mixed = row.get("mixed", False)
+        self.v9 = row.get("v9", False)
         self.source = row.get("source")
 
     @property
@@ -66,7 +67,7 @@ class PPOTraining:
                     extended=self.extended, relic_bonus=self.relic_bonus, attention=self.attention,
                     context=self.context, combat=self.combat, action=self.action,
                     turn=self.state is not None and self.state.turn is not None,
-                    v8_backend=self.v8_backend, mixed=self.mixed, source=self.source,
+                    v8_backend=self.v8_backend, mixed=self.mixed, source=self.source, v9=self.v9,
                     baseline_probe=baseline, campaign_interval=store.CAMPAIGN_INTERVAL,
                     error=self.error, history=[{k: v for k, v in row.items() if not k.startswith("_")}
                                                for row in self.history],
@@ -96,11 +97,16 @@ class PPOTraining:
         return dict(report, run_id=run, update=latest["update"], first=rows[0]["update"])
 
     def request(self, update, run_id, *, fresh=False, updates=None, stop=False, extended=None, relic_bonus=None,
-                attention=None, context=None, combat=None, action=None, mixed=None, warm=None):
+                attention=None, context=None, combat=None, action=None, mixed=None, warm=None,
+                v9=None, from_update=None):
         _require(mixed is None or (mixed is True and fresh and not stop and action is True
                                    and extended is True and relic_bonus is False),
                  "Mixed training requires a new expanded V8 run without a relic bonus")
         _require(warm is None or (warm is True and mixed is True), "Warm start requires a new mixed run")
+        _require(v9 is None or (type(v9) is bool and mixed is True and (v9 or warm)),
+                 "Learning objective selection requires a new mixed run")
+        _require(from_update is None or (v9 is not None and warm and type(from_update) is int),
+                 "Checkpoint selection requires a warm start and an explicit objective")
         _require(action is None or (action is True and not stop and combat is context is None
                                     and attention is not False), "Invalid V8 selection")
         _require(combat is None or (combat is True and not stop and context is None and attention is not False),
@@ -136,8 +142,12 @@ class PPOTraining:
                 _require(extended is not False and relic_bonus is not True,
                          "Cannot change mixed training settings on resume")
             if warm:
-                _require(self.state is not None and self.action and self.extended and not self.mixed and self.update,
-                         "Warm start requires an expanded original V8 checkpoint")
+                _require(self.state is not None and self.action and self.extended and (not self.mixed or v9 is not None)
+                         and self.update, "Warm start requires a compatible expanded policy")
+                if from_update is not None:
+                    _require(0 < from_update < update and self.history[from_update - 1].get("action")
+                             and any(a["update"] == from_update for a in self.assessments),
+                             "Expected an earlier retained V8 policy")
             if action and not fresh:
                 _require(self.state is not None and type(self.state.actor) is act_policy.CombatPolicy and updates,
                          "Only a V7 learner can upgrade to V8")
@@ -150,10 +160,15 @@ class PPOTraining:
             if fresh:
                 new_id = secrets.randbelow(2**52 - 1) + 1
                 _require(new_id != self.run_id, "PPO run ID collision")
-                self.source = (dict(run_id=run_id, update=update,
-                                    actor_sha256=sha256(act_policy.pack(self.state.actor)).hexdigest())
-                               if warm else None)
+                self.source = None
+                if warm:
+                    if from_update is None:
+                        self.source = dict(run_id=run_id, update=update,
+                                           actor_sha256=sha256(act_policy.pack(self.state.actor)).hexdigest())
+                    else:
+                        self.source = dict(run_id=run_id, update=from_update, parent_update=update)
                 self.mixed = mixed is True
+                self.v9 = v9 is True
                 self.previous = self.run_id, self.state, self.history, self.assessments
                 self.run_id, self.state, self.history, self.assessments = new_id, None, [], []
             elif self.state is None or (updates == 0 and not self._due()):
@@ -223,7 +238,15 @@ class PPOTraining:
         if state is None and self.source is not None:
             # Transfer the policy once. Keep predictions, Adam moments and
             # optimizer steps tied to the environment they were learned in.
-            state = ppo.initialize(self.previous[1].actor)
+            actor = self.previous[1].actor
+            if "parent_update" in self.source:
+                # Verify the earlier actor outside the request lock. The first
+                # save rechecks both the active update and the source fingerprint.
+                _, _, actor = self.store.load_actor(self.source["run_id"], self.source["update"])
+                with self.runs.lock:
+                    self._check_stop()
+                    self.source = dict(self.source, actor_sha256=sha256(act_policy.pack(actor)).hexdigest())
+            state = ppo.initialize(actor)
         if state is None:
             # Match slot zero in the 25-network comparison for a given run ID.
             seed = self.run_id * 25
@@ -281,7 +304,8 @@ class PPOTraining:
             backend = self.v8_backend if self.action else "numpy"
             record("cuda", int(backend == "cuda"))
             learned, stats = ppo.update(state, trajectories, [self.run_id, n], self.cancelled,
-                                        extended=self.extended, relic_bonus=self.relic_bonus, backend=backend)
+                                        extended=self.extended, relic_bonus=self.relic_bonus, backend=backend,
+                                        v9=self.v9)
         _require(stats["decisions"] == sum(map(len, trajectories)) and learned.step > state.step,
                  "Incomplete PPO update")
         decisions = None
@@ -294,7 +318,7 @@ class PPOTraining:
                 row = self.store.save(self.run_id, n, learned, retry, cases, stats,
                                       history=curriculum, relic_bonus=self.relic_bonus, pickups=pickups,
                                       upgrade=upgrading, decisions=decisions, baseline=baseline,
-                                      mixed=self.mixed, source=self.source)
+                                      mixed=self.mixed, source=self.source, v9=self.v9)
             self.state, self.previous = learned, None
             self.history = [*self.history, row]
             self.phase = None

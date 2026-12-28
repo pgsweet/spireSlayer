@@ -327,10 +327,11 @@ class Forward:
 class Batch(Forward):
     """Differentiate through the candidate scores, normalized attention and shared embeddings."""
 
-    def __init__(self, state, samples, *, workspace=None):
+    def __init__(self, state, samples, *, workspace=None, v9=False):
         from .ppo_net import _Table
         self.critic = state.critic
         self.turn = state.turn
+        self.v9 = v9
         self.mask = np.stack([s.mask for s in samples])
         self.actions = np.arange(len(samples)), np.array([s.action for s in samples])
         self.old = np.zeros(self.mask.shape)
@@ -356,6 +357,10 @@ class Batch(Forward):
             if self.turn is not None:
                 # Add to the original state predictions, preserving them exactly on upgrade.
                 predictions[:, 8:11] += self.action_features[:, HIDDEN:] @ self.turn
+            if self.v9:
+                # Future outcomes use the chosen action in place of the pooled
+                # offer. Column zero remains a state-only bootstrap estimate.
+                predictions[:, 1:8] = self.action_features @ self.critic[:-1, 1:8] + self.critic[-1, 1:8]
         else:
             predictions = self.hidden @ self.critic[:-1] + self.critic[-1]
         self.values, self.outcomes = predictions[:, 0], predictions[:, 1:]
@@ -368,9 +373,16 @@ class Batch(Forward):
         dscore = logits @ self.choices
         dz = logits[:, None] * model.score
         if isinstance(model, act.ActionPolicy):
-            critic = np.column_stack((self.hidden.T @ dv[:, :-3], self.action_features.T @ dv[:, -3:]))
-            dh = dv[:, :-3] @ self.critic[:-1, :-3].T
+            common = dv[:, :-3]
+            if self.v9:
+                common = common.copy()
+                common[:, 1:8] = 0
+            critic = np.column_stack((self.hidden.T @ common, self.action_features.T @ dv[:, -3:]))
+            dh = common @ self.critic[:-1, :-3].T
             da = dv[:, -3:] @ self.critic[:-1, -3:].T
+            if self.v9:
+                critic[:, 1:8] = self.action_features.T @ dv[:, 1:8]
+                da += dv[:, 1:8] @ self.critic[:-1, 1:8].T
             dh[:, :HIDDEN] += da[:, :HIDDEN]
             dz[self.chosen] += da[:, HIDDEN:]
             if self.turn is not None:

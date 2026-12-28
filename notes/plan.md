@@ -122,6 +122,77 @@ $env:PYTHONPATH = (Resolve-Path runs/torch-prototype).Path
 .\.venv\Scripts\python.exe -B -u -W error -m tests.check_mixed_ppo --isolated-simulator "D:\Steam\steamapps\common\Slay the Spire 2" --history runs/ppo-baseline-3322684396578780-u1976 --verify-only
 ```
 
+## Mixed recovery and V9
+
+Mixed V8 run `4060282957518679` reached 2,500 updates. The following
+replays used the saved actors, five groups of 50 maps per starting area
+and draw 73001. These are 500 map and area combinations per checkpoint
+on previously inspected groups. They are separate from training history.
+
+| Mixed update | Valid after recovery | Act 1 clears | Act 3 reached | Wins |
+| ---: | ---: | ---: | ---: | ---: |
+| 500 | 500 | 315 | 92 | 2 |
+| 1,000 | 500 | 295 | 91 | 0 |
+| 2,000 | 500 | 293 | 81 | 2 |
+| 2,500 | 495 | 290 | 92 | 0 |
+
+All 1,964 previously valid records matched exactly, including trace hashes.
+Of 36 invalid games, 29 recovered through Punch Off, one through Living
+Fog's summoned Gas Bomb and one through a Lord's Parasol reward follow-up.
+The other five were Trial Double Down abandon confirmations at 2,500.
+Leave these invalid. Never confirm, cancel or assign a defeat automatically.
+The separate matched Act 1 speed check measured 5.682 s build and validation,
+43.340 s fresh processes, 4.417 s first pooled batch and 0.600 s warm median
+(72.20× against a 50× target). With breeding and persistence the warm median
+was 0.839 s. This benchmark is separate from PPO.
+
+### Paired V9 pilot
+
+Both disposable learners imported the policy from mixed update 500.
+Each started with fresh value estimates, turn projection and optimizer
+and used run ID 1976001 in separate temporary stores. CUDA timings for
+ten updates including collection, optimization and saves are below.
+
+| Learner | Setup | First update | Mean of next nine | Act 1 clears during training | Replacements |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| V8 | 12.06 s | 14.04 s | 5.24 s | 259/400 | 1 |
+| V9 | 11.69 s | 11.68 s | 5.12 s | 235/400 | 0 |
+
+Both restored exactly. 399 of 400 final slots matched. The V8 control
+replaced an unverified Act 3 combat end on `SPIREZ0321`, draw 2976498.
+Training costs depend on campaign length and CUDA startup. A single
+short comparison cannot establish a speed or strength advantage.
+
+In a second run, both learners were frozen after ten updates and tested
+on the same 500 map and area combinations. All 1,000 results were valid.
+Training draws were paired but the retrained V8 weights varied, so keep
+these separate from the timing pass.
+
+| Frozen policy | Overgrowth Act 1 | Underdocks Act 1 | Act 3 reached | Final boss reached | Wins |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| V8 control | 152/250 | 124/250 | 84 | 12 | 0 |
+| V9 experiment | 147/250 | 117/250 | 65 | 17 | 1 |
+
+The control alone cleared Act 1 on 100 pairs and V9 alone on 88.
+Neither improved on the source's 315/500. The single win cannot establish
+an advantage. During collection V9 still rested on 148 of 151 full-HP
+visits and chose Defend in 159 of 492 possible basic Strike kills.
+Those combat counts are estimates. Keep V9 optional and avoid a long
+training commitment based on this pilot.
+
+The Act 3 failure also reproduced cold at step 551. Fabricator had 1 HP
+and an attack plus summon intent. Ironclad had 72 HP, 28 block and 3
+Thorns. Native turn progress stopped with both sides reporting living
+creatures. A win, death or summon outcome cannot be inferred from this
+screen. Keep the trial invalid pending native post-turn evidence.
+
+Reproduce with the [paired pilot](../tests/check_mixed_ppo.py).
+
+```powershell
+$env:PYTHONPATH = (Resolve-Path runs/torch-prototype).Path
+.\.venv\Scripts\python.exe -B -u -W error -m tests.check_mixed_ppo --isolated-simulator "D:\Steam\steamapps\common\Slay the Spire 2" --history runs/ppo-baseline-4060282957518679-u2500 --updates 10 --cuda --compare-v9 500
+```
+
 ## Live V8 audit
 
 On 2026-12-27, frozen PPO update 1,976 played 14 solo Ironclad games at

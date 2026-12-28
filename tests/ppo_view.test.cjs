@@ -87,12 +87,13 @@ function extendedRun(extra = {}) {
     campaign_assessments: [], ...extra };
 }
 
-test("The V8 launcher has no older model choices or opt-in switch", () => {
+test("The V8 launcher keeps older model choices out and offers V9 as an unchecked experiment", () => {
   const html = readFileSync(require.resolve("../src/web/index.html"), "utf8");
   const settings = html.match(/<fieldset id="ppoSettings"[\s\S]*?<\/fieldset>/)[0];
   assert.doesNotMatch(settings, /ppo(Attention|Context|Combat|Action)|V[4-7]/);
   assert.deepEqual([...settings.matchAll(/<input.*?id="(.*?)"/g)].map((m) => m[1]),
-    ["ppoExtended", "ppoRelicBonus"]);
+    ["ppoV9", "ppoExtended", "ppoRelicBonus"]);
+  assert.match(settings, /<input type="checkbox" id="ppoV9" \/>Experimental V9 training/);
 });
 
 test("Warm start copies only the policy into a new mixed run", async () => {
@@ -170,6 +171,130 @@ test("Warm start is limited to idle expanded original V8 and stale previews cann
   await submit();
   assert.equal(requests.length, 0);
   assert.match($("#trainingNotice").textContent, /checkpoint changed/);
+});
+
+test("V9 is optional for new mixed runs and the original environment still starts V8", async () => {
+  for (const original of [false, true]) {
+    const { $, requests, submit } = fixture({ mixed: false, v9: false });
+    $("#startPpo").onclick();
+    assert.match($("#trainingLaunchTitle").textContent, /New V8/);
+    assert.equal($("#ppoV9Label").hidden, false);
+    $("#ppoV9").checked = true;
+    $("#ppoV9").onchange();
+    assert.match($("#trainingLaunchTitle").textContent, /New V9/);
+    assert.match($("#trainingSummary").textContent, /V8.*Live Play/);
+    assert.match($("#ppoEnvironmentNote").textContent, /chosen action.*exploration.*drift/i);
+    assert.equal($("#ppoFromLabel").hidden, true);
+    if (original) {
+      $("#ppoEnvironment").value = "original";
+      $("#ppoEnvironment").onchange();
+      assert.equal($("#ppoV9Label").hidden, true);
+      assert.match($("#trainingLaunchTitle").textContent, /New V8/);
+      assert.doesNotMatch($("#trainingSummary").textContent, /V9/);
+    }
+    await submit();
+    assert.deepEqual(requests[0][2], { update: 0, run_id: 0, fresh: true, updates: 100,
+      extended: true, relic_bonus: false, action: true, ...(original ? {} : { mixed: true, attention: true, v9: true }) });
+  }
+});
+
+function retainedRun(extra = {}) {
+  const t = extendedRun({ mixed: true, v9: false, update: 101, ...extra });
+  const row = t.history[0], assessment = t.assessments[0];
+  t.history = [25, 50, 75, 100, 101].map((update) => ({ ...row, update, action: update !== 25 }));
+  t.assessments = [25, 50, 100].map((update) => ({ ...assessment, update }));
+  return t;
+}
+
+test("V9 warm start offers only the latest and retained compatible checkpoints from the active run", async () => {
+  for (const state of [{ mixed: false }, { mixed: true }, { mixed: true, v9: true }]) {
+    for (const from of [101, 50]) {
+      const { $, requests, submit } = fixture(retainedRun(state));
+      assert.equal($("#warmPpo").hidden, false);
+      assert.match($("#ppoLaunchNote").textContent, /Warm start.*V9/);
+      $("#warmPpo").onclick();
+      assert.equal($("#ppoV9").checked, !!state.v9);
+      $("#ppoV9").checked = true;
+      $("#ppoV9").onchange();
+      assert.match($("#trainingLaunchTitle").textContent, /Warm start V9/);
+      assert.equal($("#ppoFromLabel").hidden, false);
+      assert.equal($("#ppoEnvironment").disabled, true);
+      const select = $("#ppoFrom");
+      assert.equal(Number(select.value), 101);
+      assert.deepEqual(select.children.map((item) => Number(item.value)), [101, 100, 50]);
+      assert.match(select.children[0].textContent, /Latest/);
+      if (from !== 101) {
+        select.value = String(from);
+        select.onchange();
+        assert.match($("#trainingSummary").textContent, /update 50.*optimizer.*first save/i);
+      }
+      await submit();
+      assert.deepEqual(requests[0][2], { update: 101, run_id: 9, fresh: true, updates: 100,
+        extended: true, relic_bonus: false, action: true, attention: true, mixed: true, warm: true, v9: true,
+        ...(from === 101 ? {} : { from_update: from }) });
+    }
+  }
+});
+
+test("A mixed V8 run at its update limit can warm start V9 with a fresh budget", async () => {
+  const { $, requests, submit } = fixture(extendedRun({ mixed: true, v9: false, update: 2500 }));
+  assert.equal($("#warmPpo").disabled, false);
+  $("#warmPpo").onclick();
+  $("#ppoV9").checked = true;
+  $("#ppoV9").onchange();
+  assert.equal($("#trainingGenerations").max, 2500);
+  assert.equal(Number($("#ppoFrom").value), 2500);
+  assert.match($("#trainingSummary").textContent, /update 2,500.*start at update 1/);
+  await submit();
+  assert.equal(requests[0][2].v9, true);
+  assert.equal(requests[0][2].warm, true);
+  assert.equal(requests[0][2].from_update, undefined);
+});
+
+test("An earlier mixed checkpoint also supports a V8 control without opting into V9", async () => {
+  const { $, requests, submit } = fixture(retainedRun());
+  $("#warmPpo").onclick();
+  $("#ppoFrom").value = "50";
+  $("#ppoFrom").onchange();
+  assert.match($("#trainingLaunchTitle").textContent, /Warm start V8/);
+  assert.match($("#trainingSummary").textContent, /update 50/);
+  await submit();
+  assert.equal(requests[0][2].v9, false);
+  assert.equal(requests[0][2].from_update, 50);
+});
+
+test("Continue retains V8 or V9 and drops any earlier warm selection", async () => {
+  for (const v9 of [false, true]) {
+    const { $, requests, submit } = fixture(retainedRun({ v9 }));
+    if (v9) {
+      assert.match($("#ppoConfig").textContent, /V9 training.*V8.*Live Play/);
+      assert.match($("#ppoScope").textContent, /V9/);
+    }
+    $("#warmPpo").onclick();
+    $("#ppoFrom").value = "50";
+    $("#trainingLaunch").close();
+    $("#startPpo").onclick();
+    assert.equal($("#ppoFromLabel").hidden, true);
+    assert.equal($("#ppoV9Label").hidden, true);
+    assert.match($("#trainingLaunchTitle").textContent, v9 ? /Continue V9/ : /Continue V8/);
+    await submit();
+    assert.deepEqual(requests[0][2], { update: 101, run_id: 9, fresh: false, updates: 100,
+      extended: true, relic_bonus: false });
+  }
+});
+
+test("V9 source selection and capability changes cannot bypass busy or stale launch checks", async () => {
+  for (const change of ["busy", "unknown", "removed", "stale"]) {
+    const { $, simulator, requests, submit } = fixture(retainedRun());
+    $("#warmPpo").onclick();
+    $("#ppoFrom").value = change === "unknown" ? "75" : "50";
+    if (change === "busy") simulator.data.busy = true;
+    if (change === "removed") simulator.data.ppo.history = simulator.data.ppo.history.filter((h) => h.update !== 50);
+    if (change === "stale") simulator.data.ppo = { ...simulator.data.ppo, v9: undefined };
+    await submit();
+    assert.equal(requests.length, 0);
+    assert.equal($("#confirmTraining").disabled, true);
+  }
 });
 
 test("Mixed area breakdown pools training windows separately from valid full campaign results", () => {
