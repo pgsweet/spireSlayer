@@ -2,16 +2,24 @@
 
 ## Start here
 
-The dashboard was stopped at **PPO V8 update 1,976** on December 27.
-Before further training, review the [returning-player comparison](plan.md#returning-player-evaluation).
-Zero prior runs repeat introductory card rewards across seeds. Use
-`--returning-player` for a separate frozen evaluation of ordinary rewards
-in Overgrowth and `--underdocks` for the alternate starting area.
-The learner and its existing checkpoint still use the original environment.
-The [live V8 audit](plan.md#live-v8-audit) found four Act 1 clears in
-13 ordinary games. Preserve update 1,976 as the baseline. Compare fresh
-and resumed weights on varied player histories and both first areas
-before committing to a longer training run.
+**Hold off on both Continue and New V8 run.** The last verified local
+checkpoint is PPO V8 update **1,976** of run `3322684396578780`.
+The dashboard was offline during the documentation review. A read-only
+reload verified the learner, training-only turn projection and assessments.
+Check [current status](#check-the-dashboard) before acting.
+
+Training still starts every campaign in Overgrowth with zero prior runs.
+On the same 246 valid independent map pairs, changing the prior run count
+to one cut Act 1 clears from 203 to 71. The [live V8 audit](plan.md#live-v8-audit)
+found four clears in 13 ordinary random games. We have no matched live
+replay proving full simulator parity. See the [controlled results](plan.md#returning-player-evaluation).
+
+The [frozen CLI](../README.md#frozen-ppo-evaluation) supports
+`--returning-player` and `--underdocks` for evaluation only. First
+[preserve the checkpoint](#resume-safely), then follow the
+[proposed training comparison](next-steps.md#before-the-next-training-run).
+The overnight test ended with no unfinished run on Profile 2. The game
+and companion exited normally. Profile 1 was untouched.
 
 ### Earlier update 1,600 baseline
 Read [AGENTS.md](../AGENTS.md) and check the dashboard before acting.
@@ -27,12 +35,12 @@ from the dashboard's history. The [CPU tests](plan.md#v8-cpu-scheduling-and-atte
 cover the worker sweep, affinity and dispatch order. Leave the dashboard
 at 16 simulator workers on this PC, four replay workers and automatic
 CPU placement. Use the [isolated comparison](../README.md#cpu-worker-comparison)
-with competing games closed to repeat the sweep. The active checkpoint still uses the
-original V8 learner. A verified SQLite recovery copy is under
-`runs/ppo-baseline-3322684396578780-u1600/`. **Continue** adds the
-training-only turn projection on the first successful save. The live
+with competing games closed to repeat the sweep. The original V8 learner
+at 1,600 has a verified SQLite recovery copy under
+`runs/ppo-baseline-3322684396578780-u1600/`. Continuation added the
+training-only turn projection after that baseline. The live
 policy format stays V8. See the [five-update pilot](plan.md#v8-action-outcomes)
-and [grouped evaluation CLI](../README.md#ppo-training). All five groups
+and [grouped evaluation CLI](../README.md#frozen-ppo-evaluation). All five groups
 have used their 50-map prefixes. Keep the separate fresh panel in reserve.
 
 [CUDA learning](../README.md#optional-cuda-learning) is a local dashboard
@@ -41,7 +49,7 @@ on `PYTHONPATH` and `--ppo-cuda` for the experimental V8 learner.
 Check `ppo.v8_backend` after a restart. The default is NumPy. Both
 load the same learner, with small numerical differences during training.
 See the [matched timings](plan.md#v8-cuda-and-native-profiling). The
-dashboard limit is 2,500 updates, leaving 900 from the current checkpoint.
+dashboard limit is 2,500 updates.
 
 Update 1,500 reached the final boss 273 times on 998 valid independent
 campaigns and won 14. Against the same 500 maps, update 1,100 reached
@@ -75,16 +83,26 @@ saved on full updates and report measured percentage gains frequently.
   [Dashboard](http://127.0.0.1:8766/#simulator) on the PC, or the existing
   private [Tailscale route](../README.md#phone-access) on the phone. No
   live game window required. Never send live input or change the game save.
-- PPO run `3322684396578780` has **64 Act 1 assessments and 16 full
-  campaign assessments**. Expanded training is on and the optional free
+- Update 1,976 is available **only as the latest learner**.
+  Before resuming or starting a new run, make a separate SQLite backup of
+  the entire PPO database under `runs/`. Verify the copy with
+  `Checkpoints.load()` and `load_actor(3322684396578780, 1976)`.
+  The next save replaces the latest learner on continuation, or changes
+  the active run on a fresh start. An actor export alone cannot restore
+  the optimizer. Use `--history` for frozen evaluation of a verified copy.
+- At 1,976 the run has **79 Act 1 assessments and 19 full campaign
+  assessments**. The latest Act 1 check cleared 46/50 at 1,975.
+  The latest recurring campaign at 1,900 cleared Act 1 in 87/100,
+  reached Act 3 in 59/100 and won 0/100. These checks used the original
+  settings. Expanded training is on and the optional free
   relic bonus is off. The local resumable learner and optimizer are in
   `runs/simulator-dashboard/ppo-training.sqlite3`. Recovery copies under `runs/`
   include `ppo-baseline-3322684396578780-u1500/` for V7,
   `ppo-baseline-3322684396578780-u1000/` for V6 and
   `ppo-baseline-3322684396578780-u500/` for V5.
   The older V4 run `1855907281086845` finished at update 1500.
-  If the user requests more training, use **Simulator → PPO V8 → Continue**
-  and enter the number of additional updates. **New V8 run** starts from scratch.
+  **Simulator → PPO V8 → Continue** accepts additional updates under the
+  original settings. **New V8 run** starts from scratch in that same environment.
   The PPO tab in Live Play only lists V8. Keep all baseline copies separate.
 - V4 update 1492 previously exhausted its three reserve maps. The final
   attempt (`SPIREP239`, draw `4231494953`) hit an unsupported popup in
@@ -114,15 +132,15 @@ saved on full updates and report measured percentage gains frequently.
 
 - Previous run `1005279504291770` completed **500 generations**. Generation 472,
   model #19 led qualification. The supported game assembly is back.
-  Spire Observer 0.8.0 is installed with the visible offer and route
-  data from 0.7.0 and combat card follow-ups. The verified 0.6.0
-  backup is in `runs/SpireObserver-0.6.0-before-0.8.0/`. Supervised
-  playtesting of these controls remains open.
+  Spire Observer 0.8.1 was installed during the audit to catch short F8
+  taps. The 0.8.0 backup is in `runs/observer-080-before-short-keys/`.
+  See [live controls](../live/README.md) for verified and pending prompts.
+  The verified 0.6.0 backup is in `runs/SpireObserver-0.6.0-before-0.8.0/`.
   The verified 0.5.0 backup is under
   `runs/SpireObserver-0.5.0-before-card-purpose`. The restarted dashboard
   loaded the same run, 20 assessments and two-room generation 20.
   The [first 0.4.0 audit](plan.md#campaign-playtest-follow-up) verified
-  gold and card offers. Treasure and hand prompts retain offline coverage.
+  gold and card offers. Later V8 runs also exercised treasure and card prompts.
   The [audited launcher](../live/README.md#plan-a-route-before-combat)
   enables provisional act routes with an independent map overlay.
   All seven saved map requests passed Python-to-C# replay. A standalone
@@ -198,7 +216,7 @@ completed generation.
 ```powershell
 $s = Invoke-RestMethod http://127.0.0.1:8766/api/benchmarks
 $s.busy
-$s.ppo | Select-Object run_id,status,update,target,attention,context,combat,extended,relic_bonus,blocked,error
+$s.ppo | Select-Object run_id,status,update,target,action,turn,v8_backend,extended,relic_bonus,blocked,error
 $s.ppo.assessments | Select-Object -Last 1
 $s.ppo.campaign_assessments | Format-Table update,valid,invalid,clears,act3,victories
 $s.act | Select-Object status,generation,target,limit,error
@@ -300,6 +318,9 @@ node --test tests/trial_progress.test.cjs
 ```
 
 ## Open work
+
+Prioritize [training environment coverage](next-steps.md#before-the-next-training-run)
+over the older investigations below.
 
 1. Inspect the first recorded PPO training victory at update 663 in
    the saved batch evidence. Compare later-act outcomes against frozen

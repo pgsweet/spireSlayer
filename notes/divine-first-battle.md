@@ -1,5 +1,9 @@
 # Divine: first Ironclad battle
 
+This historical check ends before card rewards. It cannot test the effect
+of player history on subsequent offers. For current V8 evidence see the
+[paired campaigns](plan.md#returning-player-evaluation) and [live audit](plan.md#live-v8-audit).
+
 **Repeatable simulated combat, not game parity.** On installed build
 `cc1f9462`, two separate Godot 4.5.1 .NET workers agreed on all 22
 observations, state hashes and legal sets, including the terminal state.

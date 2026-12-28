@@ -2,7 +2,9 @@
 
 Read [the current handoff](notes/handoff.md) first for the active campaign,
 checkpoint safety, regression tests and open work. Check the running dashboard
-before relying on any recorded generation number.
+before relying on any recorded generation number. If it is offline,
+verify saved progress with a read-only checkpoint load. See
+[resume safety](notes/handoff.md#resume-safely) before changing the active run.
 
 Start with the [code bible](CODE_BIBLE.md) for the implementation map,
 data contracts and focused tests. Read [the capability inventory](notes/plan.md)
@@ -34,9 +36,10 @@ separate from measured results.
 - Use image-local boxes with exclusive right and bottom. `Frame.screen_point`
   uses the actual capture origin, which may differ from the Windows client
   origin after clipping. Replays have no desktop mapping.
-- This is read-only software. The test run was left at turn one of the first
-  fight by request. Do not play cards, end the turn, reset or abandon the run
-  without new user direction. No gameplay input is needed to run the tests.
+- Screenshot capture and replay are read-only. The separate
+  [Observer pilot](live/README.md) can control the live game.
+  Do not launch it, play cards, end a turn, reset or abandon a run
+  without user direction. Offline tests need no gameplay input.
 - `detect_combat(frame.bgr, titles=TITLES)` returns diagnostic hints only.
   Pass `TITLES` from `knowledge.cards` to enable the optional title matcher.
   Without it, only the title field is disabled. HP and energy are
@@ -51,11 +54,18 @@ separate from measured results.
   partial combat hints with printed definitions, not a validated game state.
   Match only on title pixels. Neither cost nor slot is card identity.
 - The user enabled card numbers and Keyboard-Only mode. See the [local
-  bindings](README.md#keyboard-only-mode). No in-game keystrokes or targeting
-  sequence have been tested. Never infer keys from cost, list index or
+  bindings](README.md#keyboard-only-mode). The tested Observer hotkeys
+  do not validate keyboard card selection or targeting sequences.
+  Never infer keys from cost, list index or
   enemy order. A slot is valid only for that observed hand.
 
 ## Learning boundary
+
+- V8 dashboard training still uses zero prior runs and Overgrowth.
+  The [returning-player and Underdocks options](README.md#frozen-ppo-evaluation)
+  apply only to independent frozen evaluation. Keep those results,
+  historical training assessments and [live trials](notes/plan.md#live-v8-audit)
+  separate. Matching action encodings alone cannot establish game parity.
 
 - Objective: [Ironclad campaign through the Act 3 boss](README.md#three-act-training).
   Same policy for opening decisions, follow-ups, routing and rooms. This
@@ -154,6 +164,10 @@ test compares every pixel and the origin twice using a temporary Tk window.
 It cannot validate a particular game's rendering, scaling or overlays.
 
 ## Next task
+
+See the [V8 training proposal](notes/next-steps.md#before-the-next-training-run)
+for the current priorities. The following procedures apply to earlier
+diagnostics and their regression checks.
 
 The [Act 1 pilot](README.md#act-1-pilot) is a separate opt-in Windows
 diagnostic. Use the restricted worker, not an unprotected game process.

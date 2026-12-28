@@ -37,8 +37,7 @@ the native prompt, eligible cards and exact selected copies before confirming.
 Treasure choices require the visible holders to match the game's active
 relic vote. Special event boards, modified map paths, incomplete grids and
 partially completed manual selections may need manual input. Unconfirmed
-actions time out and pause the pilot. The new controls have offline coverage
-only. No live end-to-end campaign has been verified yet.
+actions time out and pause the pilot.
 
 Observer 0.8.0 also handles generated card choices such as Skill Potion,
 simple combat grids and discard or exhaust pile selections. The same
@@ -48,11 +47,19 @@ and visible controls before dispatch. A changed offer, a covered or
 incomplete grid, or an unexpected manual selection stops the preview.
 The pilot waits for the original card or potion to finish before resuming
 turn actions. Route previews now include a single boss at row 17 in
-Acts 2 and 3. These paths have been checked with offline fixtures only.
+Acts 2 and 3.
+
+The [live V8 audit](../notes/plan.md#live-v8-audit) covered an introductory
+game and 13 ordinary random games through defeat. Observer 0.8.1 handled
+the prompt after Neow's Fury and consecutive Precarious Shears removals.
+Skill Potion, Attack Potion, Headbutt and partially completed selections
+still need individual live checks. The test profile had no Standard seed
+field and Custom was locked. No same-seed comparison with the simulator
+or live Act 3 win was established.
 
 For standalone PPO play with Observer 0.6.0, 0.7.0, 0.8.0 or 0.8.1, run
 ` .\.venv\Scripts\python.exe -B -m live.play --ppo ` from the repository root.
-Use `--ppo 500` to pin a specific retained update. Add `--plan-route` or
+Use `--ppo UPDATE` to pin a retained update in the active run. Add `--plan-route` or
 `--audit` for the optional features below. Keep the companion running.
 
 [Play.cmd](Play.cmd) still launches a Campaign champion.
@@ -167,15 +174,19 @@ disappear on game exit. Interrupted sessions may leave local observations.
 
 ### Optional decision log
 
-For a supervised test with 0.8.0, double-click
-[PlayWithAudit.cmd](PlayWithAudit.cmd) or use the command below from the
-repository root. Both **start the game**. Use the separate test profile
-and the controls above. Omit `--plan-route` to audit per-room sampling.
-Dashboard launches leave logging off.
+For a supervised V8 test with Observer 0.8.1, run this from the repository
+root. It **starts the game** with the latest PPO update. Use the separate
+test profile and the controls above.
 
 ```powershell
-.\.venv\Scripts\python.exe -B -m live.play --audit --plan-route
+.\.venv\Scripts\python.exe -B -m live.play --ppo --audit --plan-route
 ```
+
+For the audited baseline, use `--ppo 1976` while run `3322684396578780`
+is active and that update is still available. Check the run ID first.
+[PlayWithAudit.cmd](PlayWithAudit.cmd) omits `--ppo` and launches a
+Campaign champion. Omit `--plan-route` to audit per-room sampling.
+Dashboard launches leave logging off.
 
 The launcher prints a local JSONL path under
 `%LOCALAPPDATA%\SpireSlayer\observer`. It contains model identifiers,

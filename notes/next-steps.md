@@ -5,6 +5,42 @@ This backlog records ideas for later. It does not start training or authorize
 live play. Keep the game rules, random draws, legal choices and outcomes
 unchanged throughout speed work.
 
+## Before the next training run
+
+**Defer a long run at V8 update 1,976.** The
+[paired evaluation](plan.md#returning-player-evaluation) found a large
+drop even on familiar maps when introductory rewards stopped repeating.
+Changing the network or adding seeds alone leaves that mismatch in place.
+The steps below are proposed work. The current dashboard has no
+returning-player training switch.
+
+1. [Preserve the learner](handoff.md#resume-safely) with its optimizer.
+   Give the new training environment a separate identity in checkpoints
+   and reports. Keep old runs reproducible and reject incompatible resumes.
+2. Start with one prior run and cover Overgrowth and Underdocks using
+   native reward generation. Record each area's share and unlock state.
+   Vary other unlocks in a separate experiment. Verify diverse early
+   rewards, correct area and boss, cold versus reused traces and reload.
+3. Run a short comparison on separate stores. Give fresh V8 and a copy
+   initialized from 1,976 the same training seeds, area schedule, action
+   draws and game budget. Record whether optimizer state carries over.
+   Compare setup, warm seconds per update, steps per second, retries
+   and total time including assessments. Keep the original speed gates.
+4. At fixed checkpoints, [evaluate both areas](../README.md#frozen-ppo-evaluation)
+   separately on groups 1–5 with 50 maps each. Report Act 1 clears,
+   later boss reach, wins and invalid attempts against the frozen baseline.
+   Compare common valid pairs within each area. Keep evaluation data out
+   of gradients, curriculum and checkpoint selection. Reserve `--fresh`.
+5. Before an overnight run, verify the intended history and area on
+   actual training trials, successful restart and timing. Investigate
+   any new invalid cases or unexplained slowdown. Use the
+   [live audit](plan.md#live-v8-audit) to track behavior alongside outcomes.
+
+For a direct simulator comparison, match build, unlocks, area and seed
+when supported. Replay recorded legal choices and locate the first
+different observation, offer or applied effect. Keep random live results
+separate while seed entry is locked.
+
 ## Baseline before deeper simulator work
 
 - [CUDA and native timings](plan.md#v8-cuda-and-native-profiling) cover

@@ -3,6 +3,13 @@
 New to the codebase? Start with the [current handoff](notes/handoff.md)
 and [code bible](CODE_BIBLE.md).
 
+**V8 training recommendation.** Keep update 1,976 as a baseline and
+postpone long training runs. Both **Continue** and **New V8 run** use
+Overgrowth with zero prior runs. That repeats introductory rewards even
+on unfamiliar maps. [Frozen evaluations](#frozen-ppo-evaluation) can
+already test ordinary rewards and Underdocks. Training with those
+settings is [planned](notes/next-steps.md#before-the-next-training-run).
+
 Spire Slayer is a Python project to build an AI that can win a single-player
 run of Slay the Spire 2. It captures the game, replays local PNGs and reads HP,
 energy, starter card titles, costs, slot numbers and some enemy intents on an Ironclad
@@ -17,10 +24,10 @@ champions. Keep the server running during play. The standalone
 `live\Play.cmd` keeps its Campaign default.
 Start a Standard Ascension 0 run and press F8 at the opening. F8 pauses
 or resumes the run. F7 and F9 adjust the move preview delay.
-For a supervised test, [PlayWithAudit.cmd](live/PlayWithAudit.cmd)
-starts the game, [plans each act](live/README.md#plan-a-route-before-combat)
-and keeps a private [decision log](live/README.md#optional-decision-log).
-With Spire Observer 0.6.0 through 0.8.0, the map highlights the next room in gold and
+For a supervised V8 test, use the [PPO audit command](live/README.md#optional-decision-log).
+[PlayWithAudit.cmd](live/PlayWithAudit.cmd) launches a Campaign champion
+with route planning and a private log. See the [live V8 results](notes/plan.md#live-v8-audit).
+With Spire Observer 0.6.0 through 0.8.1, the map highlights the next room in gold and
 the rest of the planned route in turquoise. F8 pauses for inspection.
 The mod also reports the purpose of supported card pickers to v4 champions.
 
@@ -236,6 +243,12 @@ with 8 HP remaining. This was reproduced in isolation, not in the live game.
 
 ### PPO training
 
+Before changing the active run, [preserve the baseline](notes/handoff.md#resume-safely).
+Only the latest update and assessed actors from the active run are selectable.
+Update 1,976 falls between assessments. A successful continuation would
+make it unavailable from the active store. **Expanded training** increases
+map diversity while keeping the same initial player history.
+
 Open [Simulator](http://127.0.0.1:8766/#simulator). **PPO V8** is the default
 when idle. Choose **Start training** for a first run, **Upgrade to V8** for
 a saved V7 learner or **Continue** for V8. **New V8 run** starts from scratch.
@@ -449,7 +462,7 @@ finish means one or two legal basic Strikes appear affordable and their
 printed damage covers a lone enemy's HP and block. The check requires
 Defend to be legal and excludes active powers. Relics, card triggers and
 later legality can change the actual result. These counters only describe
-decisions. Check [Observer 0.8.0](live/README.md) for combat choices such
+decisions. Check [Observer 0.8.1](live/README.md) for combat choices such
 as Skill Potion, Headbutt and confirmations.
 
 To compare training speed from a completed V6 update on disposable copies,
@@ -504,7 +517,9 @@ outputs predict fight survival, clearing the current act and winning the
 campaign. The recent update log shows their combined prediction loss.
 Measure play quality separately on frozen maps.
 
-Use these read-only commands with the dashboard idle. The first shows
+#### Frozen PPO evaluation
+
+Use these read-only commands while training is idle. The first shows
 probabilities on paired synthetic inputs for enemy intents, full-health
 rests, gold offers and one- or two-Strike finishes. The second uses two
 fixed action draws on 500 independent V7 and V8 maps (200 in V4–V6).
@@ -513,7 +528,9 @@ add `--fresh` for a separate 500-map panel with `common_200` set to null.
 Reserve this panel for a final check after settling on an experiment. It reports failures separately,
 never replaces a map and writes no scores to the training store. Both
 commands default to the current learner and accept `--run-id` and `--update`
-for an explicit saved selection.
+for an explicit saved selection in the active run. To read a separate
+checkpoint directory, pass `--directory` to `live.ppo_probe` or `--history`
+to `src.ppo_evaluation`.
 
 ```powershell
 .\.venv\Scripts\python.exe -B -W error -m live.ppo_probe
@@ -542,6 +559,12 @@ Use `--underdocks` to evaluate the alternate first area. This implies
 simulator and selects that area on every seed. Check `first_area` in the
 report. The same seed generates a different map when the area changes.
 Keep each area's results separate. Neither option changes training.
+
+To reproduce the [update 1,976 comparison](notes/plan.md#returning-player-evaluation),
+use `--run-id 3322684396578780 --update 1976` with the grouped command
+above. Run once without either player flag, once with `--returning-player`
+and once with `--underdocks`. Keep the same checkpoint and group sizes.
+Compare clears on the same valid pairs and report invalid attempts separately.
 
 Choose any distinct group IDs from 1 to 5. Use 200 or 1000 per group
 for a wider check. Each larger stage repeats the smaller sample, so use
@@ -592,6 +615,9 @@ schedule. For example, with the local update 270 backup available, run
 ```
 
 ### Before continuing training
+
+This preflight covers the genetic Campaign population. For PPO V8,
+see [the current recommendation](notes/handoff.md#start-here).
 
 With training idle and a resumable campaign, run the optional preflight
 from the repository root. It reads the checkpoint once and uses the

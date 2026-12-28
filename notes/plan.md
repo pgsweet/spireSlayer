@@ -22,7 +22,7 @@ what we can demonstrate when those pieces work together.
   repeat even on held-out maps. On the 39 previously seen maps with
   valid results in both settings, the same actor and archived draws
   cleared Act 1 in 37 games with zero prior runs and 14 with one.
-- [x] Add an [independent CLI check](../README.md#ppo-training) for
+- [x] Add an [independent CLI check](../README.md#frozen-ppo-evaluation) for
   returning players. On 2026-12-27, frozen V8 update 1,976 ran on groups
   1–5 with 50 maps each and action draw 73001. Each host reproduced
   its own five group result digests in a second evaluation.
@@ -65,8 +65,9 @@ progressing player.
 
 - [ ] Version the training environment before changing its player history.
   Retain the original host for replay and label historical results.
-  Compare fresh training and a warm start on the same varied rewards,
-  keeping independent panels out of optimization.
+  Follow the [proposed comparison](next-steps.md#before-the-next-training-run)
+  on varied rewards in both areas. Both dashboard training options still
+  initialize a new player on every campaign.
 
 ## Live V8 audit
 
@@ -112,6 +113,14 @@ model. One preview was interrupted by a player pause. Reformatting 1,420
 combat decisions from five known simulator seeds as live offers also
 preserved the vectors, masks and action mappings. These checks cannot
 establish full game parity or verify every native effect.
+
+**Interpretation.** The native simulator and live companion share a
+policy representation. Starting conditions can still produce very
+different games. The 30.8% live Act 1 clear rate (4/13 across both areas)
+and 28.8% returning-player Overgrowth result (72/250) come from different
+samples. Their similarity cannot establish identical mechanics or rule
+out seed overfitting. The paired simulator results isolate player history
+more directly than the live percentages.
 
 ## Where we are
 
@@ -520,7 +529,7 @@ model and live-control backlog.
   in [Live Play](../tests/live_play.test.cjs) with offline fixtures.
 
 - [x] Compare frozen V7 update 1,500 against update 1,100 on 500 independent
-  maps with the same two draws. The active training run finished at 1,500.
+  maps with the same two draws. The V7 phase ended at 1,500.
   Training slots reserved for revisits disproportionately reach later acts.
   In a separate uniform sample of 320 familiar maps, 318 were valid, 95
   reached the final boss and four won. This offers limited evidence for
@@ -603,9 +612,13 @@ model and live-control backlog.
   without a living enemy. No assessment map was replaced. Both models
   showed less than a one-point change in Strike probability at the kill
   threshold. Neither short comparison demonstrates stronger play.
-- [ ] Compare the first saved V8 combat check with the V7 baseline at
-  update 1,525. Review the recurring campaign at 1,600 if training
-  continues. Keep the fresh panel out of tuning.
+- [x] Verify the saved V8 assessments on the original environment. Act 1
+  clears were 44/50 at 1,525, 47/50 at 1,600 and 46/50 at 1,975.
+  The recurring 100-game campaigns recorded one win at 1,600 and zero
+  at 1,900. See [returning-player results](#returning-player-evaluation)
+  for the separate frozen comparison.
+- [ ] Compare the saved 1,525 combat probe with the V7 baseline.
+  Keep the fresh panel out of tuning.
 
 #### V7 combat and live follow-ups
 
@@ -620,7 +633,8 @@ model and live-control backlog.
   previous 0.6.0 files are backed up. Offline fixtures cover selection,
   follow-ups and parent action completion.
 - [ ] Verify Skill Potion, Attack Potion, Headbutt and partial selections
-  in a supervised game. No live gameplay was performed during development.
+  in a supervised game. The [live V8 audit](#live-v8-audit) covered
+  other follow-ups, including Neow's Fury.
 - [x] Recover genuine row-17 boss layouts and turn-start kills using
   verified map edges and independent opening rosters. On the original
   200-map panel, replay both fixed draws with each frozen V6 actor.
@@ -908,7 +922,8 @@ model and live-control backlog.
   Verified the saved fingerprints for updates 500 and 425 of run
   `1855907281086845`. Both returned legal moves on synthetic opening,
   map, combat and reward prompts with the game launch mocked. The PPO
-  database stayed unchanged. A live PPO playthrough remains unverified.
+  database stayed unchanged. The [later V8 audit](#live-v8-audit)
+  used the standalone launcher for real games.
 - [x] Verify four identical cold and reused trajectories and the matching
   frozen campaign cases. The isolated run with ID 7 completed 25 updates
   (1,000 games) and restored the exact learner at updates 1, 10 and 25.

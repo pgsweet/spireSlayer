@@ -7,6 +7,10 @@ first-fight diagnostic still stops before rewards; it cannot run an act.
 
 **Campaign training uses the isolated simulator. Live capture is read-only.**
 
+For the V8 training decision see the [handoff](notes/handoff.md#start-here).
+The [live audit](notes/plan.md#live-v8-audit) checked encoding, legal masks,
+action mappings and selected effects. Full same-seed parity remains open.
+
 The separate opt-in [Spire Observer campaign pilot](live/README.md) keeps
 turn-start diagnostics independent of native execution. CombatSession handles
 game-thread polling and action completion. [PilotKeys](live/PilotKeys.cs)
@@ -1012,6 +1016,16 @@ attempts, boss encounters and deaths separately. No replacement, scoring
 of partial games, dashboard write or optimizer step occurs. See
 [panel boundary tests](tests/test_ppo_evaluation.py).
 
+#### Player history in frozen evaluation
+
+The [PPO evaluator](src/ppo_evaluation.py) passes `returning_area` into
+`act_worker.prepared`. Dashboard PPO training and routine campaign checks
+use the original zero-run Overgrowth host. A larger seed pool leaves
+`UnlockState` unchanged. Compare `first_area`, `prior_runs`, `campaign_host`,
+model identity, maps and draws before combining reports. See the
+[frozen commands](README.md#frozen-ppo-evaluation) and
+[measured differences](notes/plan.md#returning-player-evaluation).
+
 For `--returning-player`, [the build](tests/check_linked_build.py) checks
 the standard campaign source first, applies the [one-run profile patch](patches/divine-returning-player.patch),
 then verifies a separate source pin. Only the prior run count in
@@ -1031,6 +1045,8 @@ death notification from a confirmed dead, zero-HP, original Waterfall
 Giant. A third notification, subsequent revival, changed identity or
 conflicting life evidence rejects the trace. Run
 `python -B -W error -m tests.check_defeat_probe` for all three ledgers.
+
+#### Campaign scores and worker lifecycle
 
 Graph `avg_fitness` and `max_fitness` in chronological order, in displayed
 points (divide by ten and by the map count). Both are derived from all completed network totals
@@ -1162,8 +1178,11 @@ for PPO, so only saved V8 actors are offered.
 The server checks for an open game and a busy simulator, then starts a
 companion thread. The launcher rechecks the selection and game build.
 `src.ppo_checkpoint.Checkpoints.load_actor` verifies the active run in
-one read-only transaction and freezes the requested weights. PPO requires
-Observer 0.6.0 through 0.8.0. Versions 0.7.0 and later project V6 offer details and
+one read-only transaction and freezes the requested weights. The latest
+learner is replaced on continuation. Only assessment intervals retain
+separate actor blobs in `batches`. Back up the [complete store](notes/handoff.md#resume-safely)
+before advancing an intermediate baseline. PPO supports Observer 0.6.0,
+0.7.0, 0.8.0 and 0.8.1. Versions 0.7.0 and later project V6 offer details and
 next room types. In 0.8.0, `CardPilot.TickCombat` binds the current top overlay,
 selection task, exact card instances and legal controls. Generated cards and
 discard or exhaust choices share the existing policy. `Pilot` keeps the parent

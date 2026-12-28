@@ -1,5 +1,10 @@
 # Divine: two linked fights
 
+This historical diagnostic tests continuity across two fights. Its fixed
+route and early rewards cannot establish generalization across player
+histories or starting areas. See the [V8 evaluation](plan.md#returning-player-evaluation)
+and [live results](plan.md#live-v8-audit) for the current campaign evidence.
+
 Native headless diagnostics (vendor `7cb7159`, game `cc1f9462`), not live parity. Ironclad A0, two
 reachable normal fights, one continuous state. A fixed route is diagnostic only.
 `python/run_room_cycle_acceptance.py` uses a custom deck, takes gold and a card,
