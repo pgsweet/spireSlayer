@@ -462,6 +462,32 @@
                 <p>Each line spans all evaluations for this model. Rates exclude invalid games. Each metric has its own scale.</p>
               </section>
             </div>
+            <section id="ppoComparison" aria-labelledby="ppoCompareTitle" hidden>
+              <div class="row ppo-toolbar">
+                <h3 id="ppoCompareTitle">Compare campaign checkpoints</h3>
+                <div class="row">
+                  <label class="select">
+                    <select id="ppoCompareFrom" aria-label="Earlier campaign checkpoint"></select><i data-icon="chevron-down"></i>
+                  </label>
+                  <span>to</span>
+                  <label class="select">
+                    <select id="ppoCompareTo" aria-label="Later campaign checkpoint"></select><i data-icon="chevron-down"></i>
+                  </label>
+                </div>
+              </div>
+              <p id="ppoRegression" role="status"></p>
+              <div class="generation-scroll" tabindex="0">
+                <table aria-labelledby="ppoCompareTitle">
+                  <thead><tr>
+                    <th>Outcome</th><th id="ppoCompareEarlier"></th><th id="ppoCompareLater"></th><th>Change (pp)</th>
+                  </tr></thead>
+                  <tbody id="ppoCompareRows"></tbody>
+                </table>
+              </div>
+              <p id="ppoCompareInvalid"></p>
+              <p>Changes are in percentage points over valid games. The same 100 maps recur, so confirm trends on separate maps before choosing a policy.</p>
+              <p>Warnings track the latest six checks regardless of your selection. All three recent rates must fall at least five points below the prior three-check average even if invalid outcomes favor the newer policies.</p>
+            </section>
             <div class="row ppo-toolbar">
               <h3>Training breakdown</h3>
               <span id="ppoSample"></span>

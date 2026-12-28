@@ -322,6 +322,92 @@ test("Mixed area breakdown pools training windows separately from valid full cam
   assert.equal(fixture(extendedRun({ mixed: false })).$("#ppoAreaPanel").hidden, true);
 });
 
+function mixedCheck(update, clears, act3 = 10, invalid = 0) {
+  const area = (n, c, late) => ({ games: 50, valid: 50 - n, invalid: n, clears: c, act3: late, victories: 0 });
+  return { update, mixed: true, valid: 100 - invalid, invalid, clears, act3, victories: 0, areas: {
+    overgrowth: area(Math.floor(invalid / 2), Math.floor(clears / 2), Math.floor(act3 / 2)),
+    underdocks: area(Math.ceil(invalid / 2), Math.ceil(clears / 2), Math.ceil(act3 / 2)),
+  } };
+}
+
+function comparison(reports, mixed = true) {
+  return fixture(extendedRun({ mixed, update: reports.at(-1).update, campaign_assessments: reports }));
+}
+
+test("Compare mixed campaign checkpoints on valid games only, independently of training and launch controls", () => {
+  const reports = [mixedCheck(100, 60), mixedCheck(200, 52, 8, 20), mixedCheck(300, 60, 15)];
+  const { $, requests } = comparison(reports);
+  assert.equal($("#ppoComparison").hidden, false);
+  const cells = (i) => $("#ppoCompareRows").children[i].children.map((cell) => cell.textContent);
+  assert.deepEqual(cells(0), ["Act 1 clears", "52 / 80 · 65.0%", "60 / 100 · 60.0%", "-5.0"]);
+  assert.deepEqual(cells(1), ["Overgrowth", "26 / 40 · 65.0%", "30 / 50 · 60.0%", "-5.0"]);
+  assert.deepEqual(cells(3), ["Act 3 reached", "8 / 80 · 10.0%", "15 / 100 · 15.0%", "+5.0"]);
+  $("#ppoCompareFrom").value = "100";
+  $("#ppoCompareFrom").onchange();
+  assert.equal(cells(0)[3], "0.0");
+  $("#ppoCompareTo").value = "200";
+  $("#ppoCompareTo").onchange();
+  assert.deepEqual(cells(0), ["Act 1 clears", "60 / 100 · 60.0%", "52 / 80 · 65.0%", "+5.0"]);
+  assert.equal($("#ppoCompareFrom").children.length, 1);
+  assert.deepEqual(requests, []);
+  assert.deepEqual(reports.map((r) => r.update), [100, 200, 300]);
+  assert.equal(comparison(reports, false).$("#ppoComparison").hidden, true);
+  assert.equal(comparison(reports.slice(0, 1)).$("#ppoComparison").hidden, true);
+});
+
+test("Sustained declines require three consecutive weaker panels robust to every invalid outcome", () => {
+  const all = [60, 70, 50, 55, 51, 54].map((n, i) => mixedCheck((i + 1) * 100, n, i < 3 ? 20 : 15));
+  const warning = (reports) => comparison(reports).$("#ppoRegression").textContent;
+  assert.match(warning(all), /Sustained decline.*Act 1.*Act 3.*400.*600/);
+  const change = (latest) => [...all.slice(0, -1), latest];
+  // One unknown can close the gap to exactly five points. Two could erase the warning.
+  assert.match(warning(change(mixedCheck(600, 54, 15, 1))), /Sustained decline.*Act 1/);
+  assert.doesNotMatch(warning(change(mixedCheck(600, 54, 15, 2))), /Sustained decline/);
+  assert.doesNotMatch(warning(change(mixedCheck(600, 56, 16))), /Sustained decline/);
+  assert.doesNotMatch(warning(change(mixedCheck(700, 30, 3))), /Sustained decline/);
+  assert.doesNotMatch(warning(all.slice(0, 5)), /Sustained decline/);
+  const uncertain = [mixedCheck(100, 55, 15, 10), ...all.slice(1)];
+  assert.doesNotMatch(warning(uncertain), /Sustained decline/);
+  const { $, requests } = comparison(all);
+  const latestWarning = $("#ppoRegression").textContent;
+  $("#ppoCompareTo").value = "200";
+  $("#ppoCompareTo").onchange();
+  assert.equal($("#ppoRegression").textContent, latestWarning);
+  assert.equal($("#ppoRegression").dataset.alert, "true");
+  assert.deepEqual(requests, []);
+  const empty = comparison(change(mixedCheck(600, 0, 0, 100))).$;
+  assert.doesNotMatch(empty("#ppoRegression").textContent, /Sustained decline/);
+  for (const row of empty("#ppoCompareRows").children) {
+    assert.equal(row.children[2].textContent, "—");
+    assert.equal(row.children[3].textContent, "—");
+  }
+});
+
+test("A new panel follows the latest by default and manual comparisons reset only across runs", () => {
+  const { $, simulator } = comparison([mixedCheck(100, 50), mixedCheck(200, 40)]);
+  const add = (n) => {
+    simulator.data.ppo.campaign_assessments.push(mixedCheck(n, 30));
+    simulator.data.ppo.update = n;
+    simulator.render();
+  };
+  add(300);
+  assert.equal(Number($("#ppoCompareFrom").value), 200);
+  assert.equal(Number($("#ppoCompareTo").value), 300);
+  const options = $("#ppoCompareTo").children;
+  simulator.data.ppo.update++;
+  simulator.render();
+  assert.equal($("#ppoCompareTo").children, options);
+  $("#ppoCompareTo").value = "200";
+  $("#ppoCompareTo").onchange();
+  add(400);
+  assert.equal(Number($("#ppoCompareTo").value), 200);
+  assert.equal(Number($("#ppoCompareFrom").value), 100);
+  simulator.data.ppo.run_id++;
+  simulator.render();
+  assert.equal(Number($("#ppoCompareTo").value), 400);
+  assert.equal(Number($("#ppoCompareFrom").value), 300);
+});
+
 test("Job timings refresh during an unchanged update and distinguish missing counters from zero", () => {
   const { $, simulator } = fixture(extendedRun({ status: "running", target: 510 }));
   assert.equal($("#ppoTiming").hidden, true);

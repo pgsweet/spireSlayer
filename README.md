@@ -350,6 +350,33 @@ limit, **Run evaluation** can finish a missing final assessment.
 **New run** and **Warm start** change the resumable PPO run only after the first save.
 Earlier PPO runs stay on disk. Restarting the dashboard never starts training.
 
+#### Compare and restore PPO checkpoints
+
+In **Compare campaign checkpoints**, choose two recurring mixed campaign
+checks. The dashboard shows valid counts and percentage-point changes by
+area. A warning appears when all three recent checks fall at least five
+points below the prior three-check average for Act 1 clears or Act 3
+reach, even allowing for invalid games. Repeated maps can hide changes
+on other seeds. See the [mixed V8 analysis](notes/mixed-regression.md).
+
+Every 100 updates the full learner is retained, including the value
+estimator, turn projection and Adam state. The latest update is always
+complete. Older runs may have only their last full learner. The CLI
+lists available full states. Supply a listed update and a new directory
+to export a verified continuation with its original history and schedule.
+Use a backup or idle source for a large export. The dashboard's current
+job stays selected.
+
+```powershell
+.\.venv\Scripts\python.exe -B -m src.ppo_archive --history runs/simulator-dashboard
+.\.venv\Scripts\python.exe -B -m src.ppo_archive --history runs/simulator-dashboard --update 2500 --output runs/restored-2500
+```
+
+Add `--run-id` to choose an earlier run. Each archive point adds about
+14 MB for a V8 learner. An exported directory contains just the selected
+full learner and its history. Old actor snapshots still support warm
+starts and frozen evaluation. They cannot recover missing optimizer state.
+
 #### Optional CUDA learning
 
 The default is NumPy. With the local `--ppo-cuda` flag, V8 and V9 use

@@ -1554,6 +1554,94 @@ function trainingControls(id, t, saved, limit, retryEvaluation = false) {
   show(error, !!t.error);
 }
 
+function ppoPoints(difference, digits = 1) {
+  const value = (difference * 100).toFixed(digits);
+  return Number(value) === 0 ? (0).toFixed(digits) : (difference > 0 ? "+" : "") + value;
+}
+
+function ppoRegression(reports, interval) {
+  // Repeated maps do not give independent observations. Show a descriptive
+  // warning only when even the most favorable resolution of missing results
+  // cannot close the gap. No invalid result is scored or imputed in the table.
+  const six = reports.slice(-6);
+  const status = $("#ppoRegression");
+  status.dataset.alert = "false";
+  if (six.length < 6 || six.some((r, i) => !r.valid || r.valid + r.invalid !== 100 ||
+      (i && r.update - six[i - 1].update !== interval))) {
+    status.textContent = "Trend checks need six consecutive full campaign evaluations with valid games.";
+    return;
+  }
+  const prior = six.slice(0, 3), recent = six.slice(3);
+  const metrics = [["clears", "Act 1 clear rate"], ["act3", "Act 3 reach rate"]];
+  const declines = metrics.filter(([key]) => {
+    const earlier = prior.reduce((n, s) => n + s[key], 0);
+    return recent.every((s) => (s[key] + s.invalid + 5) * prior.length <= earlier);
+  }).map(([, label]) => label);
+  const range = (rows) => fmt(rows[0].update) + "–" + fmt(rows.at(-1).update);
+  status.dataset.alert = String(!!declines.length);
+  status.textContent = declines.length
+    ? `Sustained decline in ${declines.join(" and ")}. Each check at updates ${range(recent)} fell at least five points below the average for ${range(prior)}, even allowing for invalid games.`
+    : `No sustained decline flagged in Act 1 clears or Act 3 reach at updates ${range(recent)} against ${range(prior)}.`;
+}
+
+const ppoComparison = {
+  refresh(t) {
+    const reports = t.campaign_assessments ?? [];
+    const visible = t.mixed && reports.length >= 2 && reports.every((r) => r.mixed && r.areas);
+    show("#ppoComparison", visible);
+    if (!visible) return;
+    // Avoid rebuilding open selectors between campaign evaluations.
+    if (this.run === t.run_id && this.latest === reports.at(-1).update) return;
+    if (this.run !== t.run_id) {
+      this.run = t.run_id;
+      this.from = this.to = null;
+    }
+    this.latest = reports.at(-1).update;
+    ppoRegression(reports, t.campaign_interval);
+    this.render(reports);
+  },
+  render(reports) {
+    const from = $("#ppoCompareFrom"), to = $("#ppoCompareTo");
+    // An unset selection follows the newest two checks on each refresh.
+    const choose = (select, choices, selected) => {
+      const choice = choices.find((r) => r.update === selected) ?? choices.at(-1);
+      select.replaceChildren(...choices.slice().reverse().map(({ update }) => {
+        const option = actNode("option", "Update " + fmt(update));
+        option.value = update;
+        return option;
+      }));
+      select.value = choice.update;
+      return choice;
+    };
+    const later = choose(to, reports.slice(1), this.to);
+    const earlier = choose(from, reports.filter((r) => r.update < later.update), this.from);
+    to.onchange = () => {
+      this.to = Number(to.value) === reports.at(-1).update ? null : Number(to.value);
+      if (this.from >= Number(to.value)) this.from = null;
+      this.render(reports);
+    };
+    from.onchange = () => {
+      this.from = Number(from.value);
+      this.render(reports);
+    };
+    $("#ppoCompareEarlier").textContent = "Update " + fmt(earlier.update);
+    $("#ppoCompareLater").textContent = "Update " + fmt(later.update);
+    $("#ppoCompareInvalid").textContent = `Invalid games excluded · ${earlier.invalid} at update ${fmt(earlier.update)} and ${later.invalid} at update ${fmt(later.update)}.`;
+    const totals = (label, key, area) => {
+      const [a, b] = [earlier, later].map((r) => area ? r.areas[area] : r);
+      const score = (r) => r.valid ? `${r[key]} / ${r.valid} · ${pct(r[key] / r.valid)}` : null;
+      const change = a.valid && b.valid ? ppoPoints(b[key] / b.valid - a[key] / a.valid) : null;
+      return [label, score(a), score(b), change];
+    };
+    renderRows("#ppoCompareRows", [
+      totals("Act 1 clears", "clears"), totals("Overgrowth", "clears", "overgrowth"),
+      totals("Underdocks", "clears", "underdocks"), totals("Act 3 reached", "act3"),
+      totals("Overgrowth", "act3", "overgrowth"), totals("Underdocks", "act3", "underdocks"),
+      totals("Campaign wins", "victories"),
+    ]);
+  },
+};
+
 function ppoCampaignResults(t) {
   const reports = t.campaign_assessments ?? [];
   const last = reports.at(-1);
@@ -1581,20 +1669,16 @@ function ppoCombatChecks(t) {
   const previous = reports.at(-2);
   $("#ppoCheckUpdate").textContent = latest ? "Update " + latest.update :
     `Waiting for the first ${t.v9 ? "V9" : "V8"} assessment`;
-  const points = (difference, digits = 1) => {
-    const value = (difference * 100).toFixed(digits);
-    return Number(value) === 0 ? (0).toFixed(digits) : (difference > 0 ? "+" : "") + value;
-  };
   const gap = (p) => p.strike_exact - p.strike_short;
   show("#ppoCheckChanges", !!previous);
   if (previous) {
-    const change = (key) => points(latest.probe[key] - previous.probe[key]);
+    const change = (key) => ppoPoints(latest.probe[key] - previous.probe[key]);
     $("#ppoCheckChanges").textContent = [
       "Change in percentage points since update " + previous.update,
       "Defend against Buff " + change("defend_buff"),
       "Defend against Defend " + change("defend_defend"),
       "Strike for exact damage " + change("strike_exact"),
-      "Strike gap " + points(gap(latest.probe) - gap(previous.probe), 2),
+      "Strike gap " + ppoPoints(gap(latest.probe) - gap(previous.probe), 2),
     ].join(" · ");
   }
   show("#ppoCheckScores", reports.length > 0);
@@ -1602,7 +1686,7 @@ function ppoCombatChecks(t) {
     const p = row.probe;
     return [row === t.baseline_probe ? row.update + " · Baseline" : row.update,
       pct(p.defend_attack), pct(p.defend_buff), pct(p.defend_defend),
-      pct(p.strike_exact), pct(p.strike_short), points(gap(p), 2), pct(p.two_exact), pct(p.two_short)];
+      pct(p.strike_exact), pct(p.strike_short), ppoPoints(gap(p), 2), pct(p.two_exact), pct(p.two_short)];
   }));
 }
 
@@ -1761,10 +1845,7 @@ function ppoBreakdown(history, campaign) {
     fill.style.width = (rate ?? 0) * 100 + "%";
     track.append(fill);
     let change = before ? "—" : "";
-    if (rate !== null && previous) {
-      const delta = Number(((rate - before[key] / previous) * 100).toFixed(1));
-      change = (delta > 0 ? "+" : "") + delta.toFixed(1) + " pp";
-    }
+    if (rate !== null && previous) change = ppoPoints(rate - before[key] / previous) + " pp";
     row.append(actNode("span", label), actNode("small", count), actNode("strong", rate === null ? "—" : pct(rate)),
       actNode("small", change), track);
     return row;
@@ -2038,6 +2119,7 @@ const ppoView = {
     };
     $("#ppoWindow").onchange();
     ppoHoldouts(t);
+    ppoComparison.refresh(t);
     renderStats("#ppoStats", [
       ["Update " + latest.update + " fitness", latest.fitness.toFixed(1)],
       ["Mean Act 1 floor", latest.floor.toFixed(2)],

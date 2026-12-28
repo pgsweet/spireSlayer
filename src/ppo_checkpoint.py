@@ -324,8 +324,26 @@ def _digest(run, n, spec, data, payload):
     return sha256(_json([run, n, spec]).encode() + data.encode() + payload).digest()
 
 
+def _create_tables(db):
+    db.execute("CREATE TABLE IF NOT EXISTS learners "
+               "(id INTEGER PRIMARY KEY, run INTEGER UNIQUE, n INTEGER, spec TEXT, state BLOB, digest BLOB)")
+    db.execute("CREATE TABLE IF NOT EXISTS batches "
+               "(run INTEGER, n INTEGER, record TEXT, actor BLOB, fingerprint BLOB, digest BLOB, "
+               "assessment TEXT, assessment_digest BLOB, PRIMARY KEY(run,n))")
+    db.execute("CREATE TABLE IF NOT EXISTS learner_archive "
+               "(run INTEGER, n INTEGER, spec TEXT, state BLOB, digest BLOB, PRIMARY KEY(run,n))")
+
+
+def _archive(db, run, n, spec):
+    previous, checksum = db.execute("SELECT state,digest FROM learners WHERE run=? AND n=?", (run, n)).fetchone()
+    _require(type(previous) is bytes and _digest(run, n, spec, "", previous) == checksum, "Invalid PPO state")
+    saved = db.execute("INSERT INTO learner_archive(run,n,spec,state,digest) VALUES (?,?,?,?,?)",
+                       (run, n, spec, previous, checksum))
+    _require(saved.rowcount == 1, "Missing PPO archive")
+
+
 class Checkpoints:
-    """One resumable learner per run, full case evidence and periodic frozen actors."""
+    """One active learner per run, full case evidence, periodic learners and frozen actors."""
 
     def __init__(self, directory):
         self.path = directory / "ppo-training.sqlite3"
@@ -377,11 +395,7 @@ class Checkpoints:
         frozen = actor if n % INTERVAL == 0 else None
         with closing(self._connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
-            db.execute("CREATE TABLE IF NOT EXISTS learners "
-                       "(id INTEGER PRIMARY KEY, run INTEGER UNIQUE, n INTEGER, spec TEXT, state BLOB, digest BLOB)")
-            db.execute("CREATE TABLE IF NOT EXISTS batches "
-                       "(run INTEGER, n INTEGER, record TEXT, actor BLOB, fingerprint BLOB, digest BLOB, "
-                       "assessment TEXT, assessment_digest BLOB, PRIMARY KEY(run,n))")
+            _create_tables(db)
             data = (n, spec, payload, _digest(run, n, spec, "", payload), run)
             if n == 1:
                 if source is not None:
@@ -395,6 +409,10 @@ class Checkpoints:
                                  previous_version == act_policy.ACTION_VERSION, mixed=mixed, source=source,
                                  historical=mixed and json.loads(previous).get("area_hosts") == PRE_RECOVERY_HOSTS, v9=v9)
                 _require(previous in formats.values(), "Cannot change PPO model on resume")
+                # The latest state is already durable. Archive it just before
+                # replacement, including when advancing an older-format store.
+                if (n - 1) % CAMPAIGN_INTERVAL == 0:
+                    _archive(db, run, n - 1, previous)
                 changed = db.execute("UPDATE learners SET n=?, spec=?, state=?, digest=? WHERE run=? AND n=? AND spec=?",
                                      (*data, n - 1, previous))
                 _require(changed.rowcount == 1, "Stale PPO checkpoint")
@@ -460,11 +478,18 @@ class Checkpoints:
             return run, n, actor
 
     @contextmanager
-    def _snapshot(self):
+    def _reader(self):
         _require(self.path.is_file() and not self.path.is_symlink(), "Missing or linked PPO checkpoint")
         with closing(sqlite3.connect(self.path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
             db.execute("PRAGMA trusted_schema=OFF")
             db.execute("BEGIN")
+            yield db
+
+    @contextmanager
+    def _snapshot(self):
+        # An unfinished SQLite cursor can hold the file open on Windows
+        # after a failed history check, even after closing its connection.
+        with self._reader() as db, closing(db.cursor()) as records:
             row = db.execute("SELECT run,n,spec,state,digest FROM learners ORDER BY id DESC LIMIT 1").fetchone()
             _require(row is not None, "Missing PPO state")
             run, last, spec, payload, digest = row
@@ -492,8 +517,8 @@ class Checkpoints:
                 _require((state.turn is not None) == (saved["learning"] == ppo.TURN_VERSION),
                          "Inconsistent V8 turn projection")
             history, assessments = [], []
-            records = db.execute("SELECT n,record,actor,fingerprint,digest,assessment,assessment_digest "
-                                 "FROM batches WHERE run=? ORDER BY n", (run,))
+            records.execute("SELECT n,record,actor,fingerprint,digest,assessment,assessment_digest "
+                            "FROM batches WHERE run=? ORDER BY n", (run,))
             # The original host (index zero) is the sole format without a host marker.
             previous = 0
             last_policy = None

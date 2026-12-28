@@ -129,12 +129,12 @@
 #ppoAreaPanel h3 {
   font-size: 15px;
 }
-#ppoAreaPanel p {
+#ppoAreaPanel p, #ppoComparison p {
   color: var(--sub);
   font-size: 12px;
   margin: 6px 0 12px;
 }
-#ppoAreaPanel :is(th, td) {
+#ppoAreaPanel :is(th, td), #ppoComparison :is(th, td) {
   padding: 8px;
 }
 #ppoAreaPanel tbody th {
@@ -143,6 +143,24 @@
 }
 #ppoAreaPanel td:nth-child(3) {
   color: var(--accent);
+  font-weight: 600;
+}
+#ppoComparison .row {
+  flex-wrap: wrap;
+}
+#ppoComparison .generation-scroll {
+  max-height: none;
+}
+#ppoComparison #ppoRegression[data-alert=true] {
+  color: var(--gold);
+  border-left: 3px solid currentColor;
+  padding-left: 10px;
+}
+#ppoCompareRows :is(tr:nth-child(2), tr:nth-child(3), tr:nth-child(5), tr:nth-child(6)) td:first-child {
+  color: var(--sub);
+  padding-left: 20px;
+}
+#ppoCompareRows td:last-child {
   font-weight: 600;
 }
 #ppoTiming .ppo-grid {
@@ -1481,7 +1499,7 @@
   #warmPpo {
     grid-column: 1 / -1;
   }
-  #ppoAreaPanel :is(td, th) {
+  #ppoAreaPanel :is(td, th), #ppoComparison :is(td, th) {
     white-space: normal;
     padding-inline: 3px;
     font-size: 11px;

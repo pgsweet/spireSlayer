@@ -1019,6 +1019,15 @@ of partial games, dashboard write or optimizer step occurs. See
 
 #### Mixed V8 training
 
+The [learner archive](src/ppo_archive.py) lists complete states and
+exports one verified history prefix. Before replacing a 100-update head,
+[the store](src/ppo_checkpoint.py) archives its state, settings and digest
+in the same transaction as the next batch. Restore revalidates the learner,
+all batches and assessments before publishing a new directory. See
+[rollback and restore checks](tests/test_ppo_archive.py). The dashboard's
+comparison of recurring campaign checks is descriptive. It does not change
+selection, rewards, saves or the evaluation schedule.
+
 New dashboard jobs in both areas can opt into `v9=true`. This preserves the
 [V8 actor](src/training/act_policy.py) and the existing Live Play format.
 The [checkpoint store](src/ppo_checkpoint.py) pins the learning objective
