@@ -21,6 +21,24 @@ def compare(groups):
             for name, rows in groups.items()}
 
 
+def load_model(path):
+    """Read a verified store or the last complete learner of a disposable comparison."""
+    if not (path / "ppo-training.sqlite3").exists() and (path / "results.jsonl").is_file():
+        from tests.check_learning import _load
+        with (path / "results.jsonl").open() as report:
+            header, *rows = map(json.loads, report)
+        n = len(rows)
+        _require(header["mode"] == path.name and n == header["updates"] and 2 <= n <= 100
+                 and all(row["update"] == i for i, row in enumerate(rows, 1)),
+                 "Incomplete experiment")
+        state = _load(path, str(n), rows[-1]["checkpoint"])
+        run = header["run"]
+    else:
+        run, state, rows, _ = store.Checkpoints(path).load()
+    _require(state and type(state.actor) is act_policy.V10Policy, "Expected a V10 learner")
+    return run, len(rows), state
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--isolated-simulator", type=Path, required=True)
@@ -33,10 +51,8 @@ def main():
     _require(folder.parent == RUNS.resolve() and not folder.exists(), "Use a new directory under runs/")
     models = {}
     for path in args.history:
-        run, state, history, _ = store.Checkpoints(path).load()
-        _require(state and type(state.actor) is act_policy.V10Policy and path.name not in models,
-                 "Use distinct V10 checkpoint folders")
-        models[path.name] = (run, len(history), state)
+        _require(path.name not in models, "Use distinct V10 checkpoint folders")
+        models[path.name] = load_model(path)
     _require(len(models) > 1, "Need two or more frozen policies")
     folder.mkdir()
     groups = {}

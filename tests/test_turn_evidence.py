@@ -99,3 +99,28 @@ class TurnEvidenceTests(TestCase):
                        dict(detailed, quiet=1), dict(detailed, quiet_defend=1), dict(detailed, strict=True)):
             with self.subTest(broken=broken), self.assertRaises(ValueError):
                 evidence.validate(broken, 1)
+
+    def test_experiment_requires_complete_log_and_final_learner_digest(self):
+        import json
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from src.training import act_policy, ppo
+        from tests.check_learning import _save
+        from tests.check_turns import load_model
+
+        with TemporaryDirectory() as directory:
+            arm = Path(directory)
+            learner = ppo.initialize(act_policy.V10Policy(42))
+            digest = _save(arm, "2", learner)
+            log = arm / "results.jsonl"
+            header = dict(mode=arm.name, run=77, updates=2)
+            rows = [header, dict(update=1), dict(update=2, checkpoint=digest)]
+            for invalid in [rows[:2], [*rows[:2], dict(update=2, checkpoint="0" * 64)],
+                            [header, rows[2], rows[2]]]:
+                log.write_text("\n".join(map(json.dumps, invalid)))
+                with self.assertRaises(ValueError):
+                    load_model(arm)
+            log.write_text("\n".join(map(json.dumps, rows)))
+            run, n, restored = load_model(arm)
+            self.assertEqual((run, n), (77, 2))
+            self.assertTrue(ppo.pack(restored) == ppo.pack(learner))

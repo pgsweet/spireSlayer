@@ -38,14 +38,15 @@ def verify(root, actor, run, version=cf.V10):
         _emit(reused=len(first[0]), pairs=Counter(pair.kind for pair in first[1]))
 
 
-def panel(actor):
-    """Fixed positions 951–1000 from each staged group. Keep the final panel sealed."""
+def panel(actor, *, secondary=False):
+    """Positions 951–1000 or a separate 901–950 per group. Keep the final panel sealed."""
+    section = slice(900, 950) if secondary else slice(950, 1000)
     return tuple(seed for group in act_worker.PPO_GROUP_IDS
-                 for seed in act_worker.evaluation_panel(actor, group=group, per_group=1000)[-50:])
+                 for seed in act_worker.evaluation_panel(actor, group=group, per_group=1000)[section])
 
 
-def evaluate(root, folder, actors):
-    seeds = panel(actors["source"])
+def evaluate(root, folder, actors, *, secondary=False):
+    seeds = panel(actors["source"], secondary=secondary)
     results = {name: {} for name in actors}
     for area in act_worker.MIXED_AREAS:
         with act_worker.prepared(root, campaign=True, returning_area=area) as lanes:

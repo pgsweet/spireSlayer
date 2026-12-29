@@ -44,3 +44,51 @@ class AveragingTests(TestCase):
         db.execute.return_value = checkpoints[1:]
         with self.assertRaisesRegex(ValueError, "retained"):
             frozen(snapshot, 83, 100, payload)
+
+    def test_second_panel_avoids_comparison_training_rotating_and_reserved_maps(self):
+        from src import act_worker as worker, ppo_checkpoint as store
+        from tests.check_v10 import panel
+
+        actor = act_policy.V10Policy(8)
+        primary = panel(actor)
+        secondary = panel(actor, secondary=True)
+        self.assertEqual(primary, tuple(s for g in worker.PPO_GROUP_IDS for s in worker.evaluation_group(g)[950:]))
+        self.assertEqual(secondary, tuple(s for g in worker.PPO_GROUP_IDS
+                                          for s in worker.evaluation_group(g)[900:950]))
+        self.assertEqual(len(set(primary + secondary)), 500)
+        for maps in (worker.ACTION_POOL, worker.FRESH_MAPS, worker.COMBAT_HOLDOUTS):
+            self.assertTrue(set(secondary).isdisjoint(maps))
+        for n in range(store.CAMPAIGN_INTERVAL, store.LIMIT + 1, store.CAMPAIGN_INTERVAL):
+            self.assertTrue(set(secondary).isdisjoint(store.rotating_panel(n)))
+
+    def test_confirm_verifies_all_frozen_actors_before_evaluation(self):
+        from hashlib import sha256
+        import json
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+        from tests import check_focused_continuation as study
+
+        state = ppo.initialize(act_policy.V10Policy(9))
+        raw = act_policy.pack(state.actor)
+        models = {name: dict(sha256=sha256(raw).hexdigest()) for name in ("source", "last", "average")}
+        db = Mock()
+        db.execute.return_value.fetchone.return_value = (raw,)
+        with TemporaryDirectory() as folder, patch.object(study.store, "Checkpoints") as checkpoints, \
+                patch.object(study, "evaluate") as evaluate:
+            history = Path(folder)
+            checkpoints.return_value._snapshot.side_effect = lambda: nullcontext(
+                (db, (92, state, [dict(focused=True)] * 200, [dict(update=200)])))
+            for valid in (False, True):
+                summary = dict(run=92, start=100, end=200, models=models)
+                if not valid:
+                    summary["models"] = dict(models, average=dict(sha256="0" * 64))
+                (history / "summary.json").write_text(json.dumps(summary))
+                if valid:
+                    study.confirm(None, history, None, 92, 100)
+                    evaluate.assert_called_once()
+                    self.assertTrue(evaluate.call_args.kwargs["secondary"])
+                else:
+                    with self.assertRaisesRegex(ValueError, "Changed frozen"):
+                        study.confirm(None, history, None, 92, 100)
+                    evaluate.assert_not_called()

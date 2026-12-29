@@ -6,10 +6,11 @@ from hashlib import sha256
 import json
 from pathlib import Path
 
-from src import act_worker, benchmark_worker as bridge, campaign, ppo_checkpoint as store
+from src import act_worker, benchmark_worker as bridge, campaign
 from src.training import act_policy, decision_stats, ppo, rollout
 from src.training.act_one import _require
 from tests.check_divine_catalog import RUNS
+from tests.check_turns import load_model
 
 
 class Fork:
@@ -124,11 +125,11 @@ def main():
     folder.mkdir()
     with act_worker.prepared_mixed(args.isolated_simulator) as lanes:
         for history in args.history:
-            run, state, rows, _ = store.Checkpoints(history).load()
+            run, update, state = load_model(history)
             with (args.audit / (history.name + ".jsonl")).open() as source:
                 meta = json.loads(next(source))
                 _require(type(state.actor) is act_policy.V10Policy and run == meta["source"]
-                         and len(rows) == meta["update"] and sha256(ppo.pack(state)).hexdigest() == meta["learner"],
+                         and update == meta["update"] and sha256(ppo.pack(state)).hexdigest() == meta["learner"],
                          "Changed source learner")
                 evidence = [json.loads(line) for line in source]
             raw = act_policy.pack(state.actor)

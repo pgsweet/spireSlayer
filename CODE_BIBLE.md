@@ -794,7 +794,27 @@ menu and original sample. It validates each completed campaign and its
 rollout before reporting the action result, turn boundary and final fight HP.
 The parent checks control traces and counts. Exclude these deliberately
 selected examples from learning and evaluation. See
-[branch tests](tests/test_turn_forks.py).
+[branch tests](tests/test_turn_forks.py). Both audits accept full stores
+and completed disposable arms with a verified last learner digest.
+
+[The reset comparison](tests/check_focused_reset.py) keeps the same
+Focused objective across full-state, Adam-only reset and policy-only
+transfer. [Its reader](tests/analyze_focused_reset.py) verifies initial
+cases, matched branches, learner fingerprints and frozen development maps.
+[The continuation](tests/check_focused_continuation.py) restores a separate
+full learner for 100 updates. Only frozen evaluation uses the four-actor
+mean. `--confirm` verifies all three actor digests and replays positions
+901–950 per group. The default [comparison](tests/check_v10.py) uses
+951–1000. Neither panel overlaps the reserved final maps.
+
+[The duration experiment](tests/check_v10_ablation.py) changes only the
+extra numeric projection step on sampled combat pairs. Both fights must
+be won and the campaign victory flags must agree. When the faster branch
+also has at least as high a fraction of HP at fight end, it receives
++1 in the paired contrast and its peer receives −1. Otherwise retain the
+normal campaign contrast. Only the test driver enables this experiment.
+[Tests](tests/test_duration_replay.py) check symmetry, tradeoffs and
+unchanged inputs.
 
 V8 adds 4,992 actor parameters to V7 for a total of 596,656. Three
 projections use cumulative bins of visible counts with unit resolution

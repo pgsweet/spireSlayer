@@ -44,6 +44,25 @@ def frozen(checkpoints, run, start, expected):
         return state.actor, average([a for _, a in snapshots])
 
 
+def confirm(root, history, folder, run, start):
+    """Reconstruct only the three frozen actors from a completed isolated block."""
+    summary = json.loads((history / "summary.json").read_text())
+    end = start + store.CAMPAIGN_INTERVAL
+    _require((summary["run"], summary["start"], summary["end"]) == (run, start, end),
+             "Wrong comparison block")
+    checkpoints = store.Checkpoints(history / "continuation")
+    with checkpoints._snapshot() as (db, (actual, state, rows, assessments)):
+        _require(actual == run and len(rows) == end and rows[-1].get("focused")
+                 and assessments[-1]["update"] == end, "Changed continuation")
+        retained = [act_policy.unpack(db.execute(
+            "SELECT actor FROM batches WHERE run=? AND n=?", (run, n)).fetchone()[0])
+            for n in range(start, end + 1, store.INTERVAL)]
+        actors = {"source": retained[0], "last": state.actor, "average": average(retained[1:])}
+    _require(all(sha256(act_policy.pack(actor)).hexdigest() == summary["models"][name]["sha256"]
+                 for name, actor in actors.items()), "Changed frozen comparison")
+    evaluate(root, folder, actors, secondary=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--isolated-simulator", type=Path, required=True)
@@ -52,12 +71,16 @@ def main():
     parser.add_argument("--update", type=int, required=True)
     parser.add_argument("--folder", type=Path, required=True)
     parser.add_argument("--cuda", action="store_true")
+    parser.add_argument("--confirm", action="store_true",
+                        help="Use a completed comparison folder as history and evaluate a second panel only")
     args = parser.parse_args()
     root, start, run = args.isolated_simulator, args.update, args.run_id
     folder = args.folder.resolve()
     _require(folder.parent == RUNS.resolve() and not folder.exists() and start % store.CAMPAIGN_INTERVAL == 0
              and 0 < start <= store.LIMIT - store.CAMPAIGN_INTERVAL, "Use a new runs directory and complete block")
     folder.mkdir()
+    if args.confirm:
+        return confirm(root, args.history, folder, run, start)
     arm = folder / "continuation"
     checkpoints = ppo_archive.restore(store.Checkpoints(args.history), arm, start, run_id=run)
     job = PPOTraining(Runs(arm), (root,), cuda=args.cuda)
