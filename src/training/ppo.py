@@ -381,7 +381,7 @@ def _advantages(path, values, *, extended, relic_bonus, v9=False):
     return advantages
 
 
-def _loss(batch, advantage, target, *, v9=False):
+def _loss(batch, advantage, target, *, v9=False, weighted=False):
     """Derivatives of the clipped policy loss, value regression and entropy bonus."""
     p, old, picked = batch.probs, batch.old, batch.actions
     n = len(advantage)
@@ -402,6 +402,8 @@ def _loss(batch, advantage, target, *, v9=False):
         # Include even legal actions whose probability underflowed to zero.
         uniform = batch.mask / batch.mask.sum(axis=1, keepdims=True)
         dlogits += (EXPLORATION * (p - uniform) + DRIFT * (p - old)) / n
+    elif weighted:
+        dlogits += DRIFT * (p - old) / n
     error = batch.values - target
     dvalue = VALUE_WEIGHT / n * error
     kl = (old * (np.log(np.maximum(old, np.finfo(float).tiny)) - logp)).sum() / n
@@ -458,7 +460,7 @@ def rate(*, v10=False, v9=False, slow=False):
 
 
 def update(state, trajectories, seed, cancelled, *, extended=False, relic_bonus=False, backend="numpy",
-           v9=False, slow=False, experiment=None):
+           v9=False, slow=False, weighted=False, experiment=None):
     """Learn from complete, independently terminated on-policy episodes on a private copy."""
     _check_cancel(cancelled)
     _require(type(extended) is bool and type(relic_bonus) is bool, "Invalid PPO credit settings")
@@ -470,6 +472,7 @@ def update(state, trajectories, seed, cancelled, *, extended=False, relic_bonus=
     _require(experiment is None or (experiment in ("rate", "outcomes", "branches", "prompts") and not v9
              and state.turn is not None and extended and not relic_bonus), "Invalid learning experiment")
     v10 = type(state.actor) is act.V10Policy
+    _require(type(weighted) is bool and (not weighted or v10), "Weighted replay requires V10")
     _require(not v10 or (extended and not relic_bonus and not v9 and experiment is None),
              "V10 requires its own expanded outcome-only objective")
     _require(type(slow) is bool and (not slow or (type(state.actor) is act.ActionPolicy
@@ -545,13 +548,14 @@ def update(state, trajectories, seed, cancelled, *, extended=False, relic_bonus=
     std = adv.std()
     if std > 1e-8:
         adv = (adv - adv.mean()) / std
-    contrasts = counterfactual.coefficients(trajectories, REWARD_SCALE, balance=v10) if paired else None
+    contrasts = (counterfactual.coefficients(trajectories, REWARD_SCALE, balance=v10, weighted=weighted)
+                 if paired else None)
     result = deepcopy(state)
     if backend != "numpy":
         from . import ppo_torch
         return ppo_torch.learn(result, samples, adv, targets, labels, rng, cancelled,
                                device="cpu" if backend == "torch-cpu" else "cuda", v9=v9,
-                               learning_rate=learning_rate, condition=condition, contrasts=contrasts)
+                               learning_rate=learning_rate, condition=condition, contrasts=contrasts, weighted=weighted)
     totals = np.zeros(4)
     auxiliary = 0.0
     # Forward and backward finish before the next minibatch. Reuse the large
@@ -571,7 +575,7 @@ def update(state, trajectories, seed, cancelled, *, extended=False, relic_bonus=
                 batch = (attention.Batch(result, selected, workspace=workspace, v9=condition) if larger
                          else ppo_net.Batch(result, selected))
             with timed("loss"):
-                metrics, dlogits, dvalue = _loss(batch, adv[indices], targets[indices], v9=v9)
+                metrics, dlogits, dvalue = _loss(batch, adv[indices], targets[indices], v9=v9, weighted=weighted)
                 if contrasts is not None:
                     dlogits -= contrasts[indices] / len(indices)
                 if not seen:

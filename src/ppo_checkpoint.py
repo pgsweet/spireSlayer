@@ -32,17 +32,20 @@ MIXED_SCHEMA = 13
 V9_SCHEMA = 14
 SLOW_SCHEMA = 15
 V10_SCHEMA = 16
-_MIXED_SCHEMAS = (MIXED_SCHEMA, V9_SCHEMA, SLOW_SCHEMA, V10_SCHEMA)
+WEIGHTED_SCHEMA = 17
+_MIXED_SCHEMAS = (MIXED_SCHEMA, V9_SCHEMA, SLOW_SCHEMA, V10_SCHEMA, WEIGHTED_SCHEMA)
 _ACTION_POLICIES = (act_policy.ACTION_VERSION, act_policy.V10_VERSION)
 
 
 def _objective(schema):
-    return dict(v9=schema == V9_SCHEMA, slow=schema == SLOW_SCHEMA, v10=schema == V10_SCHEMA)
+    return dict(v9=schema == V9_SCHEMA, slow=schema == SLOW_SCHEMA,
+                v10=schema in (V10_SCHEMA, WEIGHTED_SCHEMA), weighted=schema == WEIGHTED_SCHEMA)
 
 
-def _check_objective(mixed, v9, slow, v10):
+def _check_objective(mixed, v9, slow, v10, weighted):
     flags = (v9, slow, v10)
-    _require(all(type(f) is bool for f in flags) and sum(flags) <= 1 and (mixed is True or not any(flags)),
+    _require(all(type(f) is bool for f in flags) and sum(flags) <= 1 and (mixed is True or not any(flags))
+             and type(weighted) is bool and (not weighted or v10),
              "Invalid mixed PPO objective")
 
 
@@ -85,8 +88,8 @@ def _check_active_source(db, source, *, v10=False):
 
 def _spec(campaign=CAMPAIGN_PIN, *, extended=False, relic_bonus=False, overflow=False, attention=False,
           context=False, combat=False, action=False, mixed=False, source=None, historical=False,
-          v9=False, slow=False, v10=False):
-    _check_objective(mixed and not historical, v9, slow, v10)
+          v9=False, slow=False, v10=False, weighted=False):
+    _check_objective(mixed and not historical, v9, slow, v10, weighted)
     spec = dict(schema=1, learning=ppo.VERSION, policy=act_policy.MENU_VERSION, build=BUILD,
                 campaign=campaign, evaluation=_EVALUATORS.get(campaign, PRE_FAST_ACT),
                 reward="campaign-progress-v1",
@@ -136,18 +139,20 @@ def _spec(campaign=CAMPAIGN_PIN, *, extended=False, relic_bonus=False, overflow=
         spec.update(schema=V10_SCHEMA, learning=ppo.V10_VERSION, policy=act_policy.V10_VERSION,
                     rate=ppo.V10_RATE, replay=counterfactual.V10, pairs_per_area=counterfactual.V10_PER_AREA,
                     pair_credit="health-balanced-v1")
+        if weighted:
+            spec.update(schema=WEIGHTED_SCHEMA, drift=ppo.DRIFT, pair_credit="health-conditional-v1")
     return _json(spec)
 
 
 def _specs(attention=False, context=False, combat=False, action=False, *, mixed=False, source=None,
-           historical=False, v9=False, slow=False, v10=False):
+           historical=False, v9=False, slow=False, v10=False, weighted=False):
     """Canonical checkpoint specs keyed by the recording host and training options."""
-    _check_objective(mixed, v9, slow, v10)
+    _check_objective(mixed, v9, slow, v10, weighted)
     if mixed:
         return {(CAMPAIGN_PIN, True, False, overflow):
                 _spec(extended=True, overflow=overflow, attention=attention, context=context,
                       combat=combat, action=action, mixed=True, source=source, historical=historical,
-                      v9=v9, slow=slow, v10=v10)
+                      v9=v9, slow=slow, v10=v10, weighted=weighted)
                 for overflow in (False, True)}
     if attention:
         hosts = _ACTION_HOSTS if action else _COMBAT_HOSTS if combat else _CONTEXT_HOSTS if context else _EVALUATORS
@@ -278,11 +283,11 @@ def _areas(rows):
 
 def summary(n, retry, cases, metrics, plan=None, *, attention=False, context=False, combat=False,
             action=False, decisions=None, baseline=None, mixed=False, source=None,
-            v9=False, slow=False, v10=False, pairs=None):
+            v9=False, slow=False, v10=False, weighted=False, pairs=None):
     """Results describe the frozen collector, before this update's optimizer step."""
-    _check_objective(mixed, v9, slow, v10)
+    _check_objective(mixed, v9, slow, v10, weighted)
     if v10:
-        counterfactual.validate_counts(pairs)
+        counterfactual.validate_counts(pairs, weighted=weighted)
     else:
         _require(pairs is None, "Unexpected PPO replay counts")
     steps = sum(c["steps"] for c in cases)
@@ -315,6 +320,7 @@ def summary(n, retry, cases, metrics, plan=None, *, attention=False, context=Fal
                 **(dict(v9=True) if v9 else {}),
                 **(dict(slow=True) if slow else {}),
                 **(dict(v10=True, pairs=pairs) if v10 else {}),
+                **(dict(weighted=True) if weighted else {}),
                 **practice_maps.summary(cases), **({"context": True} if context else {}),
                 **({"combat": True, "behavior": decisions} if combat else {}),
                 **({"action": True} if action else {}),
@@ -390,7 +396,7 @@ class Checkpoints:
 
     def save(self, run, n, state, retry, cases, metrics, *, history=None, relic_bonus=False, pickups=0,
              upgrade=False, decisions=None, baseline=None, mixed=False, source=None,
-             v9=False, slow=False, v10=False, pairs=None):
+             v9=False, slow=False, v10=False, weighted=False, pairs=None):
         action = isinstance(state.actor, act_policy.ActionPolicy)
         _require(isinstance(state.actor, act_policy.V10Policy) == v10, "Wrong V10 policy")
         _require(not action or state.turn is not None, "Missing PPO turn projection")
@@ -401,7 +407,7 @@ class Checkpoints:
         _require(type(upgrade) is bool and (not upgrade or (context and n > 1)), "Invalid PPO upgrade")
         _require((mixed or source is None) and not (mixed and (upgrade or relic_bonus)), "Invalid mixed PPO settings")
         _check_source(run, source)
-        objective = dict(v9=v9, slow=slow, v10=v10)
+        objective = dict(v9=v9, slow=slow, v10=v10, weighted=weighted)
         counts = validate_batch(run, n, retry, cases, history=history, context=context, combat=combat, action=action,
                                 mixed=mixed)
         extended = history is not None

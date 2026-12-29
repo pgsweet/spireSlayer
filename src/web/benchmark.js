@@ -17,11 +17,14 @@ const ppoObjectives = {
     note: "V9 predicts longer-term outcomes for the chosen action, encourages exploration of legal choices and penalizes policy drift." },
   v10: { version: "V10", rate: 0.00003,
     note: "V10 weighs numeric details like HP for every choice. It replays rest sites and later elite, boss and deck decisions." },
+  weighted: { version: "V10", rate: 0.00003,
+    note: "Weighted replay gives more credit to unexpected wins in verified comparisons and limits abrupt policy changes." },
 };
-const savedObjective = (t) => t.v10 ? "v10" : t.slow ? "slow" : t.v9 ? "v9" : "v8";
+const savedObjective = (t) => t.weighted ? "weighted" : t.v10 ? "v10" : t.slow ? "slow" : t.v9 ? "v9" : "v8";
 const ppoVersion = (t) => ppoObjectives[savedObjective(t)].version;
 const ppoModel = (t) => {
   if (!t.action) return "Earlier checkpoint";
+  if (t.weighted) return "V10 numeric attention · Weighted replay";
   if (t.v10) return "V10 numeric attention · Targeted replay";
   if (t.slow) return "V8 action and turn outcomes · Lower rate";
   if (t.v9) return "V9 training · V8 policy for Live Play";
@@ -33,6 +36,7 @@ const supportsV8 = (t) => typeof t.action === "boolean" && typeof t.extended ===
 const canTrainV8 = (t, fresh) => supportsV8(t) && (fresh || t.action || t.combat === true);
 const supportsV9 = (t) => typeof t.v9 === "boolean" && typeof t.mixed === "boolean";
 const supportsV10 = (t) => supportsV9(t) && typeof t.v10 === "boolean" && typeof t.slow === "boolean";
+const supportsWeighted = (t) => supportsV10(t) && typeof t.weighted === "boolean";
 const canWarmStart = (t) => t.update > 0 && (t.mixed === false || supportsV9(t)) && t.action && t.extended &&
   t.status !== "running" && !t.blocked;
 const mixedSchedule = "20 Overgrowth and 20 Underdocks games per update, drawn uniformly from 8,000 maps";
@@ -42,10 +46,18 @@ function usesMixedTraining({ training, fresh, warm }) {
   return warm || (typeof training.mixed === "boolean" && $("#ppoEnvironment").value === "mixed");
 }
 
+function availableObjective(t, warm, key) {
+  return Object.hasOwn(ppoObjectives, key) && (key !== "weighted" || supportsWeighted(t)) &&
+    (!warm || !t.v10 || ppoObjectives[key].version === "V10");
+}
+
 function launchObjective({ training: t, fresh, warm }, mixed) {
-  if (!fresh || (warm && t.v10)) return savedObjective(t);
+  if (!fresh) return savedObjective(t);
   if (!mixed) return "v8";
-  if (supportsV10(t)) return $("#ppoObjective").value;
+  if (supportsV10(t)) {
+    const key = $("#ppoObjective").value;
+    return availableObjective(t, warm, key) ? key : null;
+  }
   // A running dashboard can serve newer assets before the server restarts.
   return supportsV9(t) && $("#ppoV9").checked ? "v9" : "v8";
 }
@@ -58,7 +70,7 @@ function ppoLaunchSummary({ training: t, fresh, warm }, mixed, objective) {
   $("#ppoV9").disabled = !legacy;
   show("#ppoObjectiveLabel", picker);
   show("#ppoObjectiveNote", picker);
-  $("#ppoObjective").disabled = !picker || !fresh || (warm && t.v10);
+  $("#ppoObjective").disabled = !picker || !fresh || (warm && t.v10 && !supportsWeighted(t));
   $("#ppoObjectiveNote").textContent = `Learning rate ${fresh ? rate : t.learning_rate ?? rate}. ${note}`;
   const from = warm && supportsV9(t) ? Number($("#ppoFrom").value) : t.update;
   $("#trainingLaunchTitle").textContent = warm ? "Warm start " + version : fresh ? "New " + version + " run"
@@ -100,7 +112,8 @@ function ppoControls(t) {
       if (!final) start.disabled = true;
       message = "Restart the dashboard server to enable V8 training.";
     } else if (warm && supportsV10(t)) {
-      message = t.v10 ? "Warm start copies a V10 policy into a new V10 learner."
+      message = t.v10 && supportsWeighted(t) ? "Warm start copies a V10 policy into Targeted replay or Weighted replay."
+        : t.v10 ? "Warm start copies a V10 policy into a new V10 learner."
         : "Warm start copies a saved policy into V8, V9 or V10 training.";
       if (!limit) message += " Continue keeps the current training settings.";
     } else if (warm && supportsV9(t)) {
@@ -125,7 +138,7 @@ function ppoControls(t) {
 function ppoBudget(t, start, target, extended, objective) {
   const count = (interval) => Math.floor(target / interval) - Math.floor(start / interval);
   const games = fmt((target - start) * t.games_per_update);
-  const replays = objective === "v10" && t.replay_targets_per_update
+  const replays = ppoObjectives[objective].version === "V10" && t.replay_targets_per_update
     ? ` · up to ${fmt((target - start) * t.replay_targets_per_update)} targeted replays` : "";
   const act1 = count(t.interval) + (start && ppoAssessmentDue(t) ? 1 : 0);
   const panels = (start && ppoCampaignDue(t) ? 1 : 0) + (extended ? count(t.campaign_interval) : 0);
@@ -331,6 +344,10 @@ const simulator = {
       show("#ppoEnvironmentLabel", typeof t.mixed === "boolean");
       environment.disabled = !fresh || warm;
       environment.value = (fresh ? typeof t.mixed === "boolean" : t.mixed) ? "mixed" : "original";
+      for (const key of Object.keys(ppoObjectives)) {
+        const option = $("#ppoObjective option[value=" + key + "]");
+        option.disabled = option.hidden = !availableObjective(t, warm, key);
+      }
       $("#ppoObjective").value = fresh && !warm ? "v8" : savedObjective(t);
       $("#ppoV9").checked = !!t.v9;
       $("#ppoExtended").checked = fresh || t.extended;
@@ -376,6 +393,7 @@ const simulator = {
         $("#ppoRelicBonus").disabled = mixed || !extended;
         if (mixed || !extended) $("#ppoRelicBonus").checked = false;
         const objective = launchObjective(this.launch, mixed);
+        if (!objective) return this.updateLaunch();
         ppoLaunchSummary(this.launch, mixed, objective);
         if (preview) $("#trainingPreview").textContent = ppoBudget(t, start, target, extended, objective);
         return;
@@ -409,7 +427,7 @@ const simulator = {
     $("#actHybrid").onchange = input.oninput;
     $("#ppoExtended").onchange = input.oninput;
     $("#ppoEnvironment").onchange = input.oninput;
-    $("#ppoObjective").onchange = input.oninput;
+    $("#ppoObjective").onchange = () => { input.oninput(); this.updateLaunch(); };
     $("#ppoV9").onchange = input.oninput;
     $("#ppoFrom").onchange = () => { input.oninput(); this.updateLaunch(); };
     $("#actSize").onchange = input.oninput;
@@ -464,7 +482,8 @@ const simulator = {
       (kind === "ppo" && (t.blocked || !canTrainV8(t, fresh) || t.extended !== training.extended ||
         t.relic_bonus !== training.relic_bonus || t.attention !== training.attention || t.context !== training.context ||
         t.combat !== training.combat || t.action !== training.action || t.mixed !== training.mixed || t.v9 !== training.v9 ||
-        t.v10 !== training.v10 || t.slow !== training.slow || t.learning_rate !== training.learning_rate ||
+        t.v10 !== training.v10 || t.weighted !== training.weighted || t.slow !== training.slow ||
+        t.learning_rate !== training.learning_rate ||
         t.replay_targets_per_update !== training.replay_targets_per_update ||
         (warm && supportsV9(t) && !livePpoSnapshots(t).some((h) => h.update === Number($("#ppoFrom").value))) ||
         t.assessments.length !== training.assessments.length ||
@@ -475,6 +494,8 @@ const simulator = {
     )
       notice = "The checkpoint changed. Close this dialog and review the current run.";
     else if (this.data.busy || t.status === "running") notice = "Another job is running.";
+    else if (kind === "ppo" && !launchObjective(this.launch, usesMixedTraining(this.launch)))
+      notice = "Choose a training objective available for this checkpoint.";
     if ($("#trainingNotice").textContent !== notice) $("#trainingNotice").textContent = notice;
     show("#trainingNotice", !!notice);
     $("#confirmTraining").disabled = this.locked || !!notice;
@@ -1863,6 +1884,10 @@ function ppoPairs(rows) {
   if (!visible) return;
   const sum = (field) => fmt(rows.reduce((total, row) => total + row.pairs[field], 0));
   $("#ppoPairSummary").textContent = `Targets sampled ${sum("attempted")} · Reached ${sum("reached")} · Verified pairs ${sum("verified")}`;
+  const outcomes = rows.every((row) => ["better", "worse", "tied"].every((key) => Number.isInteger(row.pairs[key])));
+  show("#ppoPairOutcomes", outcomes);
+  $("#ppoPairOutcomes").textContent = outcomes
+    ? `Alternative campaign fitness compared with the original choice · ${sum("better")} better · ${sum("worse")} worse · ${sum("tied")} tied` : "";
   renderStats("#ppoPairStats", [
     ["Rest sites", sum("rests")], ["Elite fights", sum("elites")],
     ["Boss fights", sum("bosses")], ["Deck choices", sum("late_deck")],
@@ -2159,7 +2184,7 @@ const ppoView = {
     ppoTiming(t);
     // Saved rows are immutable. Keep the selected chart point during progress polls.
     const key = [t.run_id, t.update, t.assessments.length, t.campaign_assessments?.length,
-      t.extended, t.action, t.mixed, t.v9, t.v10, t.slow, t.baseline_probe?.update].join(":");
+      t.extended, t.action, t.mixed, t.v9, t.v10, t.weighted, t.slow, t.baseline_probe?.update].join(":");
     if (this.historyKey === key) return;
     this.historyKey = key;
     const latest = t.history.at(-1);

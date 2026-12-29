@@ -305,13 +305,14 @@ function mixedRun(extra = {}) {
 test("A new mixed learner defaults to V8 and only offers V10 with returning players", async () => {
   const html = readFileSync(require.resolve("../src/web/index.html"), "utf8");
   const choices = html.match(/<select id="ppoObjective"[\s\S]*?<\/select>/)[0];
-  assert.deepEqual([...choices.matchAll(/<option value="(.*?)"/g)].map((m) => m[1]), ["v8", "slow", "v9", "v10"]);
+  assert.deepEqual([...choices.matchAll(/<option value="(.*?)"/g)].map((m) => m[1]), ["v8", "slow", "v9", "v10", "weighted"]);
   for (const original of [false, true]) {
     const { $, requests, submit } = fixture(mixedRun({ v10: true }));
     $("#newPpo").onclick();
     assert.equal($("#ppoObjective").value, "v8");
     assert.equal($("#ppoObjectiveLabel").hidden, false);
     assert.equal($("#ppoObjective").disabled, false);
+    assert.equal($("#ppoObjective option[value=weighted]").hidden, true);
     assert.equal($("#ppoV9Label").hidden, true);
     $("#ppoObjective").value = "v10";
     $("#ppoObjective").onchange();
@@ -337,8 +338,9 @@ test("Warm start preserves the selected V8 update and sends exactly one training
   for (const [mode, version, rate, flag] of [
     ["v8", "V8", "0.0001", { v9: false }], ["slow", "V8", "0.00003", { slow: true }],
     ["v9", "V9", "0.00006", { v9: true }], ["v10", "V10", "0.00003", { v10: true }],
+    ["weighted", "V10", "0.00003", { weighted: true }],
   ]) {
-    const run = mixedRun({ update: 2500 });
+    const run = mixedRun({ update: 2500, weighted: false });
     run.history.unshift({ ...run.history[0], update: 500 });
     run.assessments.unshift({ ...run.assessments[0], update: 500 });
     const { $, requests, submit } = fixture(run);
@@ -352,7 +354,7 @@ test("Warm start preserves the selected V8 update and sends exactly one training
     assert.equal($("#trainingLaunchTitle").textContent, "Warm start " + version);
     assert.match($("#trainingSummary").textContent, /update 500.*optimizer.*first save/);
     assert.ok($("#ppoObjectiveNote").textContent.includes(rate));
-    assert.equal($("#trainingPreview").textContent.includes("targeted replays"), mode === "v10");
+    assert.equal($("#trainingPreview").textContent.includes("targeted replays"), version === "V10");
     await submit();
     assert.deepEqual(requests[0][2], { update: 2500, run_id: 9, fresh: true, updates: 100, attention: true,
       extended: true, relic_bonus: false, action: true, mixed: true, warm: true, from_update: 500, ...flag });
@@ -375,18 +377,76 @@ test("V10 warm starts stay on V10 and a changed learner blocks submission", asyn
   }
 });
 
-test("Continue and stop preserve the V10 and lower-rate V8 objectives without overrides", async () => {
-  for (const mode of ["slow", "v10"]) {
-    const run = mixedRun({ [mode]: true, learning_rate: 0.00003, source: { update: 500 } });
+test("V10 warm starts default to the saved objective and only offer both V10 choices", async () => {
+  for (const weighted of [false, true]) {
+    const run = mixedRun({ v10: true, weighted, update: 100, learning_rate: 0.00003 });
     const { $, requests, submit } = fixture(run);
-    const version = mode === "v10" ? "V10" : "V8";
+    assert.match($("#ppoLaunchNote").textContent, /V10.*Weighted replay/);
+    $("#warmPpo").onclick();
+    assert.equal(Number($("#ppoFrom").value), 100);
+    assert.equal($("#ppoObjective").disabled, false);
+    assert.equal($("#ppoObjective").value, weighted ? "weighted" : "v10");
+    for (const mode of ["v8", "slow", "v9", "v10", "weighted"]) {
+      const option = $("#ppoObjective option[value=" + mode + "]");
+      const hidden = !["v10", "weighted"].includes(mode);
+      assert.equal(option.hidden, hidden);
+      assert.equal(option.disabled, hidden);
+    }
+    const selected = weighted ? "v10" : "weighted";
+    $("#ppoObjective").value = selected;
+    $("#ppoObjective").onchange();
+    assert.equal($("#trainingGenerations").valueAsNumber, 100);
+    assert.match($("#trainingPreview").textContent, /up to 800 targeted replays/);
+    if (!weighted) assert.match($("#ppoObjectiveNote").textContent, /0\.00003.*unexpected wins/);
+    await submit();
+    assert.deepEqual(requests[0][2], { update: 100, run_id: 9, fresh: true, updates: 100, attention: true,
+      extended: true, relic_bonus: false, action: true, mixed: true, warm: true, [selected]: true });
+  }
+});
+
+test("Weighted replay launch rejects incompatible, unavailable and stale modes", async () => {
+  for (const change of ["downgrade", "removed", "stale", "unsupported"]) {
+    const run = mixedRun({ v10: true, weighted: change === "unsupported" ? undefined : false, update: 100 });
+    const { $, simulator, requests, submit } = fixture(run);
+    $("#warmPpo").onclick();
+    $("#ppoObjective").value = change === "downgrade" ? "slow" : "weighted";
+    $("#ppoObjective").onchange();
+    if (change === "removed" || change === "stale")
+      simulator.data.ppo = { ...simulator.data.ppo, weighted: change === "stale" ? true : undefined };
+    await submit();
+    assert.equal(requests.length, 0);
+    assert.equal($("#confirmTraining").disabled, true);
+  }
+});
+
+test("Changing launch type clears incompatible options and starts fresh weighted replay only by request", async () => {
+  const { $, requests, submit } = fixture(mixedRun({ update: 100, v10: true, weighted: true }));
+  $("#warmPpo").onclick();
+  $("#trainingLaunch").close();
+  $("#newPpo").onclick();
+  assert.equal($("#ppoObjective").value, "v8");
+  for (const mode of ["v8", "slow", "v9", "v10", "weighted"]) {
+    assert.equal($("#ppoObjective option[value=" + mode + "]").disabled, false);
+  }
+  $("#ppoObjective").value = "weighted";
+  $("#ppoObjective").onchange();
+  await submit();
+  assert.deepEqual(requests[0][2], { update: 100, run_id: 9, fresh: true, updates: 100, attention: true,
+    extended: true, relic_bonus: false, action: true, mixed: true, weighted: true });
+});
+
+test("Continue and stop preserve the V10 and lower-rate V8 objectives without overrides", async () => {
+  for (const mode of ["slow", "v10", "weighted"]) {
+    const run = mixedRun({ v10: mode !== "slow", weighted: false, [mode]: true, learning_rate: 0.00003, source: { update: 500 } });
+    const { $, requests, submit } = fixture(run);
+    const version = mode === "slow" ? "V8" : "V10";
     assert.equal($("#ppoMode").textContent, "PPO " + version);
     assert.equal($("#ppoScope").textContent, version + " performance");
     assert.match($("#ppoConfig").textContent, /0\.00003.*Warm start from update 500/);
     $("#startPpo").onclick();
     assert.equal($("#ppoObjective").value, mode);
     assert.equal($("#ppoObjective").disabled, true);
-    assert.equal($("#trainingPreview").textContent.includes("up to 800 targeted replays"), mode === "v10");
+    assert.equal($("#trainingPreview").textContent.includes("up to 800 targeted replays"), version === "V10");
     await submit();
     assert.deepEqual(requests[0][2], { update: 500, run_id: 9, fresh: false, updates: 100,
       extended: true, relic_bonus: false });
@@ -409,10 +469,25 @@ test("V10 reports paired replay coverage in the selected window with full HP as 
   const counts = $("#ppoPairStats").children.map((pair) => pair.children[1].textContent);
   assert.deepEqual(counts, ["50", "25", "25", "25"]);
   assert.match($("#ppoPairNote").textContent, /25.*full HP/);
+  assert.equal($("#ppoPairOutcomes").hidden, true);
   run.history = [{ ...run.history[0],
     pairs: { attempted: 8, reached: 0, verified: 0, rests: 0, full_hp: 0, elites: 0, bosses: 0, late_deck: 0 } }];
   assert.match(fixture(run).$("#ppoPairSummary").textContent, /8.*Reached 0.*Verified pairs 0/);
   assert.equal(fixture(mixedRun()).$("#ppoPairs").hidden, true);
+});
+
+test("V10 Weighted replay reports better, worse and tied alternative outcomes for the selected window", () => {
+  const run = mixedRun({ v10: true, weighted: true, update: 26, learning_rate: 0.00003 });
+  run.history = Array.from({ length: 26 }, (_, i) => ({ ...run.history[0], update: i + 1, v10: true, weighted: true,
+    pairs: { attempted: 8, reached: 7, verified: 6, rests: 3, full_hp: 1, elites: 1, bosses: 1, late_deck: 1,
+      better: 3, worse: 2, tied: 1 } }));
+  const { $ } = fixture(run);
+  assert.match($("#ppoConfig").textContent, /V10.*Weighted replay/);
+  assert.equal($("#ppoPairOutcomes").hidden, false);
+  assert.match($("#ppoPairOutcomes").textContent, /78 better.*52 worse.*26 tied/);
+  $("#ppoWindow").value = "25";
+  $("#ppoWindow").onchange();
+  assert.match($("#ppoPairOutcomes").textContent, /75 better.*50 worse.*25 tied/);
 });
 
 test("Mixed area breakdown pools training windows separately from valid full campaign results", () => {

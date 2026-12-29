@@ -11,6 +11,18 @@ from .act_one import _require
 from ..ppo_profile import active, record
 
 
+class _ObservationRound(torch.autograd.Function):
+    """Match NumPy's float32 observation values and float64 embedding gradients."""
+
+    @staticmethod
+    def forward(ctx, inputs):
+        return inputs.float().double()
+
+    @staticmethod
+    def backward(ctx, gradient):
+        return gradient
+
+
 def _ranges(offsets, ids):
     """Rows in a packed ragged array, in minibatch order, and their new owners."""
     lengths = offsets[ids + 1] - offsets[ids]
@@ -22,7 +34,7 @@ def _ranges(offsets, ids):
 class Replay:
     """Transfer fixed observations and embedding recipes once for all PPO passes."""
 
-    def __init__(self, samples, adv, targets, labels, device, contrasts=None):
+    def __init__(self, samples, adv, targets, labels, device, contrasts=None, *, weighted=False):
         def put(data):
             return torch.from_numpy(data).to(device, non_blocking=True)
 
@@ -41,7 +53,9 @@ class Replay:
         _require(self.counts.min() > 0 and ((actions >= 0) & (actions < act.ACTIONS)).all()
                  and mask[np.arange(n), actions].all(), "Missing chosen legal action")
         self.chosen = (mask & (np.arange(act.ACTIONS) < actions[:, None])).sum(axis=1)
-        self.old = put(np.concatenate([s.old for s in samples]))
+        old = np.concatenate([s.old for s in samples])
+        self.old = put(old)
+        self.weighted = weighted
         self.contrasts = None if contrasts is None else put(contrasts[mask])
         self.targets = put(np.column_stack((adv, targets, labels)).astype(float, copy=False))
         # Derive modes from the same fixed columns as the CPU forward pass.
@@ -82,8 +96,10 @@ class Replay:
         features = features * self.weights[refs]
         # Repeated deck and offer references accumulate before float32 observation rounding.
         x.index_put_((holder[:, None], self.dest[refs]), features, accumulate=True)
-        x = x.float().double()
+        # Older CUDA checkpoints retain their original backward rounding.
+        x = _ObservationRound.apply(x) if self.weighted else x.float().double()
         return SimpleNamespace(x=x, owner=owner, kinds=kinds, chosen=chosen,
+                               weighted=self.weighted,
                                contrasts=None if self.contrasts is None else self.contrasts[legal],
                                maps=maps, menus=menus, spheres=spheres, cols=self.columns[legal],
                                slots=self.slots[legal], old=self.old[legal], targets=self.targets[ids])
@@ -177,7 +193,7 @@ def _forward(w, data, batch, *, v9=False, condition=False):
     logits = choices @ w.score + a.HEAD_SCALE * dots.sum(1)
     if batch.contrasts is not None:
         batch.logits = logits
-    if v9:
+    if v9 or batch.weighted:
         batch.logp = _softmax(logits, owner, n, log=True)
         probs = batch.logp.exp()
     else:
@@ -200,7 +216,7 @@ def _loss(batch, probs, predictions, *, v9=False):
     clipped = adv * ratio.clamp(1 - ppo.CLIP, 1 + ppo.CLIP)
     policy = -torch.where(raw <= clipped, raw, clipped).mean()
     tiny = torch.finfo(probs.dtype).tiny
-    logp = batch.logp if v9 else probs.clamp_min(tiny).log()
+    logp = batch.logp if v9 or batch.weighted else probs.clamp_min(tiny).log()
     entropy = -(probs * logp).sum() / len(adv)
     kl = (batch.old * (batch.old.clamp_min(tiny).log() - logp.detach())).sum().clamp_min(0) / len(adv)
     value = 0.5 * (predictions[:, 0] - returns).square().mean()
@@ -210,6 +226,9 @@ def _loss(batch, probs, predictions, *, v9=False):
     loss = policy + ppo.VALUE_WEIGHT * value - ppo.ENTROPY_BONUS * entropy + ppo.OUTCOME_WEIGHT * auxiliary
     if batch.contrasts is not None:
         loss = loss - (batch.logits * batch.contrasts).sum() / len(adv)
+    if batch.weighted:
+        # The omitted target entropy is constant with respect to the policy.
+        loss = loss - ppo.DRIFT * (batch.old * logp).sum() / len(adv)
     if v9:
         # Each ragged row contains all and only legal choices. Use stable
         # log probabilities here, even for a choice rounded to probability zero.
@@ -233,11 +252,11 @@ def _adam(weights, first, second, step, *, learning_rate):
 
 
 def learn(result, samples, advantages, targets, labels, rng, cancelled, *, device, v9, condition, learning_rate,
-          contrasts):
+          contrasts, weighted=False):
     """Keep one flat parameter vector and both Adam moments resident throughout an update."""
     if device == "cuda":
         _require(torch.cuda.is_available(), "CUDA is unavailable")
-    data = Replay(samples, advantages, targets, labels, device, contrasts)
+    data = Replay(samples, advantages, targets, labels, device, contrasts, weighted=weighted)
     groups = result.parameters(), result.first, result.second
     weights, first, second = vectors = tuple(data.put(np.concatenate([p.ravel() for p in g])) for g in groups)
     weights.requires_grad_()

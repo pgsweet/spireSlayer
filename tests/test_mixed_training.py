@@ -196,6 +196,41 @@ class MixedJobTests(TestCase):
         self.run_job(restored, **MIXED, warm=True, v10=True)
         self.assertTrue(self.load().v10)
 
+    def test_weighted_replay_warm_start_resume_and_return_to_targeted(self):
+        def rollouts(*args, pairs_per_area, pair_version, **kw):
+            self.assertEqual((pairs_per_area, pair_version), (counterfactual.V10_PER_AREA, counterfactual.V10))
+            return attention_rollouts(*args, **kw)
+
+        self.collect.side_effect = rollouts
+        job = self.load()
+        old = self.run_job(job, **MIXED, v10=True)
+        expected = ppo.pack(ppo.initialize(job.state.actor))
+        before = job.store.path.read_bytes()
+        for flags in (dict(weighted=False), dict(weighted=1), dict(weighted=True, slow=True),
+                      dict(weighted=True, v10=True), dict(weighted=True, from_update=2)):
+            with self.subTest(flags=flags), self.assertRaises(ValueError):
+                job.request(1, old, **MIXED, warm=True, **flags)
+        self.assertEqual(job.store.path.read_bytes(), before)
+        with patch.object(ppo, "update", wraps=ppo.update) as learn:
+            new = self.run_job(job, **MIXED, warm=True, weighted=True)
+            self.assertTrue(learn.call_args.kwargs["weighted"])
+            self.assertEqual(ppo.pack(learn.call_args.args[0]), expected)
+        self.assertNotEqual(old, new)
+        restored = self.load()
+        self.assertTrue(restored.view()["v10"])
+        self.assertTrue(restored.view()["weighted"])
+        counts = restored.history[0]["pairs"]
+        self.assertEqual([counts[key] for key in ("better", "worse", "tied")], [0, 0, 0])
+        for forced in (dict(weighted=True), dict(v10=True)):
+            with self.assertRaises(ValueError):
+                restored.request(1, new, updates=1, **forced)
+        self.assertEqual(self.run_job(restored, updates=1), new)
+        self.assertTrue(self.load().weighted)
+        self.assertEqual(ppo.pack(self.load().state), ppo.pack(restored.state))
+        self.run_job(restored, **MIXED, warm=True, v10=True)
+        self.assertFalse(self.load().weighted)
+        self.assertNotIn("better", restored.history[0]["pairs"])
+
     def test_slow_control_restores_lower_rate_without_replay(self):
         job = self.load()
         self.run_job(job, **MIXED, slow=True)

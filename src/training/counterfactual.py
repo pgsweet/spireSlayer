@@ -179,7 +179,7 @@ def _full(pair):
     return pair.details["hp"] == pair.details["maximum"]
 
 
-def counts(paths):
+def counts(paths, *, weighted=False):
     pairs = [path.contrast for path in paths if path.contrast is not None]
     rests = [p for p in pairs if p.kind == "rest_choice"]
     fights = [p.details["room"] for p in pairs if p.kind == "combat_action"]
@@ -187,21 +187,29 @@ def counts(paths):
                   verified=len(pairs), rests=len(rests), full_hp=sum(map(_full, rests)),
                   elites=fights.count("Elite"), bosses=fights.count("Boss"),
                   late_deck=sum(p.kind == "room_reward_choice" for p in pairs))
-    validate_counts(result)
+    if weighted:
+        # Delta is the original campaign minus the alternative.
+        result.update(better=sum(p.delta < 0 for p in pairs), worse=sum(p.delta > 0 for p in pairs),
+                      tied=sum(p.delta == 0 for p in pairs))
+    validate_counts(result, weighted=weighted)
     return result
 
 
-def validate_counts(data):
-    _require(isinstance(data, dict) and data.keys() == {
-        "attempted", "reached", "verified", "rests", "full_hp", "elites", "bosses", "late_deck"}
+def validate_counts(data, *, weighted=False):
+    fields = {"attempted", "reached", "verified", "rests", "full_hp", "elites", "bosses", "late_deck"}
+    outcomes = {"better", "worse", "tied"}
+    if weighted:
+        fields.update(outcomes)
+    _require(isinstance(data, dict) and data.keys() == fields
         and all(type(n) is int and n >= 0 for n in data.values())
         and data["verified"] <= data["reached"] <= data["attempted"] == 2 * V10_PER_AREA
         and data["full_hp"] <= data["rests"]
+        and (not weighted or sum(data[k] for k in outcomes) == data["verified"])
         and data["verified"] == sum(data[k] for k in ("rests", "elites", "bosses", "late_deck")),
         "Invalid V10 replay counts")
 
 
-def coefficients(paths, scale, *, balance=False):
+def coefficients(paths, scale, *, balance=False, weighted=False):
     """One bounded, signed return difference per pair, never a second PPO trajectory.
 
     Add -gain * (log p(original) - log p(other)) to the loss. The shared
@@ -227,6 +235,15 @@ def coefficients(paths, scale, *, balance=False):
             _require(0 <= pair.other < len(sample.mask) and sample.mask[pair.other]
                      and sample.action != pair.other and sample.mask[sample.action], "Invalid counterfactual slots")
             gain = 4 * np.tanh(pair.delta / scale)
+            if weighted:
+                # Freeze the pairwise logistic gradient at collection. A
+                # surprising win has more effect than an expected one. Old
+                # probabilities are packed in legal-slot order.
+                legal = np.flatnonzero(sample.mask)
+                _require(sample.old.shape == legal.shape, "Invalid paired distribution")
+                chosen, other = sample.old[legal.searchsorted([sample.action, pair.other])]
+                _require(0 < chosen <= 1 and 0 <= other <= 1, "Invalid paired probabilities")
+                gain *= (other if pair.delta > 0 else chosen) / (chosen + other)
             if balance and pair.kind == "rest_choice":
                 gain /= sizes[_full(pair)]
             result[start + pair.index, [sample.action, pair.other]] = gain, -gain

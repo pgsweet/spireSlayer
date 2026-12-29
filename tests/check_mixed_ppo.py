@@ -98,7 +98,7 @@ def _finish(job, root, folder, run, updates, cuda, name):
     _require(job.status == "completed" and job.update == updates, job.error or "Incomplete job")
     restored = PPOTraining(Runs(folder), (root,), cuda=cuda)
     _require(restored.run_id == run and restored.mixed and restored.v9 == job.v9 and restored.source == job.source
-             and restored.v10 == job.v10 and restored.slow == job.slow
+             and restored.v10 == job.v10 and restored.slow == job.slow and restored.weighted == job.weighted
              and ppo.pack(restored.state) == ppo.pack(job.state) and restored.history == job.history
              and restored.assessments == job.assessments, "Changed mixed learner after reload")
     summary = job.profile.view()

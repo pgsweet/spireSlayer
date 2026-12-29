@@ -1,4 +1,4 @@
-"""Restricted comparison of V10 and lower-rate V8 on a separate schedule and panel."""
+"""Compare V10 to lower-rate V8 or weighted replay on an isolated schedule and panel."""
 
 import argparse
 from collections import Counter
@@ -6,17 +6,22 @@ from hashlib import sha256
 import json
 from pathlib import Path
 from threading import Event
+from unittest.mock import patch
 
-from src import act_worker, ppo_checkpoint as store, ppo_evaluation
+from src import act_worker, ppo_archive, ppo_checkpoint as store, ppo_evaluation
+from src.dashboard import Runs
+from src.ppo_training import PPOTraining
 from src.training import act_policy, counterfactual as cf, ppo
 from src.training.act_one import _require
 from tests.check_divine_catalog import RUNS
 from tests.check_linked_build import RETURNING_HOSTS
-from tests.check_mixed_ppo import _compare, _emit
+from tests.check_mixed_ppo import _compare, _emit, _finish
 
 
 def verify(root, actor, run):
-    state = ppo.upgrade_v10(ppo.initialize(actor))
+    state = ppo.initialize(actor)
+    if type(actor) is act_policy.ActionPolicy:
+        state = ppo.upgrade_v10(state)
     schedule = store.schedule(run, 1, 0, history=[], action=True, mixed=True)[:16]
     with act_worker.prepared_mixed(root) as lanes:
         def collect(pairs):
@@ -69,6 +74,24 @@ def _cases(folder, run):
                 for c in json.loads(record)["cases"]]
 
 
+def _warm(args, arm, selection, name):
+    """Start each V10 comparison via the same warm request as the dashboard."""
+    root, run = args.isolated_simulator, args.run_id
+    parent, update, actor = selection
+    ppo_archive.restore(store.Checkpoints(args.history), arm, update, run_id=parent)
+    job = PPOTraining(Runs(arm), (root,), cuda=args.cuda)
+    _require(not job.blocked and job.v10 and job.run_id != run, "Expected a V10 parent in a separate store")
+    with patch("src.ppo_training.secrets") as generator:
+        generator.randbelow.return_value = run - 1
+        child = job.request(update, parent, updates=args.updates, fresh=True, mixed=True, warm=True,
+                            attention=True, action=True, extended=True, relic_bonus=False, **{name: True})
+    _require(child == run, "Warm request failed")
+    result = _finish(job, root, arm, run, args.updates, args.cuda, name)
+    _require(job.weighted == (name == "weighted") and
+             job.source["actor_sha256"] == sha256(act_policy.pack(actor)).hexdigest(), "Unexpected comparison job")
+    return result
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--isolated-simulator", type=Path, required=True)
@@ -78,13 +101,18 @@ def main():
     parser.add_argument("--updates", type=int, choices=range(2, 101), default=25)
     parser.add_argument("--run-id", type=int, default=2136002)
     parser.add_argument("--cuda", action="store_true")
-    parser.add_argument("--repeat-v10", type=Path, metavar="PREVIOUS",
-                        help="Repeat only V10 and check its campaign traces against a previous comparison.")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--repeat-v10", type=Path, metavar="PREVIOUS",
+                      help="Repeat only V10 and check its campaign traces against a previous comparison.")
+    mode.add_argument("--weighted", action="store_true",
+                      help="Warm-start both V10 objectives from the same complete V10 checkpoint.")
     args = parser.parse_args()
     root, folder, run = args.isolated_simulator, args.folder.resolve(), args.run_id
     _require(folder.parent == RUNS.resolve() and not folder.exists() and 0 < run < 2**52,
              "Use a new directory directly under runs/ and a valid run ID")
     selection = store.Checkpoints(args.history).load_actor(update=args.source)
+    _require(type(selection[2]) is (act_policy.V10Policy if args.weighted else act_policy.ActionPolicy),
+             "Wrong source policy for comparison")
     if args.repeat_v10:
         reference = args.repeat_v10 / "v10"
         old_run, state, history, _ = store.Checkpoints(reference).load()
@@ -94,11 +122,15 @@ def main():
     actors, slots, initial = {"source": selection[2]}, {}, {}
     folder.mkdir()
     verify(root, selection[2], run)
-    for name in ("v10", "slow"):
+    other = "weighted" if args.weighted else "slow"
+    for name in ("v10", other):
         arm = folder / name
-        arm.mkdir()
-        actors[name], slots[name] = _compare(root, arm, run, args.updates, args.cuda, selection,
-                                              v10=name == "v10", slow=name == "slow")
+        if args.weighted:
+            actors[name], slots[name] = _warm(args, arm, selection, name)
+        else:
+            arm.mkdir()
+            actors[name], slots[name] = _compare(root, arm, run, args.updates, args.cuda, selection,
+                                                  v10=name == "v10", slow=name == "slow")
         cases = _cases(arm, run)
         if args.repeat_v10:
             previous = _cases(reference, run)
@@ -108,7 +140,7 @@ def main():
             _require(matched == len(cases), "Different V10 trial after replay")
             return
         initial[name] = cases[:store.GAMES]
-    _require(initial["slow"] == initial["v10"], "V10 transfer changed the first batch")
+    _require(initial[other] == initial["v10"], "V10 transfer changed the first batch")
     _emit(initial=len(initial["v10"]), matched=sum(a == b for a, b in zip(*slots.values(), strict=True)),
           total=len(slots["v10"]))
     evaluate(root, folder, actors)

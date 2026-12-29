@@ -62,7 +62,7 @@ class TorchParityTests(unittest.TestCase):
         for weight in (self.state.critic, self.state.turn):
             weight[:] = rng.normal(0, 0.1, weight.shape)
 
-    def check_update(self, mode, multiple=False, v9=False, experiment=None):
+    def check_update(self, mode, multiple=False, v9=False, experiment=None, weighted=False):
         state = self.state
         path = _episode(state, mode)
         if isinstance(state.actor, act.V10Policy) and mode != "combat":
@@ -82,7 +82,7 @@ class TorchParityTests(unittest.TestCase):
                 paths.append(_episode(state, "combat"))
         original = ppo.pack(state)
         args = (state, paths, [133, 2], Event())
-        settings = dict(extended=True, v9=v9, experiment=experiment)
+        settings = dict(extended=True, v9=v9, experiment=experiment, weighted=weighted)
         expected, metrics = ppo.update(*args, **settings)
         if multiple:
             self.assertGreater(metrics["decisions"], ppo.MINIBATCH)
@@ -116,6 +116,14 @@ class TorchParityTests(unittest.TestCase):
         self.state = ppo.upgrade_v10(self.state)
         self.check_update("mixed", multiple=True)
         self.check_update("menu")
+
+    def test_weighted_replay_with_saturated_and_open_distributions(self):
+        self.state = ppo.upgrade_v10(self.state)
+        self.state.actor.score *= 10
+        peaks = [s.old.max() for s in _episode(self.state).samples]
+        self.assertGreaterEqual(max(peaks), 0.95)
+        self.assertLess(min(peaks), 0.95)
+        self.check_update("mixed", multiple=True, weighted=True)
 
     def test_isolated_learning_arms(self):
         for experiment in ("rate", "outcomes", "branches", "prompts"):
