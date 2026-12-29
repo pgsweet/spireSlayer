@@ -187,8 +187,15 @@ $env:PYTHONPATH = (Resolve-Path runs/torch-prototype).Path
   on the returning builds. Keep confirmed abandonment distinct from death.
 - [x] Add [Tactical replay](../CODE_BIBLE.md#tactical-replay), verify action-conditioned
   predictions on NumPy and CUDA, and run a [matched pilot](mixed-regression.md#tactical-replay-pilot).
-- [ ] Check late card coverage, final boss reach, wins and time per update
-  over the first 100 updates before extending this experiment.
+- [x] Measure [100 Tactical updates](mixed-regression.md#tactical-replay-at-100-updates)
+  including late card coverage, final boss reach, wins and update timing.
+- [x] Add [Coverage replay](../CODE_BIBLE.md#coverage-replay) with
+  low-HP combat and late offer sampling, paired outcome differences and
+  an explicitly selected, verified previous policy. Isolate Tactical training
+  changes and check HP, block, intent and order on synthetic openings.
+- [ ] Test whether any gain on the [short pilot](mixed-regression.md#coverage-replay-pilot)
+  persists across schedules, development campaigns and both areas.
+  Leave final evaluation seeds sealed.
 
 ## Mixed recovery and V9
 

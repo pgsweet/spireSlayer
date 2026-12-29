@@ -8,13 +8,28 @@ unchanged throughout speed work.
 ## Before the next training run
 
 Preserve [Focused update 2,000](mixed-regression.md#focused-replay-at-2000-updates).
-Use a short [Tactical replay](../README.md#v10-tactical-replay) warm start
-before committing to another overnight job. Compare the same development
-maps and combat probes. Count verified Act 3 boss, turn and card pairs.
-Check the first 100 updates for changes to Act 3 reach and campaign wins.
-Report results from rotating maps separately. The different seed sets
-make individual rotating blocks noisy. Compare HP and deck composition
-at boss entry without turning card associations into action labels.
+Keep [Tactical update 100](mixed-regression.md#tactical-replay-at-100-updates)
+for comparison. Its quiet-turn results hid a low-HP regression. Use
+[Coverage replay](../README.md#v10-coverage-replay) only in a short
+comparison before committing to another overnight job. Check the
+[matched pilot](mixed-regression.md#coverage-replay-pilot) first.
+
+The first comparison found fewer Act 3 entries via Overgrowth after
+both warm starts. Next compare an intact Focused 2,000 state with a
+policy-only reset on the same schedule in isolated stores. Keep the
+same learner objective in both arms. Repeat across schedules before
+attributing a difference to the reset. Preserve Overgrowth
+`SPIREQ3704` at draw 73001 as a reproducible test candidate with the
+six-update Focused control from schedule `2286003`. Verify the room
+transition before accepting a death without an opening decision.
+
+Compare exact damage and one short with the same hand, intent and block.
+Report late cards per minute, final-boss pairs, fight wins, turn wins and
+HP-loss differences separately. Review Act 2 survival in Overgrowth,
+Act 3 entry and wins on the same development maps. Keep the rotating
+panels separate. Compare HP and deck composition at boss entry without
+turning card associations into action labels. A short early improvement
+did not persist through 100 Tactical updates.
 
 The [baseline](handoff.md#resume-safely) is preserved. Mixed V8 reached
 2,500. The [two additional replications](mixed-regression.md#independent-rate-replications)

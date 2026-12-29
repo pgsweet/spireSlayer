@@ -1066,3 +1066,173 @@ twice with identical outcomes, verified replay packets and reward sums.
 Do not extrapolate this to all 321 historical reserves. Unverified
 Hemokinesis deaths, unfinished Flex Potion prompts and action budget
 exhaustion still require a fresh trace or the original actor.
+
+### Tactical replay at 100 updates
+
+Mixed run `2103352025782436` warmed from Focused `1344261900747977`
+update 2,000. Its 4,000 campaigns took 14 min 59 s on CUDA, averaging
+8.21 s per warm update. All 100 updates saved. One Overgrowth slot
+at update 23 needed a reserve after an unconfirmed first player
+decision on `SPIREZ6466`. The 23 confirmed Trial abandonments were
+terminal results.
+
+The same corrected returning builds, draw 73001 and 250 development
+seeds per area gave the following results. Each row has 500 valid
+campaigns. Both areas share seeds. These are inspected maps, separate
+from the introductory, recurring and rotating panels.
+
+| Frozen policy | Act 1 clears | Act 3 entries | Final bosses | Wins |
+| --- | ---: | ---: | ---: | ---: |
+| Focused 2,000 | 409 | 237 | 127 | 13 |
+| Tactical 25 | 390 | 208 | 115 | 10 |
+| Tactical 50 | 365 | 191 | 92 | 13 |
+| Tactical 75 | 393 | 214 | 104 | 11 |
+| Tactical 100 | 398 | 211 | 108 | 12 |
+
+At update 100, Overgrowth accounted for 23 of the 26 fewer Act 3
+entries. Only two wins were shared. The difference in win rate was
+−0.2 percentage points with an approximate 95% interval from −2.1
+to +1.7, grouping the two areas of each seed together. This gives no
+clear evidence of an improvement. Of 1,200 attempts, 479 verified
+pairs included 344 fights, 13 changes in turn winner, 75 final bosses,
+55 Act 1 card offers and eight later offers.
+
+On synthetic one-energy Strike hands against attacks, exact damage
+versus one short went from 31.0% versus 28.1% to 3.3% versus 3.2%.
+Tactical played Defend with 68.4% probability against a buff at exact
+damage, compared with 11.0% at higher HP. Swapping hand order changed
+the probabilities by less than 0.000001 percentage points. The
+[combat grid](../tests/analyze_combat_grid.py) also varies block,
+energy and intent. It measures opening probabilities only.
+
+### Coverage replay pilot
+
+All arms used schedule `2286003`, a fresh optimizer and the same
+Focused update 2,000 actor. Each ran six updates of 40 campaigns. The
+[isolated comparison](../tests/check_v10_ablation.py) checked equal
+initial learner bytes, first-batch campaign traces, and identical
+first replay pairs for arms sharing a sampler. Subsequent actions
+and training trajectories can diverge. One unconfirmed first player
+decision in the conditioned arm required a replacement on update 3
+(Overgrowth `SPIREZ4953`, draw 3286323). No failed alternative
+contributed to training.
+
+| Sampling and learning | Verified pairs | Combat pairs | Turn wins changed | Later cards | Exact Strike | One short |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Focused | 19 | 2 | — | — | 26.1% | 21.3% |
+| Tactical sampling, Focused learning | 27 | 19 | 2 | 2 | 33.0% | 29.4% |
+| Tactical base | 26 | 17 | 1 | 2 | 33.2% | 29.5% |
+| Base plus turn-win target | 28 | 18 | 1 | 3 | 21.0% | 18.2% |
+| Base plus paired prediction | 27 | 17 | 1 | 3 | 29.1% | 24.7% |
+| Both changes, full Tactical | 29 | 20 | 1 | 2 | 39.4% | 35.6% |
+| Coverage sampling, Focused learning | 42 | 25 | 4 | 12 | 26.4% | 22.9% |
+
+The Tactical base uses the Tactical sampler, action-conditioned future
+outcomes and 0.99 menu decay. Its two switches change the target for
+the turn prediction and the extra prediction step respectively.
+The combined change moved in the opposite direction to the individual
+changes on this schedule. One short trial cannot identify a single
+cause for the 100-update regression.
+
+With the same Focused learning rules and 72 attempts each, Coverage
+assigned 20 later card slots and verified 12. Tactical assigned eight
+and verified two. The Coverage sampler reached 16 of 17 low-HP targets.
+Those pairs accounted for three of the four turn-win changes. The earlier
+Focused sampler can branch while gold or potions remain and does not
+measure equivalent card-only offers.
+Use the separate dashboard pilot for training timings.
+
+With Focused learning, verified later offers increased from 2.0 per
+minute with Tactical sampling to 10.5 with Coverage sampling. Those
+rates include the first batch and exclude setup and serialization.
+The small counts and other offline work running at the same time make
+them approximate.
+
+#### Matched dashboard jobs
+
+[The dashboard comparison](../tests/check_v10.py) loaded the same
+Focused backup into two isolated stores. The cold and reused checks
+reproduced 16 control campaigns and all 11 verified pairs. Both jobs
+used 240 matching seeds and draws. The first 40 cases were identical,
+both learners reloaded exactly and neither needed a reserve. Repeating
+Focused in the standalone comparison reproduced all 240 traces and
+1,152 optimizer steps. The two separately trained copies differed by
+at most 6.7 × 10⁻¹² in model parameters.
+
+| Six updates on CUDA | Focused | Coverage |
+| --- | ---: | ---: |
+| Pool setup | 12.75 s | 14.49 s |
+| First update | 19.61 s | 18.61 s |
+| Warm update mean | 8.91 s | 9.23 s |
+| Warm update median | 8.66 s | 9.15 s |
+| Warm rollout mean | 6.03 s | 6.30 s |
+| Warm learning mean | 2.43 s | 2.50 s |
+| Full job including setup and shutdown | 78.87 s | 80.87 s |
+| Simulator steps | 131,619 | 131,059 |
+| Verified pairs | 19/48 | 40/72 |
+| Estimated Strike finishes with Defend | 114/246 | 114/270 |
+| Defend on quiet turns | 1,493/7,838 | 1,604/7,962 |
+
+Coverage cost 3.6% more per warm update in this five-update timing
+window. The dashboard restarted during Coverage setup. The short jobs
+had no periodic assessments. The 40 Coverage pairs included 24 fights
+with five Act 3 bosses, five early and ten late deck offers, and one
+rest. Of the fights, four differed in turn win, eight in HP loss and
+one in fight winner. These counts overlap.
+
+Synthetic one-Strike probabilities at exact damage and one short were
+30.5% and 26.1% for Coverage. The original policy gave 31.0% and 28.1%.
+The opening two-Strike choice was 27.5% versus 26.6% for Coverage.
+At exact damage Coverage still chose Defend 80.3% against buffs and
+95.3% against defense. Additional coverage alone has yet to resolve
+the low-HP problem.
+
+In the separate matched Act 1 benchmark, build and verification took
+5.266 s, fresh processes 39.880 s, and the pooled first batch 4.764 s.
+The warm evaluation median was 0.682 s, or 58.47× against the 50× gate.
+The median including breeding and saves was 0.905 s. This measures the
+Act 1 benchmark only. Use the table above for V10 campaign training.
+
+#### Frozen development campaigns
+
+The three policies replayed the same 250 development maps in both
+areas, using the same draw and host builds as the 100-update analysis.
+All 500 starting-policy records matched the earlier reference exactly
+by seed and area. Overgrowth `SPIREQ3704` at draw 73001 in the six-update
+Focused control had no confirmed first player decision. The native host
+reported a dead player at turn one. The incomplete result was excluded
+for all three policies. Preserve the frozen actor and reject partial
+scores until the room transition is verified.
+
+| Frozen policy, 499 matched | Act 1 clears | Act 3 entries | Final bosses | Wins | Act 3 via Overgrowth | Act 3 via Underdocks |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Focused 2,000 source | 408 | 237 | 127 | 13 | 126/249 | 111/250 |
+| Focused warm start +6 | 397 | 232 | 122 | 18 | 108/249 | 124/250 |
+| Coverage warm start +6 | 415 | 228 | 124 | 13 | 106/249 | 122/250 |
+
+On all 500 valid source and Coverage campaigns alone, Act 1 clears
+were 409 versus 416 and Act 3 entries were 237 versus 229. Both won
+13. In the matched three-way comparison, each of these two policies
+had 11 unique wins. The win-rate difference was 0.0 percentage points
+with an approximate 95% interval of −1.9 to +1.9. The Act 3 difference
+was −1.8 points with an interval of −6.7 to +3.1. These intervals group
+the two areas by seed. Coverage won 11/39 against Aeonglass, 2/38
+against Queen and 0/47 against Test Subject.
+
+Both warm starts lost ground in Overgrowth. The gains in Underdocks
+partly offset that drop. The comparison does not establish that warm
+start itself caused it. Keep Focused 2,000 as the reference and hold
+off on overnight Coverage training. Next isolate reset effects using
+a full-state copy and a policy-only copy on matching draws. Keep the
+original history and reserved maps intact.
+
+Run each command with a different unused output directory. The first
+writes per-arm evidence and a `comparison.json` summary. The second
+uses full dashboard learners and a separate frozen evaluation.
+
+```powershell
+$env:PYTHONPATH=(Resolve-Path runs/torch-prototype).Path
+$game="D:\Steam\steamapps\common\Slay the Spire 2"
+.\.venv\Scripts\python.exe -B -u -W error -m tests.check_v10_ablation --isolated-simulator $game --history runs/ppo-baseline-1344261900747977-u2000 --update 2000 --run-id 2286003 --folder runs/coverage-ablation-repeat --updates 6 --backend cuda --modes focused tactical-sampling conditioned turn paired tactical coverage-sampling
+.\.venv\Scripts\python.exe -B -u -W error -m tests.check_v10 --isolated-simulator $game --history runs/ppo-baseline-1344261900747977-u2000 --source 2000 --run-id 2286003 --folder runs/coverage-repeat --updates 6 --coverage --cuda
+```

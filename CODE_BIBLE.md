@@ -1035,8 +1035,8 @@ fresh and the added projection is zero. Existing V10 weights transfer intact.
 [PPOTraining](src/ppo_training.py) accepts a single objective on a new
 expanded mixed job. `slow=true` selects lower-rate V8 (schema 15).
 `v10=true` selects schema 16, `weighted=true` selects schema 17,
-`focused=true` selects schema 18 and `tactical=true` selects schema 19.
-All five use 0.00003, including on CUDA.
+`focused=true` selects schema 18, `tactical=true` selects schema 19 and
+`coverage=true` selects schema 20. All six use 0.00003, including on CUDA.
 The API accepts only one flag.
 Internally, schema 17 sets both `v10` (actor and replay) and `weighted`
 (objective). Schema 16 omits the extra fields on disk.
@@ -1109,6 +1109,49 @@ won in the current turn cycle. See the [replay tests](tests/test_tactical_replay
 [deck report](tests/analyze_ppo_decks.py) reads verified checkpoint
 history and matching frozen panels, including boss inventories and HP.
 It never supplies features, rewards or evaluation feedback to training.
+
+#### Coverage replay
+
+Schema 20 keeps the V10 actor and optimizer layouts. The
+[collector](src/training/counterfactual.py) uses `ppo-coverage-v1` on six
+slots in each area. It assigns a bucket before any policy draw. Each
+twelfth of the distribution is equally likely, without fixed quotas.
+
+- Three buckets sample a single living enemy at 1–4, 5–8 or 9–12 HP.
+  They skip a geometric number of eligible decisions starting at zero.
+  Three target the final boss. One samples across fights.
+- Three target the first cards-only offer in a randomly assigned later
+  act. One does the same in Act 1. One samples a full or injured rest.
+- The [verified pair counts](tests/test_coverage_replay.py) include
+  differing turn-cycle player HP loss and differing fight winners. These
+  can overlap each other and the turn-win count. Failed alternatives
+  contribute no training example.
+
+[Learning](src/training/ppo.py) keeps action-conditioned predictions and
+the turn-win target from Tactical. Menu GAE returns to 0.97. The focused
+terminal-return gradient clips the existing enemy HP and block rows of
+`gauge_query` separately from the other numeric rows, each at 0.03.
+One combat-only prediction step fits the difference between the two
+branches for fight win, turn win, fractional HP lost and remaining fight
+duration. It uses half the mean squared error of the predicted differences,
+a norm cap of 0.01 and no extra Adam or PPO sample. The same CPU step runs
+after NumPy or Torch training. See the [derivative and isolation tests](tests/test_coverage_learning.py).
+
+A new mixed Coverage warm start can request `from_parent=true` instead
+of `from_update`. The [dashboard](src/dashboard.py) accepts no client
+source ID, file or hash. The [coordinator](src/ppo_training.py) offers the
+single retained V10 source of the active mixed V10 job. The
+[store](src/ppo_checkpoint.py) binds the new source to the active
+`via_run_id` and `via_update`. It verifies the current spec, the retained
+actor and SHA-256 both at initialization and inside the first save.
+Detached history can resume independently. A missing or corrupt parent
+disables that option. See [warm-start tests](tests/test_mixed_training.py).
+
+The [matched runner](tests/check_v10_ablation.py) isolates the Tactical
+turn-win target and paired prediction in four arms. Its switches are
+test-only. [Synthetic combat probes](tests/analyze_combat_grid.py) vary
+HP, block, intent, hand order and energy. They measure the first choice.
+See the [pilot results](notes/mixed-regression.md#coverage-replay-pilot).
 
 #### Rotating development maps
 

@@ -3,10 +3,12 @@
 New to the codebase? Start with the [current handoff](notes/handoff.md)
 and [code bible](CODE_BIBLE.md).
 
-**Current results.** [Focused replay at update 2,000](notes/mixed-regression.md#focused-replay-at-2000-updates)
-cleared Act 1 on 407 of 498 valid development campaigns, reached Act 3
-on 235 and won 13. Two original trials were invalid. Keep this checkpoint
-as the reference for [Tactical replay](#v10-tactical-replay).
+**Current results.** On [500 matched development campaigns](notes/mixed-regression.md#tactical-replay-at-100-updates),
+Focused update 2,000 reached Act 3 in 237 and won 13. Tactical update
+100 reached Act 3 in 211 and won 12. Focused remains the reference for
+[Coverage replay](#v10-coverage-replay). Its [short pilot](notes/mixed-regression.md#coverage-replay-pilot)
+verified low-HP fights and more late card offers. Hold off on an
+overnight run until campaign results improve.
 
 Spire Slayer is a Python project to build an AI that can win a single-player
 run of Slay the Spire 2. It captures the game, replays local PNGs and reads HP,
@@ -422,11 +424,9 @@ learning. Keep the reserved final maps sealed.
 
 #### V10 Tactical replay
 
-In **Simulator** → **PPO V10**, choose **Warm start**, **Update 2,000**
-from the Focused run, **V10 · Tactical replay** and **Returning · both
-areas**. Use **Start new run from policy** to copy the policy into a new
-learner with fresh training heads and optimizer. **Continue** on that new
-run keeps Tactical replay. Live Play can still use the saved V10 policy.
+The [100-update Tactical trial](notes/mixed-regression.md#tactical-replay-at-100-updates)
+started from Focused update 2,000. **Continue** on that learner keeps
+Tactical replay. Live Play can still use the saved V10 policy.
 
 Each update collects 40 campaigns. Up to 12 of them get one replay with a
 different legal choice. The model plays the rest of both campaigns. More
@@ -442,6 +442,31 @@ about those two continuations. It cannot prove a guaranteed lethal move.
 Confirmed Trial abandonments appear separately from replacements.
 For a breakdown of cards at boss entry, use the
 [read-only deck report](notes/mixed-regression.md#deck-composition-at-boss-entry).
+
+#### V10 Coverage replay
+
+This experimental objective samples more fights with one low-HP enemy
+and more card offers in Acts 2 and 3. It uses the same 40 campaigns and
+12 replay attempts per update as Tactical. It compares observed fight
+wins, turn wins, HP lost and remaining turns after two legal choices.
+Game rules, legal actions, rewards and the live actor format stay the same.
+
+To start from the original Focused model while Tactical is active, open
+**Simulator** → **PPO V10** and select **Warm start**, **Returning · both
+areas**, **V10 · Coverage replay** and **Source checkpoint** → **Previous
+run · 2,000**. Check that the summary names run `1344261900747977`.
+The latest Tactical policy remains selected until you change the source.
+Warm start copies the selected policy into a new learner with fresh
+training heads and optimizer. The previous source is available only if
+the dashboard can verify that retained V10 checkpoint.
+
+Read the [six-update comparison](notes/mixed-regression.md#coverage-replay-pilot)
+before choosing a training length. The dashboard counts how often the
+two choices changed the fight winner and the player's turn-cycle HP loss.
+One pair can change both. For detailed synthetic opening probabilities
+on a retained checkpoint of the active run, use
+`python -m tests.analyze_combat_grid --directory runs/simulator-dashboard --update 100`.
+Omit the update to check the current policy.
 
 #### Compare and restore PPO checkpoints
 

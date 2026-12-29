@@ -2,23 +2,26 @@
 
 ## Start here
 
-Mixed V10 Focused run `1344261900747977` finished 2,000 updates from
-`4298676096628643` update 100. Check the [dashboard](#check-the-dashboard)
-before acting. On [493 matched development campaigns](mixed-regression.md#focused-replay-at-2000-updates)
-it reached Act 3 in 231 and won 13. The final bosses remain a major
-bottleneck. See [boss entry decks](mixed-regression.md#deck-composition-at-boss-entry).
+Mixed V10 Tactical run `2103352025782436` completed 100 updates from
+Focused run `1344261900747977` update 2,000. Check the
+[dashboard](#check-the-dashboard) before acting. On
+[500 matched development campaigns](mixed-regression.md#tactical-replay-at-100-updates)
+Tactical reached Act 3 in 211 and won 12, versus 237 and 13 for Focused.
+Only 13 training pairs changed the turn winner and eight covered late
+card menus. Keep Focused as the reference. **Continue** on Tactical
+preserves its learning settings.
 
-[Tactical replay](../README.md#v10-tactical-replay) is an opt-in mixed
-objective. Its [six-update pilot](mixed-regression.md#tactical-replay-pilot)
-had a stronger single-Strike probe but won 9/500 versus 13/500 for the
-starting policy. Warm updates took 8.53 s compared with 7.55 s for Focused.
-To test it, use **Warm start** from Focused update 2,000,
-**V10 · Tactical replay** and **Returning · both areas**. Review a first
-100-update block, including verified pairs, Act 3 and rotating results,
-before deciding on a longer job. **Continue** on the original learner
-keeps Focused. No pilot weights were deployed. Leave the dashboard idle
-unless the user starts a job or requests one. Never interrupt an active
-job or live game without direction.
+[Coverage replay](../README.md#v10-coverage-replay) is opt-in. To test
+it from Focused while Tactical is active, use **Warm start**,
+**V10 · Coverage replay**, **Returning · both areas** and **Previous
+run · 2,000**. Verify the source run in the summary. The latest policy
+is still the default. See the [matched pilot](mixed-regression.md#coverage-replay-pilot).
+Both the source and Coverage won 13 of 499 matched campaigns. Coverage
+made fewer Act 3 entries and cost 3.6% more per warm update than the
+six-update Focused control. Defer a long training job. No pilot weights
+were deployed. Leave the dashboard idle unless the user starts a job
+or requests one. Never interrupt an active job or live game without
+direction.
 
 ### First V10 run
 
@@ -146,6 +149,10 @@ saved on full updates and report measured percentage gains frequently.
   [Dashboard](http://127.0.0.1:8766/#simulator) on the PC, or the existing
   private [Tailscale route](../README.md#phone-access) on the phone. No
   live game window required. Never send live input or change the game save.
+- Tactical run `2103352025782436` has a verified full backup in
+  `runs/ppo-baseline-2103352025782436-u100/`. Update 100 actor SHA-256
+  `d8bcf632673f18d8aaaf95aa731666bc3da5bd05f69c9dd640a9f2dbd780e15e`.
+  A single-run export does not include the previous run's actor.
 - Focused run `1344261900747977` has a verified full backup in
   `runs/ppo-baseline-1344261900747977-u2000/`. It contains 2,000 updates,
   80 introductory, 20 recurring and 20 rotating assessments, optimizer
