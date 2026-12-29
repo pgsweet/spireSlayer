@@ -193,6 +193,12 @@ $env:PYTHONPATH = (Resolve-Path runs/torch-prototype).Path
   low-HP combat and late offer sampling, paired outcome differences and
   an explicitly selected, verified previous policy. Isolate Tactical training
   changes and check HP, block, intent and order on synthetic openings.
+- [x] Compare [two more averaging windows](mixed-regression.md#additional-averaging-windows)
+  and verify [two native losses](mixed-regression.md#two-verified-losses).
+- [x] Add [Forecast replay](../CODE_BIBLE.md#forecast-replay) and an
+  [overnight preset](../README.md#v10-forecast-replay) with explicit
+  confirmation. Verify the previous policy, warm start, CUDA training,
+  checkpoint reload and [500 matched campaigns](mixed-regression.md#forecast-pilot).
 - [x] Compare [three reset strategies](mixed-regression.md#focused-reset-comparison)
   on matched training schedules and replay the
   [intact continuation and four-actor average](mixed-regression.md#intact-continuation-and-averaging)

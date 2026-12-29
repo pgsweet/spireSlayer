@@ -20,6 +20,7 @@
 }
 #newTraining,
 #newPpo,
+#warmPpo:has(+ #overnightPpo:not([hidden])),
 #startPpo:has(+ #warmPpo:not([hidden])),
 #newAct {
   background: var(--panel);
@@ -28,6 +29,7 @@
 }
 #newTraining:hover:not(:disabled),
 #newPpo:hover:not(:disabled),
+#warmPpo:has(+ #overnightPpo:not([hidden])):hover:not(:disabled),
 #startPpo:has(+ #warmPpo:not([hidden])):hover:not(:disabled),
 #newAct:hover:not(:disabled) {
   background: var(--hover);
@@ -1569,6 +1571,16 @@
   }
 }
 @media (max-width: 440px) {
+  #trainingLaunch:has(#ppoSettings:not([hidden])) {
+    padding: 16px;
+  }
+  #trainingLaunch #ppoSettings {
+    margin-block: 10px;
+    padding-bottom: 10px;
+  }
+  #trainingLaunch:has(#ppoSettings:not([hidden])) :is(label[for="trainingGenerations"], #confirmTraining) {
+    margin-top: 12px;
+  }
   #ppoSettings .select {
     width: 100%;
   }
@@ -1581,7 +1593,7 @@
     min-width: 0;
     padding-inline: 6px;
   }
-  #warmPpo {
+  #warmPpo:has(+ #overnightPpo[hidden]) {
     grid-column: 1 / -1;
   }
   #ppoAreaPanel :is(td, th), #ppoComparison :is(td, th) {

@@ -7,8 +7,11 @@ and [code bible](CODE_BIBLE.md).
 Focused update 2,000 reached Act 3 in 237 and won 13. Tactical update
 100 reached Act 3 in 211 and won 12. Focused remains the reference for
 [Coverage replay](#v10-coverage-replay). Its [short pilot](notes/mixed-regression.md#coverage-replay-pilot)
-verified low-HP fights and more late card offers. Hold off on an
-overnight run until campaign results improve. The
+verified low-HP fights and more late card offers. The
+[overnight preset](#v10-forecast-replay) starts an experimental warm
+run from Focused. [Six updates](notes/mixed-regression.md#forecast-pilot)
+gave 15 wins in 500 campaigns, with fewer final boss visits than Focused.
+The difference is uncertain. The
 [reset experiments](notes/mixed-regression.md#focused-reset-comparison)
 found no clear benefit from restarting. See the
 [matched branch replays](notes/mixed-regression.md#checking-missed-finishes)
@@ -358,6 +361,25 @@ limit, **Run evaluation** can finish a missing final assessment.
 **New run** and **Warm start** change the resumable PPO run only after the first save.
 Earlier PPO runs stay on disk. Restarting the dashboard never starts training.
 
+#### V10 Forecast replay
+
+For the current completed Tactical run, open **Simulator** → **PPO V10**
+and select **Overnight preset**. Check that the warm start summary names
+the previous Focused run `1344261900747977`, update **2,000**, with
+**Returning · both areas**, **V10 · Forecast replay** and **2,500**
+updates. The count is editable. The preset only fills in the form.
+**Start new run from policy** starts the job. If paused later,
+**Continue** keeps the saved learner and its settings.
+
+Forecast is experimental. It compares the observed fight result for
+the current turn with the expected chance of winning that turn under
+the model's own policy. The difference makes a small adjustment to
+training credit on combat decisions. It never specifies which card
+to play. Campaign scoring and Live Play use their existing rules.
+The new learner copies the previous policy with fresh prediction heads
+and optimizer. The [implementation notes](CODE_BIBLE.md#forecast-replay)
+describe how to compare it against Coverage.
+
 #### V10 targeted replay
 
 The [second short run](notes/mixed-regression.md#v10-second-100-updates)
@@ -474,7 +496,7 @@ on a retained checkpoint of the active run, use
 Omit the update to check the current policy. Add `--predictions` to
 compare the learned estimates for Strike and Defend on exact and
 one-short hands. Prediction heads require the latest complete learner
-in that folder. Only Tactical and Coverage label a win this turn.
+in that folder. Tactical, Coverage and Forecast label a win this turn.
 Other V10 learners predict at least one enemy defeat in the turn cycle.
 These estimates do not drive Live Play directly.
 

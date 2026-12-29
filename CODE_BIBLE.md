@@ -1076,8 +1076,9 @@ fresh and the added projection is zero. Existing V10 weights transfer intact.
 [PPOTraining](src/ppo_training.py) accepts a single objective on a new
 expanded mixed job. `slow=true` selects lower-rate V8 (schema 15).
 `v10=true` selects schema 16, `weighted=true` selects schema 17,
-`focused=true` selects schema 18, `tactical=true` selects schema 19 and
-`coverage=true` selects schema 20. All six use 0.00003, including on CUDA.
+`focused=true` selects schema 18, `tactical=true` selects schema 19,
+`coverage=true` selects schema 20 and `forecast=true` selects schema 21.
+All seven use 0.00003, including on CUDA.
 The API accepts only one flag.
 Internally, schema 17 sets both `v10` (actor and replay) and `weighted`
 (objective). Schema 16 omits the extra fields on disk.
@@ -1178,7 +1179,7 @@ duration. It uses half the mean squared error of the predicted differences,
 a norm cap of 0.01 and no extra Adam or PPO sample. The same CPU step runs
 after NumPy or Torch training. See the [derivative and isolation tests](tests/test_coverage_learning.py).
 
-A new mixed Coverage warm start can request `from_parent=true` instead
+A new mixed Coverage or Forecast warm start can request `from_parent=true` instead
 of `from_update`. The [dashboard](src/dashboard.py) accepts no client
 source ID, file or hash. The [coordinator](src/ppo_training.py) offers the
 single retained V10 source of the active mixed V10 job. The
@@ -1197,6 +1198,32 @@ probability of taking each action with the learned outcome estimates
 on the same 36 attacking states per HP boundary. It never scores
 candidate actions for training or Live Play.
 See the [pilot results](notes/mixed-regression.md#coverage-replay-pilot).
+
+#### Forecast replay
+
+Schema 21 keeps Coverage's 12 random branch attempts, rollout format,
+V10 actor, turn-win prediction, comparison loss and optimizer settings.
+It adds a frozen state baseline to the [policy update](src/training/ppo.py).
+For each combat decision, compute the sigmoid of critic column 8 plus
+the action-specific turn projection for every legal slot. Average those
+probabilities with the collected policy distribution. The current turn
+signal is 1 if the fight was won before another player turn, otherwise
+0. Add 0.20 times the observed signal minus its expectation to the
+normalized campaign advantage. Exclude masked outcomes. Fix this
+adjustment before the first optimizer step and keep it constant across
+epochs. The campaign value target remains unchanged.
+
+[CUDA and Torch CPU](src/training/ppo_torch.py) run a detached minibatch
+pass over the same encoded observations. CUDA forward timing includes
+that pass. [Unit tests](tests/test_forecast.py) check the expected value,
+action independence, actor credit and unchanged campaign targets.
+[Parity tests](tests/check_ppo_torch.py) cover mixed batches and menus.
+[The paired launcher](tests/check_forecast.py) copies the verified
+dashboard database into two separate stores and uses the same previous
+policy and schedule for both comparison arms. It verifies reload and
+frozen development cases. The [window check](tests/check_averaging_windows.py)
+reconstructs the same four-snapshot mean in each of two consecutive
+Focused blocks, with no write access to the source.
 
 #### Rotating development maps
 
@@ -1301,9 +1328,22 @@ reviving on turn one. Battleworn Dummy can finish before a player decision
 only with the corresponding selected setting, initial roster and verified
 defeat. See [combat ending checks](tests/test_campaign_endings.py).
 
+The [opening loss patch](patches/divine-opening-defeat.patch) permits
+a native loss during map entry before a first player decision in a
+monster or elite fight. The previous player must be alive. Check the
+first turn, zero HP, a living enemy, no outstanding prompt, the opening
+roster and the completed native ledger. No action is fabricated.
+
+The [Underdocks patch](patches/divine-giant-reset.patch) observes a
+Waterfall Giant HP reset after its death event. Reconcile that event
+only for an Act 1 boss end-turn loss with the matching two-member roster,
+observed reset, terminal HP and player death. The native state is
+untouched. [Probe tests](tests/check_defeat_probe.py) exercise this
+lifecycle and reject incomplete evidence.
+
 Each mixed batch binds its host pair. Legacy schema 13 batches without
 the field retain the original pins. The loader checks the historical
-`PRE_TRIAL_HOSTS` for pre-repair rows and allows one-way advancement to
+`PRE_TRIAL_HOSTS`, `THORNS_HOSTS` and `OPENING_HOSTS` for older rows and allows one-way advancement to
 the current hosts. The intermediate `TRIAL_HOSTS` is a build check only.
 Failed rollout slots
 log scheduler-owned map, draw, area, actor digest and replacement.

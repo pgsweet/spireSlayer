@@ -11,17 +11,22 @@ Only 13 training pairs changed the turn winner and eight covered late
 card menus. Keep Focused as the reference. **Continue** on Tactical
 preserves its learning settings.
 
-[Coverage replay](../README.md#v10-coverage-replay) is opt-in. To test
-it from Focused while Tactical is active, use **Warm start**,
-**V10 · Coverage replay**, **Returning · both areas** and **Previous
-run · 2,000**. Verify the source run in the summary. The latest policy
-is still the default. See the [matched pilot](mixed-regression.md#coverage-replay-pilot).
-Both the source and Coverage won 13 of 499 matched campaigns. Coverage
-made fewer Act 3 entries and cost 3.6% more per warm update than the
-six-update Focused control. Defer a long training job. No pilot weights
-were deployed. Leave the dashboard idle unless the user starts a job
-or requests one. Never interrupt an active job or live game without
-direction.
+For the next experiment open **Simulator** → **PPO V10** →
+[Overnight preset](../README.md#v10-forecast-replay). Verify the
+previous Focused policy above, both returning areas, Forecast replay
+and 2,500 updates. Allow roughly 7–8 hours including evaluations.
+The preset fills in a warm start and requires confirmation. After
+the first save, **Continue** resumes Forecast. Manual warm starts
+still default to the latest policy. Leave the dashboard idle unless
+the user requests training. Never interrupt an active job or live game
+without direction.
+
+The [Forecast pilot](mixed-regression.md#forecast-pilot) won 15/500
+against 13 for Focused and 13 for Coverage. It reached fewer final
+bosses. The [averaging comparison](mixed-regression.md#additional-averaging-windows)
+also remains inconclusive. No pilot weights were deployed. Keep the
+[repaired losses](mixed-regression.md#two-verified-losses) separate
+from the original invalid counts.
 
 The [reset comparison](mixed-regression.md#focused-reset-comparison)
 found no clear restart benefit. The [private continuation](mixed-regression.md#intact-continuation-and-averaging)

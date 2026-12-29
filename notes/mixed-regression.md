@@ -1462,3 +1462,115 @@ $game="D:\Steam\steamapps\common\Slay the Spire 2"
 .\.venv\Scripts\python.exe -B -u -W error -m tests.check_v10_ablation --isolated-simulator $game --history runs/ppo-baseline-1344261900747977-u2000 --update 2000 --run-id 2286003 --folder runs/duration-repeat --updates 6 --backend cuda --modes coverage coverage-duration --evaluate
 .\.venv\Scripts\python.exe -B -u -W error -m tests.check_turns --isolated-simulator $game --history runs/intact-repeat/continuation runs/duration-repeat/coverage runs/duration-repeat/coverage-duration --run-id 2376003 --batches 6 --folder runs/duration-turns-repeat
 ```
+
+## Additional averaging windows
+
+Compared the last retained policy with the mean of the four retained
+policies in each of two nonoverlapping Focused blocks. Used positions
+951–1000 of all five development groups in each area. All four actors
+shared 499 valid area/seed pairs. One of 2,000 cases was invalid on the
+original host. Keep the historical comparison on that common subset.
+
+| End update | Policy | Act 1 clears | Act 3 entries | Final boss visits | Wins |
+|---:|:---|---:|---:|---:|---:|
+| 1,900 | Last | 399 | 211 | 114 | 6 |
+| 1,900 | Mean | 407 | 233 | 119 | 11 |
+| 2,000 | Last | 408 | 237 | 127 | 13 |
+| 2,000 | Mean | 406 | 224 | 115 | 14 |
+
+Averaging the paired differences across blocks and clustering by seed
+gives +0.60 percentage points for wins (approximate 95% interval −0.64
+to +1.84), +0.90 for Act 3 entries (−3.19 to +5.00) and −0.70 for final
+boss visits (−4.22 to +2.81). The direction of the survival difference
+changed between blocks. Keep averaging for evaluation only.
+[Window check](../tests/check_averaging_windows.py) output including
+area splits is in `runs/averaging-windows-2000/summary.json`.
+
+## Two verified losses
+
+- Overgrowth `SPIREQ3704`, draw 73001, six-update Focused control on
+  schedule 2286003. Map entry at step 693 ended in a native Act 3 loss
+  before the first player decision. The [opening check](../patches/divine-opening-defeat.patch)
+  requires a verified first-turn loss without a pending choice.
+- Underdocks `SPIREQ4674`, draw 73001, Focused update 1,900.
+  The Waterfall Giant hit zero from thorns, then reset HP before
+  Ironclad died on the same turn. The [reset check](../patches/divine-giant-reset.patch)
+  requires that event sequence and terminal state. The repeated loss
+  at step 290 gave no boss damage credit or kill.
+
+Both checks concern reporting. Neither changes native game mechanics
+or fills in a missing action. Retain prior host identifiers and results.
+
+## Forecast pilot
+
+[Forecast replay](../README.md#v10-forecast-replay) and Coverage each
+started from Focused 2,000 via the retained previous policy in separate
+copies of the Tactical dashboard. The [launcher](../tests/check_forecast.py)
+used schedule 2286003. Both arms matched the first 40 campaigns and
+pair counts, completed 240 training campaigns without a replacement
+and reloaded exactly. CUDA timings in seconds follow.
+
+| Six updates | Setup | First update | Warm mean | Total including setup |
+|:---|---:|---:|---:|---:|
+| Coverage | 12.52 | 19.59 | 9.26 | 80.39 |
+| Forecast | 12.91 | 17.38 | 9.16 | 78.18 |
+
+Five warm updates per arm cannot establish a speed advantage. At
+9.16 seconds per update, 2,500 updates would take about 6.4 hours
+before assessments. Allow 7–8 hours with assessments and variation.
+
+All 1,500 frozen campaigns were valid across the same 500 development
+cases, before the additional Giant check. The final evaluation maps
+were not used.
+
+| Policy | Act 1 clears | Act 3 entries | Final boss visits | Wins | Overgrowth wins | Underdocks wins |
+|:---|---:|---:|---:|---:|---:|---:|
+| Focused 2,000 | 409 | 237 | 127 | 13 | 5 | 8 |
+| Coverage +6 | 416 | 229 | 124 | 13 | 7 | 6 |
+| Forecast +6 | 415 | 231 | 117 | 15 | 6 | 9 |
+
+Forecast won 14 cases that Focused lost and lost 12 that Focused won.
+The paired win difference was +0.40 percentage points (approximate
+95% interval −1.52 to +2.32, clustered by seed). Overgrowth Act 3
+entries fell from 126 to 109 and Underdocks rose from 111 to 122.
+A small win difference on reused maps does not establish generalization.
+
+On the final hosts, each repaired loss reproduced twice and all
+64 historical control traces matched. A separate copy resumed Forecast
+from update six on the new hosts. Update seven had no replacements,
+retained all six historical host pairs and reloaded exactly.
+
+The separate matched Act 1 speed check took 5.794 seconds for build
+and verification, 43.979 seconds for fresh processes and 4.584 seconds
+for the first pooled batch. Five matching warm evaluations had a median
+of 0.630 seconds (69.80× against the 50× gate). Warm population training
+including breeding and saves took a median 1.418 seconds per generation.
+Use the CUDA pilot above for overnight PPO estimates.
+
+A [frozen turn comparison](../tests/check_turns.py)
+used the same 240 scheduled draws per policy with no unmatched cases.
+The choices encountered were different, so these are descriptive rates.
+
+| Behavior | Coverage +6 | Forecast +6 |
+|:---|---:|---:|
+| Defend on strict last-energy Strike opportunities | 14/32 | 12/35 |
+| Won that turn after those Defends | 0/14 | 0/12 |
+| Defend with no incoming attack shown | 1,346/7,128 | 1,408/7,297 |
+| Rest at full HP | 6/141 | 4/158 |
+| Gold groups taken | 3,473/4,304 | 3,528/4,304 |
+
+These checks do not prove a fix for missed finishes. In the synthetic
+one-Strike attack probe the Strike probability rose from 30.52% to
+36.11% at exact damage and from 26.09% to 32.14% one HP short.
+Continue measuring both controls. No diagnostic choice is a target.
+
+Reproduction requires the completed Tactical store with the same
+parent. Use new output directories. Retain the original copies in
+`runs/forecast-check-2286003` and `runs/forecast-turns-2376003`.
+
+```powershell
+$env:PYTHONPATH=(Resolve-Path runs/torch-prototype).Path
+$game="D:\Steam\steamapps\common\Slay the Spire 2"
+.\.venv\Scripts\python.exe -B -u -W error -m tests.check_forecast --isolated-simulator $game --history runs/simulator-dashboard --run-id 2286003 --folder runs/forecast-repeat --updates 6 --cuda
+.\.venv\Scripts\python.exe -B -u -W error -m tests.check_turns --isolated-simulator $game --history runs/forecast-repeat/coverage runs/forecast-repeat/forecast --run-id 2376003 --batches 6 --folder runs/forecast-turns-repeat
+```

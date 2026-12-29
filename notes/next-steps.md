@@ -11,23 +11,23 @@ Preserve [Focused update 2,000](mixed-regression.md#focused-replay-at-2000-updat
 Keep [Tactical update 100](mixed-regression.md#tactical-replay-at-100-updates)
 for comparison. Its quiet-turn results hid a low-HP regression.
 [Three short schedules](mixed-regression.md#focused-reset-comparison)
-gave no clear advantage to a reset. Keep the full learner for the next
-controlled experiment. The [duration pilot](mixed-regression.md#duration-pilot)
-does not warrant an overnight run.
+gave no clear advantage to a reset. The [duration pilot](mixed-regression.md#duration-pilot)
+lost ground. Preserve the original learner for comparison.
 
-1. Compare four-policy averages with the final actor across multiple
-   nonoverlapping 100-update blocks from the same retained Focused run.
-   Fix the windows in advance. Report final boss visits and victories
-   separately for each area and each panel. Keep the final maps sealed.
+1. Use the [overnight preset](../README.md#v10-forecast-replay) to
+   start a separate Forecast learner from the Focused policy. Track
+   final boss visits, wins and Act 3 entries by area at 100-update
+   intervals. Compare the final policy and the four-policy mean on the
+   same development maps as the [earlier windows](mixed-regression.md#additional-averaging-windows).
+   Keep the final maps sealed.
 2. Use the [branch audit](mixed-regression.md#checking-missed-finishes)
    to measure the gap between observed outcomes, predicted outcomes
    and policy probabilities. Sample independent hands for the next
    diagnostic, including a one-HP-short control. Keep diagnostic action
    identities and printed damage out of learning.
-3. Preserve Overgrowth `SPIREQ3704` at draw 73001 as a reproducible
-   test candidate with the six-update Focused control from schedule
-   `2286003`. Verify the room transition before accepting a death
-   without an opening decision.
+3. Review replacements and invalid campaigns by host. Recheck the
+   [two verified losses](mixed-regression.md#two-verified-losses)
+   if the native combat lifecycle changes.
 
 Compare exact damage and one short with the same hand, intent and block.
 Report late cards per minute, final-boss pairs, fight wins, turn wins and
