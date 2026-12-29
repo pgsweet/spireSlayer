@@ -19,11 +19,15 @@ const ppoObjectives = {
     note: "V10 weighs numeric details like HP for every choice. It replays rest sites and later elite, boss and deck decisions." },
   weighted: { version: "V10", rate: 0.00003,
     note: "Weighted replay gives more credit to unexpected wins in verified comparisons and limits abrupt policy changes." },
+  focused: { version: "V10", rate: 0.00003,
+    note: "Focused replay uses verified replay outcomes for an extra small adjustment to numeric attention." },
 };
-const savedObjective = (t) => t.weighted ? "weighted" : t.v10 ? "v10" : t.slow ? "slow" : t.v9 ? "v9" : "v8";
+const savedObjective = (t) => t.focused ? "focused" : t.weighted ? "weighted" : t.v10 ? "v10"
+  : t.slow ? "slow" : t.v9 ? "v9" : "v8";
 const ppoVersion = (t) => ppoObjectives[savedObjective(t)].version;
 const ppoModel = (t) => {
   if (!t.action) return "Earlier checkpoint";
+  if (t.focused) return "V10 numeric attention · Focused replay";
   if (t.weighted) return "V10 numeric attention · Weighted replay";
   if (t.v10) return "V10 numeric attention · Targeted replay";
   if (t.slow) return "V8 action and turn outcomes · Lower rate";
@@ -37,6 +41,7 @@ const canTrainV8 = (t, fresh) => supportsV8(t) && (fresh || t.action || t.combat
 const supportsV9 = (t) => typeof t.v9 === "boolean" && typeof t.mixed === "boolean";
 const supportsV10 = (t) => supportsV9(t) && typeof t.v10 === "boolean" && typeof t.slow === "boolean";
 const supportsWeighted = (t) => supportsV10(t) && typeof t.weighted === "boolean";
+const supportsFocused = (t) => supportsV10(t) && typeof t.focused === "boolean";
 const canWarmStart = (t) => t.update > 0 && (t.mixed === false || supportsV9(t)) && t.action && t.extended &&
   t.status !== "running" && !t.blocked;
 const mixedSchedule = "20 Overgrowth and 20 Underdocks games per update, drawn uniformly from 8,000 maps";
@@ -48,6 +53,7 @@ function usesMixedTraining({ training, fresh, warm }) {
 
 function availableObjective(t, warm, key) {
   return Object.hasOwn(ppoObjectives, key) && (key !== "weighted" || supportsWeighted(t)) &&
+    (key !== "focused" || supportsFocused(t)) &&
     (!warm || !t.v10 || ppoObjectives[key].version === "V10");
 }
 
@@ -70,7 +76,7 @@ function ppoLaunchSummary({ training: t, fresh, warm }, mixed, objective) {
   $("#ppoV9").disabled = !legacy;
   show("#ppoObjectiveLabel", picker);
   show("#ppoObjectiveNote", picker);
-  $("#ppoObjective").disabled = !picker || !fresh || (warm && t.v10 && !supportsWeighted(t));
+  $("#ppoObjective").disabled = !picker || !fresh || (warm && t.v10 && !supportsWeighted(t) && !supportsFocused(t));
   $("#ppoObjectiveNote").textContent = `Learning rate ${fresh ? rate : t.learning_rate ?? rate}. ${note}`;
   const from = warm && supportsV9(t) ? Number($("#ppoFrom").value) : t.update;
   $("#trainingLaunchTitle").textContent = warm ? "Warm start " + version : fresh ? "New " + version + " run"
@@ -112,7 +118,8 @@ function ppoControls(t) {
       if (!final) start.disabled = true;
       message = "Restart the dashboard server to enable V8 training.";
     } else if (warm && supportsV10(t)) {
-      message = t.v10 && supportsWeighted(t) ? "Warm start copies a V10 policy into Targeted replay or Weighted replay."
+      message = t.v10 && supportsFocused(t) ? "Warm start copies a V10 policy into the replay mode you choose."
+        : t.v10 && supportsWeighted(t) ? "Warm start copies a V10 policy into Targeted replay or Weighted replay."
         : t.v10 ? "Warm start copies a V10 policy into a new V10 learner."
         : "Warm start copies a saved policy into V8, V9 or V10 training.";
       if (!limit) message += " Continue keeps the current training settings.";
@@ -138,12 +145,16 @@ function ppoControls(t) {
 function ppoBudget(t, start, target, extended, objective) {
   const count = (interval) => Math.floor(target / interval) - Math.floor(start / interval);
   const games = fmt((target - start) * t.games_per_update);
-  const replays = ppoObjectives[objective].version === "V10" && t.replay_targets_per_update
+  const v10 = ppoObjectives[objective].version === "V10";
+  const replays = v10 && t.replay_targets_per_update
     ? ` · up to ${fmt((target - start) * t.replay_targets_per_update)} targeted replays` : "";
   const act1 = count(t.interval) + (start && ppoAssessmentDue(t) ? 1 : 0);
   const panels = (start && ppoCampaignDue(t) ? 1 : 0) + (extended ? count(t.campaign_interval) : 0);
   const campaigns = panels * 100;
-  return `${games} training games${replays} · ${fmt(act1 * 50)} Act 1 tests · ${fmt(campaigns)} full campaign tests.`;
+  const rotating = v10 && t.generalization_interval
+    ? count(t.generalization_interval) + (start && ppoCampaignDue(t) && start % t.generalization_interval === 0 ? 1 : 0) : 0;
+  return `${games} training games${replays} · ${fmt(act1 * 50)} Act 1 tests · ${fmt(campaigns)} full campaign tests` +
+    (rotating ? ` · ${fmt(rotating * 100)} rotating map tests.` : ".");
 }
 
 function ppoSettings(t, extended, bonus) {
@@ -482,7 +493,8 @@ const simulator = {
       (kind === "ppo" && (t.blocked || !canTrainV8(t, fresh) || t.extended !== training.extended ||
         t.relic_bonus !== training.relic_bonus || t.attention !== training.attention || t.context !== training.context ||
         t.combat !== training.combat || t.action !== training.action || t.mixed !== training.mixed || t.v9 !== training.v9 ||
-        t.v10 !== training.v10 || t.weighted !== training.weighted || t.slow !== training.slow ||
+        t.v10 !== training.v10 || t.weighted !== training.weighted || t.focused !== training.focused ||
+        t.slow !== training.slow || t.generalization_interval !== training.generalization_interval ||
         t.learning_rate !== training.learning_rate ||
         t.replay_targets_per_update !== training.replay_targets_per_update ||
         (warm && supportsV9(t) && !livePpoSnapshots(t).some((h) => h.update === Number($("#ppoFrom").value))) ||
@@ -1851,6 +1863,56 @@ function ppoHoldouts(t) {
   }));
 }
 
+function ppoBlocks(t) {
+  const width = t.campaign_interval;
+  show("#ppoBlockPanel", t.v10 && t.mixed && width);
+  if (!t.v10 || !t.mixed || !width) return;
+  $("#ppoBlockTitle").textContent = `Results every ${fmt(width)} updates`;
+  const recurring = new Map(t.campaign_assessments.map((r) => [r.update, r]));
+  const rotating = new Map((t.generalization ?? []).map((r) => [r.update, r]));
+  const extra = !!t.generalization_interval || rotating.size > 0;
+  show("#ppoRotatingHead", extra);
+  show("#ppoRotatingNote", extra);
+  // Group by the scheduled checkpoint, independent of the chart's trailing window.
+  const blocks = new Map();
+  for (const row of t.history) {
+    const end = Math.ceil(row.update / width) * width;
+    if (!blocks.has(end)) blocks.set(end, []);
+    blocks.get(end).push(row);
+  }
+  const count = (n, name, plural = "s") => fmt(n) + " " + name + (n === 1 ? "" : plural);
+  const cell = (heading, result, waiting) => {
+    const td = actNode("td");
+    td.dataset.label = $(heading).textContent;
+    if (!result) td.append(actNode("span", waiting));
+    else if (!result.valid) td.append(actNode("span", "No valid games"), actNode("small", fmt(result.invalid) + " invalid"));
+    else {
+      const rates = `Act 1 ${pct(result.clears / result.valid)} · Act 3 ${pct(result.act3 / result.valid)}`;
+      const bosses = Number.isInteger(result.boss3) ? count(result.boss3, "final boss", "es") + " · " : "";
+      const games = result.training
+        ? count(result.valid, "game") + (result.replacements == null ? "" : ` · ${fmt(result.replacements)} replaced`)
+        : `${fmt(result.valid)} valid · ${fmt(result.invalid)} invalid`;
+      td.append(actNode("strong", rates), actNode("span", bosses + count(result.victories, "win")), actNode("small", games));
+    }
+    return td;
+  };
+  $("#ppoBlocks").replaceChildren(...Array.from(blocks, ([end, rows]) => {
+    const first = rows[0].update, last = rows.at(-1).update;
+    const range = first === last ? fmt(last) : fmt(first) + "–" + fmt(last);
+    const heading = actNode("th");
+    heading.scope = "row";
+    heading.append(actNode("strong", range), actNode("small", rows.length < width ? "Partial" : "Complete"));
+    const sum = (key) => rows.every((r) => Number.isInteger(r[key])) ? rows.reduce((n, r) => n + r[key], 0) : null;
+    const training = { training: true, valid: sum("games"), clears: sum("clears"), act3: sum("act3"),
+      boss3: sum("boss3"), victories: sum("victories"), replacements: sum("replacements") };
+    const waiting = last < end ? "Due at " + fmt(end) : last === t.update && ppoCampaignDue(t) ? "Pending" : "No result";
+    const tr = actNode("tr");
+    tr.append(heading, cell("#ppoTrainingHead", training), cell("#ppoRecurringHead", recurring.get(end), waiting),
+      ...(extra ? [cell("#ppoRotatingHead", rotating.get(end), waiting)] : []));
+    return tr;
+  }).reverse());
+}
+
 function ppoTotals(rows) {
   const totals = { games: 0, bosses: 0, clears: 0, act3: 0, victories: 0, decisions: 0, replacements: 0, retries: 0 };
   for (const row of rows) {
@@ -2078,6 +2140,7 @@ function ppoTiming(t) {
     ["Latest update", time(job.latest_s)], ["Decisions per second", rate(job.decisions_per_s)],
     ...(Object.keys(evaluation).length ? [
       ["Act 1 checks", time(evaluation.act1)], ["Campaign checks", time(evaluation.campaign)],
+      ...(Number.isFinite(evaluation.generalization) ? [["Rotating map checks", time(evaluation.generalization)]] : []),
       ["Combat probes", time(evaluation.probe)], ["Evaluation saves", time(evaluation.save)],
     ] : []),
   ]);
@@ -2142,13 +2205,13 @@ const ppoView = {
   render(t) {
     ppoControls(t);
     const running = t.status === "running";
-    const assessing = t.phase === "assessment" || t.phase === "campaign_assessment";
+    const assessing = ["assessment", "campaign_assessment", "generalization"].includes(t.phase);
     const progress = $("#ppoProgress");
     show("#ppoProgress", running);
     if (running) {
       const current = assessing ? t.update : Math.min(t.target, t.update + 1);
       const phase = { rollout: "Playing campaigns", learning: "Learning", assessment: "Act 1 evaluation",
-        campaign_assessment: "Campaign evaluation" };
+        campaign_assessment: "Campaign evaluation", generalization: "Rotating maps" };
       $("#ppoStage").textContent = `Update ${current} / ${t.target} · ${phase[t.phase] ?? "Preparing simulator"}`;
       const measured = t.phase === "rollout" || (assessing && t.done > 0);
       if (measured) {
@@ -2184,7 +2247,8 @@ const ppoView = {
     ppoTiming(t);
     // Saved rows are immutable. Keep the selected chart point during progress polls.
     const key = [t.run_id, t.update, t.assessments.length, t.campaign_assessments?.length,
-      t.extended, t.action, t.mixed, t.v9, t.v10, t.weighted, t.slow, t.baseline_probe?.update].join(":");
+      t.generalization?.length, t.generalization_interval, t.extended, t.action, t.mixed, t.v9, t.v10,
+      t.weighted, t.focused, t.slow, t.baseline_probe?.update].join(":");
     if (this.historyKey === key) return;
     this.historyKey = key;
     const latest = t.history.at(-1);
@@ -2201,6 +2265,7 @@ const ppoView = {
     };
     $("#ppoWindow").onchange();
     ppoHoldouts(t);
+    ppoBlocks(t);
     ppoComparison.refresh(t);
     renderStats("#ppoStats", [
       ["Update " + latest.update + " fitness", latest.fitness.toFixed(1)],

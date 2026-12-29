@@ -305,7 +305,8 @@ function mixedRun(extra = {}) {
 test("A new mixed learner defaults to V8 and only offers V10 with returning players", async () => {
   const html = readFileSync(require.resolve("../src/web/index.html"), "utf8");
   const choices = html.match(/<select id="ppoObjective"[\s\S]*?<\/select>/)[0];
-  assert.deepEqual([...choices.matchAll(/<option value="(.*?)"/g)].map((m) => m[1]), ["v8", "slow", "v9", "v10", "weighted"]);
+  assert.deepEqual([...choices.matchAll(/<option value="(.*?)"/g)].map((m) => m[1]),
+    ["v8", "slow", "v9", "v10", "weighted", "focused"]);
   for (const original of [false, true]) {
     const { $, requests, submit } = fixture(mixedRun({ v10: true }));
     $("#newPpo").onclick();
@@ -313,6 +314,7 @@ test("A new mixed learner defaults to V8 and only offers V10 with returning play
     assert.equal($("#ppoObjectiveLabel").hidden, false);
     assert.equal($("#ppoObjective").disabled, false);
     assert.equal($("#ppoObjective option[value=weighted]").hidden, true);
+    assert.equal($("#ppoObjective option[value=focused]").hidden, true);
     assert.equal($("#ppoV9Label").hidden, true);
     $("#ppoObjective").value = "v10";
     $("#ppoObjective").onchange();
@@ -339,8 +341,9 @@ test("Warm start preserves the selected V8 update and sends exactly one training
     ["v8", "V8", "0.0001", { v9: false }], ["slow", "V8", "0.00003", { slow: true }],
     ["v9", "V9", "0.00006", { v9: true }], ["v10", "V10", "0.00003", { v10: true }],
     ["weighted", "V10", "0.00003", { weighted: true }],
+    ["focused", "V10", "0.00003", { focused: true }],
   ]) {
-    const run = mixedRun({ update: 2500, weighted: false });
+    const run = mixedRun({ update: 2500, weighted: false, focused: false, generalization_interval: 100 });
     run.history.unshift({ ...run.history[0], update: 500 });
     run.assessments.unshift({ ...run.assessments[0], update: 500 });
     const { $, requests, submit } = fixture(run);
@@ -355,6 +358,7 @@ test("Warm start preserves the selected V8 update and sends exactly one training
     assert.match($("#trainingSummary").textContent, /update 500.*optimizer.*first save/);
     assert.ok($("#ppoObjectiveNote").textContent.includes(rate));
     assert.equal($("#trainingPreview").textContent.includes("targeted replays"), version === "V10");
+    assert.equal($("#trainingPreview").textContent.includes("100 rotating map tests"), version === "V10");
     await submit();
     assert.deepEqual(requests[0][2], { update: 2500, run_id: 9, fresh: true, updates: 100, attention: true,
       extended: true, relic_bonus: false, action: true, mixed: true, warm: true, from_update: 500, ...flag });
@@ -435,8 +439,42 @@ test("Changing launch type clears incompatible options and starts fresh weighted
     extended: true, relic_bonus: false, action: true, mixed: true, weighted: true });
 });
 
+test("Focused replay uses only the selected flag on fresh and warm mixed runs", async () => {
+  for (const warm of [true, false]) {
+    const { $, requests, submit } = fixture(mixedRun({ v10: true, weighted: true, focused: false,
+      generalization_interval: 100, generalization: [] }));
+    $(warm ? "#warmPpo" : "#newPpo").onclick();
+    assert.equal($("#ppoObjective").value, warm ? "weighted" : "v8");
+    assert.equal($("#ppoObjective option[value=focused]").hidden, false);
+    assert.equal($("#ppoObjective option[value=v8]").hidden, warm);
+    $("#ppoObjective").value = "focused";
+    $("#ppoObjective").onchange();
+    $("#trainingGenerations").value = 245;
+    $("#trainingGenerations").oninput();
+    assert.match($("#ppoObjectiveNote").textContent, /0\.00003.*verified.*numeric attention/i);
+    assert.match($("#trainingPreview").textContent, /1,960 targeted replays.*450 Act 1.*200 full campaign.*200 rotating map/);
+    await submit();
+    assert.deepEqual(requests[0][2], { update: 500, run_id: 9, fresh: true, updates: 245, attention: true,
+      extended: true, relic_bonus: false, action: true, mixed: true, ...(warm ? { warm: true } : {}), focused: true });
+  }
+});
+
+test("Focused replay rejects an unsupported option and stale controls", async () => {
+  for (const change of [null, { focused: true }, { focused: undefined }, { generalization_interval: 200 }]) {
+    const { $, simulator, requests, submit } = fixture(mixedRun({ v10: true, weighted: false,
+      focused: change ? false : undefined, generalization_interval: 100 }));
+    $("#warmPpo").onclick();
+    $("#ppoObjective").value = "focused";
+    $("#ppoObjective").onchange();
+    if (change) simulator.data.ppo = { ...simulator.data.ppo, ...change };
+    await submit();
+    assert.equal(requests.length, 0);
+    assert.equal($("#confirmTraining").disabled, true);
+  }
+});
+
 test("Continue and stop preserve the V10 and lower-rate V8 objectives without overrides", async () => {
-  for (const mode of ["slow", "v10", "weighted"]) {
+  for (const mode of ["slow", "v10", "weighted", "focused"]) {
     const run = mixedRun({ v10: mode !== "slow", weighted: false, [mode]: true, learning_rate: 0.00003, source: { update: 500 } });
     const { $, requests, submit } = fixture(run);
     const version = mode === "slow" ? "V8" : "V10";
@@ -522,6 +560,65 @@ function mixedCheck(update, clears, act3 = 10, invalid = 0) {
     underdocks: area(Math.ceil(invalid / 2), Math.ceil(clears / 2), Math.ceil(act3 / 2)),
   } };
 }
+
+test("V10 results use complete and partial blocks and align separate checks with the right saved updates", () => {
+  const t = mixedRun({ update: 201, v10: true, focused: true, generalization_interval: 100,
+    campaign_assessments: [mixedCheck(100, 60), mixedCheck(200, 36, 9, 10)],
+    generalization: [{ update: 100, clears: 40, act3: 8, victories: 1, boss3: 3, games: 100, valid: 80, invalid: 20 }] });
+  t.history = Array.from({ length: 201 }, (_, i) => ({ ...t.history[0], update: i + 1, boss3: 2,
+    replacements: i === 99 ? 2 : 0, clears: i < 100 ? 28 : 20, victories: i === 100 ? 1 : 0 }));
+  const { $, simulator } = fixture(t);
+  const rows = () => $("#ppoBlocks").children.map((r) =>
+    r.children.map((c) => c.children?.map((n) => n.textContent).join(" ") ?? c.textContent));
+  assert.match($("#ppoConfig").textContent, /V10.*Focused replay/);
+  assert.equal($("#ppoBlockPanel").hidden, false);
+  assert.equal($("#ppoRotatingHead").hidden, false);
+  assert.equal(rows().length, 3);
+  assert.match(rows()[0][0], /201.*Partial/);
+  assert.match(rows()[0][1], /50.0%.*7.5%.*2 final bosses.*0 wins.*40 games/);
+  assert.match(rows()[0][2], /300/);
+  assert.match(rows()[1][0], /101–200/);
+  assert.match(rows()[1][1], /200 final bosses.*1 win\b.*4,000 games.*0 replaced/);
+  assert.match(rows()[1][2], /40.0%.*10.0%.*0 wins.*90 valid.*10 invalid/);
+  assert.match(rows()[1][3], /No result/);
+  assert.match(rows()[2][1], /70.0%.*7.5%.*2 replaced/);
+  assert.match(rows()[2][3], /50.0%.*10.0%.*3 final bosses.*1 win\b.*80 valid.*20 invalid/);
+  $("#ppoWindow").value = "25";
+  $("#ppoWindow").onchange();
+  assert.equal(rows().length, 3);
+  simulator.data.ppo.generalization.push({ update: 200, valid: 0, invalid: 100, victories: 0, clears: 0, act3: 0, boss3: 0 });
+  simulator.render();
+  assert.match(rows()[1][3], /No valid games.*100 invalid/);
+  assert.doesNotMatch(rows()[1][3], /%|0 wins/);
+  assert.equal(fixture(mixedRun()).$("#ppoBlockPanel").hidden, true);
+  assert.equal(fixture(mixedRun({ v10: true })).$("#ppoRotatingHead").hidden, true);
+});
+
+test("Rotating checks use the saved checkpoint for progress, retries and launch preview", () => {
+  const t = mixedRun({ update: 200, target: 500, v10: true, focused: true, weighted: false,
+    generalization_interval: 100, generalization: [], status: "running", done: 14, total: 100,
+    assessments: [], phase: "generalization" });
+  const { $, simulator } = fixture(t);
+  assert.match($("#ppoStage").textContent, /200 .*500.*Rotating maps/);
+  assert.equal($("#ppoProgress").value, 14);
+  assert.equal($("#ppoProgress").max, 100);
+  simulator.data.ppo = { ...simulator.data.ppo, status: "cancelled", phase: null };
+  simulator.render();
+  $("#startPpo").onclick();
+  assert.match($("#trainingPreview").textContent, /200 full campaign tests.*200 rotating map tests/);
+  $("#trainingLaunch").close();
+  $("#warmPpo").onclick();
+  assert.equal($("#ppoObjective").value, "focused");
+  assert.match($("#trainingPreview").textContent, /100 full campaign tests.*100 rotating map tests/);
+  $("#trainingGenerations").value = 99;
+  $("#trainingGenerations").oninput();
+  assert.doesNotMatch($("#trainingPreview").textContent, /rotating map tests/);
+  $("#trainingLaunch").close();
+  simulator.data.ppo.campaign_assessments.push(mixedCheck(200, 60));
+  simulator.render();
+  $("#startPpo").onclick();
+  assert.match($("#trainingPreview").textContent, /100 full campaign tests.*100 rotating map tests/);
+});
 
 function comparison(reports, mixed = true) {
   return fixture(extendedRun({ mixed, update: reports.at(-1).update, campaign_assessments: reports }));
@@ -642,6 +739,11 @@ test("Job timings refresh during an unchanged update and distinguish missing cou
   assert.equal($("#ppoWorkerTimes").children[15].children[1].textContent, "6.20 s");
   assert.equal($("#ppoLearningTimes").children[2].children[1].textContent, "1.45 s");
   assert.equal($("#ppoWorkerStats").children[0].children[1].textContent, "63.5%");
+  const timing = () => $("#ppoTimeStats").children.find((row) => row.children[0].textContent === "Rotating map checks");
+  assert.equal(timing(), undefined);
+  t.performance.evaluation_parts.generalization = 5.8;
+  simulator.render();
+  assert.equal(timing()?.children[1].textContent, "5.80 s");
   t.cancelling = true;
   simulator.render();
   assert.doesNotMatch($("#ppoTimingSummary").textContent, /left/);

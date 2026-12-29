@@ -27,6 +27,7 @@ MINIBATCH = 256
 LEARNING_RATE = 0.0001
 PILOT_RATE = 0.00003
 V10_RATE = PILOT_RATE
+FOCUS_STEP = 0.03
 # V9 uses the V8 actor unchanged. The checkpoint spec pins these training settings.
 V9_RATE = 0.00006
 EXPLORATION = 0.01
@@ -459,8 +460,27 @@ def rate(*, v10=False, v9=False, slow=False):
     return PILOT_RATE if slow else LEARNING_RATE
 
 
+def _focus(result, samples, contrasts, cancelled):
+    """Apply one bounded contrast step to V10's numeric query after ordinary PPO."""
+    _check_cancel(cancelled)
+    indices = np.flatnonzero(contrasts.any(axis=1))
+    if not len(indices):
+        return
+    # Recompute only the verified, non-tied decisions at the updated weights.
+    # Both backends use this small CPU batch. Leave Adam and the critic alone.
+    with timed("backward"):
+        batch = attention.Batch(result, [samples[i] for i in indices])
+        grads = batch.backward(-contrasts[indices], np.zeros_like(batch.values), np.zeros_like(batch.outcomes))
+        gradient = grads[list(result.actor.shapes()).index("gauge_query")]
+        norm = np.linalg.norm(gradient)
+        _require(np.isfinite(norm), "Nonfinite focused replay gradient")
+        result.actor.gauge_query -= gradient * (FOCUS_STEP / max(1., norm))
+    _check_cancel(cancelled)
+    result.validate()
+
+
 def update(state, trajectories, seed, cancelled, *, extended=False, relic_bonus=False, backend="numpy",
-           v9=False, slow=False, weighted=False, experiment=None):
+           v9=False, slow=False, weighted=False, focused=False, experiment=None):
     """Learn from complete, independently terminated on-policy episodes on a private copy."""
     _check_cancel(cancelled)
     _require(type(extended) is bool and type(relic_bonus) is bool, "Invalid PPO credit settings")
@@ -473,6 +493,8 @@ def update(state, trajectories, seed, cancelled, *, extended=False, relic_bonus=
              and state.turn is not None and extended and not relic_bonus), "Invalid learning experiment")
     v10 = type(state.actor) is act.V10Policy
     _require(type(weighted) is bool and (not weighted or v10), "Weighted replay requires V10")
+    _require(type(focused) is bool and (not focused or (v10 and not weighted)),
+             "Focused replay requires its own V10 objective")
     _require(not v10 or (extended and not relic_bonus and not v9 and experiment is None),
              "V10 requires its own expanded outcome-only objective")
     _require(type(slow) is bool and (not slow or (type(state.actor) is act.ActionPolicy
@@ -505,6 +527,8 @@ def update(state, trajectories, seed, cancelled, *, extended=False, relic_bonus=
                      and len(path) == len(path.rewards) > 0, "Stale PPO replay")
             _require(path.contrast is None or paired and (path.contrast.details is not None) == (v10 or experiment == "prompts"),
                      "Unexpected intervention in PPO replay")
+            _require(not focused or path.contrast is None or not path.failed_alternative,
+                     "Unverified focused replay contrast")
             samples.extend(path.samples)
             advantages.extend(_advantages(path, [s.value for s in path.samples],
                                            extended=extended, relic_bonus=relic_bonus, v9=v9))
@@ -553,9 +577,13 @@ def update(state, trajectories, seed, cancelled, *, extended=False, relic_bonus=
     result = deepcopy(state)
     if backend != "numpy":
         from . import ppo_torch
-        return ppo_torch.learn(result, samples, adv, targets, labels, rng, cancelled,
-                               device="cpu" if backend == "torch-cpu" else "cuda", v9=v9,
-                               learning_rate=learning_rate, condition=condition, contrasts=contrasts, weighted=weighted)
+        result, report = ppo_torch.learn(result, samples, adv, targets, labels, rng, cancelled,
+                                         device="cpu" if backend == "torch-cpu" else "cuda", v9=v9,
+                                         learning_rate=learning_rate, condition=condition,
+                                         contrasts=contrasts, weighted=weighted)
+        if focused:
+            _focus(result, samples, contrasts, cancelled)
+        return result, report
     totals = np.zeros(4)
     auxiliary = 0.0
     # Forward and backward finish before the next minibatch. Reuse the large
@@ -597,6 +625,8 @@ def update(state, trajectories, seed, cancelled, *, extended=False, relic_bonus=
             break
     _check_cancel(cancelled)
     result.validate()
+    if focused:
+        _focus(result, samples, contrasts, cancelled)
     report = dict(zip(("policy_loss", "value_loss", "entropy", "kl"), map(float, totals / seen), strict=True))
     if larger:
         report["outcome_loss"] = float(auxiliary / seen)

@@ -33,19 +33,22 @@ V9_SCHEMA = 14
 SLOW_SCHEMA = 15
 V10_SCHEMA = 16
 WEIGHTED_SCHEMA = 17
-_MIXED_SCHEMAS = (MIXED_SCHEMA, V9_SCHEMA, SLOW_SCHEMA, V10_SCHEMA, WEIGHTED_SCHEMA)
+FOCUSED_SCHEMA = 18
+_V10_SCHEMAS = (V10_SCHEMA, WEIGHTED_SCHEMA, FOCUSED_SCHEMA)
+_MIXED_SCHEMAS = (MIXED_SCHEMA, V9_SCHEMA, SLOW_SCHEMA, *_V10_SCHEMAS)
 _ACTION_POLICIES = (act_policy.ACTION_VERSION, act_policy.V10_VERSION)
 
 
 def _objective(schema):
     return dict(v9=schema == V9_SCHEMA, slow=schema == SLOW_SCHEMA,
-                v10=schema in (V10_SCHEMA, WEIGHTED_SCHEMA), weighted=schema == WEIGHTED_SCHEMA)
+                v10=schema in _V10_SCHEMAS, weighted=schema == WEIGHTED_SCHEMA, focused=schema == FOCUSED_SCHEMA)
 
 
-def _check_objective(mixed, v9, slow, v10, weighted):
+def _check_objective(mixed, v9, slow, v10, weighted, focused):
     flags = (v9, slow, v10)
+    variants = (weighted, focused)
     _require(all(type(f) is bool for f in flags) and sum(flags) <= 1 and (mixed is True or not any(flags))
-             and type(weighted) is bool and (not weighted or v10),
+             and all(type(f) is bool for f in variants) and sum(variants) <= 1 and (not any(variants) or v10),
              "Invalid mixed PPO objective")
 
 
@@ -88,8 +91,8 @@ def _check_active_source(db, source, *, v10=False):
 
 def _spec(campaign=CAMPAIGN_PIN, *, extended=False, relic_bonus=False, overflow=False, attention=False,
           context=False, combat=False, action=False, mixed=False, source=None, historical=False,
-          v9=False, slow=False, v10=False, weighted=False):
-    _check_objective(mixed and not historical, v9, slow, v10, weighted)
+          v9=False, slow=False, v10=False, weighted=False, focused=False):
+    _check_objective(mixed and not historical, v9, slow, v10, weighted, focused)
     spec = dict(schema=1, learning=ppo.VERSION, policy=act_policy.MENU_VERSION, build=BUILD,
                 campaign=campaign, evaluation=_EVALUATORS.get(campaign, PRE_FAST_ACT),
                 reward="campaign-progress-v1",
@@ -141,18 +144,20 @@ def _spec(campaign=CAMPAIGN_PIN, *, extended=False, relic_bonus=False, overflow=
                     pair_credit="health-balanced-v1")
         if weighted:
             spec.update(schema=WEIGHTED_SCHEMA, drift=ppo.DRIFT, pair_credit="health-conditional-v1")
+        elif focused:
+            spec.update(schema=FOCUSED_SCHEMA, focus_step=ppo.FOCUS_STEP)
     return _json(spec)
 
 
 def _specs(attention=False, context=False, combat=False, action=False, *, mixed=False, source=None,
-           historical=False, v9=False, slow=False, v10=False, weighted=False):
+           historical=False, v9=False, slow=False, v10=False, weighted=False, focused=False):
     """Canonical checkpoint specs keyed by the recording host and training options."""
-    _check_objective(mixed, v9, slow, v10, weighted)
+    _check_objective(mixed, v9, slow, v10, weighted, focused)
     if mixed:
         return {(CAMPAIGN_PIN, True, False, overflow):
                 _spec(extended=True, overflow=overflow, attention=attention, context=context,
                       combat=combat, action=action, mixed=True, source=source, historical=historical,
-                      v9=v9, slow=slow, v10=v10, weighted=weighted)
+                      v9=v9, slow=slow, v10=v10, weighted=weighted, focused=focused)
                 for overflow in (False, True)}
     if attention:
         hosts = _ACTION_HOSTS if action else _COMBAT_HOSTS if combat else _CONTEXT_HOSTS if context else _EVALUATORS
@@ -283,11 +288,11 @@ def _areas(rows):
 
 def summary(n, retry, cases, metrics, plan=None, *, attention=False, context=False, combat=False,
             action=False, decisions=None, baseline=None, mixed=False, source=None,
-            v9=False, slow=False, v10=False, weighted=False, pairs=None):
+            v9=False, slow=False, v10=False, weighted=False, focused=False, pairs=None):
     """Results describe the frozen collector, before this update's optimizer step."""
-    _check_objective(mixed, v9, slow, v10, weighted)
+    _check_objective(mixed, v9, slow, v10, weighted, focused)
     if v10:
-        counterfactual.validate_counts(pairs, weighted=weighted)
+        counterfactual.validate_counts(pairs, weighted=weighted or focused)
     else:
         _require(pairs is None, "Unexpected PPO replay counts")
     steps = sum(c["steps"] for c in cases)
@@ -321,6 +326,7 @@ def summary(n, retry, cases, metrics, plan=None, *, attention=False, context=Fal
                 **(dict(slow=True) if slow else {}),
                 **(dict(v10=True, pairs=pairs) if v10 else {}),
                 **(dict(weighted=True) if weighted else {}),
+                **(dict(focused=True) if focused else {}),
                 **practice_maps.summary(cases), **({"context": True} if context else {}),
                 **({"combat": True, "behavior": decisions} if combat else {}),
                 **({"action": True} if action else {}),
@@ -345,17 +351,56 @@ def campaign_summary(n, rows, *, combat=False, mixed=False):
     return dict(update=n, **_campaign_counts(rows), **(dict(mixed=True, areas=_areas(rows)) if mixed else {}))
 
 
-def _assessment(n, rows, *, full=False, combat=False, action=False, mixed=False):
+def rotating_panel(n):
+    """Ten consecutive seeds per group. Skip the 200-seed prefixes and the comparison tail."""
+    _require(type(n) is int and 0 < n <= LIMIT and n % CAMPAIGN_INTERVAL == 0, "Unexpected rotating assessment")
+    start = 200 + 10 * (n // CAMPAIGN_INTERVAL - 1)
+    _require(start + 10 <= 950, "Rotating assessment exhausted")
+    return tuple(seed for g in act_worker.PPO_GROUP_IDS for seed in act_worker.evaluation_group(g)[start:start + 10])
+
+
+def generalization_summary(n, rows):
+    panel = rotating_panel(n)
+    _require(isinstance(rows, dict) and rows.keys() == set(act_worker.MIXED_AREAS),
+             "Missing rotating assessment area")
+    combined = []
+    for group in rows.values():
+        _require(isinstance(group, list) and len(group) == len(panel), "Incomplete rotating assessment")
+        for seed, case in zip(panel, group, strict=True):
+            _require(isinstance(case, dict) and case.get("seed") == seed and type(case.get("draw")) is int
+                     and case["draw"] == act_worker.PPO_GROUP_DRAW, "Wrong rotating assessment assignment")
+            if case.get("outcome") == "invalid":
+                _require(case.keys() == {"seed", "draw", "outcome", "reason"}
+                         and case["reason"] in (*act_worker.EvaluationFailure.REASONS, "worker_exchange"),
+                         "Invalid rotating assessment failure")
+            else:
+                act_worker.validate_case(case, ppo_eval=True, independent=True, action=True)
+        combined.extend(group)
+    boss3 = sum(c["acts"][2]["route"][-1]["point_type"] == "Boss" for c in combined
+                if c["outcome"] != "invalid" and len(c["acts"]) == 3)
+    return dict(update=n, **_campaign_counts(combined), boss3=boss3,
+                areas={area: _campaign_counts(group) for area, group in rows.items()})
+
+
+def _assessment(n, rows, *, full=False, combat=False, action=False, mixed=False, v10=False):
     if action:
         _require(isinstance(rows, dict) and rows.keys() == {"probe", "results"}, "Missing combat probe")
         behavior_probe.validate(rows["probe"])
-        return dict(_assessment(n, rows["results"], full=full, combat=True, mixed=mixed), probe=rows["probe"])
+        return dict(_assessment(n, rows["results"], full=full, combat=True, mixed=mixed, v10=v10),
+                    probe=rows["probe"])
     if full:
-        _require(isinstance(rows, dict) and rows.keys() == {"act1", "campaign"}, "Missing campaign panel")
+        required = {"act1", "campaign"}
+        rotating = mixed and v10 and isinstance(rows, dict) and "generalization" in rows
+        if rotating:
+            required.add("generalization")
+        _require(isinstance(rows, dict) and rows.keys() == required, "Missing campaign panel")
         campaign = campaign_summary(n, rows["campaign"], combat=combat, mixed=mixed)
         valid = [case for case in rows["campaign"] if case["outcome"] != "invalid"]
         report = ppo_inventory.combine([ppo_inventory.summarize(valid)])
-        return dict(_assessment(n, rows["act1"]), campaign=campaign, _inventory=report)
+        result = dict(_assessment(n, rows["act1"]), campaign=campaign, _inventory=report)
+        if rotating:
+            result["generalization"] = generalization_summary(n, rows["generalization"])
+        return result
     result = measurements._summary(dict(generation=n, network=0), rows)
     return dict(result, update=n)
 
@@ -396,7 +441,7 @@ class Checkpoints:
 
     def save(self, run, n, state, retry, cases, metrics, *, history=None, relic_bonus=False, pickups=0,
              upgrade=False, decisions=None, baseline=None, mixed=False, source=None,
-             v9=False, slow=False, v10=False, weighted=False, pairs=None):
+             v9=False, slow=False, v10=False, weighted=False, focused=False, pairs=None):
         action = isinstance(state.actor, act_policy.ActionPolicy)
         _require(isinstance(state.actor, act_policy.V10Policy) == v10, "Wrong V10 policy")
         _require(not action or state.turn is not None, "Missing PPO turn projection")
@@ -407,7 +452,7 @@ class Checkpoints:
         _require(type(upgrade) is bool and (not upgrade or (context and n > 1)), "Invalid PPO upgrade")
         _require((mixed or source is None) and not (mixed and (upgrade or relic_bonus)), "Invalid mixed PPO settings")
         _check_source(run, source)
-        objective = dict(v9=v9, slow=slow, v10=v10, weighted=weighted)
+        objective = dict(v9=v9, slow=slow, v10=v10, weighted=weighted, focused=focused)
         counts = validate_batch(run, n, retry, cases, history=history, context=context, combat=combat, action=action,
                                 mixed=mixed)
         extended = history is not None
@@ -475,7 +520,7 @@ class Checkpoints:
             full = "campaign_interval" in saved and n % CAMPAIGN_INTERVAL == 0
             stats = _assessment(n, rows, full=full, combat=saved["policy"] >= act_policy.COMBAT_VERSION,
                                 action=saved["policy"] in _ACTION_POLICIES,
-                                mixed=saved["schema"] in _MIXED_SCHEMAS)
+                                mixed=saved["schema"] in _MIXED_SCHEMAS, v10=saved["schema"] in _V10_SCHEMAS)
             # A pending panel can outlive an upgrade. Bind the actual evaluation
             # hosts to the report without rewriting the original collector spec.
             if saved["evaluation"] != ACT_PIN or (full and saved["campaign"] != CAMPAIGN_PIN):
@@ -655,7 +700,8 @@ class Checkpoints:
                                          for host, evaluator in _EVALUATORS.items()),
                                  "Invalid resumed assessment host")
                         rows = rows["rows"]
-                    assessments.append(_assessment(n, rows, full=full, combat=tactical, action=immediate, mixed=mixed))
+                    assessments.append(_assessment(n, rows, full=full, combat=tactical, action=immediate,
+                                                   mixed=mixed, v10=v10))
                 else:
                     _require(check is None and (n == last or frozen is None), "Missing PPO assessment")
             _require(len(history) == last, "Incomplete PPO history")

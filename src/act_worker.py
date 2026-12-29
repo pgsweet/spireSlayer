@@ -4,6 +4,7 @@ import base64
 from collections import deque
 from contextlib import ExitStack, contextmanager
 from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, ThreadPoolExecutor, wait
+from functools import lru_cache
 from hashlib import sha256
 from itertools import product
 import json
@@ -34,8 +35,7 @@ PPO_POOL = tuple(f"SPIREP{i:03d}" for i in range(500))
 PPO_RESERVES = 7
 PPO_HOLDOUTS = tuple(f"SPIREX{i:03d}" for i in range(50))
 PPO_EVAL = "ppo-eval-v1"
-# Frozen command-line panel only. Neither these seeds nor these draws belong
-# to the recurring dashboard assessments or any training schedule.
+# Independent frozen evaluations. These maps never enter training.
 PPO_TEST_MAPS = tuple(f"SPIREY{i:03d}" for i in range(200))
 PPO_TEST_DRAWS = (73001, 73002)
 PPO_TEST = "ppo-test-v1"
@@ -544,6 +544,15 @@ def _record_attempts(attempts, workers):
     ppo_profile.record("attempts", len(attempts))
 
 
+@lru_cache(maxsize=len(PPO_GROUP_IDS))
+def evaluation_group(group):
+    """Stable nested stages for both the frozen CLI and rotating development checks."""
+    _require(type(group) is int and group in PPO_GROUP_IDS, "Invalid V8 evaluation group")
+    prefix = f"SPIREQ{group - 1}"
+    members = (seed for seed in _GROUP_MAPS if seed.startswith(prefix))
+    return tuple(sorted(members, key=lambda seed: sha256(seed.encode("ascii")).digest()))
+
+
 def evaluation_panel(model, *, fresh=False, group=None, per_group=None):
     """Keep staged V8 groups, the reserved final check and longitudinal comparisons disjoint."""
     _require(type(fresh) is bool and (not fresh or isinstance(model, act.ActionPolicy)), "Invalid fresh panel")
@@ -551,10 +560,7 @@ def evaluation_panel(model, *, fresh=False, group=None, per_group=None):
         _require(not fresh and isinstance(model, act.ActionPolicy)
                  and type(group) is int and group in PPO_GROUP_IDS
                  and type(per_group) is int and per_group in PPO_GROUP_SIZES, "Invalid V8 evaluation group")
-        # A fixed order keeps every smaller stage a subset of the next, independent of actor or scores.
-        prefix = f"SPIREQ{group - 1}"
-        members = (seed for seed in _GROUP_MAPS if seed.startswith(prefix))
-        return tuple(sorted(members, key=lambda seed: sha256(seed.encode("ascii")).digest())[:per_group])
+        return evaluation_group(group)[:per_group]
     _require(per_group is None, "A staged sample requires a group")
     if fresh:
         return FRESH_MAPS
@@ -576,9 +582,36 @@ def run_ppo_holdout(lanes, model, draw, progress, cancelled, *, independent=Fals
     panel = (evaluation_panel(model, fresh=fresh, group=group, per_group=per_group) if independent else
              _seed_pool(False, False, True, combat=isinstance(model, act.CombatPolicy)))
     rows = _run_trials(lanes, {0: model}, draw, progress, cancelled, panel, ppo_eval=True, independent=independent)
+    return _ordered_panel(rows, panel)
+
+
+def _ordered_panel(rows, panel):
     by_seed = {row["seed"]: row for row in rows}
     _require(len(rows) == len(by_seed) == len(panel) and by_seed.keys() == set(panel), "Incomplete PPO panel")
     return [by_seed[seed] for seed in panel]
+
+
+def run_generalization(lanes, model, panel, progress, cancelled):
+    """Use the existing pinned builds with separate evaluation-only workers for each area."""
+    _require(isinstance(lanes, _Lanes) and lanes.mixed and lanes.lanes and type(model) is act.V10Policy
+             and len(panel) == len(set(panel)) == 50 and _GROUP_MAPS.issuperset(panel),
+             "Expected mixed V10 development assessment")
+    result = {}
+    total = len(panel) * len(lanes.hosts)
+    for index, (runtime, area) in enumerate(lanes.hosts):
+        if cancelled.is_set():
+            raise InterruptedError
+
+        def report(done, count, case):
+            progress(index * count + done, total, case)
+
+        # Never send independent seeds to a training pipe. The outer owner
+        # retains both builds and the read lease until these lanes close.
+        with _Lanes(runtime, lanes.workers // len(lanes.hosts), campaign=True, returning_area=area) as pool:
+            rows = _run_trials(pool, {0: model}, PPO_GROUP_DRAW, report, cancelled, panel,
+                               ppo_eval=True, independent=True)
+            result[area] = _ordered_panel(rows, panel)
+    return result
 
 
 def _run_trials(runtime, models, draw, progress, cancelled, seeds, *, practice=False, rollouts=None,

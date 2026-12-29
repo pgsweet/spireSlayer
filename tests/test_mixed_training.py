@@ -231,6 +231,80 @@ class MixedJobTests(TestCase):
         self.assertFalse(self.load().weighted)
         self.assertNotIn("better", restored.history[0]["pairs"])
 
+    def test_focused_replay_warm_start_persists_after_resume(self):
+        def rollouts(*args, pairs_per_area, pair_version, **kw):
+            self.assertEqual((pairs_per_area, pair_version), (counterfactual.V10_PER_AREA, counterfactual.V10))
+            return attention_rollouts(*args, **kw)
+
+        self.collect.side_effect = rollouts
+        job = self.load()
+        old = self.run_job(job, **MIXED, v10=True)
+        expected = ppo.pack(ppo.initialize(job.state.actor))
+        before = job.store.path.read_bytes()
+        for flags in (dict(focused=False), dict(focused=1), dict(focused=True, weighted=True),
+                      dict(focused=True, v10=True), dict(focused=True, slow=True)):
+            with self.subTest(flags=flags), self.assertRaises(ValueError):
+                job.request(1, old, **MIXED, warm=True, **flags)
+        self.assertEqual(job.store.path.read_bytes(), before)
+        with patch.object(ppo, "update", wraps=ppo.update) as learn:
+            new = self.run_job(job, **MIXED, warm=True, focused=True)
+            self.assertTrue(learn.call_args.kwargs["focused"])
+            self.assertEqual(ppo.pack(learn.call_args.args[0]), expected)
+        self.assertNotEqual(new, old)
+        restored = self.load()
+        self.assertTrue(restored.view()["v10"])
+        self.assertTrue(restored.view()["focused"])
+        self.assertFalse(restored.view()["weighted"])
+        self.assertEqual(restored.history[0]["pairs"]["better"], 0)
+        with self.assertRaises(ValueError):
+            restored.request(1, new, updates=1, focused=True)
+        self.assertEqual(self.run_job(restored, updates=1), new)
+        self.assertTrue(self.load().focused)
+        self.assertEqual(ppo.pack(self.load().state), ppo.pack(restored.state))
+
+    def test_incomplete_rotating_check_retries_same_checkpoint_before_next_update(self):
+        self.enterContext(patch.object(store, "INTERVAL", 2))
+        self.enterContext(patch.object(store, "CAMPAIGN_INTERVAL", 2))
+        intro = [dict(generation=2, seed=s, outcome="invalid") for s in act_worker.HOLDOUTS]
+        campaign = [campaign_case(seed, store.CAMPAIGN_DRAW, 0) for seed in act_worker.COMBAT_HOLDOUTS]
+        self.enterContext(patch.object(holdout, "compare", return_value=intro))
+        self.enterContext(patch.object(act_worker, "run_ppo_holdout", return_value=campaign))
+        seeds = store.rotating_panel(2)
+        rotating = {area: [campaign_case(s, act_worker.PPO_GROUP_DRAW, 0) for s in seeds]
+                    for area in act_worker.MIXED_AREAS}
+        attempts = []
+
+        def assess(lanes, model, panel, report, cancelled):
+            self.assertIs(lanes, self.lanes)
+            self.assertEqual(panel, seeds)
+            attempts.append(act_policy.pack(model))
+            report(1, 100, None)
+            return {} if len(attempts) == 1 else rotating
+
+        def rollouts(*args, pairs_per_area, pair_version, **kw):
+            return attention_rollouts(*args, **kw)
+
+        self.collect.side_effect = rollouts
+        self.enterContext(patch.object(act_worker, "run_generalization", side_effect=assess))
+        job = self.load()
+        with self.assertLogs("src.ppo_training", level="ERROR"):
+            run = job.request(0, 0, **dict(MIXED, updates=2, focused=True))
+            job.runs.worker.join(15)
+        self.assertEqual((job.status, job.update), ("failed", 2))
+        self.assertIn("evaluation failed", job.error)
+        saved = self.load()
+        self.assertTrue(saved._due())
+        self.assertEqual(saved.view()["generalization"], [])
+        self.assertEqual(self.run_job(saved, updates=1), run)
+        self.assertEqual(len(attempts), 2)
+        self.assertEqual(attempts[0], attempts[1])
+        self.assertEqual(self.collect.call_count, 3)
+        restored = self.load().view()
+        self.assertEqual(restored["generalization"], saved.view()["generalization"])
+        self.assertEqual(restored["generalization"][0]["valid"], 100)
+        self.assertEqual(restored["generalization"][0]["update"], 2)
+        self.assertEqual(len(restored["campaign_assessments"]), 1)
+
     def test_slow_control_restores_lower_rate_without_replay(self):
         job = self.load()
         self.run_job(job, **MIXED, slow=True)

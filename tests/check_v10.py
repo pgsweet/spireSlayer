@@ -1,4 +1,4 @@
-"""Compare V10 to lower-rate V8 or weighted replay on an isolated schedule and panel."""
+"""Compare V10 to lower-rate V8 or another V10 objective on an isolated schedule and panel."""
 
 import argparse
 from collections import Counter
@@ -87,7 +87,7 @@ def _warm(args, arm, selection, name):
                             attention=True, action=True, extended=True, relic_bonus=False, **{name: True})
     _require(child == run, "Warm request failed")
     result = _finish(job, root, arm, run, args.updates, args.cuda, name)
-    _require(job.weighted == (name == "weighted") and
+    _require(job.weighted == (name == "weighted") and job.focused == (name == "focused") and
              job.source["actor_sha256"] == sha256(act_policy.pack(actor)).hexdigest(), "Unexpected comparison job")
     return result
 
@@ -104,14 +104,15 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--repeat-v10", type=Path, metavar="PREVIOUS",
                       help="Repeat only V10 and check its campaign traces against a previous comparison.")
-    mode.add_argument("--weighted", action="store_true",
-                      help="Warm-start both V10 objectives from the same complete V10 checkpoint.")
+    for name in ("weighted", "focused"):
+        mode.add_argument("--" + name, dest="alternative", action="store_const", const=name,
+                          help=f"Compare targeted and {name} replay from one complete V10 checkpoint.")
     args = parser.parse_args()
     root, folder, run = args.isolated_simulator, args.folder.resolve(), args.run_id
     _require(folder.parent == RUNS.resolve() and not folder.exists() and 0 < run < 2**52,
              "Use a new directory directly under runs/ and a valid run ID")
     selection = store.Checkpoints(args.history).load_actor(update=args.source)
-    _require(type(selection[2]) is (act_policy.V10Policy if args.weighted else act_policy.ActionPolicy),
+    _require(type(selection[2]) is (act_policy.V10Policy if args.alternative else act_policy.ActionPolicy),
              "Wrong source policy for comparison")
     if args.repeat_v10:
         reference = args.repeat_v10 / "v10"
@@ -122,10 +123,10 @@ def main():
     actors, slots, initial = {"source": selection[2]}, {}, {}
     folder.mkdir()
     verify(root, selection[2], run)
-    other = "weighted" if args.weighted else "slow"
+    other = args.alternative or "slow"
     for name in ("v10", other):
         arm = folder / name
-        if args.weighted:
+        if args.alternative:
             actors[name], slots[name] = _warm(args, arm, selection, name)
         else:
             arm.mkdir()

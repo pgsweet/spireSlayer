@@ -462,6 +462,22 @@
                 <p>Each line spans all evaluations for this model. Rates exclude invalid games. Each metric has its own scale.</p>
               </section>
             </div>
+            <section id="ppoBlockPanel" aria-labelledby="ppoBlockTitle" hidden>
+              <h3 id="ppoBlockTitle"></h3>
+              <p id="ppoBlockNote">Each row compares training with the frozen policy at the end of the block.
+                Rates show Act 1 clears and Act 3 entries, excluding invalid games.
+                <span id="ppoRotatingNote">Rotating maps use a different set of 50 seeds in both areas at each check.</span></p>
+              <div class="generation-scroll" tabindex="0" role="region" aria-labelledby="ppoBlockTitle">
+                <table aria-labelledby="ppoBlockTitle" aria-describedby="ppoBlockNote">
+                  <thead><tr>
+                    <th scope="col">Updates</th><th scope="col" id="ppoTrainingHead">Training</th>
+                    <th scope="col" id="ppoRecurringHead">Recurring maps</th>
+                    <th scope="col" id="ppoRotatingHead">Rotating maps</th>
+                  </tr></thead>
+                  <tbody id="ppoBlocks"></tbody>
+                </table>
+              </div>
+            </section>
             <section id="ppoComparison" aria-labelledby="ppoCompareTitle" hidden>
               <div class="row ppo-toolbar">
                 <h3 id="ppoCompareTitle">Compare campaign checkpoints</h3>
@@ -913,6 +929,7 @@
                 <option value="v9">V9 · Experimental</option>
                 <option value="v10">V10 · Targeted replay</option>
                 <option value="weighted" disabled hidden>V10 · Weighted replay</option>
+                <option value="focused" disabled hidden>V10 · Focused replay</option>
               </select><i data-icon="chevron-down"></i>
             </span>
           </label>
