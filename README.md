@@ -3,12 +3,11 @@
 New to the codebase? Start with the [current handoff](notes/handoff.md)
 and [code bible](CODE_BIBLE.md).
 
-**Current results.** [V10 update 100](notes/mixed-regression.md#v10-update-100)
-cleared Act 1 on 328 of 500 development campaigns, up from 299 for mixed V8
-update 500. Act 3 entries fell from 111 to 105 and wins from four to zero.
-Keep both checkpoints. In a [matched warm-start test](notes/mixed-regression.md#v10-weighted-replay),
-Targeted replay reached the final boss 37 times versus 16 for Weighted
-replay. The latter remains experimental.
+**Current results.** The [second V10 run](notes/mixed-regression.md#v10-second-100-updates)
+cleared Act 1 on 352 of 500 development campaigns and reached Act 3 on
+119, with no wins. The [Focused replay pilot](notes/mixed-regression.md#v10-focused-replay)
+won three but reached Act 3 less often. Keep the saved update 100.
+See [overnight training](#v10-focused-replay) for the next experiment.
 
 Spire Slayer is a Python project to build an AI that can win a single-player
 run of Slay the Spire 2. It captures the game, replays local PNGs and reads HP,
@@ -264,7 +263,7 @@ defaults to **Returning · both areas** and offers **Original · Overgrowth**
 for V8 reproduction. The player history is fixed for the life of the run.
 
 **Training objective** offers standard V8 (0.0001), lower-rate V8
-(0.00003), experimental V9 (0.00006) and both V10 objectives (0.00003).
+(0.00003), experimental V9 (0.00006) and three V10 objectives (0.00003).
 Warm starts from V10 keep the V10 architecture. New runs default to standard V8.
 V9 uses the same V8 policy format in Live Play. During training it predicts longer-term
 outcomes for the action taken, carries more credit across room decisions,
@@ -355,13 +354,10 @@ Earlier PPO runs stay on disk. Restarting the dashboard never starts training.
 
 #### V10 targeted replay
 
-For the next short run from V10 update 100, open **Simulator** → **PPO V10**
-→ **Warm start**. Keep **Update 100 · Latest**, **V10 · Targeted replay**
-and **Returning · both areas**. Enter **100** updates and confirm
-**Start new run from policy**. This resets the optimizer and value estimates
-as in the paired test. Allow about 12 minutes on this PC. Reassess before
-running longer. **Continue** retains the optimizer and was not tested in
-this comparison.
+The [second short run](notes/mixed-regression.md#v10-second-100-updates)
+used **Warm start** from the first V10 update 100 with **V10 · Targeted
+replay**, **Returning · both areas** and 100 updates. **Continue** retains
+the optimizer and the original objective.
 
 To reproduce the transfer from a mixed V8 run, open **Simulator** → **PPO V8**
 → **Warm start**. Select **Update 500** under **Source checkpoint**,
@@ -402,6 +398,31 @@ reward and replay budget stay the same. The replay panel counts how often
 the alternative finished with better, worse or equal campaign fitness.
 See the [matched test](notes/mixed-regression.md#v10-weighted-replay) before
 interpreting those counts as evidence of better play.
+
+#### V10 Focused replay
+
+For the overnight experiment, open **Simulator** → **PPO V10** →
+**Warm start**. Select **Update 100 · Latest** from the second V10 run,
+**V10 · Focused replay**, **Returning · both areas** and **2,000** updates.
+Confirm **Start new run from policy**. This copies the actor and resets
+the optimizer and training heads. The estimate is about four hours on
+this PC for 80,000 campaigns, with the usual variation in campaign length.
+If interrupted, use **Continue** to keep the new learner's state.
+
+Focused replay gives the model one extra, bounded adjustment to how it
+uses visible numbers. Only verified replay pairs with different final
+fitness contribute. It keeps the same legal actions, game rules, rewards
+and replay budget. The [comparison](notes/mixed-regression.md#v10-focused-replay)
+showed fewer Act 3 entries and three wins on 500 development campaigns.
+Treat it as an experiment. Full-health healing remains frequent.
+
+For all V10 objectives, **Results every 100 updates** separates training
+from the recurring campaign and the new **Rotating maps** check. Each
+check plays 50 seeds once per starting area. The seeds change at every
+checkpoint within a run. The draw and schedule repeat across runs for
+comparison. Invalid games are counted separately. Earlier checkpoints
+without rotating data display **No result**. No evaluation result affects
+learning. Keep the reserved final maps sealed.
 
 #### Compare and restore PPO checkpoints
 

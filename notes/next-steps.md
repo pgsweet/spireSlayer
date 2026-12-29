@@ -7,12 +7,13 @@ unchanged throughout speed work.
 
 ## Before the next training run
 
-V10 targeted replay completed [100 updates](mixed-regression.md#v10-update-100).
-Keep update 100 and mixed V8 update 500 for comparison. For the next
-[Targeted replay test](../README.md#v10-targeted-replay), warm-start from V10
-update 100. The [weighted pilot](mixed-regression.md#v10-weighted-replay)
-reached fewer final bosses. Replicate on a separate schedule before
-considering it for a long run. Review behavior at 25 and the mixed campaign at 100. Check
+The [second V10 run](mixed-regression.md#v10-second-100-updates) has a
+verified recovery copy. For the [overnight experiment](../README.md#v10-focused-replay)
+use the second update 100 and Focused replay. Compare the first and last
+100-update blocks and the whole run. Track recurring and rotating assessments
+separately. Each rotating block uses different maps, so use multiple blocks
+before interpreting a trend. Watch for the Underdocks decline seen in the
+[pilot](mixed-regression.md#v10-focused-replay). Check
 the same 47 rest menus with only HP changed. A lower Heal probability at
 every HP does not establish that the model learned when to heal. Compare
 Act 3 entries and wins on the same development maps before extending the run.

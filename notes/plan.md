@@ -171,8 +171,17 @@ $env:PYTHONPATH = (Resolve-Path runs/torch-prototype).Path
 - [x] Add [V10 Weighted replay](mixed-regression.md#v10-weighted-replay), an
   opt-in objective for surprising replay outcomes, and compare both
   warm starts. Record better, worse and tied outcomes of verified replays.
-- [ ] Measure how the next 100 updates affect HP sensitivity, missed
-  finishes and survival beyond Act 1. Keep the 500 reserved maps sealed.
+- [x] Measure the [second 100 updates](mixed-regression.md#v10-second-100-updates).
+  Training wins increased from seven to sixteen. The policy still won
+  none of the 500 development campaigns.
+- [x] Test [Focused replay](mixed-regression.md#v10-focused-replay) with
+  the same eight replay targets and a capped numeric attention update.
+  The ten-update pilot traded fewer Act 3 entries for three wins.
+- [x] Display 100-update blocks and validate a separate rotating panel
+  in both areas on an isolated copy. Check failures resume from the
+  original saved policy. See [rotation](../CODE_BIBLE.md#rotating-development-maps).
+- [ ] Review overnight performance, particularly Underdocks and final
+  boss outcomes. Keep the 500 reserved maps sealed.
 
 ## Mixed recovery and V9
 

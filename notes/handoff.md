@@ -2,6 +2,24 @@
 
 ## Start here
 
+Mixed V10 run `4298676096628643` finished 100 Targeted replay updates
+from the previous run's update 100. Check the [dashboard](#check-the-dashboard)
+before acting. On the [same 500 development campaigns](mixed-regression.md#same-500-development-campaigns)
+the model cleared Act 1 in 352, entered Act 3 in 119 and won none.
+Full-HP Heal still occurred in 1,643 of 1,658 opportunities with Smith.
+
+The proposed [overnight experiment](../README.md#v10-focused-replay)
+uses **Warm start** from this latest update 100, **V10 · Focused replay**,
+**Returning · both areas** and **2,000** updates. Expect about four hours.
+The [pilot](mixed-regression.md#v10-focused-replay) won 3/500 but reached
+Act 3 less often. Preserve the starting model. Review each 100-update
+block, including rotating maps, before using any trained policy. If the
+new job already started, use **Continue** for its saved objective. No pilot
+weights were deployed. Leave the dashboard idle unless the user starts a
+job or requests one. Never interrupt an active job without direction.
+
+### First V10 run
+
 V10 targeted run `2684024890816279` completed 100 updates from mixed
 V8 update 500. Check the [dashboard](#check-the-dashboard) before acting.
 The [frozen results](mixed-regression.md#v10-update-100) improved Act 1
@@ -9,7 +27,7 @@ clears from 299 to 328 of 500, with 105 Act 3 entries and no wins.
 The policy still healed in 1,565 of 1,577 full-HP opportunities with
 Smith available. Retain both reference policies.
 
-For the next short test choose **Warm start**, **Update 100**,
+The second short test used **Warm start**, **Update 100**,
 **V10 · Targeted replay**, **Returning · both areas** and **100** updates.
 **Continue** resumes the saved objective and optimizer. In the
 [isolated comparison](mixed-regression.md#v10-weighted-replay), Targeted
@@ -112,8 +130,8 @@ Never use a single replay pool for two actor sizes. Each training job
 owns its encoder buffer. The [dashboard](../README.md#ppo-training) now reports boss visits and
 observed inventory gains separately for training and the latest full
 assessment. The totals are derived from existing snapshots, so avoid
-interpreting gain frequencies as pick rates. Offline checks passed 794
-core Python tests, 88 JavaScript tests and 12 optional PyTorch tests
+interpreting gain frequencies as pick rates. Offline checks passed 809
+core Python tests, 92 JavaScript tests and 13 optional PyTorch tests
 on both CPU and CUDA.
 
 For reported training bugs, the user wants a focused fix, a brief
@@ -126,7 +144,12 @@ saved on full updates and report measured percentage gains frequently.
   [Dashboard](http://127.0.0.1:8766/#simulator) on the PC, or the existing
   private [Tailscale route](../README.md#phone-access) on the phone. No
   live game window required. Never send live input or change the game save.
-- V10 update 100 has a verified resumable copy at
+- The second V10 run has a verified resumable copy at
+  `runs/ppo-baseline-4298676096628643-u100/`. It has 100 updates, four
+  assessments, optimizer step 13,944 and actor SHA-256
+  `411cd8eea8edd29d72f1de541f760d95f5f3528f1782f7ff7ed86f7ba3689b9b`.
+  Leave the disposable comparison and rotating assessment copies separate.
+- The first V10 update 100 has a verified resumable copy at
   `runs/ppo-baseline-2684024890816279-u100/`. It has four assessments,
   step 13,872 and actor SHA-256
   `d3c759e1a1f91f8c391bed2f33cea7c666fa5245fc9927569635b0e72c516614`.

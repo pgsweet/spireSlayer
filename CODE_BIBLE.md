@@ -1033,8 +1033,9 @@ fresh and the added projection is zero. Existing V10 weights transfer intact.
 
 [PPOTraining](src/ppo_training.py) accepts a single objective on a new
 expanded mixed job. `slow=true` selects lower-rate V8 (schema 15).
-`v10=true` selects schema 16 and `weighted=true` selects schema 17.
-All three use 0.00003, including on CUDA. The API accepts only one flag.
+`v10=true` selects schema 16, `weighted=true` selects schema 17 and
+`focused=true` selects schema 18. All four use 0.00003, including on CUDA.
+The API accepts only one flag.
 Internally, schema 17 sets both `v10` (actor and replay) and `weighted`
 (objective). Schema 16 omits the extra fields on disk.
 Schema 16 pins the replay protocol, attempts per area and credit rule.
@@ -1064,6 +1065,37 @@ precision in the embedding gradient through forward observation rounding.
 See the [loss tests](tests/test_weighted_learning.py) and
 [checkpoint tests](tests/test_weighted_checkpoint.py). The restricted
 `--weighted` comparison warms both objectives from one V10 checkpoint.
+
+Schema 18 stores `v10` and `focused`, pins `focus_step` and records the
+same outcome counts as schema 17. It uses the unweighted, health-balanced
+V10 loss. After the normal optimizer update on either backend,
+[`_focus`](src/training/ppo.py) recomputes a small CPU batch containing
+only verified, non-tied replay decisions. It takes one step on
+`gauge_query` using the signed contrast gradients with the step's
+Frobenius norm capped at 0.03. Other weights, Adam state and update
+counts are unchanged by this extra step. See the [finite difference tests](tests/test_focused_learning.py),
+[checkpoint checks](tests/test_focused_checkpoint.py) and the
+[`--focused` pilot](notes/mixed-regression.md#v10-focused-replay).
+
+#### Rotating development maps
+
+At each V10 campaign assessment, [the coordinator](src/ppo_training.py)
+also evaluates the frozen actor on a [deterministic panel](src/ppo_checkpoint.py).
+Each of the five staged groups contributes ten seeds per checkpoint starting
+at position 201. Update 2,500 ends at position 450. Both areas use identical
+seeds and draw 73001. [The worker](src/act_worker.py) keeps the existing
+verified builds and read lease open but creates separate evaluation-only
+workers. The training channels still reject independent evaluation requests.
+Never select, train or reset a policy based on the panel.
+
+The `results.generalization` assessment field contains cases keyed by
+starting area in panel order. Historical records can omit it. The assessment
+transaction binds all reports to the saved actor. A stop or failure leaves
+that same update due on resume. The API exposes a separate `generalization`
+summary list, `generalization_interval`, progress phase and evaluation
+seconds. The [rotation tests](tests/test_ppo_rotation.py) cover disjointness,
+identity and invalid cases. [Job tests](tests/test_mixed_training.py)
+verify retry before collecting another batch.
 
 The [worker pool](src/act_worker.py) reserves two of the 64 host games
 before each paired request and releases one slot only on an explicit

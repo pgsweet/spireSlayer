@@ -807,3 +807,124 @@ $game="D:\Steam\steamapps\common\Slay the Spire 2"
 $history="runs/ppo-baseline-2684024890816279-u100"
 .\.venv\Scripts\python.exe -B -u -W error -m tests.check_v10 --isolated-simulator $game --history $history --folder runs/weighted-comparison --source 100 --run-id 2176002 --updates 10 --weighted --cuda
 ```
+
+## V10 second 100 updates
+
+Targeted replay run `4298676096628643` started from update 100 of
+`2684024890816279`. Its [recovery copy](handoff.md#resume-safely) retains
+the learner, optimizer and four assessments. The 100 updates took 675.22 s
+on CUDA. Warm updates averaged 6.28 s with a median of 5.92 s.
+
+| Measurement | First run | Second run |
+| --- | ---: | ---: |
+| Training Act 1 clears / 4,000 | 2,616 | 2,645 |
+| Training Act 3 entries | 728 | 799 |
+| Training final bosses | 147 | 197 |
+| Training wins | 7 | 16 |
+| Full-HP Heal with Smith available | 1,565/1,577 | 1,643/1,658 |
+| Gold taken / offered | 32,404/53,953 | 36,758/55,466 |
+| Recurring Act 1 clears / 100 | 75 | 69 |
+| Recurring Act 3 entries | 20 | 21 |
+| Recurring wins | 1 | 1 |
+
+The second run made 1,176,993 decisions. Defend was played in 13,932
+of 93,362 decisions without a displayed attack and 1,196 of 4,265
+estimated Strike finishes. All 274 reached replay targets verified out
+of 800 assignments. They included 81 full-HP and 110 injured rests, 26
+elite fights, 31 boss fights and 26 card menus. Only 37 updates included
+both rest bands. Two attempts were replaced without scoring, one for
+unconfirmed death or revival and one for the Trial Double Down confirmation.
+The four introductory Act 1 checks cleared 44, 48, 41 and 48 out of 50.
+
+### Same 500 development campaigns
+
+| Policy | Overgrowth Act 1 | Underdocks Act 1 | Act 1 clears | Act 2 bosses | Act 3 entries | Final bosses | Wins |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Mixed V8 update 500 | 161 | 138 | 299 | 171 | 111 | 29 | 4 |
+| First V10 update 100 | 174 | 154 | 328 | 171 | 105 | 27 | 0 |
+| Second V10 update 100 | 171 | 181 | 352 | 196 | 119 | 31 | 0 |
+
+All 500 campaigns per policy were valid using draw 73001, positions
+951–1000 per staged group and both areas. The later model alone cleared
+Act 1 in 97 campaigns and the first alone in 73. For Act 3 entry the
+corresponding counts were 79 and 65. Most of the Act 1 gain came from
+Underdocks. Neither V10 policy won any of these campaigns. The recurring
+panel and the independent panel moved in different directions on Act 1.
+These are simulator results on reused development maps.
+
+## V10 focused replay
+
+The [paired test](../tests/check_v10.py) warm-started Targeted and
+Focused replay from the second update 100 using schedule 2216002.
+The reuse check repeated 16 campaigns with identical evidence. Both
+objectives matched all 40 first batch campaigns, used all 400 matching
+seed and draw slots without replacements and reloaded the saved learner.
+
+| Ten-update CUDA pilot | Targeted | Focused |
+| --- | ---: | ---: |
+| Training Act 1 clears / 400 | 269 | 271 |
+| Act 3 entries | 71 | 79 |
+| Final boss encounters | 15 | 20 |
+| Wins | 2 | 2 |
+| Verified alternatives / 80 | 28 | 25 |
+| Full-HP Heal when Smith available | 169/171 | 164/164 |
+| Defend without a displayed attack | 1,442/9,222 | 1,421/9,509 |
+| Defend on an estimated Strike finish | 113/392 | 113/400 |
+| Setup (s) | 10.63 | 10.59 |
+| First update (s) | 13.62 | 11.74 |
+| Warm median / mean (s) | 5.78 / 5.66 | 5.80 / 5.75 |
+| Elapsed (s) | 77.17 | 75.67 |
+
+In the Focused pilot, eight alternatives performed better, twelve worse
+and five tied. On 47 archived rest menus, the Focused actor predicted
+Heal at full HP 99.96% of the time. The saved policy predicted it 99.96%
+of the time too. Holding the menu fixed and lowering HP to one quarter
+still produced nearly identical predictions. The full-HP problem persists.
+A warm update cost roughly 1.6% more on average for Focused replay.
+The pilots were too short for scheduled assessments.
+
+| Frozen policy | Overgrowth Act 1 | Underdocks Act 1 | Act 1 clears | Act 3 entries | Final bosses | Wins |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Second V10 update 100 | 171 | 181 | 352 | 119 | 31 | 0 |
+| Targeted warm start | 181 | 162 | 343 | 114 | 29 | 0 |
+| Focused warm start | 177 | 147 | 324 | 95 | 24 | 3 |
+
+All 1,500 frozen campaigns were valid. The saved policy repeated its earlier
+500 records exactly. Targeted alone reached Act 3 in 67 campaigns and
+Focused alone in 48. The Focused difference was −3.8 percentage points
+with an approximate 95% interval of −8.0 to +0.4, grouping by seed across
+areas. Three victories in a single pilot cannot establish a win-rate gain.
+The biggest concern is the decline in Underdocks. Preserve the second
+update 100 and review the overnight experiment before using its weights.
+No live games, sealed final maps or training history from the pilots
+contributed to these results.
+
+Reproduce the comparison with a new directory under `runs/`.
+
+```powershell
+$env:PYTHONPATH=(Resolve-Path runs/torch-prototype).Path
+$game="D:\Steam\steamapps\common\Slay the Spire 2"
+$history="runs/ppo-baseline-4298676096628643-u100"
+.\.venv\Scripts\python.exe -B -u -W error -m tests.check_v10 --isolated-simulator $game --history $history --folder runs/focused-comparison --source 100 --run-id 2216002 --updates 10 --focused --cuda
+```
+
+### Rotating map verification
+
+An isolated copy of update 100 repeated its pending assessment. The
+original introductory and campaign records matched exactly and all 100
+rotating campaigns were valid. The policy cleared Act 1 in 69, reached
+Act 3 in 21, faced four final bosses and won none. The learner and all
+three assessments reloaded unchanged. The extra evaluation took 21.06 s
+while the regression suite was also running. This is about 3% of the
+previous 100-update wall time. The dashboard starts collecting the new
+results at the next campaign assessment and leaves old reports alone.
+
+The separate matched Act 1 benchmark passed at 65.36× with a 50× target.
+Build and verification took 5.086 s, fresh processes 37.437 s and the
+first pooled batch 4.283 s. Median warm evaluation took 0.573 s and
+median training with breeding and saves 0.849 s. Cold and reused traces
+matched, and the checkpoint reloaded. The private dashboard preview at
+2,000 updates showed 80,000 training games, up to 16,000 replay targets,
+4,000 introductory checks, 2,000 recurring campaigns and 2,000 rotating
+campaigns. Allow roughly four hours using the previous run and measured
+extra assessment cost. Actual time depends on survival and machine load.
