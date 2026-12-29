@@ -82,6 +82,18 @@ class ResetSummaryTests(TestCase):
             data = dict(area=area, host=host, mode="source", actor="abc", cases=cases)
             path.write_text(json.dumps(data))
         self.assertEqual(len(report.read_cases(folder, "source", "abc", seeds)), 2)
+        for area, host in report.THORNS_HOSTS.items():
+            path = folder / f"{area}-source.json"
+            path.write_text(json.dumps(dict(data, area=area, host=host)))
+        self.assertEqual(len(report.read_cases(folder, "source", "abc", seeds)), 2)
+        with self.assertRaisesRegex(ValueError, "Wrong panel hosts"):
+            report.read_cases(folder, "source", "abc", seeds, hosts=report.RETURNING_HOSTS)
+        path.write_text(json.dumps(data))
+        with self.assertRaisesRegex(ValueError, "Wrong panel hosts"):
+            report.read_cases(folder, "source", "abc", seeds)
+        for area, host in report.RETURNING_HOSTS.items():
+            path = folder / f"{area}-source.json"
+            path.write_text(json.dumps(dict(data, area=area, host=host)))
         for change in (dict(actor="xyz"), dict(host="old"), dict(cases=cases[:1]), dict(cases=[cases[0]] * 2)):
             path.write_text(json.dumps(data | change))
             with self.assertRaises(ValueError):

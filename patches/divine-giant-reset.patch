@@ -1,0 +1,78 @@
+Observe Waterfall Giant's health reset before a terminal Ironclad loss.
+Apply after divine-opening-defeat.patch in Underdocks only. See divine-campaign.patch for upstream copyright and MIT license.
+
+--- a/src/Sts2.NativeSim.Core/DeathProbe.cs
++++ b/src/Sts2.NativeSim.Core/DeathProbe.cs
+@@ -23,4 +23,6 @@
+     private readonly List<Action> detach = [];
+     private Exception? failure;
++    private object? resetGiant;
++    private const int GiantResetHp = 999_999_999;
+     private bool disposed;
+     private readonly bool trackSummons;
+@@ -56,4 +58,6 @@
+         if (!summoned && identity.Side == "Player" && Read(creature, "IsPlayer") is true)
+             WatchPlayerHp(creature, member);
++        if (trackSummons && !summoned && identity is { Side: "Enemy", Model: "WATERFALL_GIANT" })
++            WatchGiantHp(creature, member);
+         Hook(creature, "Died", () => Transition(creature, member, true));
+         Hook(creature, "Revived", () => Transition(creature, member, false));
+@@ -206,5 +210,31 @@
+     }
+
+-    public Result[] Finish()
++    // Thorns can trigger the Giant's native 0 -> reset HP change after
++    // Died but before the same attack kills Ironclad. There is no Revived
++    // notification. Keep the usual duplicate-death handling while playing.
++    private void WatchGiantHp(object giant, Member member)
++    {
++        var info = giant.GetType().GetEvent("CurrentHpChanged");
++        if (info?.EventHandlerType != typeof(Action<int, int>))
++            throw new InvalidOperationException("Missing Giant HP evidence");
++        void Changed(int before, int after)
++        {
++            if (disposed || failure != null) return;
++            try
++            {
++                resetGiant = before == 0 && after == GiantResetHp && member.Dead && !member.RepeatedDeath &&
++                    Read(giant, "CurrentHp") is GiantResetHp &&
++                    roster.Any(row => row.Value.Initial is { Side: "Player", Model: "IRONCLAD" } &&
++                        !row.Value.Dead && Read(row.Key, "CurrentHp") is int hp && hp > 0)
++                    ? giant : null;
++            }
++            catch (Exception ex) { failure = ex; }
++        }
++        Action<int, int> handler = Changed;
++        info.AddEventHandler(giant, handler);
++        detach.Add(() => info.RemoveEventHandler(giant, handler));
++    }
++
++    public Result[] Finish(bool giantLoss = false)
+     {
+         ObjectDisposedException.ThrowIf(disposed, this);
+@@ -212,4 +242,13 @@
+         {
+             if (failure != null) throw new InvalidOperationException(failure.Message, failure);
++            // Reconcile only this verified terminal loss. Never write to the
++            // game object or award a defeat for the transient zero HP.
++            if (giantLoss && resetGiant is { } giant && roster.Count == 2 &&
++                roster[giant] is { Dead: true, RepeatedDeath: false, Escaped: false } &&
++                Read(giant, "CurrentHp") is GiantResetHp && Read(giant, "MaxHp") is GiantResetHp &&
++                roster.Any(row => row.Value is { Dead: true, Summoned: false, Escaped: false } &&
++                    row.Value.Initial is { Side: "Player", Model: "IRONCLAD" } &&
++                    Read(row.Key, "IsPlayer") is true && Read(row.Key, "CurrentHp") is 0))
++                roster[giant].Dead = false;
+             var present = Inspect(settled: true);
+             var results = new List<Result>();
+--- a/src/Sts2.NativeSim.Core/PersistentNativeCombatEnvironment.cs
++++ b/src/Sts2.NativeSim.Core/PersistentNativeCombatEnvironment.cs
+@@ -452,5 +452,8 @@
+             {
+                 if (_probe == null) throw new InvalidOperationException("Missing combat evidence");
+-                var outcomes = _probe.Finish();
++                bool giantLoss = result.Terminated && !PlayerAlive() && action.Kind == "end_turn" &&
++                    ReflectionTools.Get(_run!, "CurrentActIndex") is 0 &&
++                    IsActEndingBoss(ReflectionTools.Get(_run!, "CurrentRoom")!);
++                var outcomes = _probe.Finish(giantLoss);
+                 if (opening != null)
+                 {

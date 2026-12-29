@@ -1,0 +1,45 @@
+Verify a native first-turn loss before a map action returns.
+Apply after divine-thorns.patch. See divine-campaign.patch for upstream copyright and MIT license.
+
+--- a/src/Sts2.NativeSim.Core/PersistentNativeCombatEnvironment.cs
++++ b/src/Sts2.NativeSim.Core/PersistentNativeCombatEnvironment.cs
+@@ -443,5 +443,5 @@
+             bool dummyOpening = action.Kind == "choose_event" && _eventId == "BATTLEWORN_DUMMY" &&
+                 _runStage == "combat" && !CombatContinues();
+-            var opening = (action.Kind == "choose_map" || dummyOpening) && _runStage == "combat" && PlayerAlive()
++            var opening = (action.Kind == "choose_map" || (dummyOpening && PlayerAlive())) && _runStage == "combat"
+                 ? _probe?.OpeningEnemies() : null;
+             Clock?.Mark(ActionClock.Stage.Settle);
+@@ -453,6 +453,11 @@
+                 if (_probe == null) throw new InvalidOperationException("Missing combat evidence");
+                 var outcomes = _probe.Finish();
+-                if (opening != null && (opening.Length == 0 || outcomes.Any(o => o.outcome != "defeated")))
+-                    throw new InvalidOperationException("Unconfirmed opening victory");
++                if (opening != null)
++                {
++                    if (opening.Length == 0 || (result.Terminated
++                            ? PlayerAlive() || !outcomes.Any(o => o.outcome == "alive")
++                            : outcomes.Any(o => o.outcome != "defeated")))
++                        throw new InvalidOperationException("Unconfirmed opening result");
++                }
+                 if (_eventId == "BATTLEWORN_DUMMY" && !result.Terminated)
+                 {
+@@ -1275,6 +1280,16 @@
+         bool openingWin = (_eventId == null || _eventId == "BATTLEWORN_DUMMY") && phase == "None" && !CombatContinues() &&
+             ReflectionTools.Get(room, "RoomType")?.ToString() is "Monster" or "Elite";
+-        if (ReflectionTools.Get(_pcs!, "TurnNumber") is not 1 || !PlayerAlive() ||
+-            !openingWin && (phase != "Play" || !CombatContinues()))
++        // A turn-start effect may kill the player during the map action.
++        // StepAsync must still settle the native loss and verify the death
++        // event and full enemy roster before this host can be reused.
++        bool alive = PlayerAlive();
++        bool openingLoss = !alive && _eventId == null && phase == "Play" &&
++            _lastActionId?.StartsWith("choose_map:", StringComparison.Ordinal) == true &&
++            (ReflectionTools.Get(room, "RoomType")?.ToString() is "Monster" or "Elite") &&
++            ReflectionTools.Get(_player!, "Creature") is { } playerCreature &&
++            ReflectionTools.Get(playerCreature, "CurrentHp") is 0 && Alive("Enemies");
++        bool playable = phase == "Play" && CombatContinues();
++        if (ReflectionTools.Get(_pcs!, "TurnNumber") is not 1 ||
++            !(alive ? openingWin || playable : openingLoss))
+             throw new InvalidOperationException($"Unconfirmed first player decision: turn {ReflectionTools.Get(_pcs!, "TurnNumber")}, " +
+                 $"phase {ReflectionTools.Get(_pcs!, "Phase")}, player alive {PlayerAlive()}, enemies alive {Alive("Enemies")}");

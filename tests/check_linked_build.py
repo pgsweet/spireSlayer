@@ -19,8 +19,12 @@ PRE_TRIAL_HOSTS = {"overgrowth": "4CD4D04303D1EBA84D9DC91B4D549C94D3D8894E13C1FD
                    "underdocks": "9D267C6540661CAF34D8ECDFCE523B2E787273A1E3A40254B8CD1E4450301DB1"}
 TRIAL_HOSTS = {"overgrowth": "7280DD3352484EB9FE724203A6F579C6F38A8BAC507FEAEA58E79FA4E77F9F21",
                "underdocks": "67A53ABAE041FF41EE2A084EA14B09AD599BEA0EEE42980820E8DFC62B925926"}
-RETURNING_PLAYER_PIN = "7B1295A05512E69ED2AD41728EEFD919E51AC1715D5DFA2B8F35BAB40A74A7A3"
-UNDERDOCKS_PIN = "E8BF3AAF88B4E54A1E96E952F2684538B90E88468D0C962675AEC0D7737B693C"
+THORNS_HOSTS = {"overgrowth": "7B1295A05512E69ED2AD41728EEFD919E51AC1715D5DFA2B8F35BAB40A74A7A3",
+                "underdocks": "E8BF3AAF88B4E54A1E96E952F2684538B90E88468D0C962675AEC0D7737B693C"}
+RETURNING_PLAYER_PIN = "3A5B4743DE7463CAD5209F3CFA6DDB5CCF473EE7EA4B1BF10065E6BBD249BBC2"
+OPENING_HOSTS = {"overgrowth": RETURNING_PLAYER_PIN,
+                 "underdocks": "28397C8007A422A5DA380E01546B6B69EC5D45B8A28078E4E33BCFD38F30BA44"}
+UNDERDOCKS_PIN = "14DB67695B9889AB3133C8E95668540494B629F6F42965097FFD9F438D89F3BE"
 RETURNING_HOSTS = {"overgrowth": RETURNING_PLAYER_PIN, "underdocks": UNDERDOCKS_PIN}
 PRE_PROFILE_CAMPAIGN = "DCF0687FDA6F8CC8433D243835313596489C4E59040E5CF8BFE70C6A727F79BE"
 PRE_GROUP_CAMPAIGN = "D0342637478CFFAABC1FF8F7A41A5907C90ABBF9CCAA517574E5CAE12A510595"
@@ -62,7 +66,7 @@ def verify_sources(directory, *, act=False, campaign=False, returning_area=None)
     if campaign:
         pins["Core/DeathProbe.cs"] = "353AD84809454B3A92A5E0D380B7442D6C3C1CF8B83753BA8922A65E546D016B"
     if returning_area == "underdocks":
-        pins["Core/DeathProbe.cs"] = "E0C74AECA20E6F9BE1206F9D5B10250EEB7375C6A0560ED813B8D2208B0D49AF"
+        pins["Core/DeathProbe.cs"] = "0D67CD4998913283A620D98220705B4E529AA1FBB3CCA8E4547DF0C4A361CA3E"
     if act:
         pins["Core/ReflectionTools.cs"] = ("82E7E66AEAB8A41F9D9F81A21380D2CC7C529CF6C7DBAD04B18E8972F2E82262"
                                            if campaign else
@@ -152,12 +156,20 @@ def build(directory, *, act=False, campaign=False, returning_area=None):
                     raise ValueError("Changed intermediate Punch Off source")
             subprocess.run(["git", "apply", ROOT / "patches/divine-reward-continuation.patch"],
                            cwd=directory, check=True)
-            for patch, prior_hosts in (("trial-confirmation", PRE_TRIAL_HOSTS), ("thorns", TRIAL_HOSTS)):
+            for patch, prior_hosts in (("trial-confirmation", PRE_TRIAL_HOSTS), ("thorns", TRIAL_HOSTS),
+                                       ("opening-defeat", THORNS_HOSTS)):
                 digest = hashlib.sha256(core.read_bytes().replace(b"\r\n", b"\n")).hexdigest().upper()
                 if digest != prior_hosts[returning_area]:
                     raise ValueError(f"Changed intermediate returning-player source before {patch}")
                 subprocess.run(["git", "apply", ROOT / "patches" / f"divine-{patch}.patch"],
                                cwd=directory, check=True)
+            if returning_area == "underdocks":
+                if (hashlib.sha256(core.read_bytes().replace(b"\r\n", b"\n")).hexdigest().upper()
+                        != OPENING_HOSTS[returning_area] or
+                        hashlib.sha256(death.read_bytes().replace(b"\r\n", b"\n")).hexdigest().upper()
+                        != "E0C74AECA20E6F9BE1206F9D5B10250EEB7375C6A0560ED813B8D2208B0D49AF"):
+                    raise ValueError("Changed intermediate Giant reset source")
+                subprocess.run(["git", "apply", ROOT / "patches/divine-giant-reset.patch"], cwd=directory, check=True)
             verify_sources(directory, act=True, campaign=True, returning_area=returning_area)
     project = "src/Sts2.NativeSim.GodotHost/Sts2.NativeSim.GodotHost.csproj"
     subprocess.run(["dotnet", "build", project, "-c", "Debug", "-m:1",

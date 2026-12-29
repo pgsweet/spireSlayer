@@ -44,6 +44,18 @@ class DashboardTests(TestCase):
             self.assertEqual(self.post(json.dumps(params), path)[0], 201)
             request.assert_called_once_with(**params, stop=False)
 
+    def test_forecast_parent_requires_explicit_warm_launch(self):
+        self.restart((Path("fake"),))
+        path = "/api/ppo-training"
+        params = dict(MIXED, update=100, run_id=5, forecast=True, warm=True, from_parent=True)
+        with patch.object(PPOTraining, "request", return_value=9) as request:
+            for change in (dict(from_update=1), dict(coverage=True), dict(forecast=False),
+                           dict(fresh=False), dict(warm=False), dict(forecast=1)):
+                self.assertEqual(self.post(json.dumps(params | change), path)[0], 400, change)
+            request.assert_not_called()
+            self.assertEqual(self.post(json.dumps(params), path)[0], 201)
+            request.assert_called_once_with(**params, stop=False)
+
     def test_explicit_new_environment_only(self):
         self.restart((Path("fake"),))
         path = "/api/ppo-training"
@@ -318,6 +330,37 @@ class MixedJobTests(TestCase):
             restored.store.load_parent(job.source)
         self.assertEqual(self.run_job(restored, updates=1), third)
         self.assertEqual(ppo.pack(self.load().state), ppo.pack(restored.state))
+
+    def test_forecast_from_previous_focused_actor_reloads_and_retains_objective(self):
+        self.enterContext(patch.object(store, "INTERVAL", 2))
+        rows = [dict(generation=2, seed=s, outcome="invalid") for s in act_worker.HOLDOUTS]
+        self.enterContext(patch.object(holdout, "compare", return_value=rows))
+
+        def rollouts(*args, pairs_per_area, pair_version, **kw):
+            return attention_rollouts(*args, **kw)
+
+        self.collect.side_effect = rollouts
+        job = self.load()
+        first = self.run_job(job, **dict(MIXED, updates=2, focused=True))
+        actor = act_policy.pack(job.state.actor)
+        second = self.run_job(job, **MIXED, warm=True, tactical=True)
+        job = self.load()
+        third = self.run_job(job, **MIXED, warm=True, forecast=True, from_parent=True)
+        self.assertEqual(act_policy.pack(self.collect.call_args.args[1]), actor)
+        self.assertEqual((job.source["run_id"], job.source["via_run_id"]), (first, second))
+        restored = self.load()
+        view = restored.view()
+        self.assertTrue(view["forecast"] and view["v10"] and not view["coverage"])
+        self.assertEqual(view["forecast_targets_per_update"], 12)
+        self.assertTrue(view["history"][0]["forecast"])
+        self.assertEqual(view["history"][0]["pairs"], counterfactual.counts([], coverage=True))
+        with self.assertRaises(ValueError):
+            restored.request(1, third, updates=1, coverage=True)
+        self.assertEqual(self.run_job(restored, updates=1), third)
+        self.assertEqual(self.collect.call_args.kwargs["pair_version"], counterfactual.COVERAGE)
+        self.assertEqual(self.collect.call_args.kwargs["pairs_per_area"], 6)
+        self.assertTrue(self.load().forecast)
+        self.assertTrue(ppo.pack(self.load().state) == ppo.pack(restored.state))
 
     def test_tactical_warm_start_from_focused_and_resume(self):
         def rollouts(*args, pairs_per_area, pair_version, **kw):

@@ -114,6 +114,25 @@ class MixedStoreTests(TestCase):
             spec = json.loads(db.execute("SELECT spec FROM learners").fetchone()[0])
             self.assertEqual(spec["area_hosts"], RETURNING_HOSTS)
 
+    def test_thorns_host_can_advance_but_cannot_collect_forecast(self):
+        with patch.object(store, "RETURNING_HOSTS", store.THORNS_HOSTS):
+            first = self.save([])
+        self.assertEqual(self.db.load()[2], [first])
+        second = self.save([first])
+        self.assertEqual(self.db.load()[2], [first, second])
+        with self.db._reader() as db:
+            markers = [json.loads(raw)["area_hosts"] for raw, in db.execute("SELECT record FROM batches ORDER BY n")]
+        self.assertEqual(markers, [store.THORNS_HOSTS, RETURNING_HOSTS])
+        settings = dict(extended=True, attention=True, context=True, combat=True, action=True,
+                        mixed=True, v10=True, area_hosts=store.THORNS_HOSTS)
+        for variant in ("focused", "tactical", "coverage"):
+            spec = json.loads(store._spec(**settings, **{variant: True}))
+            self.assertEqual(spec["area_hosts"], store.THORNS_HOSTS)
+        with self.assertRaisesRegex(ValueError, "Unknown mixed PPO host"):
+            store._spec(**settings, forecast=True)
+        settings["area_hosts"] = store.OPENING_HOSTS
+        self.assertEqual(json.loads(store._spec(**settings, forecast=True))["area_hosts"], store.OPENING_HOSTS)
+
     def test_legacy_learner_cannot_be_relabelled(self):
         row = self.save([], mixed=False)
         with self.assertRaises(ValueError):

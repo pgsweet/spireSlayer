@@ -23,6 +23,45 @@ def _renumber(frames):
 class EndingTests(TestCase):
     attempt = test_campaign.CampaignTests.attempt
 
+    def test_map_entry_death_needs_a_live_player_before_and_a_complete_terminal_roster(self):
+        frames = test_campaign.campaign(loss=0, event_fight=True)
+        event, _, end = frames[3:]
+        del frames[3:5]
+        frames[2]["observation"]["visible"]["current_hp"] = 1
+        initial = [dict(combat_id=c["combat_id"], model_id=c["model_id"]) for c in end["enemy_outcomes"]]
+        end["transition"] = dict(event["transition"], opening_enemies=initial)
+        end["observation"]["combat"].update(turn=1, phase="Play")
+        result = self.attempt(frames)
+        act = result["acts"][0]
+        self.assertEqual((result["outcome"], act["fights"], act["kills"], act["damage_bonus"]),
+                         ("death", 1, 0, 0))
+        self.assertEqual(self.calls[-1], "choose_map:3:1")
+        for issue in ("missing", "partial", "alive", "phase", "turn", "prompt", "credit", "hp", "already_dead"):
+            bad = deepcopy(frames)
+            last = bad[-1]
+            obs = last["observation"]
+            if issue == "missing":
+                del last["transition"]["opening_enemies"]
+            elif issue == "partial":
+                last["transition"]["opening_enemies"].pop()
+            elif issue == "alive":
+                obs["combat"]["creatures"][0].update(hp=1, alive=True)
+            elif issue == "phase":
+                obs["combat"]["phase"] = "Start"
+            elif issue == "turn":
+                obs["combat"]["turn"] = 2
+            elif issue == "prompt":
+                obs["outstanding_rewards"] = {"pending": True}
+            elif issue == "credit":
+                last["enemy_outcomes"][0]["outcome"] = "defeated"
+            elif issue == "hp":
+                obs["visible"]["current_hp"] = 1
+            else:
+                bad[2]["observation"]["visible"]["current_hp"] = 0
+            with self.subTest(issue=issue), self.assertRaises(ValueError):
+                self.attempt(bad)
+            self.assertNotIn("generate_room_rewards", self.calls)
+
     def test_native_fabricator_clear_preserves_living_minion_without_kill_credit(self):
         frames, i = _third_act_room()
         event = frames.pop(i)

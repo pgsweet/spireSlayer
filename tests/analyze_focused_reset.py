@@ -13,7 +13,7 @@ from src.training.storage import unique_fields
 from tests.analyze_ppo_decks import _cases
 from tests.check_focused_reset import check_draws, variants
 from tests.check_learning import _load
-from tests.check_linked_build import RETURNING_HOSTS
+from tests.check_linked_build import OPENING_HOSTS, RETURNING_HOSTS, THORNS_HOSTS
 from tests.check_v10 import panel
 
 
@@ -21,10 +21,11 @@ MODES = ("intact", "reset_adam", "warm")
 AREAS = (*act_worker.MIXED_AREAS, "all")
 
 
-def read_cases(folder, name, fingerprint, seeds):
+def read_cases(folder, name, fingerprint, seeds, *, hosts=None):
     panels = {area: json.loads((folder / f"{area}-{name}.json").read_text(), object_pairs_hook=unique_fields)
               for area in act_worker.MIXED_AREAS}
-    _require({area: data["host"] for area, data in panels.items()} == RETURNING_HOSTS, "Wrong panel hosts")
+    actual = {area: data["host"] for area, data in panels.items()}
+    _require(actual in (RETURNING_HOSTS, OPENING_HOSTS, THORNS_HOSTS) and hosts in (None, actual), "Wrong panel hosts")
     # The shared deck audit also validates map membership, draw, actor and every case.
     return {(area, case["seed"]): case for area, case in _cases(panels, name, fingerprint, seeds)
             if case["outcome"] != "invalid"}
@@ -102,8 +103,11 @@ def analyze(folder):
             first = evidence
             _require(expected[mode] == header["source"], "Unexpected reset initialization")
             fingerprints[name] = sha256(act_policy.pack(final)).hexdigest()
-    rows = {name: read_cases(folder, name, digest, seeds) for name, digest in fingerprints.items()}
-    return dict(runs=runs, updates=settings[0], backend=settings[1], **compare(rows, runs))
+    # Historical reports remain readable, but never compare different host generations.
+    hosts = {area: json.loads((folder / f"{area}-source.json").read_text(), object_pairs_hook=unique_fields)["host"]
+             for area in act_worker.MIXED_AREAS}
+    rows = {name: read_cases(folder, name, digest, seeds, hosts=hosts) for name, digest in fingerprints.items()}
+    return dict(runs=runs, updates=settings[0], backend=settings[1], hosts=hosts, **compare(rows, runs))
 
 
 def main():

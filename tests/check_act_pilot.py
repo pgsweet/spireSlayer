@@ -166,16 +166,21 @@ def play(call, model, seed, draw, *, verbose=False, limit=ACT_STEPS, network=Non
                 frame = call("run_step", dict(action_id=choice))
             except RuntimeError as exc:
                 exc.add_note(f"Act {act_index + 1}, step {i}, {kind}, action {choice}")
+                if kind == "map_choice" and "Unconfirmed first player decision" in str(exc):
+                    exc.add_note(f"Entering {legal[choice]['parameters']['point_type']} with "
+                                 f"{obs['visible']['current_hp']} HP and relics {obs['visible']['relics']}")
                 if ("combat" in obs and ("Unconfirmed combat result" in str(exc)
                                          or "Unexpected combat end" in str(exc)
-                                         or "Invalid death/revival sequence" in str(exc))):
+                                         or "Invalid death/revival sequence" in str(exc)
+                                         or "Unconfirmed death or revival" in str(exc))):
                     enemies = [(c["combat_id"], c["model_id"], c["hp"], c.get("powers"))
                                for c in obs["combat"]["creatures"] if c["side"] == "Enemy"]
                     exc.add_note(f"Enemies before action: {enemies}")
-                    if "Unexpected combat end" in str(exc):
+                    if "Unexpected combat end" in str(exc) or "Unconfirmed death or revival" in str(exc):
                         actors = [(c["model_id"], c["hp"], c.get("block"), c.get("next_move"), c.get("powers"))
                                   for c in obs["combat"]["creatures"]]
                         exc.add_note(f"Final decision roster: {actors}")
+                        exc.add_note(f"Relics: {obs['visible']['relics']}, potions: {obs['visible']['potions']}")
                 if kind == "room_reward_choice" and choice in legal and "Reward not confirmed" in str(exc):
                     params = legal[choice]["parameters"]
                     exc.add_note(f"Reward {params.get('reward_kind')} {params.get('model_id')}, "
@@ -206,7 +211,21 @@ def play(call, model, seed, draw, *, verbose=False, limit=ACT_STEPS, network=Non
             _require(campaign and "combat" in obs and isinstance(summons, list) and summons,
                      "Unexpected enemy summons")
         initial = frame["transition"].get("opening_enemies")
-        if initial is not None:
+        opening_loss = action and action["kind"] == "choose_map" and kind == "terminal"
+        if opening_loss:
+            # A first-turn effect can kill the player before the policy sees a
+            # hand. Require both sides of the HP transition and the native roster.
+            previous = frames[i - 1]["observation"]
+            combat = obs.get("combat", {})
+            _require(campaign and roster is None and previous["decision"]["kind"] == "map_choice"
+                     and action["parameters"]["point_type"] in ("Monster", "Unknown", "Elite")
+                     and _number(previous["visible"]["current_hp"]) > 0
+                     and obs["terminal"] and not legal and obs.get("outstanding_choice") is None
+                     and obs.get("outstanding_rewards") is None and isinstance(initial, list) and initial
+                     and combat.get("phase") == "Play" and _number(combat["turn"]) == 1
+                     and any(c["side"] == "Enemy" and c["alive"] for c in combat["creatures"]),
+                     "Unconfirmed opening defeat")
+        elif initial is not None:
             from_map = (action and action["kind"] == "choose_map"
                         and action["parameters"]["point_type"] in ("Monster", "Unknown", "Elite", "Boss"))
             from_dummy = (action and action["kind"] == "choose_event" and act_index == 2
@@ -323,7 +342,9 @@ def play(call, model, seed, draw, *, verbose=False, limit=ACT_STEPS, network=Non
                 won = True  # _credit below still verifies every ID, summon and final status.
             else:
                 won = None if obs.get("outstanding_choice") else _combat(view, legal, act_index=act_index)
-            if initial and obs["combat"]["phase"] in ("Start", "Play"):
+            if opening_loss:
+                _require(won is False, "Unconfirmed opening defeat")
+            elif initial and obs["combat"]["phase"] in ("Start", "Play"):
                 _check_status(obs["combat"]["creatures"])
                 _require(won is None and player["alive"] and legal
                          and not obs.get("outstanding_rewards")

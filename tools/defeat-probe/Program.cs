@@ -137,6 +137,30 @@ foreach (string error in new[] { "hp", "third", "revival", "summon", "identity",
     Reject(() => probe.Finish(), error == "identity" ? "identity" : "sequence");
     Check(!enemy.Hooked && !battle.Hooked, "invalid duplicate leaked");
 }
+#if GIANT_RESET
+// The Giant resets after lethal thorns, then its attack kills Ironclad.
+foreach (string scenario in new[] { "loss", "room", "hp", "max", "order", "ally", "other", "no player death" })
+{
+    const int reset = 999_999_999;
+    var hero = new Creature(1, "IRONCLAD", Side.Player);
+    var enemy = new Creature(2, scenario == "other" ? "OTHER" : giant);
+    var battle = new State(hero, enemy);
+    if (scenario == "ally") battle.Creatures.Add(new Creature(3, "OTHER"));
+    using var probe = new DeathProbe(battle, trackSummons: true);
+    void Lose() { hero.SetHp(0); hero.Die(); }
+    if (scenario == "order") Lose();
+    enemy.SetHp(0);
+    enemy.Die();
+    if (scenario != "max") enemy.MaxHp = reset;
+    enemy.SetHp(scenario == "hp" ? 1 : reset);
+    if (scenario != "order" && scenario != "no player death") Lose();
+    if (scenario == "loss")
+        Check(probe.Finish(true).SequenceEqual([new DeathProbe.Result(2, giant, "alive")]) &&
+              enemy.IsAlive && enemy.CurrentHp == reset, "Giant reset credited or changed");
+    else Reject(() => probe.Finish(scenario != "room"), "death");
+    Check(!hero.Hooked && !enemy.Hooked && !battle.Hooked, "Giant reset callback leaked");
+}
+#endif
 #if RECOVERY
 // A summoned Gas Bomb can die twice while Living Fog is dying in the same action.
 foreach (string scenario in new[] { "duplicate", "opening", "other fight", "ally", "hp", "third", "revival", "identity" })
@@ -301,6 +325,7 @@ sealed class Creature(uint id, string model, Side side = Side.Enemy) : MissingRe
     public bool IsPlayer => Side == Side.Player && ModelId.Entry == "IRONCLAD";
     public event Action<int,int>? CurrentHpChanged;
     public int CurrentHp { get; private set; } = 80;
+    public int MaxHp { get; set; } = 80;
     public void SetHp(int value)
     {
         var before = CurrentHp;

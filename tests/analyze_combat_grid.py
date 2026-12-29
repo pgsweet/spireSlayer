@@ -159,7 +159,7 @@ def main(argv=None):
         _require(history and args.run_id in (None, run) and args.update in (None, len(history)),
                  "Predictions require the current learner in this directory")
         row = history[-1]
-        result = predictions(state, conditioned=bool(row.get("coverage") or row.get("tactical")))
+        result = predictions(state, conditioned=bool(row.get("coverage") or row.get("forecast") or row.get("tactical")))
         print(json.dumps(dict(run=run, update=len(history), predictions=result), indent=2, allow_nan=False))
         return
     frozen = PPOActor(*Checkpoints(args.directory).load_actor(args.run_id, args.update))
