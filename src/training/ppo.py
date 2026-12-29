@@ -461,7 +461,7 @@ def rate(*, v10=False, v9=False, slow=False):
     return PILOT_RATE if slow else LEARNING_RATE
 
 
-def _focus(result, samples, contrasts, cancelled):
+def _focus(result, samples, contrasts, cancelled, *, separate_health=False):
     """Apply one bounded contrast step to V10's numeric query after ordinary PPO."""
     _check_cancel(cancelled)
     indices = np.flatnonzero(contrasts.any(axis=1))
@@ -473,6 +473,14 @@ def _focus(result, samples, contrasts, cancelled):
         batch = attention.Batch(result, [samples[i] for i in indices])
         grads = batch.backward(-contrasts[indices], np.zeros_like(batch.values), np.zeros_like(batch.outcomes))
         gradient = grads[list(result.actor.shapes()).index("gauge_query")]
+        if separate_health:
+            # Shared player and energy gradients can dominate rare HP bands.
+            # Clip the two disjoint groups separately, without a second pass.
+            rows = attention.FOE_HEALTH_GAUGES
+            norm = np.linalg.norm(gradient[rows])
+            _require(np.isfinite(norm), "Nonfinite enemy replay gradient")
+            result.actor.gauge_query[rows] -= gradient[rows] * (FOCUS_STEP / max(1., norm))
+            gradient[rows] = 0
         norm = np.linalg.norm(gradient)
         _require(np.isfinite(norm), "Nonfinite focused replay gradient")
         result.actor.gauge_query -= gradient * (FOCUS_STEP / max(1., norm))
@@ -487,13 +495,31 @@ def _turn_wins(labels):
     labels[battle, 7] = (labels[battle, 0] == 1) & (labels[battle, 9] == 0)
 
 
-def _predict_pairs(result, trajectories, cancelled):
+def _gap_loss(logits, labels):
+    """Half mean squared error of observed versus predicted differences across paired actions."""
+    # Both branches must have fight, turn win, HP loss and duration evidence.
+    # No direction is preferred. Equal outcomes teach equal predictions.
+    cols = [0, 7, 8, 9]
+    observed = labels[:, cols]
+    _require(len(observed) > 0 and len(observed) % 2 == 0 and ((0 <= observed) & (observed <= 1)).all(),
+             "Missing paired combat evidence")
+    prob = np.exp(-np.logaddexp(0, -logits[:, cols]))
+    residual = prob - observed
+    gap = residual[::2] - residual[1::2]
+    gradient = np.zeros_like(logits)
+    signed = np.empty_like(prob)
+    signed[::2], signed[1::2] = gap, -gap
+    gradient[:, cols] = signed * prob * (1 - prob) / gap.size
+    return .5 * np.mean(gap ** 2), gradient
+
+
+def _predict_pairs(result, trajectories, cancelled, *, gaps=False):
     """Fit the two observed continuations at identical inputs, outside the PPO ratio."""
     _check_cancel(cancelled)
     samples, targets = [], []
     for path in trajectories:
         pair = path.contrast
-        if pair is None:
+        if pair is None or (gaps and pair.kind != "combat_action"):
             continue
         sample = path.samples[pair.index]
         samples.extend((sample, replace(sample, action=pair.other)))
@@ -504,7 +530,8 @@ def _predict_pairs(result, trajectories, cancelled):
         labels = np.asarray(targets, dtype=float)
         _turn_wins(labels)
         batch = attention.Batch(result, samples, v9=True)
-        _, gradient = _outcome_loss(batch.outcomes, labels)
+        loss = _gap_loss if gaps else _outcome_loss
+        _, gradient = loss(batch.outcomes, labels)
         # No policy loss, value target or extra Adam step for the replay branch.
         grads = batch.backward(np.zeros_like(batch.probs), np.zeros_like(batch.values), gradient)
         norm = sqrt(sum((g * g).sum() for g in grads))
@@ -517,7 +544,7 @@ def _predict_pairs(result, trajectories, cancelled):
 
 
 def update(state, trajectories, seed, cancelled, *, extended=False, relic_bonus=False, backend="numpy",
-           v9=False, slow=False, weighted=False, focused=False, tactical=False, experiment=None):
+           v9=False, slow=False, weighted=False, focused=False, tactical=False, coverage=False, experiment=None):
     """Learn from complete, independently terminated on-policy episodes on a private copy."""
     _check_cancel(cancelled)
     _require(type(extended) is bool and type(relic_bonus) is bool, "Invalid PPO credit settings")
@@ -534,6 +561,8 @@ def update(state, trajectories, seed, cancelled, *, extended=False, relic_bonus=
              "Focused replay requires its own V10 objective")
     _require(type(tactical) is bool and (not tactical or (v10 and not weighted and not focused)),
              "Tactical replay requires its own V10 objective")
+    _require(type(coverage) is bool and (not coverage or (v10 and not weighted and not focused and not tactical)),
+             "Coverage replay requires its own V10 objective")
     _require(not v10 or (extended and not relic_bonus and not v9 and experiment is None),
              "V10 requires its own expanded outcome-only objective")
     _require(type(slow) is bool and (not slow or (type(state.actor) is act.ActionPolicy
@@ -541,7 +570,8 @@ def update(state, trajectories, seed, cancelled, *, extended=False, relic_bonus=
              "Lower-rate V8 requires its own expanded outcome-only objective")
     learning_rate = rate(v10=v10, v9=v9, slow=slow or experiment in ("rate", "prompts"))
     paired = v10 or experiment in ("branches", "prompts")
-    condition = v9 or tactical or experiment == "outcomes"
+    paired_targets = tactical or coverage
+    condition = v9 or paired_targets or experiment == "outcomes"
     _require(backend in ("numpy", "torch-cpu", "cuda"), "Unknown PPO backend")
     if backend != "numpy":
         _require(state.turn is not None, "Torch requires V8 turn predictions")
@@ -566,10 +596,10 @@ def update(state, trajectories, seed, cancelled, *, extended=False, relic_bonus=
                      and len(path) == len(path.rewards) > 0, "Stale PPO replay")
             _require(path.contrast is None or paired and (path.contrast.details is not None) == (v10 or experiment == "prompts"),
                      "Unexpected intervention in PPO replay")
-            _require(not (focused or tactical) or path.contrast is None or not path.failed_alternative,
+            _require(not (focused or paired_targets) or path.contrast is None or not path.failed_alternative,
                      "Unverified focused replay contrast")
             if path.contrast is not None:
-                _require((path.contrast.other_outcomes is not None) == tactical,
+                _require((path.contrast.other_outcomes is not None) == paired_targets,
                          "Missing or unexpected alternative outcomes")
             samples.extend(path.samples)
             advantages.extend(_advantages(path, [s.value for s in path.samples],
@@ -588,7 +618,7 @@ def update(state, trajectories, seed, cancelled, *, extended=False, relic_bonus=
 
     if larger:
         _require(len(labels) == len(samples), "Missing PPO outcomes")
-        if tactical:
+        if paired_targets:
             # Validate the alternative with the same checks as the control, then
             # keep it out of the on-policy sample list and minibatch statistics.
             labels.extend(path.contrast.other_outcomes for path in trajectories if path.contrast is not None)
@@ -614,7 +644,7 @@ def update(state, trajectories, seed, cancelled, *, extended=False, relic_bonus=
                      and ((immediate == -1) | ((immediate >= 0) & (immediate <= 1))).all()
                      and ((immediate == -1) == (immediate[:, :1] == -1)).all()
                      and (immediate[:, 2] <= labels[:, 7]).all(), "Invalid action outcomes")
-        if tactical:
+        if paired_targets:
             labels = labels[:len(samples)]
             _turn_wins(labels)
     adv = np.asarray(advantages)
@@ -625,16 +655,20 @@ def update(state, trajectories, seed, cancelled, *, extended=False, relic_bonus=
     contrasts = (counterfactual.coefficients(trajectories, REWARD_SCALE, balance=v10, weighted=weighted)
                  if paired else None)
     result = deepcopy(state)
+
+    def refine(learned):
+        if focused or paired_targets:
+            _focus(learned, samples, contrasts, cancelled, separate_health=coverage)
+        if paired_targets:
+            _predict_pairs(learned, trajectories, cancelled, gaps=coverage)
+
     if backend != "numpy":
         from . import ppo_torch
         result, report = ppo_torch.learn(result, samples, adv, targets, labels, rng, cancelled,
                                          device="cpu" if backend == "torch-cpu" else "cuda", v9=v9,
                                          learning_rate=learning_rate, condition=condition,
                                          contrasts=contrasts, weighted=weighted)
-        if focused or tactical:
-            _focus(result, samples, contrasts, cancelled)
-        if tactical:
-            _predict_pairs(result, trajectories, cancelled)
+        refine(result)
         return result, report
     totals = np.zeros(4)
     auxiliary = 0.0
@@ -677,10 +711,7 @@ def update(state, trajectories, seed, cancelled, *, extended=False, relic_bonus=
             break
     _check_cancel(cancelled)
     result.validate()
-    if focused or tactical:
-        _focus(result, samples, contrasts, cancelled)
-    if tactical:
-        _predict_pairs(result, trajectories, cancelled)
+    refine(result)
     report = dict(zip(("policy_loss", "value_loss", "entropy", "kl"), map(float, totals / seen), strict=True))
     if larger:
         report["outcome_loss"] = float(auxiliary / seen)

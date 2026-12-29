@@ -62,7 +62,8 @@ class TorchParityTests(unittest.TestCase):
         for weight in (self.state.critic, self.state.turn):
             weight[:] = rng.normal(0, 0.1, weight.shape)
 
-    def check_update(self, mode, multiple=False, v9=False, experiment=None, weighted=False, focused=False, tactical=False):
+    def check_update(self, mode, multiple=False, v9=False, experiment=None, weighted=False, focused=False, tactical=False,
+                     coverage=False):
         state = self.state
         path = _episode(state, mode)
         if isinstance(state.actor, act.V10Policy) and mode != "combat":
@@ -70,7 +71,12 @@ class TorchParityTests(unittest.TestCase):
             other, = (int(i) for i in np.flatnonzero(site.mask) if i != site.action)
             path.contrast = cf.Contrast(len(path) - 1, other, 100, "rest_choice", "b"*64,
                                         dict(hp=150, maximum=150),
-                                        tuple(path.outcomes[-1]) if tactical else None)
+                                        tuple(path.outcomes[-1]) if tactical or coverage else None)
+        if coverage and mode != "menu":
+            sample = path.samples[0]
+            other = next(int(i) for i in np.flatnonzero(sample.mask) if i != sample.action)
+            alternative = (*path.outcomes[0][:8], .1, 0, *path.outcomes[0][10:])
+            path.contrast = cf.Contrast(0, other, 300, "combat_action", "a"*64, {}, alternative)
         if experiment in ("branches", "prompts"):
             sample = path.samples[0]
             other = next(int(i) for i in np.flatnonzero(sample.mask) if i != sample.action)
@@ -83,7 +89,8 @@ class TorchParityTests(unittest.TestCase):
                 paths.append(_episode(state, "combat"))
         original = ppo.pack(state)
         args = (state, paths, [133, 2], Event())
-        settings = dict(extended=True, v9=v9, experiment=experiment, weighted=weighted, focused=focused, tactical=tactical)
+        settings = dict(extended=True, v9=v9, experiment=experiment, weighted=weighted,
+                        focused=focused, tactical=tactical, coverage=coverage)
         expected, metrics = ppo.update(*args, **settings)
         if multiple:
             self.assertGreater(metrics["decisions"], ppo.MINIBATCH)
@@ -130,6 +137,12 @@ class TorchParityTests(unittest.TestCase):
         self.state = ppo.upgrade_v10(self.state)
         self.check_update("mixed", multiple=True, focused=True)
         self.check_update("combat", focused=True)
+
+    def test_coverage_action_differences_and_separate_hp_clipping(self):
+        self.state = ppo.upgrade_v10(self.state)
+        self.check_update("mixed", multiple=True, coverage=True)
+        self.check_update("combat", coverage=True)
+        self.check_update("menu", coverage=True)
 
     def test_tactical_turn_wins_and_pair_predictions(self):
         self.state = ppo.upgrade_v10(self.state)

@@ -76,8 +76,12 @@ ACTION_BYTES = len(act._ACTION_HEADER) + 8 * sum(map(prod, ACTION_SHAPES.values(
 # on every decision, then player block, energy, max energy and pooled foes.
 _GAUGE_EDGES = np.array([0, 1, 2, 3, 4, 6, 8, 12, 16, 20, 24, 32, 48, 64,
                          80, 96, 112, 120, 124, 126, 127, 128, 160, 192, 256, 384, 512])
-_GAUGE_NUMBERS = np.r_[linked.HEADER, linked.HEADER + 1, 8, 3, 4,
-                       _BASE + BITS + _CARD + _FOE_NUMBERS]
+_PLAYER_GAUGES = np.array([linked.HEADER, linked.HEADER + 1, 8, 3, 4])
+_GAUGE_NUMBERS = np.r_[_PLAYER_GAUGES, _BASE + BITS + _CARD + _FOE_NUMBERS]
+# The first two foe channels encode observed HP and block. Keep their
+# training-only slice tied to the existing V10 weight layout.
+FOE_HEALTH_GAUGES = slice(len(_PLAYER_GAUGES) * (len(_GAUGE_EDGES) - 1),
+                          (len(_PLAYER_GAUGES) + 2) * (len(_GAUGE_EDGES) - 1))
 _GAUGE_SCALES = np.r_[100, 100, 20, 10, 10, _FOE_DIVISOR * _FOE_SCALES]
 _HP_EDGES = _GAUGE_EDGES[_GAUGE_EDGES <= 128] / 128
 _GAUGE_WIDTH = len(_GAUGE_NUMBERS) * (len(_GAUGE_EDGES) - 1) + len(_HP_EDGES) - 1

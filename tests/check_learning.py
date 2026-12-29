@@ -185,7 +185,7 @@ def _predictions(args):
                               mse=_prediction_error(learner, paths, conditioned=mode == "outcomes"))))
 
 
-def _run(args, folder, state):
+def _run(args, folder, state, *, replay=None, update=ppo.update):
     run = args.run_id
     cancel = Event()
     start = perf_counter()
@@ -200,6 +200,8 @@ def _run(args, folder, state):
                 batches = [store.schedule(run, n, i, **options) for i in range(act_worker.PPO_RESERVES + 1)]
                 paired = {"branches": 4, "prompts": cf.PROMPTS_PER_AREA}.get(args.mode, 0)
                 version = cf.PROMPTS if args.mode == "prompts" else cf.VERSION
+                if replay is not None:
+                    paired, version = replay
                 rows = act_worker.run_rollouts(lanes, state.actor, batches[0], lambda *_: None, cancel,
                                                reserves=batches[1:], critic=state.critic,
                                                pairs_per_area=paired, pair_version=version)
@@ -217,10 +219,10 @@ def _run(args, folder, state):
                 reached = len(pairs) + sum(p.failed_alternative for p in paths)
                 collected = perf_counter()
                 extras = {}
-                if args.mode != "control":
+                if replay is None and args.mode != "control":
                     extras["experiment"] = args.mode
-                state, stats = ppo.update(state, paths, [run, n], cancel, extended=True,
-                                          backend=args.backend, **extras)
+                state, stats = update(state, paths, [run, n], cancel, extended=True,
+                                      backend=args.backend, **extras)
                 learned = perf_counter()
                 history.append({})  # Uniform mixed draws use the position only.
                 checkpoint = _save(folder, str(n), state) if n % 25 == 0 or n == args.updates else None
