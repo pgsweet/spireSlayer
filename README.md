@@ -8,7 +8,12 @@ Focused update 2,000 reached Act 3 in 237 and won 13. Tactical update
 100 reached Act 3 in 211 and won 12. Focused remains the reference for
 [Coverage replay](#v10-coverage-replay). Its [short pilot](notes/mixed-regression.md#coverage-replay-pilot)
 verified low-HP fights and more late card offers. Hold off on an
-overnight run until campaign results improve.
+overnight run until campaign results improve. The
+[reset experiments](notes/mixed-regression.md#focused-reset-comparison)
+found no clear benefit from restarting. See the
+[matched branch replays](notes/mixed-regression.md#checking-missed-finishes)
+for the missed finishes and [checkpoint comparison](notes/mixed-regression.md#intact-continuation-and-averaging)
+for the latest simulator evidence.
 
 Spire Slayer is a Python project to build an AI that can win a single-player
 run of Slay the Spire 2. It captures the game, replays local PNGs and reads HP,

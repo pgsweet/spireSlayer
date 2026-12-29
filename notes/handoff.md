@@ -23,6 +23,22 @@ were deployed. Leave the dashboard idle unless the user starts a job
 or requests one. Never interrupt an active job or live game without
 direction.
 
+The [reset comparison](mixed-regression.md#focused-reset-comparison)
+found no clear restart benefit. The [private continuation](mixed-regression.md#intact-continuation-and-averaging)
+in `runs/focused-intact-2100/continuation` is a **different store**
+with the same run ID as the Focused baseline. Never use the number alone
+to select a store. Only the active dashboard controls the user's job.
+[Replayed finishes](mixed-regression.md#checking-missed-finishes)
+confirmed 56 legal immediate Strike wins after observed Defends.
+Keep that diagnostic out of the policy and learning targets.
+Across [two development panels](mixed-regression.md#second-development-panel-and-combined-results)
+the four-actor average won 30/1,000 versus 23 for the source and 24
+for update 2,100. The difference remains uncertain. The
+[duration pilot](mixed-regression.md#duration-pilot) lost ground. Leave
+the experimental arms offline. For the saved comparison use
+`runs/focused-intact-2100` and `runs/secondary-2100`. Both sets of
+group positions 901–1000 are now development data.
+
 ### First V10 run
 
 V10 targeted run `2684024890816279` completed 100 updates from mixed

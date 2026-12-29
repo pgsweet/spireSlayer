@@ -1294,3 +1294,171 @@ $models=@("runs/ppo-baseline-1344261900747977-u2000","runs/ppo-baseline-21033520
 .\.venv\Scripts\python.exe -B -u -W error -m tests.check_turns --isolated-simulator $game --history @models --run-id 2376003 --batches 6 --folder runs/turn-repeat
 .\.venv\Scripts\python.exe -B -u -W error -m tests.check_turn_forks --isolated-simulator $game --history @models --audit runs/turn-repeat --folder runs/branches-repeat
 ```
+
+## Focused reset comparison
+
+Three six-update schedules started with the same Focused 2,000 actor
+and the same objective. Each compared the full learner, an Adam reset
+that retained predictions, and a policy-only warm start. Across 2,160
+training campaigns there were no replacements. The first 40 campaigns
+and verified alternatives matched within each schedule. The control
+kept learner state but used the same new schedule as its two peers.
+
+The development panel yielded 4,999 valid cases out of 5,000. The
+policy-only arm on schedule `2286003` reproduced the earlier
+`SPIREQ3704` failure. All ten actors are compared on the same 499 cases.
+Rows below average counts across schedules. Each area reuses the same
+250 seeds, with the single excluded case in Overgrowth.
+
+| Initialization | Act 1 clears | Act 3 entries | Final bosses | Wins | Act 3 via Overgrowth | Act 3 via Underdocks |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Source, before updates | 408 | 237 | 127 | 13 | 126 | 111 |
+| Full learner | 410.7 | 239.0 | 132.7 | 16.0 | 119.3 | 119.7 |
+| Reset Adam only | 411.0 | 235.3 | 127.7 | 14.0 | 111.0 | 124.3 |
+| Policy only | 398.3 | 234.7 | 125.0 | 15.7 | 115.7 | 119.0 |
+
+Act 3 entries for the full learner were 233, 245 and 239. The policy-only
+arm reached 232, 235 and 237. Its average difference was −0.87 percentage
+points with an approximate 95% interval of −4.01 to +2.27. The win-rate
+difference was −0.07 points (−1.33 to +1.20). Resetting Adam alone yielded
+−0.73 points for Act 3 (−3.83 to +2.36) and −0.40 for victories (−1.42 to
++0.61). These intervals average paired differences across schedules and
+group both areas by seed. They describe map uncertainty conditional on
+these schedules. Three short runs cannot establish long-term superiority.
+There is no clear evidence for restarting training to improve transfer.
+
+```powershell
+$env:PYTHONPATH=(Resolve-Path runs/torch-prototype).Path
+$game="D:\Steam\steamapps\common\Slay the Spire 2"
+.\.venv\Scripts\python.exe -B -u -W error -m tests.check_focused_reset --isolated-simulator $game --history runs/ppo-baseline-1344261900747977-u2000 --runs 2286003 2316003 2346003 --folder runs/reset-repeat --updates 6 --backend cuda
+.\.venv\Scripts\python.exe -B -u -W error -m tests.analyze_focused_reset --folder runs/reset-repeat
+```
+
+## Intact continuation and averaging
+
+[One isolated continuation](../tests/check_focused_continuation.py)
+restored the full Focused 2,000 learner, retained the run ID and trained
+to 2,100 with CUDA. All 4,000 campaigns completed without replacements.
+The reloaded learner matched the in-memory bytes. For evaluation only,
+average each actor parameter at updates 2,025, 2,050, 2,075 and 2,100
+with equal weights. The average has no optimizer, never collected
+training data and was never deployed.
+
+The full 100 updates took 1,010.5 s including 16.9 s setup and 49.6 s
+assessments. The first update took 16.38 s and warm updates averaged
+9.34 s. Other diagnostics and the regression suite shared the machine
+for part of this run. Use a separate benchmark for speed comparisons.
+
+The 2,100 actor won six of 100 recurring campaigns and six of 100
+rotating campaigns with no invalid cases. It cleared 46/50 introductory
+Act 1 maps. These checks have different maps and objectives. The
+training log counted 249 Defends on 585 strict opportunities and
+no same-cycle wins following those Defends. The synthetic single-Strike
+exact-damage probability under attack moved from 31.0% to 26.1%.
+The average gave 29.2%. The same hands with one extra enemy HP gave
+28.1%, 22.2% and 25.9%, respectively.
+
+### Development positions 951–1000
+
+All three policies finished 500/500. The source reproduced every
+campaign in the reset comparison. Each panel uses 250 maps in both
+areas and draw 73001.
+
+| Actor | Act 1 clears | Act 3 entries | Final bosses | Wins | Act 3 via Overgrowth | Act 3 via Underdocks |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Source 2,000 | 409 | 237 | 127 | 13 | 126 | 111 |
+| Continued 2,100 | 418 | 241 | 131 | 14 | 122 | 119 |
+| Four-policy average | 416 | 246 | 153 | 17 | 122 | 124 |
+
+The average reached 92 final bosses the source missed and missed 66
+the source reached. Its difference of +5.2 percentage points has an
+approximate 95% interval of +0.3 to +10.1, grouping areas by seed.
+The win difference was +0.8 points (−1.2 to +2.8). These exploratory
+intervals cover one schedule and multiple metrics on a frequently
+inspected panel. Most additional final bosses came via Underdocks
+(82 versus 60), with a smaller increase via Overgrowth (71 versus 67).
+
+```powershell
+$env:PYTHONPATH=(Resolve-Path runs/torch-prototype).Path
+$game="D:\Steam\steamapps\common\Slay the Spire 2"
+.\.venv\Scripts\python.exe -B -u -W error -m tests.check_focused_continuation --isolated-simulator $game --history runs/ppo-baseline-1344261900747977-u2000 --run-id 1344261900747977 --update 2000 --cuda --folder runs/intact-repeat
+.\.venv\Scripts\python.exe -B -u -W error -m tests.check_focused_continuation --confirm --isolated-simulator $game --history runs/intact-repeat --run-id 1344261900747977 --update 2000 --folder runs/second-repeat
+```
+
+### Second development panel and combined results
+
+The confirmation loaded the three frozen actors by digest and used
+positions 901–950 in each group. The 250 additional seeds were disjoint
+from the first panel, the 25 rotating windows, recurring checks, training
+pool and reserved final maps. Each actor completed all 500 additional
+campaigns. The average again had more wins, but the first panel's increase
+in final boss visits did not repeat.
+
+| Actor | Second Act 1 clears | Second Act 3 entries | Second final bosses | Second wins |
+| --- | ---: | ---: | ---: | ---: |
+| Source 2,000 | 412 | 222 | 125 | 10 |
+| Continued 2,100 | 404 | 232 | 120 | 10 |
+| Four-policy average | 418 | 238 | 124 | 13 |
+
+| Actor, 1,000 matched | Act 1 clears | Act 3 entries | Final bosses | Wins | Overgrowth wins | Underdocks wins |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Source 2,000 | 821 | 459 | 252 | 23 | 10 | 13 |
+| Continued 2,100 | 822 | 473 | 251 | 24 | 13 | 11 |
+| Four-policy average | 834 | 484 | 277 | 30 | 14 | 16 |
+
+Across 500 distinct seeds in two areas the average won 26 campaigns
+the original lost and lost 19 it won. The paired win difference was
++0.70 percentage points (approximate 95% interval −0.61 to +2.01).
+The Act 3 difference was +2.5 points (−1.22 to +6.22). Grouping both
+areas by seed accounts for the repeated maps. These estimates describe
+one training block. Keep the original Focused learner and test averaging
+across more blocks before deploying anything. No live play was involved.
+
+The separate matched Act 1 speed check verified cold and reused traces.
+Build and verification took 5.288 s. Fresh processes took 38.540 s,
+the first pooled batch 4.400 s and the median warm evaluation 0.660 s.
+That passes the 50× gate at 58.42×. Warm training with breeding and
+saves took a median 0.840 s. These timings apply only to the Act 1 benchmark.
+
+## Duration pilot
+
+The [test driver](../tests/check_v10_ablation.py) warmed both learners
+from Focused 2,000 on schedule `2286003` with six CUDA updates each.
+The initial learner, first 40 training outcomes and sampled branches
+matched. Only the extra numeric projection step changed. A unit contrast
+favored the faster fight when both branches won the fight, the faster
+one ended with at least as high an HP fraction and both campaign victory
+flags agreed. The comparison used randomly sampled alternatives. No
+diagnostic Strike or Defend cases were supplied to training.
+
+| Result | Coverage | With duration |
+| --- | ---: | ---: |
+| Verified pairs / attempts | 40/72 | 38/72 |
+| Combat pairs | 24 | 22 |
+| Changed turn winner | 4 | 5 |
+| Late card offers | 10 | 10 |
+| Strict Defends on 240 frozen training draws | 14/32 | 13/29 |
+| Single Strike probability at exact damage under attack | 30.5% | 21.9% |
+| Single Strike probability one HP short | 26.1% | 18.7% |
+| Act 1 clears / 500 development campaigns | 416 | 395 |
+| Act 3 entries via Overgrowth | 107 | 109 |
+| Act 3 entries via Underdocks | 122 | 113 |
+| Final bosses | 124 | 119 |
+| Campaign wins | 13 | 12 |
+
+Seven pairs qualified over six updates. Neither arm replaced a training
+case. Every reached alternative completed. All 1,500 frozen campaigns
+including the source were valid. Against Coverage, Act 1 clears fell
+4.2 percentage points (approximate paired 95% interval −8.15 to −0.25).
+The win rate fell 0.2 points (−2.08 to +1.68). One schedule with seven
+affected pairs is insufficient to estimate a lasting effect. Do not
+promote the variant. The ordinary Coverage control reproduced all 500
+cases from the prior pilot. Its largest absolute weight difference was
+9.25 × 10⁻¹² or less. Each actor was verified against its own digest.
+
+```powershell
+$env:PYTHONPATH=(Resolve-Path runs/torch-prototype).Path
+$game="D:\Steam\steamapps\common\Slay the Spire 2"
+.\.venv\Scripts\python.exe -B -u -W error -m tests.check_v10_ablation --isolated-simulator $game --history runs/ppo-baseline-1344261900747977-u2000 --update 2000 --run-id 2286003 --folder runs/duration-repeat --updates 6 --backend cuda --modes coverage coverage-duration --evaluate
+.\.venv\Scripts\python.exe -B -u -W error -m tests.check_turns --isolated-simulator $game --history runs/intact-repeat/continuation runs/duration-repeat/coverage runs/duration-repeat/coverage-duration --run-id 2376003 --batches 6 --folder runs/duration-turns-repeat
+```

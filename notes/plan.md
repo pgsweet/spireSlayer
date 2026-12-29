@@ -193,6 +193,16 @@ $env:PYTHONPATH = (Resolve-Path runs/torch-prototype).Path
   low-HP combat and late offer sampling, paired outcome differences and
   an explicitly selected, verified previous policy. Isolate Tactical training
   changes and check HP, block, intent and order on synthetic openings.
+- [x] Compare [three reset strategies](mixed-regression.md#focused-reset-comparison)
+  on matched training schedules and replay the
+  [intact continuation and four-actor average](mixed-regression.md#intact-continuation-and-averaging)
+  separately from the dashboard.
+- [x] Measure [last-energy decisions](mixed-regression.md#checking-missed-finishes)
+  and replay all legal alternatives to 56 observed Defends. Separate
+  immediate defeats, same-cycle wins and final fight HP.
+- [x] Verify the [second panel](mixed-regression.md#second-development-panel-and-combined-results)
+  on disjoint seeds and run a [duration comparison](mixed-regression.md#duration-pilot)
+  using only sampled outcome pairs. Both are offline experiments.
 - [ ] Test whether any gain on the [short pilot](mixed-regression.md#coverage-replay-pilot)
   persists across schedules, development campaigns and both areas.
   Leave final evaluation seeds sealed.

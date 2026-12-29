@@ -9,19 +9,25 @@ unchanged throughout speed work.
 
 Preserve [Focused update 2,000](mixed-regression.md#focused-replay-at-2000-updates).
 Keep [Tactical update 100](mixed-regression.md#tactical-replay-at-100-updates)
-for comparison. Its quiet-turn results hid a low-HP regression. Use
-[Coverage replay](../README.md#v10-coverage-replay) only in a short
-comparison before committing to another overnight job. Check the
-[matched pilot](mixed-regression.md#coverage-replay-pilot) first.
+for comparison. Its quiet-turn results hid a low-HP regression.
+[Three short schedules](mixed-regression.md#focused-reset-comparison)
+gave no clear advantage to a reset. Keep the full learner for the next
+controlled experiment. The [duration pilot](mixed-regression.md#duration-pilot)
+does not warrant an overnight run.
 
-The first comparison found fewer Act 3 entries via Overgrowth after
-both warm starts. Next compare an intact Focused 2,000 state with a
-policy-only reset on the same schedule in isolated stores. Keep the
-same learner objective in both arms. Repeat across schedules before
-attributing a difference to the reset. Preserve Overgrowth
-`SPIREQ3704` at draw 73001 as a reproducible test candidate with the
-six-update Focused control from schedule `2286003`. Verify the room
-transition before accepting a death without an opening decision.
+1. Compare four-policy averages with the final actor across multiple
+   nonoverlapping 100-update blocks from the same retained Focused run.
+   Fix the windows in advance. Report final boss visits and victories
+   separately for each area and each panel. Keep the final maps sealed.
+2. Use the [branch audit](mixed-regression.md#checking-missed-finishes)
+   to measure the gap between observed outcomes, predicted outcomes
+   and policy probabilities. Sample independent hands for the next
+   diagnostic, including a one-HP-short control. Keep diagnostic action
+   identities and printed damage out of learning.
+3. Preserve Overgrowth `SPIREQ3704` at draw 73001 as a reproducible
+   test candidate with the six-update Focused control from schedule
+   `2286003`. Verify the room transition before accepting a death
+   without an opening decision.
 
 Compare exact damage and one short with the same hand, intent and block.
 Report late cards per minute, final-boss pairs, fight wins, turn wins and
