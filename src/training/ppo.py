@@ -28,6 +28,7 @@ LEARNING_RATE = 0.0001
 PILOT_RATE = 0.00003
 V10_RATE = PILOT_RATE
 FOCUS_STEP = 0.03
+FORECAST_WEIGHT = 0.20
 PAIR_PREDICTION_STEP = 0.01
 # V9 uses the V8 actor unchanged. The checkpoint spec pins these training settings.
 V9_RATE = 0.00006
@@ -495,6 +496,15 @@ def _turn_wins(labels):
     labels[battle, 7] = (labels[battle, 0] == 1) & (labels[battle, 9] == 0)
 
 
+def _forecast(batch, wins):
+    """One state baseline, averaged over all legal actions of the frozen policy."""
+    owners = batch.legal[0]
+    common = batch.hidden @ batch.critic[:-1, 8] + batch.critic[-1, 8]
+    logits = common[owners] + batch.choices @ batch.turn[:, 0]
+    expected = batch.reduce(batch.old[batch.legal] * np.exp(-np.logaddexp(0., -logits)))
+    return np.where(wins == -1, 0., wins - expected)
+
+
 def _gap_loss(logits, labels):
     """Half mean squared error of observed versus predicted differences across paired actions."""
     # Both branches must have fight, turn win, HP loss and duration evidence.
@@ -544,7 +554,7 @@ def _predict_pairs(result, trajectories, cancelled, *, gaps=False):
 
 
 def update(state, trajectories, seed, cancelled, *, extended=False, relic_bonus=False, backend="numpy",
-           v9=False, slow=False, weighted=False, focused=False, tactical=False, coverage=False, experiment=None):
+           v9=False, slow=False, weighted=False, focused=False, tactical=False, coverage=False, forecast=False, experiment=None):
     """Learn from complete, independently terminated on-policy episodes on a private copy."""
     _check_cancel(cancelled)
     _require(type(extended) is bool and type(relic_bonus) is bool, "Invalid PPO credit settings")
@@ -563,6 +573,9 @@ def update(state, trajectories, seed, cancelled, *, extended=False, relic_bonus=
              "Tactical replay requires its own V10 objective")
     _require(type(coverage) is bool and (not coverage or (v10 and not weighted and not focused and not tactical)),
              "Coverage replay requires its own V10 objective")
+    _require(type(forecast) is bool and (not forecast or (v10 and not any((weighted, focused, tactical, coverage)))),
+             "Forecast requires its own V10 objective")
+    coverage = coverage or forecast
     _require(not v10 or (extended and not relic_bonus and not v9 and experiment is None),
              "V10 requires its own expanded outcome-only objective")
     _require(type(slow) is bool and (not slow or (type(state.actor) is act.ActionPolicy
@@ -667,7 +680,7 @@ def update(state, trajectories, seed, cancelled, *, extended=False, relic_bonus=
         result, report = ppo_torch.learn(result, samples, adv, targets, labels, rng, cancelled,
                                          device="cpu" if backend == "torch-cpu" else "cuda", v9=v9,
                                          learning_rate=learning_rate, condition=condition,
-                                         contrasts=contrasts, weighted=weighted)
+                                         contrasts=contrasts, weighted=weighted, forecast=forecast)
         refine(result)
         return result, report
     totals = np.zeros(4)
@@ -675,6 +688,15 @@ def update(state, trajectories, seed, cancelled, *, extended=False, relic_bonus=
     # Forward and backward finish before the next minibatch. Reuse the large
     # dense observation buffer across passes within this update only.
     workspace = np.empty((min(MINIBATCH, len(samples)), state.actor.inputs)) if larger else None
+    if forecast:
+        # Freeze before the first Adam step. Only policy advantages change,
+        # never critic targets, recorded campaign rewards or legal masks.
+        with timed("forward"):
+            for start in range(0, len(samples), MINIBATCH):
+                _check_cancel(cancelled)
+                span = slice(start, start + MINIBATCH)
+                frozen = attention.Batch(state, samples[span], workspace=workspace, v9=True)
+                adv[span] += FORECAST_WEIGHT * _forecast(frozen, labels[span, 7])
     scratch = np.empty(max(p.size for p in result.parameters()))
     seen = 0
     for _ in range(EPOCHS):

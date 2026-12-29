@@ -137,7 +137,7 @@ def _softmax(data, owner, n, *, log=False):
     return shifted - sums.log()[owner] if log else weights / sums[owner]
 
 
-def _forward(w, data, batch, *, v9=False, condition=False):
+def _forward(w, data, batch, *, v9=False, condition=False, forecast=False):
     x, owner, kinds = batch.x, batch.owner, batch.kinds
     n = len(x)
     fixed = x.detach()
@@ -190,6 +190,13 @@ def _forward(w, data, batch, *, v9=False, condition=False):
     alpha = _softmax(dots, owner, n)
     pool = _pool((keys.view(-1, a.HEADS, a.WIDTH) * alpha.unsqueeze(-1)).flatten(1), owner, n)
     choices = (keys + (h @ w.state + pool @ w.mix)[owner]).tanh()
+    if forecast:
+        # Same legal-action expectation as ppo._forecast, detached before PPO.
+        common = torch.cat((h, pool), 1) @ w.critic[:-1, 8] + w.critic[-1, 8]
+        chance = (common[owner] + choices @ w.turn[:, 0]).sigmoid()
+        expected = _pool(chance * batch.old, owner, n)
+        wins = batch.targets[:, 2 + 7]
+        return torch.where(wins == -1, 0., wins - expected)
     logits = choices @ w.score + a.HEAD_SCALE * dots.sum(1)
     if batch.contrasts is not None:
         batch.logits = logits
@@ -252,7 +259,7 @@ def _adam(weights, first, second, step, *, learning_rate):
 
 
 def learn(result, samples, advantages, targets, labels, rng, cancelled, *, device, v9, condition, learning_rate,
-          contrasts, weighted=False):
+          contrasts, weighted=False, forecast=False):
     """Keep one flat parameter vector and both Adam moments resident throughout an update."""
     if device == "cuda":
         _require(torch.cuda.is_available(), "CUDA is unavailable")
@@ -263,12 +270,27 @@ def learn(result, samples, advantages, targets, labels, rng, cancelled, *, devic
     names = [*result.actor.shapes(), "critic", "turn"]
     shapes = [p.shape for p in groups[0]]
     sizes = [p.size for p in groups[0]]
+    profile = active() and device == "cuda"
+    if forecast:
+        if profile:
+            begin, end = torch.cuda.Event(enable_timing=True), torch.cuda.Event(enable_timing=True)
+            begin.record()
+        with torch.no_grad():
+            w = SimpleNamespace(**{k: t.view(shape) for k, t, shape in
+                                   zip(names, weights.split(sizes), shapes, strict=True)})
+            for start in range(0, len(samples), ppo.MINIBATCH):
+                ppo._check_cancel(cancelled)
+                stop = min(len(samples), start + ppo.MINIBATCH)
+                batch = data.batch(np.arange(start, stop), w._embeddings)
+                delta = _forward(w, data, batch, forecast=True)
+                data.targets[start:stop, 0].add_(delta, alpha=ppo.FORECAST_WEIGHT)
+        if profile:
+            end.record()
     totals = np.zeros(5)
     seen = 0
     # CUDA kernels are asynchronous. Measure on their stream without forcing a
     # device synchronization for every operation or including cold import time.
-    profile = active() and device == "cuda"
-    for _ in range(ppo.EPOCHS):
+    for epoch_index in range(ppo.EPOCHS):
         record("passes", 1)
         order = rng.permutation(len(samples))
         epoch = weights.new_zeros(5)
@@ -303,6 +325,8 @@ def learn(result, samples, advantages, targets, labels, rng, cancelled, *, devic
         # Only synchronize on the initial policy check and at epoch boundaries.
         values = epoch.cpu().numpy()
         if profile:
+            if forecast and epoch_index == 0:
+                record("forward", begin.elapsed_time(end) / 1000)
             for i, key in enumerate(("forward", "loss", "backward", "adam")):
                 record(key, sum(t[i].elapsed_time(t[i + 1]) for t in events) / 1000)
         _require(np.isfinite(values).all(), "Invalid PPO loss")
