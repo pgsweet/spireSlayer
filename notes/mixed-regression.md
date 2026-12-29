@@ -928,3 +928,61 @@ matched, and the checkpoint reloaded. The private dashboard preview at
 4,000 introductory checks, 2,000 recurring campaigns and 2,000 rotating
 campaigns. Allow roughly four hours using the previous run and measured
 extra assessment cost. Actual time depends on survival and machine load.
+
+### Focused replay at 2,000 updates
+
+Run `1344261900747977` completed 80,000 mixed training campaigns in
+4 h 21 min 44 s. Each warm update averaged 7.43 seconds. The 321 reserve
+replacements included 228 Trial confirmations, 53 unexpected combat
+endings involving Fabricator and 35 unconfirmed first combat decisions.
+These figures describe the original simulator builds.
+
+Positions 951–1000 in each of five development groups were replayed
+in both areas at draw 73001. Seven of the 500 map and area combinations
+were invalid for at least one policy. The table keeps the same 493
+combinations throughout.
+
+| Frozen policy | Act 1 won | Act 3 reached | Final boss reached | Campaign won |
+| --- | ---: | ---: | ---: | ---: |
+| Starting update 100 | 345 | 117 | 31 | 0 |
+| 500 | 351 | 161 | 73 | 3 |
+| 1,000 | 401 | 193 | 93 | 10 |
+| 1,500 | 394 | 204 | 110 | 10 |
+| 2,000 | 402 | 231 | 123 | 13 |
+
+On all 498 valid campaigns at update 2,000, Overgrowth had 209 Act 1
+clears, 125 Act 3 entries and five wins. Underdocks had 198, 110 and
+eight respectively. Both had 249 valid trials. Keep these development
+results separate from live play and the reserved final maps.
+
+#### Deck composition at boss entry
+
+The [deck diagnostic](../tests/analyze_ppo_decks.py) uses the actual
+deck and HP recorded on boss entry. Its training window pools changing
+policies from the final 500 updates. The frozen column uses the 498 valid
+campaigns above. Denominators count visits to each boss.
+
+| Act 3 boss | Training wins | Frozen wins |
+| --- | ---: | ---: |
+| Aeonglass | 367 / 1,538 | 11 / 44 |
+| Queen | 61 / 1,553 | 1 / 38 |
+| Test Subject | 86 / 1,468 | 1 / 44 |
+
+Winners entered each boss with 12–14 more HP on average in training.
+Mean deck size differed by less than half a card between wins and losses.
+Anger appeared in about 90% of decks against each boss. Within starting
+areas and 20 HP bands, decks containing Anger won 5.2 percentage points
+less often against Queen and 4.0 points less often against Test Subject.
+The frozen panel had only one victory for each of those fights and did
+not reproduce those differences. Routes, relics, other cards, repeated
+maps and selection into a boss fight all limit the comparison. Use this
+as a reason to test alternate card choices, never as a card ranking.
+
+Run this read-only check on the verified archive and saved evaluation.
+The report checks the actor, host pair, map assignments and draw.
+Card counts include duplicates. Increases are net additions between boss
+visits and cannot identify purchase, reward or upgrade decisions.
+
+```powershell
+.\.venv\Scripts\python.exe -B -W error -m tests.analyze_ppo_decks --history runs/ppo-baseline-1344261900747977-u2000 --folder runs/v10-eval-1344261900747977-u2000 --window 500
+```

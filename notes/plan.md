@@ -180,8 +180,9 @@ $env:PYTHONPATH = (Resolve-Path runs/torch-prototype).Path
 - [x] Display 100-update blocks and validate a separate rotating panel
   in both areas on an isolated copy. Check failures resume from the
   original saved policy. See [rotation](../CODE_BIBLE.md#rotating-development-maps).
-- [ ] Review overnight performance, particularly Underdocks and final
-  boss outcomes. Keep the 500 reserved maps sealed.
+- [x] Review [2,000 Focused updates](mixed-regression.md#focused-replay-at-2000-updates)
+  and compare [decks at boss entry](mixed-regression.md#deck-composition-at-boss-entry).
+  Keep the 500 reserved maps sealed.
 
 ## Mixed recovery and V9
 
