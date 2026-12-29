@@ -904,12 +904,6 @@
         <p id="trainingSummary"></p>
         <fieldset id="ppoSettings" hidden>
           <legend>Training settings</legend>
-          <label for="ppoFrom" id="ppoFromLabel" class="row" hidden>
-            Source checkpoint
-            <span class="select small">
-              <select id="ppoFrom" aria-describedby="trainingSummary"></select><i data-icon="chevron-down"></i>
-            </span>
-          </label>
           <label for="ppoEnvironment" id="ppoEnvironmentLabel" class="row" hidden>
             Player history
             <span class="select small">
@@ -931,11 +925,18 @@
                 <option value="weighted" disabled hidden>V10 · Weighted replay</option>
                 <option value="focused" disabled hidden>V10 · Focused replay</option>
                 <option value="tactical" disabled hidden>V10 · Tactical replay</option>
+                <option value="coverage" disabled hidden>V10 · Coverage replay</option>
               </select><i data-icon="chevron-down"></i>
             </span>
           </label>
           <p id="ppoObjectiveNote" hidden></p>
           <label id="ppoV9Label" hidden><input type="checkbox" id="ppoV9" />Experimental V9 training</label>
+          <label for="ppoFrom" id="ppoFromLabel" class="row" hidden>
+            Source checkpoint
+            <span class="select small">
+              <select id="ppoFrom" aria-describedby="trainingSummary"></select><i data-icon="chevron-down"></i>
+            </span>
+          </label>
           <div id="ppoOriginalSettings">
             <label><input type="checkbox" id="ppoExtended" aria-describedby="ppoExtendedNote" />Expanded training</label>
             <p id="ppoExtendedNote">Draw 40 maps from a pool of 8,000, including up to 8 revisits to maps

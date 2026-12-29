@@ -9,7 +9,7 @@ from unittest.mock import patch
 import numpy as np
 
 from src.training import act_policy, attention, counterfactual as cf, ppo
-from tests.check_v10_ablation import _learn
+from tests.check_v10_ablation import _learn, measurements
 from tests.test_ppo_math import frames
 from tests.test_v10_policy import _samples
 
@@ -76,6 +76,16 @@ class CoverageLearningTests(TestCase):
         self.assertLessEqual(np.linalg.norm(residual[health]), ppo.FOCUS_STEP + 1.e-12)
         residual[health] = 0
         self.assertLessEqual(np.linalg.norm(residual), ppo.FOCUS_STEP + 1.e-12)
+
+    def test_measurements_separate_verified_late_cards_from_mixed_reward_menus(self):
+        fight = dict(kind="combat_action", details=dict(turn_flip=True, hp_swing=True, fight=1, other_fight=1))
+        cards = [dict(kind="room_reward_choice", details=dict(act=act)) for act in (1, 3)]
+        rows = [dict(rollout_s=8., learn_s=2., pairs=[fight, *cards], replacements=1, reached=4),
+                dict(rollout_s=4., learn_s=1., pairs=[], replacements=0, reached=0)]
+        self.assertEqual(measurements("coverage", rows), dict(attempted=24, verified=3, combat=1,
+                         replacements=1, rejected=1, first_s=10., warm_s=5., turn_flips=1, late_cards=1,
+                         late_cards_per_minute=4., hp_swings=1, fight_flips=0))
+        self.assertNotIn("late_cards", measurements("focused", rows))
 
     def test_tactical_comparisons_isolate_the_two_flags(self):
         # No extra pair step leaves one target transform for on-policy data.

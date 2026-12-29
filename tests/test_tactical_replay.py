@@ -1,6 +1,8 @@
 """A new V10 objective must not modify the previous actor or replay contract."""
 
+from contextlib import closing
 from dataclasses import replace
+from hashlib import sha256
 from types import SimpleNamespace
 from threading import Event
 from unittest import TestCase
@@ -9,7 +11,7 @@ from unittest.mock import patch
 import numpy as np
 
 from src import ppo_checkpoint as store
-from src.training import counterfactual as cf, ppo
+from src.training import act_policy, counterfactual as cf, ppo
 from tests import test_focused_learning, test_v10_checkpoint
 
 
@@ -122,6 +124,36 @@ class TacticalCheckpointTests(TestCase):
     setUp = test_v10_checkpoint.V10CheckpointTests.setUp
     save = test_v10_checkpoint.V10CheckpointTests.save
     spec = test_v10_checkpoint.V10CheckpointTests.spec
+
+    def test_coverage_binds_prediction_settings_and_validates_previous_policy_on_save(self):
+        state = ppo.upgrade_v10(self.old)
+        options = dict(v10=True, focused=True, pairs=cf.counts([], weighted=True))
+        first = self.save(state, [], **options)
+        self.save(state, [first], **options)
+        test_v10_checkpoint.V10CheckpointTests.assess(self, state)
+        parent = dict(run_id=17, update=2, actor_sha256=sha256(act_policy.pack(state.actor)).hexdigest())
+        self.save(state, [], run=18, source=parent, **options)
+        source = dict(parent, via_run_id=18, via_update=1)
+        settings = dict(v10=True, coverage=True, pairs=cf.counts([], coverage=True))
+        before = self.checkpoint.path.read_bytes()
+        for change in (dict(via_run_id=17), dict(via_update=2), dict(update=1), dict(actor_sha256="b"*64),
+                       dict(via_update=True), dict(via_run_id=19), dict(via_run_id=11)):
+            with self.assertRaises(ValueError):
+                self.save(state, [], run=19, source=source | change, **settings)
+        with self.assertRaises(ValueError):
+            self.save(state, [], run=19, source=source, **options)
+        self.assertEqual(self.checkpoint.path.read_bytes(), before)
+        row = self.save(state, [], run=19, source=source, **settings)
+        self.assertEqual(self.spec()["schema"], store.COVERAGE_SCHEMA)
+        self.assertEqual(self.checkpoint.load()[2], [row])
+        with patch.object(ppo, "PAIR_PREDICTION_STEP", .04), self.assertRaises(ValueError):
+            self.checkpoint.load()
+        with self.assertRaises(ValueError):
+            self.save(state, [row], run=19, source=source, **options)
+        with closing(self.checkpoint._connect()) as db, db:
+            db.execute("UPDATE batches SET actor=? WHERE run=17 AND n=2", (b"broken",))
+        self.assertIsNone(self.checkpoint.parent_policy(19, 1, source))
+        self.assertEqual(self.checkpoint.load()[2], [row])
 
     def test_pre_trial_focused_history_can_advance_without_rewriting_the_first_record(self):
         state = ppo.upgrade_v10(self.old)

@@ -29,6 +29,21 @@ class DashboardTests(TestCase):
     post = test_dashboard.DashboardTests.post
     request = test_dashboard.DashboardTests.request
 
+    def test_parent_only_on_explicit_coverage_warm_start(self):
+        self.restart((Path("fake"),))
+        path = "/api/ppo-training"
+        params = dict(MIXED, update=2, run_id=5, coverage=True, warm=True, from_parent=True)
+        with patch.object(PPOTraining, "request", return_value=9) as request:
+            for change in (dict(from_update=1), dict(from_parent=1), dict(from_parent=False), dict(parent_policy={}),
+                           dict(from_parent=None), dict(warm=False), dict(coverage=False), dict(fresh=False)):
+                self.assertEqual(self.post(json.dumps(params | change), path)[0], 400, change)
+            old = dict(params, focused=True)
+            del old["coverage"]
+            self.assertEqual(self.post(json.dumps(old), path)[0], 400)
+            request.assert_not_called()
+            self.assertEqual(self.post(json.dumps(params), path)[0], 201)
+            request.assert_called_once_with(**params, stop=False)
+
     def test_explicit_new_environment_only(self):
         self.restart((Path("fake"),))
         path = "/api/ppo-training"
@@ -260,6 +275,46 @@ class MixedJobTests(TestCase):
             restored.request(1, new, updates=1, focused=True)
         self.assertEqual(self.run_job(restored, updates=1), new)
         self.assertTrue(self.load().focused)
+        self.assertEqual(ppo.pack(self.load().state), ppo.pack(restored.state))
+
+    def test_coverage_from_retained_source_resumes_and_rechecks_the_active_run(self):
+        self.enterContext(patch.object(store, "INTERVAL", 2))
+        rows = [dict(generation=2, seed=s, outcome="invalid") for s in act_worker.HOLDOUTS]
+        self.enterContext(patch.object(holdout, "compare", return_value=rows))
+
+        def rollouts(*args, pairs_per_area, pair_version, **kw):
+            return attention_rollouts(*args, **kw)
+
+        self.collect.side_effect = rollouts
+        job = self.load()
+        first = self.run_job(job, **dict(MIXED, updates=2, focused=True))
+        expected = act_policy.pack(job.state.actor)
+        self.assertIsNone(job.view()["parent_policy"])
+        with self.assertRaises(ValueError):
+            job.request(2, first, **MIXED, coverage=True, warm=True, from_parent=True)
+        second = self.run_job(job, **MIXED, warm=True, tactical=True)
+        job = self.load()
+        parent = dict(run_id=first, update=2, actor_sha256=sha256(expected).hexdigest())
+        self.assertEqual(job.view()["parent_policy"], parent)
+        options = dict(MIXED, coverage=True, warm=True, from_parent=True)
+        for flags in (dict(from_parent=1), dict(from_update=2), dict(tactical=True), dict(warm=None)):
+            with self.assertRaises(ValueError):
+                job.request(1, second, **(options | flags))
+        self.assertIsNone(job.request(2, second, **options))
+        # The request is bound to the current learner, even though the actor is older.
+        third = self.run_job(job, **options)
+        self.assertEqual(act_policy.pack(self.collect.call_args.args[1]), expected)
+        self.assertEqual(self.collect.call_args.kwargs["pair_version"], counterfactual.COVERAGE)
+        self.assertEqual(self.collect.call_args.kwargs["pairs_per_area"], 6)
+        self.assertEqual(job.source, dict(parent, via_run_id=second, via_update=1))
+        restored = self.load()
+        view = restored.view()
+        self.assertTrue(view["coverage"] and view["v10"] and not view["tactical"])
+        self.assertEqual(view["coverage_targets_per_update"], 12)
+        self.assertEqual(view["history"][0]["pairs"], counterfactual.counts([], coverage=True))
+        with self.assertRaisesRegex(ValueError, "Stale"):
+            restored.store.load_parent(job.source)
+        self.assertEqual(self.run_job(restored, updates=1), third)
         self.assertEqual(ppo.pack(self.load().state), ppo.pack(restored.state))
 
     def test_tactical_warm_start_from_focused_and_resume(self):

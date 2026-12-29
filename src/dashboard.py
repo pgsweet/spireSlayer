@@ -409,7 +409,7 @@ class Handler(BaseHTTPRequestHandler):
                             if args[model] is not True:
                                 return self._error(400)
                             expected.add(model)
-                    objectives = args.keys() & {"v9", "slow", "v10", "weighted", "focused", "tactical"}
+                    objectives = args.keys() & {"v9", "slow", "v10", "weighted", "focused", "tactical", "coverage"}
                     if objectives:
                         if len(objectives) != 1 or args.get("fresh") is not True or args.get("mixed") is not True:
                             return self._error(400)
@@ -419,6 +419,11 @@ class Handler(BaseHTTPRequestHandler):
                         if args[objective] is not True and not control:
                             return self._error(400)
                         expected.add(objective)
+                    if "from_parent" in args:
+                        if (args["from_parent"] is not True or args.get("coverage") is not True
+                                or args.get("warm") is not True or "from_update" in args):
+                            return self._error(400)
+                        expected.add("from_parent")
                     if "from_update" in args:
                         if (args.get("warm") is not True or not objectives
                                 or type(args["from_update"]) is not int or args["from_update"] < 1):

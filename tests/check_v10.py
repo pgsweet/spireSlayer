@@ -88,7 +88,7 @@ def _warm(args, arm, selection, name):
     _require(child == run, "Warm request failed")
     result = _finish(job, root, arm, run, args.updates, args.cuda, name)
     _require(job.weighted == (name == "weighted") and job.focused == (name == "focused") and
-             job.tactical == (name == "tactical") and
+             job.tactical == (name == "tactical") and job.coverage == (name == "coverage") and
              job.source["actor_sha256"] == sha256(act_policy.pack(actor)).hexdigest(), "Unexpected comparison job")
     return result
 
@@ -105,9 +105,9 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--repeat-v10", type=Path, metavar="PREVIOUS",
                       help="Repeat only V10 and check its campaign traces against a previous comparison.")
-    for name in ("weighted", "focused", "tactical"):
+    for name in ("weighted", "focused", "tactical", "coverage"):
         mode.add_argument("--" + name, dest="alternative", action="store_const", const=name,
-                          help=f"Compare {'focused' if name == 'tactical' else 'targeted'} and {name} replay from one complete V10 checkpoint.")
+                          help=f"Compare {'focused' if name in ('tactical', 'coverage') else 'targeted'} and {name} replay from one complete V10 checkpoint.")
     args = parser.parse_args()
     root, folder, run = args.isolated_simulator, args.folder.resolve(), args.run_id
     _require(folder.parent == RUNS.resolve() and not folder.exists() and 0 < run < 2**52,
@@ -123,9 +123,9 @@ def main():
                      actor_sha256=sha256(act_policy.pack(selection[2])).hexdigest()), "Mismatched V10 reference")
     actors, slots, initial = {"source": selection[2]}, {}, {}
     folder.mkdir()
-    tactical = args.alternative == "tactical"
-    verify(root, selection[2], run, cf.TACTICAL if tactical else cf.V10)
-    control = "focused" if tactical else "v10"
+    protocol = {"tactical": cf.TACTICAL, "coverage": cf.COVERAGE}.get(args.alternative, cf.V10)
+    verify(root, selection[2], run, protocol)
+    control = "v10" if protocol == cf.V10 else "focused"
     other = args.alternative or "slow"
     for name in (control, other):
         arm = folder / name

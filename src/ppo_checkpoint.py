@@ -35,7 +35,8 @@ V10_SCHEMA = 16
 WEIGHTED_SCHEMA = 17
 FOCUSED_SCHEMA = 18
 TACTICAL_SCHEMA = 19
-_V10_SCHEMAS = (V10_SCHEMA, WEIGHTED_SCHEMA, FOCUSED_SCHEMA, TACTICAL_SCHEMA)
+COVERAGE_SCHEMA = 20
+_V10_SCHEMAS = (V10_SCHEMA, WEIGHTED_SCHEMA, FOCUSED_SCHEMA, TACTICAL_SCHEMA, COVERAGE_SCHEMA)
 _MIXED_SCHEMAS = (MIXED_SCHEMA, V9_SCHEMA, SLOW_SCHEMA, *_V10_SCHEMAS)
 _ACTION_POLICIES = (act_policy.ACTION_VERSION, act_policy.V10_VERSION)
 
@@ -43,12 +44,12 @@ _ACTION_POLICIES = (act_policy.ACTION_VERSION, act_policy.V10_VERSION)
 def _objective(schema):
     return dict(v9=schema == V9_SCHEMA, slow=schema == SLOW_SCHEMA,
                 v10=schema in _V10_SCHEMAS, weighted=schema == WEIGHTED_SCHEMA, focused=schema == FOCUSED_SCHEMA,
-                tactical=schema == TACTICAL_SCHEMA)
+                tactical=schema == TACTICAL_SCHEMA, coverage=schema == COVERAGE_SCHEMA)
 
 
-def _check_objective(mixed, v9, slow, v10, weighted, focused, tactical):
+def _check_objective(mixed, v9, slow, v10, weighted, focused, tactical, coverage):
     flags = (v9, slow, v10)
-    variants = (weighted, focused, tactical)
+    variants = (weighted, focused, tactical, coverage)
     _require(all(type(f) is bool for f in flags) and sum(flags) <= 1 and (mixed is True or not any(flags))
              and all(type(f) is bool for f in variants) and sum(variants) <= 1 and (not any(variants) or v10),
              "Invalid mixed PPO objective")
@@ -67,7 +68,12 @@ _EVALUATORS = {PRE_CONTEXT_CAMPAIGN: PRE_CONTEXT_ACT, **dict.fromkeys(_CONTEXT_H
 def _check_source(run, source):
     if source is not None:
         fields = {"run_id", "update", "actor_sha256"}
-        _require(isinstance(source, dict) and source.keys() in (fields, fields | {"parent_update"})
+        _require(isinstance(source, dict) and source.keys() in (
+                     fields, fields | {"parent_update"}, fields | {"via_run_id", "via_update"})
+                 and ("via_run_id" not in source or (type(source["via_run_id"]) is int
+                      and 0 < source["via_run_id"] < 2**52 and source["via_run_id"] not in (run, source["run_id"])
+                      and type(source["via_update"]) is int and 1 <= source["via_update"] <= LIMIT
+                      and type(source["update"]) is int and source["update"] % INTERVAL == 0))
                  and type(source["run_id"]) is int and 0 < source["run_id"] < 2**52 and source["run_id"] != run
                  and type(source["update"]) is int and 1 <= source["update"] <= LIMIT
                  and ("parent_update" not in source or (type(source["parent_update"]) is int
@@ -79,6 +85,19 @@ def _check_source(run, source):
 def _check_active_source(db, source, *, v10=False):
     """An empty comparison store can import a separate learner. A live store must still match."""
     active = db.execute("SELECT run,n FROM learners ORDER BY id DESC LIMIT 1").fetchone()
+    if "via_run_id" in source:
+        _require(v10 and active == (source["via_run_id"], source["via_update"]), "Stale PPO parent selection")
+        saved = json.loads(_saved_spec(db, *active))
+        recorded = saved.get("source")
+        _require(saved["schema"] in _V10_SCHEMAS and recorded and all(
+            recorded[k] == source[k] for k in ("run_id", "update", "actor_sha256")), "Stale PPO parent policy")
+        row = db.execute("SELECT actor, fingerprint FROM batches WHERE run=? AND n=? AND assessment IS NOT NULL",
+                         (source["run_id"], source["update"])).fetchone()
+        _require(row and type(row[0]) is bytes and sha256(row[0]).digest() == row[1] == bytes.fromhex(
+            source["actor_sha256"]), "Missing or changed PPO parent policy")
+        actor = act_policy.unpack(row[0])
+        _require(type(actor) is act_policy.V10Policy, "Expected a V10 parent")
+        return actor
     if active is None:
         return
     _require(active == (source["run_id"], source.get("parent_update", source["update"])), "Stale PPO warm start")
@@ -93,8 +112,8 @@ def _check_active_source(db, source, *, v10=False):
 
 def _spec(campaign=CAMPAIGN_PIN, *, extended=False, relic_bonus=False, overflow=False, attention=False,
           context=False, combat=False, action=False, mixed=False, source=None, area_hosts=None,
-          v9=False, slow=False, v10=False, weighted=False, focused=False, tactical=False):
-    _check_objective(mixed and area_hosts != PRE_RECOVERY_HOSTS, v9, slow, v10, weighted, focused, tactical)
+          v9=False, slow=False, v10=False, weighted=False, focused=False, tactical=False, coverage=False):
+    _check_objective(mixed and area_hosts != PRE_RECOVERY_HOSTS, v9, slow, v10, weighted, focused, tactical, coverage)
     spec = dict(schema=1, learning=ppo.VERSION, policy=act_policy.MENU_VERSION, build=BUILD,
                 campaign=campaign, evaluation=_EVALUATORS.get(campaign, PRE_FAST_ACT),
                 reward="campaign-progress-v1",
@@ -128,10 +147,11 @@ def _spec(campaign=CAMPAIGN_PIN, *, extended=False, relic_bonus=False, overflow=
             spec.update(schema=12 if extended else 11, learning=ppo.TURN_VERSION)
         if extended:
             spec.update(schedule=practice_maps.ACTION_VERSION, pool=act_worker.ACTION_POOL)
+    _require(coverage or not source or "via_run_id" not in source, "Previous policy requires Coverage replay")
     if mixed:
         _require(action and extended and not relic_bonus and campaign == CAMPAIGN_PIN, "Invalid mixed PPO settings")
         _require(area_hosts is None or area_hosts == RETURNING_HOSTS or
-                 (not tactical and area_hosts in (PRE_RECOVERY_HOSTS, PRE_TRIAL_HOSTS)), "Unknown mixed PPO host")
+                 (not (tactical or coverage) and area_hosts in (PRE_RECOVERY_HOSTS, PRE_TRIAL_HOSTS)), "Unknown mixed PPO host")
         # Keep the common base pin, and bind both derived builds in slot order.
         # Act 1 assessments retain their historical pin and player history.
         spec.update(schema=MIXED_SCHEMA, schedule="uniform-mixed-v1", revisits=0, window=0,
@@ -155,18 +175,23 @@ def _spec(campaign=CAMPAIGN_PIN, *, extended=False, relic_bonus=False, overflow=
                         pairs_per_area=counterfactual.TACTICAL_PER_AREA, focus_step=ppo.FOCUS_STEP,
                         credit="paired-turn-win-v1", menu_lambda=ppo.MENU_LAMBDA,
                         prediction_step=ppo.PAIR_PREDICTION_STEP)
+        elif coverage:
+            spec.update(schema=COVERAGE_SCHEMA, replay=counterfactual.COVERAGE,
+                        pairs_per_area=counterfactual.COVERAGE_PER_AREA, focus_step=ppo.FOCUS_STEP,
+                        credit="paired-combat-gaps-v1", menu_lambda=ppo.LAMBDA,
+                        prediction_step=ppo.PAIR_PREDICTION_STEP, separate_health=True)
     return _json(spec)
 
 
 def _specs(attention=False, context=False, combat=False, action=False, *, mixed=False, source=None,
-           area_hosts=None, v9=False, slow=False, v10=False, weighted=False, focused=False, tactical=False):
+           area_hosts=None, v9=False, slow=False, v10=False, weighted=False, focused=False, tactical=False, coverage=False):
     """Canonical checkpoint specs keyed by the recording host and training options."""
-    _check_objective(mixed, v9, slow, v10, weighted, focused, tactical)
+    _check_objective(mixed, v9, slow, v10, weighted, focused, tactical, coverage)
     if mixed:
         return {(CAMPAIGN_PIN, True, False, overflow):
                 _spec(extended=True, overflow=overflow, attention=attention, context=context,
                       combat=combat, action=action, mixed=True, source=source, area_hosts=area_hosts,
-                      v9=v9, slow=slow, v10=v10, weighted=weighted, focused=focused, tactical=tactical)
+                      v9=v9, slow=slow, v10=v10, weighted=weighted, focused=focused, tactical=tactical, coverage=coverage)
                 for overflow in (False, True)}
     if attention:
         hosts = _ACTION_HOSTS if action else _COMBAT_HOSTS if combat else _CONTEXT_HOSTS if context else _EVALUATORS
@@ -299,11 +324,11 @@ def _areas(rows):
 
 def summary(n, retry, cases, metrics, plan=None, *, attention=False, context=False, combat=False,
             action=False, decisions=None, baseline=None, mixed=False, source=None,
-            v9=False, slow=False, v10=False, weighted=False, focused=False, tactical=False, pairs=None):
+            v9=False, slow=False, v10=False, weighted=False, focused=False, tactical=False, coverage=False, pairs=None):
     """Results describe the frozen collector, before this update's optimizer step."""
-    _check_objective(mixed, v9, slow, v10, weighted, focused, tactical)
+    _check_objective(mixed, v9, slow, v10, weighted, focused, tactical, coverage)
     if v10:
-        counterfactual.validate_counts(pairs, weighted=weighted or focused, tactical=tactical)
+        counterfactual.validate_counts(pairs, weighted=weighted or focused, tactical=tactical, coverage=coverage)
     else:
         _require(pairs is None, "Unexpected PPO replay counts")
     steps = sum(c["steps"] for c in cases)
@@ -341,6 +366,7 @@ def summary(n, retry, cases, metrics, plan=None, *, attention=False, context=Fal
                 **(dict(weighted=True) if weighted else {}),
                 **(dict(focused=True) if focused else {}),
                 **(dict(tactical=True) if tactical else {}),
+                **(dict(coverage=True) if coverage else {}),
                 **practice_maps.summary(cases), **({"context": True} if context else {}),
                 **({"combat": True, "behavior": decisions} if combat else {}),
                 **({"action": True} if action else {}),
@@ -455,7 +481,7 @@ class Checkpoints:
 
     def save(self, run, n, state, retry, cases, metrics, *, history=None, relic_bonus=False, pickups=0,
              upgrade=False, decisions=None, baseline=None, mixed=False, source=None,
-             v9=False, slow=False, v10=False, weighted=False, focused=False, tactical=False, pairs=None):
+             v9=False, slow=False, v10=False, weighted=False, focused=False, tactical=False, coverage=False, pairs=None):
         action = isinstance(state.actor, act_policy.ActionPolicy)
         _require(isinstance(state.actor, act_policy.V10Policy) == v10, "Wrong V10 policy")
         _require(not action or state.turn is not None, "Missing PPO turn projection")
@@ -466,7 +492,7 @@ class Checkpoints:
         _require(type(upgrade) is bool and (not upgrade or (context and n > 1)), "Invalid PPO upgrade")
         _require((mixed or source is None) and not (mixed and (upgrade or relic_bonus)), "Invalid mixed PPO settings")
         _check_source(run, source)
-        objective = dict(v9=v9, slow=slow, v10=v10, weighted=weighted, focused=focused, tactical=tactical)
+        objective = dict(v9=v9, slow=slow, v10=v10, weighted=weighted, focused=focused, tactical=tactical, coverage=coverage)
         counts = validate_batch(run, n, retry, cases, history=history, context=context, combat=combat, action=action,
                                 mixed=mixed)
         extended = history is not None
@@ -554,6 +580,24 @@ class Checkpoints:
         with self._snapshot() as (_, learner):
             return learner
 
+    def load_parent(self, source):
+        """Read only the retained V10 actor named by the current learner's own provenance."""
+        _check_source(None, source)
+        _require(source and "via_run_id" in source, "Missing PPO parent selection")
+        with self._reader() as db:
+            return _check_active_source(db, source, v10=True)
+
+    def parent_policy(self, run, update, source):
+        """Detached archives and unretained warm starts have no selectable parent."""
+        if not source or source["update"] % INTERVAL:
+            return None
+        parent = {k: source[k] for k in ("run_id", "update", "actor_sha256")}
+        try:
+            self.load_parent(dict(parent, via_run_id=run, via_update=update))
+        except (ValueError, KeyError, TypeError, OSError, sqlite3.Error, OverflowError, RecursionError):
+            return None
+        return parent
+
     def load_actor(self, run_id=None, update=None):
         """Freeze one exact actor from the active run without opening the store for writing."""
         _require((run_id is None or type(run_id) is int and 0 < run_id < 2**52)
@@ -619,7 +663,7 @@ class Checkpoints:
             # learners can advance to the current hosts, never the reverse.
             hosts = (PRE_RECOVERY_HOSTS, PRE_TRIAL_HOSTS, RETURNING_HOSTS)
             formats_by_host = [None, None, current]
-            if mixed and not objective["tactical"]:
+            if mixed and not (objective["tactical"] or objective["coverage"]):
                 for i in range(0 if saved["schema"] == MIXED_SCHEMA else 1, 2):
                     formats_by_host[i] = _specs(True, True, True, True, mixed=True, source=source,
                                                 area_hosts=hosts[i], **objective)

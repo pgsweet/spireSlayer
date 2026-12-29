@@ -306,8 +306,9 @@ test("A new mixed learner defaults to V8 and only offers V10 with returning play
   const html = readFileSync(require.resolve("../src/web/index.html"), "utf8");
   const choices = html.match(/<select id="ppoObjective"[\s\S]*?<\/select>/)[0];
   assert.deepEqual([...choices.matchAll(/<option value="(.*?)"/g)].map((m) => m[1]),
-    ["v8", "slow", "v9", "v10", "weighted", "focused", "tactical"]);
+    ["v8", "slow", "v9", "v10", "weighted", "focused", "tactical", "coverage"]);
   assert.match(choices, /<option value="tactical" disabled hidden>V10 · Tactical replay<\/option>/);
+  assert.match(choices, /<option value="coverage" disabled hidden>V10 · Coverage replay<\/option>/);
   for (const original of [false, true]) {
     const { $, requests, submit } = fixture(mixedRun({ v10: true }));
     $("#newPpo").onclick();
@@ -317,6 +318,7 @@ test("A new mixed learner defaults to V8 and only offers V10 with returning play
     assert.equal($("#ppoObjective option[value=weighted]").hidden, true);
     assert.equal($("#ppoObjective option[value=focused]").hidden, true);
     assert.equal($("#ppoObjective option[value=tactical]").hidden, true);
+    assert.equal($("#ppoObjective option[value=coverage]").hidden, true);
     assert.equal($("#ppoV9Label").hidden, true);
     $("#ppoObjective").value = "v10";
     $("#ppoObjective").onchange();
@@ -345,9 +347,10 @@ test("Warm start preserves the selected V8 update and sends exactly one training
     ["weighted", "V10", "0.00003", { weighted: true }],
     ["focused", "V10", "0.00003", { focused: true }],
     ["tactical", "V10", "0.00003", { tactical: true }],
+    ["coverage", "V10", "0.00003", { coverage: true }],
   ]) {
     const run = mixedRun({ update: 2500, weighted: false, focused: false, tactical: false,
-      tactical_targets_per_update: 12, generalization_interval: 100 });
+      tactical_targets_per_update: 12, coverage: false, coverage_targets_per_update: 12, generalization_interval: 100 });
     run.history.unshift({ ...run.history[0], update: 500 });
     run.assessments.unshift({ ...run.assessments[0], update: 500 });
     const { $, requests, submit } = fixture(run);
@@ -513,10 +516,118 @@ test("Tactical replay rejects an unsupported option, stale objective or changed 
   }
 });
 
+function coverageRun(extra = {}) {
+  return mixedRun({ update: 100, v10: true, tactical: true, coverage: false, coverage_targets_per_update: 12,
+    parent_policy: { run_id: 8, update: 2000, actor_sha256: "a".repeat(64) }, ...extra });
+}
+
+test("Coverage replay previews the selected source and sends only the parent flag on explicit opt-in", async () => {
+  for (const choice of ["new", "latest", "parent"]) {
+    const { $, requests, submit } = fixture(coverageRun());
+    const warm = choice !== "new";
+    $(warm ? "#warmPpo" : "#newPpo").onclick();
+    const source = $("#ppoFrom");
+    assert.equal($("#ppoObjective").value, warm ? "tactical" : "v8");
+    if (warm) assert.deepEqual(source.children.map((item) => item.value), [100]);
+    assert.equal($("#ppoObjective option[value=coverage]").hidden, false);
+    assert.equal($("#ppoObjective option[value=coverage]").disabled, false);
+    $("#ppoObjective").value = "coverage";
+    $("#ppoObjective").onchange();
+    assert.match($("#ppoObjectiveNote").textContent, /0\.00003.*enemy HP.*card.*HP loss.*fight/i);
+    assert.match($("#trainingPreview").textContent, /4,000 training games.*up to 1,200 targeted replays/);
+    assert.equal($("#ppoFromLabel").hidden, !warm);
+    if (warm) {
+      assert.equal(Number(source.value), 100);
+      assert.deepEqual(source.children.map((item) => item.value), [100, "parent"]);
+      assert.match(source.children[1].textContent, /Previous run.*2,000/);
+      assert.match($("#trainingSummary").textContent, /update 100\./);
+    }
+    if (choice === "parent") {
+      source.value = "parent";
+      source.onchange();
+      assert.match($("#trainingSummary").textContent, /update 2,000 of run 8.*optimizer.*first save/);
+    }
+    assert.equal(requests.length, 0);
+    await submit();
+    assert.deepEqual(requests[0][2], { update: 100, run_id: 9, fresh: true, updates: 100, attention: true,
+      extended: true, relic_bonus: false, action: true, mixed: true, coverage: true,
+      ...(warm ? { warm: true } : {}), ...(choice === "parent" ? { from_parent: true } : {}) });
+  }
+});
+
+test("Coverage replay refuses unavailable or changed source policies and stale settings", async () => {
+  const parent = coverageRun().parent_policy;
+  for (const change of [{ coverage: true }, { coverage: undefined }, { coverage_targets_per_update: 10 },
+    { parent_policy: null }, { parent_policy: { ...parent, run_id: 7 } },
+    { parent_policy: { ...parent, update: 1000 } }, { parent_policy: { ...parent, actor_sha256: "b".repeat(64) } }]) {
+    const { $, simulator, requests, submit } = fixture(coverageRun());
+    $("#warmPpo").onclick();
+    $("#ppoObjective").value = "coverage";
+    $("#ppoObjective").onchange();
+    $("#ppoFrom").value = "parent";
+    $("#ppoFrom").onchange();
+    assert.equal($("#confirmTraining").disabled, false);
+    simulator.data.ppo = { ...simulator.data.ppo, ...change };
+    await submit();
+    assert.equal($("#confirmTraining").disabled, true);
+    assert.equal(requests.length, 0);
+  }
+  for (const settings of [{ parent_policy: null }, { parent_policy: { ...parent, actor_sha256: "" } },
+    { v10: false, tactical: false }, { coverage: undefined }]) {
+    const { $, requests, submit } = fixture(coverageRun(settings));
+    $("#warmPpo").onclick();
+    $("#ppoObjective").value = "coverage";
+    $("#ppoObjective").onchange();
+    assert.equal($("#ppoFrom").children.some((o) => o.value === "parent"), false);
+    $("#ppoFrom").value = "parent";
+    $("#ppoFrom").onchange();
+    await submit();
+    assert.equal(requests.length, 0);
+  }
+});
+
+test("Leaving Coverage replay requires a new selection if the prior run was chosen", async () => {
+  const { $, requests, submit } = fixture(coverageRun());
+  $("#warmPpo").onclick();
+  $("#ppoObjective").value = "coverage";
+  $("#ppoObjective").onchange();
+  $("#ppoFrom").value = "parent";
+  $("#ppoFrom").onchange();
+  assert.equal($("#confirmTraining").disabled, false);
+  $("#ppoObjective").value = "tactical";
+  $("#ppoObjective").onchange();
+  assert.equal($("#ppoFrom").children.some((o) => o.value === "parent"), false);
+  await submit();
+  assert.equal(requests.length, 0);
+  assert.equal($("#confirmTraining").disabled, true);
+  $("#ppoFrom").value = "100";
+  $("#ppoFrom").onchange();
+  await submit();
+  assert.equal(requests[0][2].tactical, true);
+  assert.equal(requests[0][2].from_parent, undefined);
+});
+
+test("Coverage warm starts default to this run and discard the previous source on Continue", async () => {
+  const { $, requests, submit } = fixture(coverageRun({ tactical: false, coverage: true }));
+  $("#warmPpo").onclick();
+  assert.equal($("#ppoObjective").value, "coverage");
+  assert.equal(Number($("#ppoFrom").value), 100);
+  assert.equal($("#ppoFrom").children.at(-1).value, "parent");
+  $("#ppoFrom").value = "parent";
+  $("#ppoFrom").onchange();
+  $("#trainingLaunch").close();
+  $("#startPpo").onclick();
+  assert.equal($("#ppoFromLabel").hidden, true);
+  assert.match($("#trainingSummary").textContent, /saved policy and optimizer at update 100/);
+  await submit();
+  assert.deepEqual(requests[0][2], { update: 100, run_id: 9, fresh: false, updates: 100,
+    extended: true, relic_bonus: false });
+});
+
 test("Continue and stop preserve the V10 and lower-rate V8 objectives without overrides", async () => {
-  for (const mode of ["slow", "v10", "weighted", "focused", "tactical"]) {
+  for (const mode of ["slow", "v10", "weighted", "focused", "tactical", "coverage"]) {
     const run = mixedRun({ v10: mode !== "slow", weighted: false, [mode]: true, learning_rate: 0.00003,
-      tactical_targets_per_update: 12, source: { update: 500 } });
+      tactical_targets_per_update: 12, coverage_targets_per_update: 12, source: { update: 500 } });
     const { $, requests, submit } = fixture(run);
     const version = mode === "slow" ? "V8" : "V10";
     assert.equal($("#ppoMode").textContent, "PPO " + version);
@@ -525,7 +636,7 @@ test("Continue and stop preserve the V10 and lower-rate V8 objectives without ov
     $("#startPpo").onclick();
     assert.equal($("#ppoObjective").value, mode);
     assert.equal($("#ppoObjective").disabled, true);
-    const budget = mode === "tactical" ? "1,200" : "800";
+    const budget = ["tactical", "coverage"].includes(mode) ? "1,200" : "800";
     assert.equal($("#trainingPreview").textContent.includes(`up to ${budget} targeted replays`), version === "V10");
     await submit();
     assert.deepEqual(requests[0][2], { update: 500, run_id: 9, fresh: false, updates: 100,
@@ -589,6 +700,24 @@ test("Tactical replay splits deck choices and identifies combat subsets in the s
   assert.deepEqual(counts, { "Rest sites": "25", "Regular fights": "75", "Elite fights": "25",
     "Boss fights": "50", "Act 1 deck choices": "50", "Act 2–3 deck choices": "25" });
   assert.match($("#ppoPairNote").textContent, /25.*full HP.*25.*Act 3.*50.*turn/i);
+});
+
+test("Coverage replay shows overlapping HP loss and fight outcomes within the selected window", () => {
+  const run = coverageRun({ tactical: false, coverage: true, update: 26 });
+  run.history = Array.from({ length: 26 }, (_, i) => ({ ...run.history[0], update: i + 1, v10: true, coverage: true,
+    pairs: { attempted: 12, reached: 11, verified: 10, rests: 1, full_hp: 1, combat: 3, elites: 1, bosses: 2,
+      act3_bosses: 1, turn_flips: 2, hp_swings: 4, fight_flips: 3, early_deck: 1, late_deck: 2,
+      better: 2, worse: 5, tied: 3 } }));
+  const { $ } = fixture(run);
+  assert.match($("#ppoConfig").textContent, /V10.*Coverage replay/);
+  assert.equal($("#ppoPairTitle").textContent, "Coverage replay");
+  assert.match($("#ppoPairNote").textContent, /104.*HP loss.*78.*fight.*overlap/i);
+  $("#ppoWindow").value = "25";
+  $("#ppoWindow").onchange();
+  assert.match($("#ppoPairNote").textContent, /25.*full HP.*25.*Act 3.*50.*turn.*100.*HP loss.*75.*fight/i);
+  const counts = Object.fromEntries($("#ppoPairStats").children.map((pair) => pair.children.map((el) => el.textContent)));
+  assert.equal(counts["Act 2–3 deck choices"], "50");
+  assert.equal(counts["Regular fights"], "75");
 });
 
 test("Mixed area breakdown pools training windows separately from valid full campaign results", () => {

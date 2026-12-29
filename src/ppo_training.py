@@ -55,7 +55,10 @@ class PPOTraining:
         self.weighted = row.get("weighted", False)
         self.focused = row.get("focused", False)
         self.tactical = row.get("tactical", False)
+        self.coverage = row.get("coverage", False)
         self.source = row.get("source")
+        self.parent_policy = (self.store.parent_policy(self.run_id, self.update, self.source)
+                              if self.v10 and self.mixed else None)
 
     @property
     def update(self):
@@ -76,6 +79,8 @@ class PPOTraining:
                     slow=self.slow, v10=self.v10, weighted=self.weighted, focused=self.focused, tactical=self.tactical,
                     learning_rate=ppo.rate(v10=self.v10, v9=self.v9, slow=self.slow),
                     replay_targets_per_update=2 * counterfactual.V10_PER_AREA,
+                    coverage=self.coverage, parent_policy=self.parent_policy,
+                    coverage_targets_per_update=2 * counterfactual.COVERAGE_PER_AREA,
                     tactical_targets_per_update=2 * counterfactual.TACTICAL_PER_AREA,
                     baseline_probe=baseline, campaign_interval=store.CAMPAIGN_INTERVAL,
                     generalization_interval=store.CAMPAIGN_INTERVAL,
@@ -109,12 +114,15 @@ class PPOTraining:
 
     def request(self, update, run_id, *, fresh=False, updates=None, stop=False, extended=None, relic_bonus=None,
                 attention=None, context=None, combat=None, action=None, mixed=None, warm=None,
-                v9=None, from_update=None, slow=None, v10=None, weighted=None, focused=None, tactical=None):
+                v9=None, from_update=None, slow=None, v10=None, weighted=None, focused=None, tactical=None,
+                coverage=None, from_parent=None):
         _require(mixed is None or (mixed is True and fresh and not stop and action is True
                                    and extended is True and relic_bonus is False),
                  "Mixed training requires a new expanded action policy without a relic bonus")
         _require(warm is None or (warm is True and mixed is True), "Warm start requires a new mixed run")
-        objectives = (slow, v10, weighted, focused, tactical)
+        _require(from_parent is None or (from_parent is True and warm is True and coverage is True
+                                         and from_update is None), "Previous policy requires a Coverage warm start")
+        objectives = (slow, v10, weighted, focused, tactical, coverage)
         selected = sum(flag is not None for flag in (v9, *objectives))
         _require(selected <= 1 and (v9 is None or (type(v9) is bool and mixed is True and (v9 or warm)))
                  and all(flag is None or (flag is True and mixed is True) for flag in objectives),
@@ -157,8 +165,10 @@ class PPOTraining:
                          "Cannot change mixed training settings on resume")
             if warm:
                 _require(self.state is not None and self.action and self.extended and (not self.mixed or selected)
-                         and (not self.v10 or v10 or weighted or focused or tactical) and self.update,
+                         and (not self.v10 or v10 or weighted or focused or tactical or coverage) and self.update,
                          "Warm start requires a compatible expanded policy")
+                if from_parent:
+                    _require(self.parent_policy is not None, "No retained previous V10 policy")
                 if from_update is not None:
                     _require(0 < from_update < update and self.history[from_update - 1].get("action")
                              and any(a["update"] == from_update for a in self.assessments),
@@ -177,7 +187,9 @@ class PPOTraining:
                 _require(new_id != self.run_id, "PPO run ID collision")
                 self.source = None
                 if warm:
-                    if from_update is None:
+                    if from_parent:
+                        self.source = dict(self.parent_policy, via_run_id=run_id, via_update=update)
+                    elif from_update is None:
                         self.source = dict(run_id=run_id, update=update,
                                            actor_sha256=sha256(act_policy.pack(self.state.actor)).hexdigest())
                     else:
@@ -188,7 +200,9 @@ class PPOTraining:
                 self.weighted = weighted is True
                 self.focused = focused is True
                 self.tactical = tactical is True
-                self.v10 = v10 is True or self.weighted or self.focused or self.tactical
+                self.coverage = coverage is True
+                self.parent_policy = None
+                self.v10 = v10 is True or self.weighted or self.focused or self.tactical or self.coverage
                 self.previous = self.run_id, self.state, self.history, self.assessments
                 self.run_id, self.state, self.history, self.assessments = new_id, None, [], []
             elif self.state is None or (updates == 0 and not self._due()):
@@ -259,7 +273,9 @@ class PPOTraining:
             # Transfer the policy once. Keep predictions, Adam moments and
             # optimizer steps tied to the environment they were learned in.
             actor = self.previous[1].actor
-            if "parent_update" in self.source:
+            if "via_run_id" in self.source:
+                actor = self.store.load_parent(self.source)
+            elif "parent_update" in self.source:
                 # Verify the earlier actor outside the request lock. The first
                 # save rechecks both the active update and the source fingerprint.
                 _, _, actor = self.store.load_actor(self.source["run_id"], self.source["update"])
@@ -291,7 +307,9 @@ class PPOTraining:
         if self.mixed:
             options["mixed"] = True
         replay = {}
-        if self.tactical:
+        if self.coverage:
+            replay = dict(pairs_per_area=counterfactual.COVERAGE_PER_AREA, pair_version=counterfactual.COVERAGE)
+        elif self.tactical:
             replay = dict(pairs_per_area=counterfactual.TACTICAL_PER_AREA, pair_version=counterfactual.TACTICAL)
         elif self.v10:
             replay = dict(pairs_per_area=counterfactual.V10_PER_AREA, pair_version=counterfactual.V10)
@@ -326,7 +344,8 @@ class PPOTraining:
             if self.extended:
                 pickups += len(trajectory.pickups if ready else ppo.relic_pickups(trajectory))
             trajectories.append(trajectory)
-        pairs = (counterfactual.counts(trajectories, weighted=self.weighted or self.focused, tactical=self.tactical)
+        pairs = (counterfactual.counts(trajectories, weighted=self.weighted or self.focused,
+                                       tactical=self.tactical, coverage=self.coverage)
                  if self.v10 else None)
         with self.runs.lock:
             self._check_stop()
@@ -337,7 +356,7 @@ class PPOTraining:
             learned, stats = ppo.update(state, trajectories, [self.run_id, n], self.cancelled,
                                         extended=self.extended, relic_bonus=self.relic_bonus, backend=backend,
                                         v9=self.v9, slow=self.slow, weighted=self.weighted,
-                                        focused=self.focused, tactical=self.tactical)
+                                        focused=self.focused, tactical=self.tactical, coverage=self.coverage)
         _require(stats["decisions"] == sum(map(len, trajectories)) and learned.step > state.step,
                  "Incomplete PPO update")
         decisions = None
@@ -352,7 +371,8 @@ class PPOTraining:
                                       upgrade=upgrading, decisions=decisions, baseline=baseline,
                                       mixed=self.mixed, source=self.source, v9=self.v9,
                                       slow=self.slow, v10=self.v10, weighted=self.weighted,
-                                      focused=self.focused, tactical=self.tactical, pairs=pairs)
+                                      focused=self.focused, tactical=self.tactical, coverage=self.coverage,
+                                      pairs=pairs)
             self.state, self.previous = learned, None
             self.history = [*self.history, row]
             self.phase = None

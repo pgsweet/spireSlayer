@@ -10,6 +10,7 @@ from unittest.mock import patch
 from src import ppo_checkpoint as store
 from src.training import act_policy, counterfactual as cf, ppo
 from src.training.act_one import _require
+from tests.analyze_combat_grid import summary
 from tests.check_divine_catalog import RUNS
 from tests.check_learning import _load, _run
 
@@ -41,6 +42,26 @@ def _learn(mode, state, paths, *args, **kwargs):
         return ppo.update(state, paths, *args, **kwargs, **{objective: True})
 
 
+def measurements(mode, rows):
+    """Time excludes pool setup, final serialization and these synthetic probes."""
+    pairs = [p for row in rows for p in row["pairs"]]
+    fights = [p["details"] for p in pairs if p["kind"] == "combat_action"]
+    seconds = [r["rollout_s"] + r["learn_s"] for r in rows]
+    late = sum(p["kind"] == "room_reward_choice" and p["details"]["act"] > 1 for p in pairs)
+    result = dict(attempted=2 * _options(mode)[0] * len(rows), verified=len(pairs), combat=len(fights),
+                  replacements=sum(r["replacements"] for r in rows),
+                  rejected=sum(r["reached"] for r in rows) - len(pairs),
+                  first_s=seconds[0], warm_s=sum(seconds[1:]) / (len(seconds) - 1))
+    # The older protocol can also intervene while gold or potions remain.
+    if mode != "focused":
+        result.update(turn_flips=sum(d["turn_flip"] for d in fights), late_cards=late,
+                      late_cards_per_minute=60 * late / sum(seconds))
+    if mode.startswith("coverage"):
+        result.update(hp_swings=sum(d["hp_swing"] for d in fights),
+                      fight_flips=sum(d["fight"] != d["other_fight"] for d in fights))
+    return result
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--isolated-simulator", type=Path, required=True)
@@ -57,8 +78,10 @@ def main():
              "Use a new directory directly under runs/ and a valid run ID")
     parent, _, actor = store.Checkpoints(args.history).load_actor(update=args.update)
     _require(type(actor) is act_policy.V10Policy and parent != args.run_id, "Expected a separate V10 learner")
+    _require(len(set(args.modes)) == len(args.modes), "Duplicate V10 comparison")
     folder.mkdir()
     initial = {}
+    report = {"source": dict(run_id=parent, update=args.update, probe=summary(actor))}
     for mode in args.modes:
         args.mode = mode
         arm = folder / mode
@@ -67,10 +90,13 @@ def main():
              update=lambda *a, **kw: _learn(mode, *a, **kw))
         with (arm / "results.jsonl").open() as log:
             start, *rows = map(json.loads, log)
-        _load(arm, str(args.updates), rows[-1]["checkpoint"])
+        frozen = _load(arm, str(args.updates), rows[-1]["checkpoint"])
         for key, value in (("source", start["source"]), ("cases", rows[0]["cases"]),
                            (_options(mode), rows[0]["pairs"])):
             _require(initial.setdefault(key, value) == value, "Mismatched first batch")
+        report[mode] = dict(measurements(mode, rows), probe=summary(frozen.actor))
+    with (folder / "comparison.json").open("x") as output:
+        json.dump(report, output, indent=2, allow_nan=False)
 
 
 if __name__ == "__main__":
