@@ -12,6 +12,7 @@ HIDDEN = 192
 HEADS, WIDTH = 4, 16
 KEY = HEADS * WIDTH
 HEAD_SCALE = HEADS ** -0.5
+_QUERY_DIVISOR = np.sqrt(WIDTH)
 VALUE = HIDDEN + KEY
 BITS = emb.WIDTH
 _COMBAT = linked.INPUTS + act._CONTEXT
@@ -28,7 +29,8 @@ _ITEM = max(_CARD, act._OPTION)
 _TOKEN = _ITEM + _FOE
 _SEGMENTS = (slice(0, linked.HEADER), slice(linked.INPUTS, _POTIONS), slice(_COMBAT, _COMBAT + 3 * BITS),
              slice(act.INPUTS, act.MENU_INPUTS))
-_BASE = sum(region.stop - region.start for region in _SEGMENTS)
+_BASE_COLS = np.concatenate([np.arange(region.start, region.stop) for region in _SEGMENTS])
+_BASE = len(_BASE_COLS)
 _GLOBAL = _BASE + BITS + _CARD + _FOE + 2 * act._OPTION
 _SPATIAL = act_map.INPUTS + act.MAX_MENU + 2
 _COMBAT_MODE, _MAP_MODE, _MENU_MODE, _SPHERE_MODE = range(4)
@@ -230,29 +232,41 @@ class Forward:
         _require(slot.size and (self.kinds >= 0).all() and not x[:, 1].any(),
                  "Unexpected attention action")
         self.cols = _COLUMNS[modes, slot]
-        self.tokens = x[owner[:, None], self.cols]
         g = self.inputs = np.zeros((len(x), _GLOBAL))
-        start = 0
-        for region in _SEGMENTS:
-            end = start + region.stop - region.start
-            g[:, start:end] = x[:, region]
-            start = end
+        # The singleton route already broadcasts one owner. Gather its columns
+        # directly and use ordinary row slices instead of repeated index arrays.
+        self.single = isinstance(expand, slice)
+        if self.single:
+            self.tokens = x[0, self.cols]
+            g[0, :_BASE] = x[0, _BASE_COLS]
+        else:
+            self.tokens = x[owner[:, None], self.cols]
+            start = 0
+            for region in _SEGMENTS:
+                end = start + region.stop - region.start
+                g[:, start:end] = x[:, region]
+                start = end
         bottles = g[:, _BASE:_BASE + BITS]
         bottles[:] = x[:, _POTIONS:_COMBAT].reshape(len(x), -1, BITS).sum(axis=1)
         bottles += x[:, act.MENU_INPUTS:act.ATTENTION_INPUTS].reshape(len(x), -1, BITS).sum(axis=1)
         c = self.combat = row_ids[_COMBAT_MODE]
         if c.size:
-            if len(c) == 1:
+            if self.single:
+                hand = x[0, _HAND_COLS][None]
+                foes = x[0, _ENEMY_COLS][None]
+            elif len(c) == 1:
                 hand = x[c[:, None, None], _HAND_COLS]
                 foes = x[c[:, None, None], _ENEMY_COLS]
             else:
                 hand, foes = _entities(x, c)
+            combat_rows = expand if self.single else c
             start = _BASE + BITS
-            g[c, start:start + _CARD] = hand.sum(axis=1, dtype=float) / _HAND_DIVISOR
+            g[combat_rows, start:start + _CARD] = hand.sum(axis=1, dtype=float) / _HAND_DIVISOR
             start += _CARD
-            g[c, start:start + _FOE] = foes.sum(axis=1, dtype=float) / _FOE_DIVISOR
-        m = self.menus = row_ids[_MENU_MODE]
-        if m.size:
+            g[combat_rows, start:start + _FOE] = foes.sum(axis=1, dtype=float) / _FOE_DIVISOR
+        self.menus = row_ids[_MENU_MODE]
+        if self.menus.size:
+            m = expand if self.single else self.menus
             # The encoder packs ordinary menu rows consecutively, including
             # unavailable picks. Avoid copying 128 rows per small offer.
             rows = x[:, _MENU:act.INPUTS].reshape(len(x), -1, act._OPTION)
@@ -289,7 +303,7 @@ class Forward:
             self._combat_features(x, owner, hand, foes, base, keys)
         h = self.h = np.tanh(base)
         self.keys = np.tanh(keys)
-        self.q = (h @ model.query) / np.sqrt(WIDTH)
+        self.q = (h @ model.query) / _QUERY_DIVISOR
         if isinstance(model, act.V10Policy):
             # This residual interacts directly with each option's learned
             # key, both in attention pooling and in the legal action logits.
@@ -320,9 +334,12 @@ class Forward:
         meta = self.interaction[:, :act.context.DETAIL]
         meta.fill(0)
         if self.menus.size:
-            offers = self.kinds == _OFFER
             rows = x[:, _OFFER_DATA:].reshape(len(x), act.MAX_MENU, act.context.DETAIL)
-            meta[offers] = rows[owner[offers], slot[offers] - act.MENU]
+            if self.single:
+                meta[:] = rows[0, slot - act.MENU]
+            else:
+                offers = self.kinds == _OFFER
+                meta[offers] = rows[owner[offers], slot[offers] - act.MENU]
         if self.combat.size:
             play = self.kinds == _PLAY
             meta[play, 2] = self.tokens[play, _CARD - 2]
@@ -337,7 +354,8 @@ class Forward:
         """Share encoders between all visible entities and each legal item/target pair."""
         model, c = self.model, self.combat
         self.hand, self.foes = hand, foes
-        self.resources = x[c, _RESOURCES]
+        rows = slice(None) if self.single else c
+        self.resources = x[rows, _RESOURCES]
         # No biases here. Absent cards, enemies and targets contribute exactly zero.
         self.cards = np.tanh(hand @ model.hand_encoder)
         enemy_features = foes @ model.foe_encoder
@@ -351,7 +369,7 @@ class Forward:
         cards = self.cards.sum(axis=1) / _HAND_DIVISOR
         enemies = self.enemies.sum(axis=1) / _FOE_DIVISOR
         self.battle = np.concatenate((cards, enemies, resources), axis=1)
-        base[c] += self.battle @ model.combat_state
+        base[rows] += self.battle @ model.combat_state
         if c.size == len(x):
             self.moves, self.move_starts = slice(None), self.starts
         else:
@@ -365,7 +383,8 @@ class Forward:
         if isinstance(model, act.ActionPolicy):
             self.move_numbers = _numbers(moves, _MOVE_NUMBERS, _MOVE_SCALES)
             pairs += self.move_numbers @ model.move_numbers
-        self.cross = np.tanh(pairs + (cards + enemies + resources)[owner])
+        pooled = cards + enemies + resources
+        self.cross = np.tanh(pairs + (pooled if self.single else pooled[owner]))
         keys[self.moves] += self.cross @ model.combat_key
 
     def reduce(self, rows):
@@ -453,7 +472,7 @@ class Batch(Forward):
         ddot += HEAD_SCALE * logits[:, None]
         scalar = np.repeat(ddot, WIDTH, axis=1)
         dqueries = self.reduce(scalar * self.keys)
-        dq = dqueries / np.sqrt(WIDTH)
+        dq = dqueries / _QUERY_DIVISOR
         dquery = self.h.T @ dq
         dk = (dz + self.weighted(dp[owner]) + scalar * self.q[owner]) * (1 - self.keys ** 2)
         # Bins accumulate in legal-action order, including repeated actions of one kind.
