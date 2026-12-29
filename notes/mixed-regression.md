@@ -1236,3 +1236,61 @@ $game="D:\Steam\steamapps\common\Slay the Spire 2"
 .\.venv\Scripts\python.exe -B -u -W error -m tests.check_v10_ablation --isolated-simulator $game --history runs/ppo-baseline-1344261900747977-u2000 --update 2000 --run-id 2286003 --folder runs/coverage-ablation-repeat --updates 6 --backend cuda --modes focused tactical-sampling conditioned turn paired tactical coverage-sampling
 .\.venv\Scripts\python.exe -B -u -W error -m tests.check_v10 --isolated-simulator $game --history runs/ppo-baseline-1344261900747977-u2000 --source 2000 --run-id 2286003 --folder runs/coverage-repeat --updates 6 --coverage --cuda
 ```
+
+## Checking missed finishes
+
+[The turn audit](../tests/check_turns.py) replayed the same 240 training
+campaigns per frozen actor, six batches on schedule `2376003`. All 960
+cases matched by area, seed and draw. A strict opportunity requires one
+energy, legal basic Defend, one enemy, no active powers, only one-cost
+playable cards, no usable potion and enough printed Strike damage to
+cover enemy HP and block. This is a diagnostic filter, never a policy
+input or training label.
+
+[The branch audit](../tests/check_turn_forks.py) repeated the 55 campaigns
+containing strict Defends. Each of 56 different decision prefixes matched
+the original trace, hand, menu and sampled action. All 161 other legal
+branches ran to completion. A second pass reproduced every full campaign
+trace. Every legal basic Strike in these hands immediately defeated the
+enemy. Every original Defend also led to a fight win, one in the same
+turn cycle. These results concern the simulator.
+
+| Frozen actor | Defends / strict opportunities | Won this cycle after Defend | Extra player turns | Less HP after fight | Fights with less HP |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Focused 2,000 | 19/37 | 1 | 20 | 6 | 3 |
+| Tactical 100 | 6/15 | 0 | 7 | 0 | 0 |
+| Focused warm +6 | 17/37 | 0 | 22 | 17 | 4 |
+| Coverage warm +6 | 14/32 | 0 | 16 | 11 | 3 |
+| Total | 56/121 | 1 | 65 | 34 | 10 |
+
+The HP comparison uses the completed fight on both sides because a
+turn ending in victory can already include healing. All Strike copies
+agreed on fight HP. Defend finished at equal HP in 46 cases and lower
+HP in ten. The average probability of any Defend was 57.8% and any
+Strike 39.2% in this subset selected for actual Defends. The four
+policies saw different hands even on the same maps. Do not extrapolate
+these conditional probabilities to arbitrary combat.
+
+Changing an action also changes the later trajectory. Against the first
+legal Strike in menu order, the original continuation had two unique
+campaign wins, the alternative had one, and both won once. A faster
+fight alone does not establish better campaign play.
+
+On 36 synthetic attacked hands with one energy and exact damage, Tactical
+100 estimated a 41.84% turn win after Strike and 15.02% after Defend.
+The actor assigned 3.31% to Strike. With one extra enemy HP it assigned
+3.22%. Auxiliary predictions share training features with the policy.
+They do not directly select a move. Use
+`tests.analyze_combat_grid --predictions` for this synthetic diagnostic.
+The older Focused head estimates a defeat during the turn, which can
+leave another enemy alive.
+
+To reproduce, use the four frozen stores from the original comparison
+and two unused output directories.
+
+```powershell
+$game="D:\Steam\steamapps\common\Slay the Spire 2"
+$models=@("runs/ppo-baseline-1344261900747977-u2000","runs/ppo-baseline-2103352025782436-u100","runs/coverage-check-2286003/focused","runs/coverage-check-2286003/coverage")
+.\.venv\Scripts\python.exe -B -u -W error -m tests.check_turns --isolated-simulator $game --history @models --run-id 2376003 --batches 6 --folder runs/turn-repeat
+.\.venv\Scripts\python.exe -B -u -W error -m tests.check_turn_forks --isolated-simulator $game --history @models --audit runs/turn-repeat --folder runs/branches-repeat
+```

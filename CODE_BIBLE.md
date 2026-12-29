@@ -786,6 +786,15 @@ complete legacy or detailed groups. Never mix formats within a batch.
 The dashboard reports how many updates have evidence in a mixed window.
 [The frozen audit](tests/check_turns.py) pairs training-only maps by
 area, seed and draw and checks for unchanged learner bytes.
+[The branch audit](tests/check_turn_forks.py) takes those logs and the
+same checkpoints. Only the offline mixed worker accepts `--audit-turns`.
+Each restricted process handles one V10 training draw. It replays every
+other legal choice at each strict Defend after checking the trace prefix,
+menu and original sample. It validates each completed campaign and its
+rollout before reporting the action result, turn boundary and final fight HP.
+The parent checks control traces and counts. Exclude these deliberately
+selected examples from learning and evaluation. See
+[branch tests](tests/test_turn_forks.py).
 
 V8 adds 4,992 actor parameters to V7 for a total of 596,656. Three
 projections use cumulative bins of visible counts with unit resolution

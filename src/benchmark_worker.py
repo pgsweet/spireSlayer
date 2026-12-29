@@ -115,8 +115,11 @@ def _restrict(root, scratch):
         raise RuntimeError("Unexpected simulator directory permissions")
 
 
-def _child(root, directory, scratch, *, act=False, pooled=False, campaign=False, returning_area=None, mixed=False):
+def _child(root, directory, scratch, *, act=False, pooled=False, campaign=False, returning_area=None,
+           mixed=False, turn_audit=False):
     _restrict(root, scratch)
+    if turn_audit and not mixed:
+        raise ValueError("Turn audit requires a mixed training host")
     if mixed and returning_area not in _MIXED_POOLS:
         raise ValueError("Missing mixed training area")
     if returning_area and not (act and pooled and campaign):
@@ -146,6 +149,11 @@ def _child(root, directory, scratch, *, act=False, pooled=False, campaign=False,
                     return
                 if mixed:
                     validate_mixed_request(request)
+                    if turn_audit:
+                        # Dedicated offline process, one complete branch set per host.
+                        from tests.check_turn_forks import audit
+                        print(json.dumps(audit(call, request), allow_nan=False), flush=True)
+                        return
                 elif returning_area and (len(request) != 7 or request[5] != PPO_TEST):
                     raise ValueError("Returning player requires independent evaluation")
                 try:
@@ -220,7 +228,10 @@ _MIXED_POOLS = {"overgrowth": "--mixed-overgrowth-pool", "underdocks": "--mixed-
 
 
 @contextmanager
-def _lane(root, directory, *, act=False, pooled=False, campaign=False, returning_area=None, mixed=False):
+def _lane(root, directory, *, act=False, pooled=False, campaign=False, returning_area=None,
+           mixed=False, turn_audit=False):
+    if turn_audit and not mixed:
+        raise ValueError("Turn audit requires a mixed training host")
     if mixed and returning_area not in _MIXED_POOLS:
         raise ValueError("Missing mixed training area")
     with TemporaryDirectory(dir=RUNS, prefix="profiles-") as scratch:
@@ -237,6 +248,8 @@ def _lane(root, directory, *, act=False, pooled=False, campaign=False, returning
             command.append("--campaign-pool" if pooled else "--campaign")
         elif act:
             command.append("--act-pool" if pooled else "--act")
+        if turn_audit:
+            command.append("--audit-turns")
         env = os.environ.copy()
         # Older dashboard processes still expect exactly three rollout fields.
         if pooled and campaign:
@@ -377,6 +390,9 @@ def run_population(runtime, population, draws, progress, cancelled):
 
 if __name__ == "__main__":
     mode = sys.argv[4:]
+    turn_audit = mode[-1:] == ["--audit-turns"]
+    if turn_audit:
+        mode.pop()
     mixed = len(mode) == 1 and mode[0] in _MIXED_POOLS.values()
     flags = _MIXED_POOLS if mixed else _AREA_POOLS
     area = next((name for name, flag in flags.items() if mode == [flag]), None)
@@ -385,4 +401,4 @@ if __name__ == "__main__":
            act=returning or mode in (["--act"], ["--act-pool"], ["--campaign"], ["--campaign-pool"]),
            pooled=returning or mode in (["--act-pool"], ["--campaign-pool"]),
            campaign=returning or mode in (["--campaign"], ["--campaign-pool"]),
-           returning_area=area, mixed=mixed)
+           returning_area=area, mixed=mixed, turn_audit=turn_audit)
