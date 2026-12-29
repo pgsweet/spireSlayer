@@ -1279,6 +1279,24 @@ test("Fitness trend uses points, a trailing ten-update mean and a keyboard curso
   assert.equal(history[0].update, 1);
 });
 
+test("Turn outcomes separate last-energy choices, pool counts and exclude missing evidence", () => {
+  const run = extendedRun({ action: true, update: 3 });
+  const baseline = { no_attack: 2, no_attack_defend: 1, strike_lethal: 3, lethal_defend: 1, lethal_strike: 2 };
+  const evidence = { strict: 3, strict_defend: 1, strict_defend_win: 0, strict_other_win: 2,
+    surplus: 0, surplus_defend: 0, surplus_defend_win: 0, surplus_other_win: 0,
+    quiet: 2, quiet_defend: 1, quiet_defend_win: 1, quiet_other_win: 0 };
+  const history = [baseline, { ...baseline, ...evidence },
+    { ...baseline, ...evidence, strict_defend_win: 1, strict_other_win: 1 }]
+    .map((behavior, i) => ({ ...run.history[0], action: true, update: i + 1, behavior }));
+  const { $ } = fixture({ ...run, history });
+  assert.equal($("#ppoTurns").hidden, false);
+  const values = $("#ppoTurnRows").children.map((r) => r.children.map((c) => c.textContent));
+  assert.deepEqual(Array.from(values[0]), ["Last energy", "2 / 6 (33.3%)", "1 / 2 (50.0%)", "3 / 4 (75.0%)"]);
+  assert.deepEqual(Array.from(values[1]), ["Other possible finishes", "—", "—", "—"]);
+  assert.match($("#ppoTurnNote").textContent, /2 of 3 updates/);
+  assert.equal(fixture({ ...run, history: history.slice(0, 1) }).$("#ppoTurns").hidden, true);
+});
+
 test("Training rates pool opportunities, compare equal windows and isolate the first V8 update", () => {
   const run = extendedRun({ update: 151 });
   const history = Array.from({ length: 151 }, (_, i) => ({

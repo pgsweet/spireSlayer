@@ -629,7 +629,17 @@ finish means one or two legal basic Strikes appear affordable and their
 printed damage covers a lone enemy's HP and block. The check requires
 Defend to be legal and excludes active powers. Relics, card triggers and
 later legality can change the actual result. These counters only describe
-decisions. Check [Observer 0.8.1](live/README.md) for combat choices such
+decisions.
+
+**Did the fight end in a win this turn?** uses the verified result through
+the enemy response. Last energy filters possible finishes to one energy,
+only one-cost playable cards and no usable potion. Remaining opportunities
+go in the second row. Quiet turns can overlap both. Rates count decisions,
+so multiple choices in a turn can share a win. The table reports how many
+updates have this evidence. Older data stays blank. The comparison is
+observational and cannot establish what another action would have done.
+
+Check [Observer 0.8.1](live/README.md) for combat choices such
 as Skill Potion, Headbutt and confirmations.
 
 To compare training speed from a completed V6 update on disposable copies,

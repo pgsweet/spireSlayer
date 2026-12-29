@@ -2021,6 +2021,25 @@ function ppoPairs(rows) {
   $("#ppoPairNote").textContent = note + "Each verified pair compares two choices from the same decision.";
 }
 
+function ppoTurnOutcomes(rows) {
+  const measured = rows.filter((r) => Number.isInteger(r.behavior?.strict));
+  show("#ppoTurns", measured.length > 0);
+  if (!measured.length) return;
+  const counts = ppoTotals(measured);
+  const rate = (n, total) => total ? `${fmt(n)} / ${fmt(total)} (${pct(n / total)})` : "—";
+  function group(title, key) {
+    const total = counts[key], defends = counts[key + "_defend"];
+    return [title, rate(defends, total), rate(counts[key + "_defend_win"], defends),
+      rate(counts[key + "_other_win"], total - defends)];
+  }
+  renderRows("#ppoTurnRows", [group("Last energy", "strict"), group("Other possible finishes", "surplus"),
+    group("No incoming attack", "quiet")]);
+  $("#ppoTurnNote").textContent = `Turn evidence covers ${fmt(measured.length)} of ${fmt(rows.length)} updates. ` +
+    "Last energy means a possible Strike finish with one energy, no free or X-cost plays and no usable potion. " +
+    "Wins include the enemy response. Each decision counts, so one fight can appear more than once. " +
+    "These choices came from different situations and cannot prove which move was better.";
+}
+
 function ppoBreakdown(history, campaign) {
   const choice = $("#ppoWindow").value || "100";
   const width = choice === "all" ? history.length : Number(choice);
@@ -2028,6 +2047,7 @@ function ppoBreakdown(history, campaign) {
   const now = ppoTotals(rows);
   ppoAreas(rows, campaign);
   ppoPairs(rows);
+  ppoTurnOutcomes(rows);
   const before = history.length >= width * 2 ? ppoTotals(history.slice(-2 * width, -width)) : null;
   const range = rows[0].update === rows.at(-1).update ? "Update " + rows[0].update
     : `Updates ${rows[0].update}–${rows.at(-1).update}`;

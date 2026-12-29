@@ -353,7 +353,7 @@ def prepare(case, fingerprint, packet, actor, critic, *, paired=False, pair_vers
     diagnostics = None
     if isinstance(actor, act.CombatPolicy):
         from . import decision_stats
-        diagnostics = decision_stats.count(path)
+        diagnostics = decision_stats.count(path, outcomes if isinstance(actor, act.ActionPolicy) else None)
     contrast = (None if paired is False else
                 counterfactual.verify(case, fingerprint, actor, path, paired, version=pair_version, outcomes=outcomes))
     return Prepared(fingerprint, critic.copy(), samples, [row[2] for row in path], _menus(path),

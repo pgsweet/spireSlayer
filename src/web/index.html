@@ -520,6 +520,16 @@
             </div>
             <p id="ppoDeltaNote"></p>
             <p id="ppoChoiceNote">Combat counts require a playable Defend. A possible finish uses one or two basic Strikes against a single enemy without active powers. Relics or card effects can change the result. Full HP heals count only when Smith was available.</p>
+            <section id="ppoTurns" aria-labelledby="ppoTurnTitle" hidden>
+              <h3 id="ppoTurnTitle">Did the fight end in a win this turn?</h3>
+              <div class="generation-scroll" tabindex="0">
+                <table>
+                  <thead><tr><th>Opportunity</th><th>Chose Defend</th><th>Won after Defend</th><th>Won after another choice</th></tr></thead>
+                  <tbody id="ppoTurnRows"></tbody>
+                </table>
+              </div>
+              <p id="ppoTurnNote"></p>
+            </section>
             <section id="ppoPairs" aria-labelledby="ppoPairTitle" hidden>
               <h3 id="ppoPairTitle">Targeted replay</h3>
               <p id="ppoPairSummary"></p>

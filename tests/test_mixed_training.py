@@ -311,6 +311,8 @@ class MixedJobTests(TestCase):
         view = restored.view()
         self.assertTrue(view["coverage"] and view["v10"] and not view["tactical"])
         self.assertEqual(view["coverage_targets_per_update"], 12)
+        self.assertIn("strict_defend_win", view["history"][0]["behavior"])
+        self.assertEqual(view["history"][0]["behavior"]["strict_defend_win"], 0)
         self.assertEqual(view["history"][0]["pairs"], counterfactual.counts([], coverage=True))
         with self.assertRaisesRegex(ValueError, "Stale"):
             restored.store.load_parent(job.source)

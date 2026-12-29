@@ -766,14 +766,26 @@ for duration. Mask all three outside combat. The total auxiliary weight
 remains 0.1 across ten predictions. Observations contain no outcome fields.
 
 [Decision diagnostics](src/training/decision_stats.py) use the verified
-decoded path in the local replay process. V7 and V8 store the combined
-counters in `record.decisions` and displays them in `history[].behavior`.
+decoded path in the local replay process. V7 and later store the combined
+counters in `record.decisions` and display them in `history[].behavior`.
 Gold counts resolved reward groups including leaving the room. Cheese
 counts Search and Gorge at the initial choice. Full-health healing requires
 Smith to be available. Defend counts require a legal Defend. Estimated
 finishes use printed Strike damage, energy, HP and block for one enemy
 with no active powers. Counts never change the optimizer, mask, sampling,
 fitness or map selection.
+
+New V8 and later rollouts pass aligned, raw outcome rows into the
+diagnostic before target conversion. A fight win with zero remaining
+turns marks a win this cycle. `strict` and `surplus` partition possible
+finishes. The strict subset has one energy, only one-cost playable cards
+and no usable potion. `quiet` separately tracks nonattacking intent.
+Each group counts decisions, Defends and observed turn wins following
+Defend or other choices. [Validation](tests/test_turn_evidence.py) accepts
+complete legacy or detailed groups. Never mix formats within a batch.
+The dashboard reports how many updates have evidence in a mixed window.
+[The frozen audit](tests/check_turns.py) pairs training-only maps by
+area, seed and draw and checks for unchanged learner bytes.
 
 V8 adds 4,992 actor parameters to V7 for a total of 596,656. Three
 projections use cumulative bins of visible counts with unit resolution
