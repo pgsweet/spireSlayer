@@ -8,11 +8,14 @@ import json
 from pathlib import Path
 from statistics import fmean
 
+import numpy as np
+
 from live import ppo_probe, reward_probe
 from live.advisor import PPOActor
 from src import behavior_probe
 from src.ppo_checkpoint import Checkpoints
-from src.training import act_policy
+from src.training import act_policy, attention, ppo_net
+from src.training.act_one import _require
 
 
 _TOTALS = (3, 5, 6, 7, 8, 10, 11, 12, 13, 14, 18, 25, 38)
@@ -34,7 +37,7 @@ def _hands(frames, strikes, intent):
     return frame, swapped
 
 
-def _score(frozen, frame, energy, total, block, hp, incoming):
+def _set_state(frame, energy, total, block, hp, incoming):
     obs = frame["observation"]
     combat = obs["combat"]
     combat["energy"] = energy
@@ -42,10 +45,14 @@ def _score(frozen, frame, energy, total, block, hp, incoming):
     player["hp"] = obs["visible"]["current_hp"] = hp
     foe.update(hp=total - block, block=block)
     foe["next_move"]["intents"][0]["damage"] = incoming
+
+
+def _score(frozen, frame, energy, total, block, hp, incoming):
+    _set_state(frame, energy, total, block, hp, incoming)
     rows = reward_probe._checked(frozen, "combat_grid", frame)
     probs = {r["action_id"]: r["probability"] for r in rows}
     strike = probs["play:0:1"]
-    if len(combat["piles"][0]["cards"]) == 3:
+    if len(frame["observation"]["combat"]["piles"][0]["cards"]) == 3:
         strike += probs["play:2:1"]
     return strike, probs["play:1:none"], probs["end_turn"]
 
@@ -104,6 +111,26 @@ def summary(actor):
     return _summary(list(_grid(PPOActor(0, 0, actor), full=False)))
 
 
+def predictions(state, *, conditioned):
+    """Read both action heads from a complete learner. Never assign a score to a move."""
+    _require(type(state.actor) is act_policy.V10Policy and type(conditioned) is bool, "Expected a V10 learner")
+    frame = dict(ppo_probe.scenarios())["strike_exact"]
+    actions = {"strike": "play:0:1", "defend": "play:1:none"}
+    result = {}
+    for total, name in ((6, "exact"), (7, "short")):
+        samples = []
+        for block, hp, incoming in product((0, 1, 2), behavior_probe._PLAYER_HP, _INTENTS["attack"]):
+            _set_state(frame, 1, total, block, hp, incoming)
+            samples.extend(ppo_net.encode(state, frame, key) for key in actions.values())
+        batch = attention.Batch(state, samples, v9=conditioned)
+        heads = np.exp(-np.logaddexp(0., -batch.outcomes[:, [0, 7, 8, 12]]))
+        values = np.column_stack((batch.probs[batch.actions], heads))
+        keys = ("chosen", "fight_win", "turn_win" if conditioned else "turn_defeat", "hp_loss", "immediate_defeat")
+        result[name] = {key: dict(zip(keys, map(float, values[i::2].mean(axis=0)), strict=True))
+                        for i, key in enumerate(actions)}
+    return result
+
+
 def probe(frozen):
     rows = list(_grid(frozen, full=True))
     return dict(run_id=frozen.run_id, update=frozen.update, policy=act_policy.version(frozen.model),
@@ -125,7 +152,16 @@ def main(argv=None):
     parser.add_argument("--directory", type=Path, default=Path("runs/simulator-dashboard"))
     parser.add_argument("--run-id", type=int)
     parser.add_argument("--update", type=int)
+    parser.add_argument("--predictions", action="store_true", help="Read the latest complete V10 learner only")
     args = parser.parse_args(argv)
+    if args.predictions:
+        run, state, history, _ = Checkpoints(args.directory).load()
+        _require(history and args.run_id in (None, run) and args.update in (None, len(history)),
+                 "Predictions require the current learner in this directory")
+        row = history[-1]
+        result = predictions(state, conditioned=bool(row.get("coverage") or row.get("tactical")))
+        print(json.dumps(dict(run=run, update=len(history), predictions=result), indent=2, allow_nan=False))
+        return
     frozen = PPOActor(*Checkpoints(args.directory).load_actor(args.run_id, args.update))
     print(json.dumps(probe(frozen), indent=2, allow_nan=False))
 

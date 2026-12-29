@@ -1163,6 +1163,10 @@ The [matched runner](tests/check_v10_ablation.py) isolates the Tactical
 turn-win target and paired prediction in four arms. Its switches are
 test-only. [Synthetic combat probes](tests/analyze_combat_grid.py) vary
 HP, block, intent, hand order and energy. They measure the first choice.
+The prediction report reads the complete learner and compares its
+probability of taking each action with the learned outcome estimates
+on the same 36 attacking states per HP boundary. It never scores
+candidate actions for training or Live Play.
 See the [pilot results](notes/mixed-regression.md#coverage-replay-pilot).
 
 #### Rotating development maps

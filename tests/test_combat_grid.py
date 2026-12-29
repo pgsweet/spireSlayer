@@ -10,11 +10,26 @@ from unittest.mock import patch
 from live import ppo_probe
 from live.advisor import PPOActor
 from src import behavior_probe
-from src.training import act_policy
+from src.training import act_policy, ppo
 from tests import analyze_combat_grid as grid
 
 
 class CombatGridTests(unittest.TestCase):
+    def test_auxiliary_predictions_share_the_policy_probe_without_altering_it(self):
+        state = ppo.initialize(act_policy.V10Policy(25))
+        state.critic[-1, 8] = 1.
+        original = ppo.pack(state)
+        policy = grid.summary(state.actor)
+        for conditional in (False, True):
+            result = grid.predictions(state, conditioned=conditional)
+            for name in ("exact", "short"):
+                self.assertAlmostEqual(result[name]["strike"]["chosen"], policy["one_" + name])
+                for choice in result[name].values():
+                    self.assertAlmostEqual(choice["turn_win" if conditional else "turn_defeat"], .73105857863)
+                    self.assertAlmostEqual(choice["immediate_defeat"], .5)
+                    self.assertNotIn("turn_defeat" if conditional else "turn_win", choice)
+        self.assertEqual(ppo.pack(state), original)
+
     def test_dashboard_overlap_and_unchanged_inputs(self):
         actor = act_policy.V10Policy(7)
         before = act_policy.pack(actor)

@@ -466,7 +466,12 @@ two choices changed the fight winner and the player's turn-cycle HP loss.
 One pair can change both. For detailed synthetic opening probabilities
 on a retained checkpoint of the active run, use
 `python -m tests.analyze_combat_grid --directory runs/simulator-dashboard --update 100`.
-Omit the update to check the current policy.
+Omit the update to check the current policy. Add `--predictions` to
+compare the learned estimates for Strike and Defend on exact and
+one-short hands. Prediction heads require the latest complete learner
+in that folder. Only Tactical and Coverage label a win this turn.
+Other V10 learners predict at least one enemy defeat in the turn cycle.
+These estimates do not drive Live Play directly.
 
 #### Compare and restore PPO checkpoints
 
