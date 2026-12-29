@@ -74,7 +74,7 @@ class DashboardTests(unittest.TestCase):
         params = dict(position, fresh=True, updates=1, attention=True, action=True,
                       extended=True, relic_bonus=False, mixed=True)
         with patch.object(self.server.benchmarks.ppo, "request", return_value=9) as request:
-            for mode in ("v10", "slow", "weighted", "focused"):
+            for mode in ("v10", "slow", "weighted", "focused", "tactical"):
                 new = params | {mode: True}
                 for payload in (new, dict(new, warm=True), dict(new, warm=True, from_update=500)):
                     with self.subTest(payload=payload):
@@ -84,6 +84,7 @@ class DashboardTests(unittest.TestCase):
                 for change in ({mode: 1}, {mode: False}, {mode: None}, {"v9": True}, {"v9": False, "warm": True},
                                {"slow": True, "v10": True}, {"weighted": True, "v10": True},
                                {"weighted": True, "slow": True}, {"focused": True, "weighted": True},
+                               {"tactical": True, "focused": True}, {"tactical": False},
                                {"focused": True, "v10": True}, {"learning_rate": 0.00003}, {"fresh": False},
                                {"from_update": 500}, {"from_update": True, "warm": True},
                                {"from_update": 0, "warm": True}):

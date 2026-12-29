@@ -247,7 +247,7 @@ def _valid_extension(header):
     if mode == PRACTICE:
         return seed in TRAINING_POOL and version == act.MENU_VERSION
     if mode in counterfactual.VERSIONS:
-        actor = act.V10_VERSION if mode == counterfactual.V10 else act.ACTION_VERSION
+        actor = act.V10_VERSION if mode in counterfactual.V10_PROTOCOLS else act.ACTION_VERSION
         return (version == actor and type(network) is int and network == 0
                 and type(draw) is int and 0 <= draw < 2**32 and isinstance(seed, str)
                 and seed in _ACTION_TRAINING)
@@ -273,7 +273,7 @@ def _same_snapshot(header, previous):
     # A V10 intervention may be followed by ordinary on-policy collection.
     # Share only the immutable weights. Every request rebuilds its own actor.
     return (header[5] == previous[5] or
-            (header[3] == act.V10_VERSION and header[5] == rollout.VERSION and previous[5] == counterfactual.V10))
+            (header[3] == act.V10_VERSION and header[5] == rollout.VERSION and previous[5] in counterfactual.V10_PROTOCOLS))
 
 
 def write_request(stream, request, previous=None):
@@ -287,7 +287,7 @@ def write_request(stream, request, previous=None):
     stream.write(json.dumps(header).encode() + b"\n")
     if not reuse:
         stream.write(payload)
-    paired = len(header) == 6 and header[5] == counterfactual.V10 and type(payload) is bytes
+    paired = len(header) == 6 and header[5] in counterfactual.V10_PROTOCOLS and type(payload) is bytes
     return request if cacheable or paired else None
 
 
@@ -440,7 +440,9 @@ def validate_case(case, *, legacy=False, holdout=False, stage_number=1, campaign
             _require(abs(col - route[i - 2]["col"]) <= 1, "Disconnected route step")
     points = _number(case["points"])
     won = case["outcome"] == "boss_clear"
-    _require(case["outcome"] in ("death", "boss_clear") and points <= 10000
+    abandoned = (case["outcome"] == "abandoned" and campaign_stage and (ppo or ppo_eval)
+                 and stage_number == 3 and route[-1]["point_type"] == "Unknown" and case["damage_bonus"] == 0)
+    _require((abandoned or case["outcome"] in ("death", "boss_clear")) and points <= 10000
              and (not won or (route[-1]["point_type"] == "Boss" and points > 0))
              and _number(case["hp"]) <= _number(case["max_hp"]) > 0
              and (case["hp"] > 0) is won, "Invalid Act outcome")
@@ -496,7 +498,7 @@ def run_rollouts(runtime, model, schedule, progress, cancelled, *, reserves=(), 
              and len({draw for _, draw in schedule}) == len(schedule), "Invalid PPO rollout schedule")
     pairs = tuple((seed, draw) for seed, draw in schedule)
     _require(pair_version in counterfactual.VERSIONS
-             and (not pairs_per_area or (pair_version == counterfactual.V10) == (type(model) is act.V10Policy))
+             and (not pairs_per_area or (pair_version in counterfactual.V10_PROTOCOLS) == (type(model) is act.V10Policy))
              and type(pairs_per_area) is int and 0 <= pairs_per_area <= len(pairs) // 2
              and (not pairs_per_area or runtime.mixed and critic is not None and action),
              "Counterfactual collection requires a matching mixed policy and replay protocol")

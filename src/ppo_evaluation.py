@@ -31,7 +31,9 @@ def _summary(rows, total=None):
             act = total["acts"][index]
             act["entered"] += 1
             room = stage["route"][-1]["point_type"]
-            if not stage["cleared"]:
+            if not stage["cleared"] and case["outcome"] == "abandoned":
+                act["abandoned"] = act.get("abandoned", 0) + 1
+            elif not stage["cleared"]:
                 act["deaths"][room] += 1
             if room == "Boss":
                 boss = act["bosses"].setdefault(stage["boss"], dict(attempts=0, wins=0))

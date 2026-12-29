@@ -1,7 +1,7 @@
 """Clipped PPO with a training-only critic and optional outcome prediction."""
 
 from copy import deepcopy
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from hashlib import sha256
 from math import sqrt
@@ -28,6 +28,7 @@ LEARNING_RATE = 0.0001
 PILOT_RATE = 0.00003
 V10_RATE = PILOT_RATE
 FOCUS_STEP = 0.03
+PAIR_PREDICTION_STEP = 0.01
 # V9 uses the V8 actor unchanged. The checkpoint spec pins these training settings.
 V9_RATE = 0.00006
 EXPLORATION = 0.01
@@ -479,8 +480,44 @@ def _focus(result, samples, contrasts, cancelled):
     result.validate()
 
 
+def _turn_wins(labels):
+    # A defeat in a multi-enemy fight is not necessarily the end of combat.
+    # Zero remaining turns includes resolutions during the enemy response.
+    battle = labels[:, 9] != -1
+    labels[battle, 7] = (labels[battle, 0] == 1) & (labels[battle, 9] == 0)
+
+
+def _predict_pairs(result, trajectories, cancelled):
+    """Fit the two observed continuations at identical inputs, outside the PPO ratio."""
+    _check_cancel(cancelled)
+    samples, targets = [], []
+    for path in trajectories:
+        pair = path.contrast
+        if pair is None:
+            continue
+        sample = path.samples[pair.index]
+        samples.extend((sample, replace(sample, action=pair.other)))
+        targets.extend((path.outcomes[pair.index], pair.other_outcomes))
+    if not samples:
+        return
+    with timed("backward"):
+        labels = np.asarray(targets, dtype=float)
+        _turn_wins(labels)
+        batch = attention.Batch(result, samples, v9=True)
+        _, gradient = _outcome_loss(batch.outcomes, labels)
+        # No policy loss, value target or extra Adam step for the replay branch.
+        grads = batch.backward(np.zeros_like(batch.probs), np.zeros_like(batch.values), gradient)
+        norm = sqrt(sum((g * g).sum() for g in grads))
+        _require(np.isfinite(norm), "Nonfinite paired prediction gradient")
+        step = PAIR_PREDICTION_STEP / max(1., norm)
+        for param, grad in zip(result.parameters(), grads, strict=True):
+            param -= step * grad
+    _check_cancel(cancelled)
+    result.validate()
+
+
 def update(state, trajectories, seed, cancelled, *, extended=False, relic_bonus=False, backend="numpy",
-           v9=False, slow=False, weighted=False, focused=False, experiment=None):
+           v9=False, slow=False, weighted=False, focused=False, tactical=False, experiment=None):
     """Learn from complete, independently terminated on-policy episodes on a private copy."""
     _check_cancel(cancelled)
     _require(type(extended) is bool and type(relic_bonus) is bool, "Invalid PPO credit settings")
@@ -495,6 +532,8 @@ def update(state, trajectories, seed, cancelled, *, extended=False, relic_bonus=
     _require(type(weighted) is bool and (not weighted or v10), "Weighted replay requires V10")
     _require(type(focused) is bool and (not focused or (v10 and not weighted)),
              "Focused replay requires its own V10 objective")
+    _require(type(tactical) is bool and (not tactical or (v10 and not weighted and not focused)),
+             "Tactical replay requires its own V10 objective")
     _require(not v10 or (extended and not relic_bonus and not v9 and experiment is None),
              "V10 requires its own expanded outcome-only objective")
     _require(type(slow) is bool and (not slow or (type(state.actor) is act.ActionPolicy
@@ -502,7 +541,7 @@ def update(state, trajectories, seed, cancelled, *, extended=False, relic_bonus=
              "Lower-rate V8 requires its own expanded outcome-only objective")
     learning_rate = rate(v10=v10, v9=v9, slow=slow or experiment in ("rate", "prompts"))
     paired = v10 or experiment in ("branches", "prompts")
-    condition = v9 or experiment == "outcomes"
+    condition = v9 or tactical or experiment == "outcomes"
     _require(backend in ("numpy", "torch-cpu", "cuda"), "Unknown PPO backend")
     if backend != "numpy":
         _require(state.turn is not None, "Torch requires V8 turn predictions")
@@ -527,11 +566,14 @@ def update(state, trajectories, seed, cancelled, *, extended=False, relic_bonus=
                      and len(path) == len(path.rewards) > 0, "Stale PPO replay")
             _require(path.contrast is None or paired and (path.contrast.details is not None) == (v10 or experiment == "prompts"),
                      "Unexpected intervention in PPO replay")
-            _require(not focused or path.contrast is None or not path.failed_alternative,
+            _require(not (focused or tactical) or path.contrast is None or not path.failed_alternative,
                      "Unverified focused replay contrast")
+            if path.contrast is not None:
+                _require((path.contrast.other_outcomes is not None) == tactical,
+                         "Missing or unexpected alternative outcomes")
             samples.extend(path.samples)
             advantages.extend(_advantages(path, [s.value for s in path.samples],
-                                           extended=extended, relic_bonus=relic_bonus, v9=v9))
+                                           extended=extended, relic_bonus=relic_bonus, v9=v9 or tactical))
             continue
         _require(isinstance(path, (tuple, list)) and path, "Empty PPO trajectory")
         values = []
@@ -545,9 +587,14 @@ def update(state, trajectories, seed, cancelled, *, extended=False, relic_bonus=
         advantages.extend(_advantages(path, values, extended=extended, relic_bonus=relic_bonus))
 
     if larger:
+        _require(len(labels) == len(samples), "Missing PPO outcomes")
+        if tactical:
+            # Validate the alternative with the same checks as the control, then
+            # keep it out of the on-policy sample list and minibatch statistics.
+            labels.extend(path.contrast.other_outcomes for path in trajectories if path.contrast is not None)
         labels = np.asarray(labels)
         context = isinstance(state.actor, act.ContextPolicy)
-        _require(labels.shape == (len(samples), state.critic.shape[1] - 1 if context else 3)
+        _require(labels.ndim == 2 and labels.shape[1] == (state.critic.shape[1] - 1 if context else 3)
                  and (labels.dtype.kind in "if" if context else labels.dtype.kind == "i")
                  and np.isin(labels[:, 0], [-1, 0, 1]).all() and np.isin(labels[:, 1:3], [0, 1]).all(),
                  "Invalid PPO outcomes")
@@ -567,6 +614,9 @@ def update(state, trajectories, seed, cancelled, *, extended=False, relic_bonus=
                      and ((immediate == -1) | ((immediate >= 0) & (immediate <= 1))).all()
                      and ((immediate == -1) == (immediate[:, :1] == -1)).all()
                      and (immediate[:, 2] <= labels[:, 7]).all(), "Invalid action outcomes")
+        if tactical:
+            labels = labels[:len(samples)]
+            _turn_wins(labels)
     adv = np.asarray(advantages)
     targets = adv + np.array([s.value for s in samples])
     std = adv.std()
@@ -581,8 +631,10 @@ def update(state, trajectories, seed, cancelled, *, extended=False, relic_bonus=
                                          device="cpu" if backend == "torch-cpu" else "cuda", v9=v9,
                                          learning_rate=learning_rate, condition=condition,
                                          contrasts=contrasts, weighted=weighted)
-        if focused:
+        if focused or tactical:
             _focus(result, samples, contrasts, cancelled)
+        if tactical:
+            _predict_pairs(result, trajectories, cancelled)
         return result, report
     totals = np.zeros(4)
     auxiliary = 0.0
@@ -625,8 +677,10 @@ def update(state, trajectories, seed, cancelled, *, extended=False, relic_bonus=
             break
     _check_cancel(cancelled)
     result.validate()
-    if focused:
+    if focused or tactical:
         _focus(result, samples, contrasts, cancelled)
+    if tactical:
+        _predict_pairs(result, trajectories, cancelled)
     report = dict(zip(("policy_loss", "value_loss", "entropy", "kl"), map(float, totals / seen), strict=True))
     if larger:
         report["outcome_loss"] = float(auxiliary / seen)

@@ -3,11 +3,10 @@
 New to the codebase? Start with the [current handoff](notes/handoff.md)
 and [code bible](CODE_BIBLE.md).
 
-**Current results.** The [second V10 run](notes/mixed-regression.md#v10-second-100-updates)
-cleared Act 1 on 352 of 500 development campaigns and reached Act 3 on
-119, with no wins. The [Focused replay pilot](notes/mixed-regression.md#v10-focused-replay)
-won three but reached Act 3 less often. Keep the saved update 100.
-See [overnight training](#v10-focused-replay) for the next experiment.
+**Current results.** [Focused replay at update 2,000](notes/mixed-regression.md#focused-replay-at-2000-updates)
+cleared Act 1 on 407 of 498 valid development campaigns, reached Act 3
+on 235 and won 13. Two original trials were invalid. Keep this checkpoint
+as the reference for [Tactical replay](#v10-tactical-replay).
 
 Spire Slayer is a Python project to build an AI that can win a single-player
 run of Slay the Spire 2. It captures the game, replays local PNGs and reads HP,
@@ -401,13 +400,10 @@ interpreting those counts as evidence of better play.
 
 #### V10 Focused replay
 
-For the overnight experiment, open **Simulator** → **PPO V10** →
-**Warm start**. Select **Update 100 · Latest** from the second V10 run,
-**V10 · Focused replay**, **Returning · both areas** and **2,000** updates.
-Confirm **Start new run from policy**. This copies the actor and resets
-the optimizer and training heads. The estimate is about four hours on
-this PC for 80,000 campaigns, with the usual variation in campaign length.
-If interrupted, use **Continue** to keep the new learner's state.
+The overnight experiment used **Warm start** from the second V10 update
+100, **V10 · Focused replay** and **Returning · both areas**. It finished
+2,000 updates in 4 h 22 min. **Continue** preserves the saved objective,
+optimizer and training heads.
 
 Focused replay gives the model one extra, bounded adjustment to how it
 uses visible numbers. Only verified replay pairs with different final
@@ -423,6 +419,29 @@ checkpoint within a run. The draw and schedule repeat across runs for
 comparison. Invalid games are counted separately. Earlier checkpoints
 without rotating data display **No result**. No evaluation result affects
 learning. Keep the reserved final maps sealed.
+
+#### V10 Tactical replay
+
+In **Simulator** → **PPO V10**, choose **Warm start**, **Update 2,000**
+from the Focused run, **V10 · Tactical replay** and **Returning · both
+areas**. Use **Start new run from policy** to copy the policy into a new
+learner with fresh training heads and optimizer. **Continue** on that new
+run keeps Tactical replay. Live Play can still use the saved V10 policy.
+
+Each update collects 40 campaigns. Up to 12 of them get one replay with a
+different legal choice. The model plays the rest of both campaigns. More
+attempts target the Act 3 boss, and card offers now include Act 1.
+The learner predicts whether the fight ends in a win this turn, including
+the enemy response, and how the chosen action affects later outcomes.
+Legal choices and campaign scoring stay the same.
+
+Read **Tactical replay** for verified pairs in the selected window.
+An attempt can miss its target when the campaign ends early. Final bosses
+are included in boss fights. A turn win on only one branch is evidence
+about those two continuations. It cannot prove a guaranteed lethal move.
+Confirmed Trial abandonments appear separately from replacements.
+For a breakdown of cards at boss entry, use the
+[read-only deck report](notes/mixed-regression.md#deck-composition-at-boss-entry).
 
 #### Compare and restore PPO checkpoints
 

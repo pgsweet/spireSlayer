@@ -7,17 +7,14 @@ unchanged throughout speed work.
 
 ## Before the next training run
 
-The [second V10 run](mixed-regression.md#v10-second-100-updates) has a
-verified recovery copy. For the [overnight experiment](../README.md#v10-focused-replay)
-use the second update 100 and Focused replay. Compare the first and last
-100-update blocks and the whole run. Track recurring and rotating assessments
-separately. Each rotating block uses different maps, so use multiple blocks
-before interpreting a trend. Watch for the Underdocks decline seen in the
-[pilot](mixed-regression.md#v10-focused-replay). Check
-the same 47 rest menus with only HP changed. A lower Heal probability at
-every HP does not establish that the model learned when to heal. Compare
-Act 3 entries and wins on the same development maps before extending the run.
-Track rejected self-damage and Fabricator endings separately.
+Preserve [Focused update 2,000](mixed-regression.md#focused-replay-at-2000-updates).
+Use a short [Tactical replay](../README.md#v10-tactical-replay) warm start
+before committing to another overnight job. Compare the same development
+maps and combat probes. Count verified Act 3 boss, turn and card pairs.
+Check the first 100 updates for changes to Act 3 reach and campaign wins.
+Report results from rotating maps separately. The different seed sets
+make individual rotating blocks noisy. Compare HP and deck composition
+at boss entry without turning card associations into action labels.
 
 The [baseline](handoff.md#resume-safely) is preserved. Mixed V8 reached
 2,500. The [two additional replications](mixed-regression.md#independent-rate-replications)
@@ -26,12 +23,9 @@ the V9 objective and its 0.00006 rate. [V10](../README.md#v10-targeted-replay)
 and its lower-rate V8 control now have pinned, resumable specifications.
 Use the [isolated runner](mixed-regression.md#matched-training-experiment)
 to check every draw including reserves. Consecutive IDs overlap.
-Reproduce the Act 3 unexpected combat end at Overgrowth `SPIREQ4223`,
-draw 73001, with the frozen 1976002 or 2056002 rate policy. Both showed
-a 1-HP Fabricator and Thorns on End Turn. Verify native death and summon
-evidence before changing outcome checks.
-Trial Double Down still requires a native confirmation with verified
-cancel and abandon semantics before it can be supported. Check the
+Keep rejected Hemokinesis deaths, unresolved Flex Potion follow-ups
+and action budget limits separate. Capture replayable evidence on
+recurrence and leave uncertain outcomes unscored. Check the
 [private phone route](../README.md#phone-access) on every dashboard launch.
 
 1. Review the mixed campaign checks every 100 updates. Compare the two
@@ -42,8 +36,8 @@ cancel and abandon semantics before it can be supported. Check the
    on groups 1–5 with 50 maps each. Compare common valid pairs within each
    area against mixed update 500. Report boss reach, wins and invalid attempts. Keep
    panel data out of gradients and curriculum. Reserve `--fresh`.
-3. Investigate unsupported event combat, the Trial abandon confirmation
-   and mismatched enemy identity evidence. Preserve rejection of ambiguous
+3. Investigate unsupported event combat and mismatched enemy identities.
+   Track confirmed Trial abandonments separately. Preserve rejection of ambiguous
    results. Test additional unlock states separately from area selection.
 4. Use the [live audit](plan.md#live-v8-audit) to track behavior alongside
    outcomes. Measure nonattacking blocks and missed lethal opportunities.

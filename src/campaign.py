@@ -8,7 +8,7 @@ from pathlib import Path
 
 from src import act_worker, benchmark_worker
 from src.frozen_champion import load_champion
-from src.training import act_policy, campaign_metrics
+from src.training import act_policy, campaign_metrics, trial_event
 from src.training.act_one import _require
 from src.training.act_reward import fitness
 from tests.check_divine_catalog import RUNS
@@ -116,7 +116,7 @@ def training_case(result):
     acts = result["acts"]
     last = acts[-1]
     score = sum(fitness(dict(route=a["route"], points=a["kills"], elites=a["elites"],
-                             outcome="boss_clear" if a["cleared"] else "death",
+                             outcome="boss_clear" if a["cleared"] else result["outcome"],
                              damage_bonus=a["damage_bonus"])) for a in acts)
     return dict(result, fitness=score, opening=acts[0]["opening"], boss=last["boss"], route=last["route"],
                 clears=sum(a["cleared"] for a in acts), points=sum(a["kills"] for a in acts),
@@ -130,6 +130,9 @@ def validate_training(case, *, ppo=False, ppo_eval=False, independent=False, act
               "relics", "route", "seed", "steps", "trace_sha256"}
     stage_fields = {"act", "ancient", "boss", "cleared", "damage_bonus", "elites", "fights",
                     "hp", "kills", "opening", "route", "steps", "trace_sha256"}
+    abandoned = isinstance(case, dict) and case.get("outcome") == "abandoned"
+    if abandoned:
+        fields.add("abandonment")
     _require(isinstance(case, dict) and case.keys() in (fields, fields | {"metrics"}) and
              all(type(case[k]) is int for k in ("clears", "damage_bonus", "elites", "fights",
                                                  "fitness", "hp", "points", "steps")),
@@ -143,7 +146,8 @@ def validate_training(case, *, ppo=False, ppo_eval=False, independent=False, act
                  type(a["act"]) is int and type(a["steps"]) is int for a in acts),
              "Invalid campaign stages")
     won = case["outcome"] == "victory"
-    _require(case["outcome"] in ("death", "victory") and (not won or len(acts) == 3)
+    _require((case["outcome"] in ("death", "victory") or abandoned and (ppo or ppo_eval))
+             and (not won or len(acts) == 3)
              and acts[0]["ancient"] == "NEOW" and acts[-1]["hp"] == case["hp"]
              and acts[-1]["trace_sha256"] == case["trace_sha256"]
              and acts[-1]["steps"] == case["steps"], "Invalid campaign ending")
@@ -156,13 +160,15 @@ def validate_training(case, *, ppo=False, ppo_eval=False, independent=False, act
         stage.update(route=a["route"], boss=a["boss"], opening=a["opening"], fights=a["fights"],
                      steps=a["steps"] - prior, trace_sha256=a["trace_sha256"], hp=a["hp"],
                      max_hp=case["max_hp"] if index == len(acts) else a["hp"],
-                     outcome="boss_clear" if a["cleared"] else "death", points=a["kills"],
+                     outcome="boss_clear" if a["cleared"] else case["outcome"], points=a["kills"],
                      elites=a["elites"], damage_bonus=a["damage_bonus"])
         stage["fitness"] = fitness(stage)
         act_worker.validate_case(stage, stage_number=index, campaign_stage=True, ppo=ppo, ppo_eval=ppo_eval,
                                  independent=independent, action=action)
         prior = a["steps"]
     _require(case == training_case(case), "Campaign totals do not match")
+    if abandoned:
+        trial_event.validate_abandonment(case)
     if "metrics" in case:
         campaign_metrics.validate(case["metrics"], acts)
 

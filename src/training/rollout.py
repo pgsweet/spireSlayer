@@ -200,7 +200,7 @@ def unpack(case, weights, packet, model, *, samples=None, outcomes=None):
         if larger:
             fight = row[3]
             cleared = case["acts"][index]["cleared"]
-            _require(type(cleared) is bool and case["outcome"] in ("victory", "death")
+            _require(type(cleared) is bool and case["outcome"] in ("victory", "death", "abandoned")
                      and (type(fight) is bool if "combat" in obs else fight is None)
                      and (not lost or fight is False), "Invalid fight evidence")
             if fight is False:
@@ -227,5 +227,12 @@ def unpack(case, weights, packet, model, *, samples=None, outcomes=None):
             samples.append(ppo_net.encode(model, frame, action))
         _require(obs == _observation(obs, index, context=context), "Unexpected data in PPO observation")
         result.append((frame, action, reward))
+    if case.get("outcome") == "abandoned":
+        from . import trial_event
+        trial_event.validate_abandonment(case)
+        _require(len(result) >= 2 and result[-2][1] == f"choose_event:1:{trial_event.DOUBLE_DOWN}"
+                 and result[-1][1] == case["abandonment"]["action_id"]
+                 and result[-1][0]["observation"]["visible"]["current_hp"] == case["abandonment"]["before_hp"],
+                 "Missing Trial confirmation in PPO replay")
     _require(sum(r for _, _, r in result) == case["fitness"], "Mismatch in PPO rewards")
     return result

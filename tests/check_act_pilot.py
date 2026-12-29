@@ -21,6 +21,7 @@ from src.training.campaign_metrics import Metrics
 from src.training.act_reward import damage_bonus, fitness
 from src.training.rewards import ActOneTrial
 from src.training.room_choices import _coord
+from src.training import trial_event
 from src.training.two_fights import _credit, _enemy_roster, _link, _name, _number
 from src.benchmark_worker import _lane, pack_policy, unpack_policy
 from src.act_worker import ACT_STEPS
@@ -28,6 +29,10 @@ from tests.check_divine_catalog import BUILD, RUNS, verified_runtime
 from tests.check_linked import verify_decision
 from tests.check_linked_build import build, verify_sources
 from tests.linked_diagnostic import SEEDS
+
+
+_DUMMY_FIGHTS = {f"BATTLEWORN_DUMMY.pages.INITIAL.options.SETTING_{n}": f"BATTLE_FRIEND_V{n}"
+                 for n in (1, 2, 3)}
 
 
 def _event_fight(previous, action, route, *, campaign, act_index):
@@ -41,12 +46,31 @@ def _event_fight(previous, action, route, *, campaign, act_index):
     if event == "PUNCH_OFF":
         return campaign and act_index == 0 and key == "PUNCH_OFF.pages.I_CAN_TAKE_THEM.options.FIGHT"
     if event == "BATTLEWORN_DUMMY":
-        return campaign and act_index == 2 and key in (
-            "BATTLEWORN_DUMMY.pages.INITIAL.options.SETTING_1",
-            "BATTLEWORN_DUMMY.pages.INITIAL.options.SETTING_2",
-            "BATTLEWORN_DUMMY.pages.INITIAL.options.SETTING_3")
+        return campaign and act_index == 2 and key in _DUMMY_FIGHTS
     return (campaign and act_index == 1 and event == "THE_LANTERN_KEY"
             and key == "THE_LANTERN_KEY.pages.KEEP_THE_KEY.options.FIGHT")
+
+
+def _check_fabricator_clear(frame, legal, player, summons):
+    """The native room finished before Fabricator's final bot appeared. Keep it alive."""
+    obs = frame["observation"]
+    combat = obs["combat"]
+    _check_status(combat["creatures"])
+    key = _number(combat["settled_minion"])
+    foes = [c for c in combat["creatures"] if c["side"] == "Enemy"]
+    outcomes = frame.get("enemy_outcomes")
+    _require(combat["phase"] == "None" and "reviving" not in combat and "playable_targets" not in combat
+             and player["alive"] and not obs["terminal"] and obs["decision"]["kind"] == "combat_action"
+             and not obs.get("outstanding_choice") and not obs.get("outstanding_rewards")
+             and list(legal.values()) == [dict(action_id="generate_room_rewards",
+                                               kind="generate_room_rewards", parameters={})]
+             and len(foes) == 1 and foes[0]["alive"] and foes[0]["combat_id"] == key
+             and any(p["model_id"] == "MINION_POWER" for p in foes[0]["powers"])
+             and summons == [dict(combat_id=key, model_id=foes[0]["model_id"])]
+             and isinstance(outcomes, list)
+             and any(e["model_id"] == "FABRICATOR" and e["outcome"] == "defeated" for e in outcomes)
+             and all(e["outcome"] == ("alive" if e["combat_id"] == key else "defeated") for e in outcomes),
+             "Unconfirmed Fabricator room completion")
 
 
 def _terminal_inventory(frame, boss, won):
@@ -104,15 +128,18 @@ def play(call, model, seed, draw, *, verbose=False, limit=ACT_STEPS, network=Non
     cleared = False
     ancient = "NEOW"
 
-    def finish(won, damage=0):
+    def finish(won, damage=0, *, abandonment=None):
         if campaign:
             inventory = _terminal_inventory(frame, first["boss"], won)
             if metrics is not None:
                 inventory["metrics"] = metrics.summary()
+            if abandonment is not None:
+                inventory["abandonment"] = abandonment
             if not won:
                 acts.append(segment(False, inventory["hp"], damage))
             return dict(seed=seed, draw=draw, network=network, acts=acts, steps=i,
-                        outcome="victory" if won else "death", trace_sha256=trace.hexdigest(), **inventory)
+                        outcome="victory" if won else "abandoned" if abandonment else "death",
+                        trace_sha256=trace.hexdigest(), **inventory)
         result = dict(seed=seed, draw=draw, opening=opening, outcome="boss_clear" if won else "death",
                       boss=first["boss"], fights=fights, points=ledger.enemy_points,
                       route=route, steps=i, trace_sha256=trace.hexdigest(),
@@ -180,8 +207,14 @@ def play(call, model, seed, draw, *, verbose=False, limit=ACT_STEPS, network=Non
                      "Unexpected enemy summons")
         initial = frame["transition"].get("opening_enemies")
         if initial is not None:
-            _require(campaign and roster is None and action and action["kind"] == "choose_map"
-                     and action["parameters"]["point_type"] in ("Monster", "Unknown", "Elite", "Boss")
+            from_map = (action and action["kind"] == "choose_map"
+                        and action["parameters"]["point_type"] in ("Monster", "Unknown", "Elite", "Boss"))
+            from_dummy = (action and action["kind"] == "choose_event" and act_index == 2
+                          and frames[i - 1]["observation"]["event"]["model_id"] == "BATTLEWORN_DUMMY"
+                          and obs.get("combat", {}).get("phase") == "None" and not summons
+                          and isinstance(initial, list) and len(initial) == 1
+                          and initial[0]["model_id"] == _DUMMY_FIGHTS.get(action["parameters"]["text_key"]))
+            _require(campaign and roster is None and (from_map or from_dummy)
                      and kind in ("combat_action", "card_choice") and not obs["terminal"]
                      and "combat" in obs and (obs["combat"]["phase"] in ("None", "Play")
                           or (kind == "card_choice" and obs["combat"]["phase"] == "Start"))
@@ -190,9 +223,13 @@ def play(call, model, seed, draw, *, verbose=False, limit=ACT_STEPS, network=Non
                      f"phase {obs.get('combat', {}).get('phase')}, turn {obs.get('combat', {}).get('turn')}, "
                      f"after {choice}")
         event_fight = False
+        abandonment = None
         if i:
             previous = frames[i - 1]["observation"]
             check_card_transition(previous, action, obs)
+            if action["kind"] == "choose_event" or "abandoned" in obs or "confirmation" in (obs.get("event") or {}):
+                abandonment = trial_event.check_transition(previous, action, obs, campaign=campaign,
+                                                           act_index=act_index, route=route)
             if action["kind"] == "choose_event" and previous["event"]["model_id"] == "CRYSTAL_SPHERE":
                 check_sphere_transition(previous["event"], action, obs["event"])
             if metrics is not None:
@@ -254,7 +291,7 @@ def play(call, model, seed, draw, *, verbose=False, limit=ACT_STEPS, network=Non
             _require(route and roster is None and boss_start is None and obs["terminal"] and not legal
                      and type(state["current_hp"]) is int and state["current_hp"] == 0,
                      "Unconfirmed noncombat death")
-            return finish(False)
+            return finish(False, abandonment=abandonment)
         if "combat" in obs:
             if roster is None:
                 _require(event_fight or (action and action["kind"] == "choose_map"), "Unexpected combat entry")
@@ -278,13 +315,21 @@ def play(call, model, seed, draw, *, verbose=False, limit=ACT_STEPS, network=Non
                 _require((not probed or key in roster) and roster.setdefault(key, name) == name,
                          "Reused combat ID")
             view, player = _pilot_view(obs)
-            won = None if obs.get("outstanding_choice") else _combat(view, legal, act_index=act_index)
+            if "settled_minion" in obs["combat"]:
+                _require(campaign and act_index == 2 and boss_start is None and probed and i > fight_start
+                         and [e["model_id"] for e in frames[fight_start]["transition"]["opening_enemies"]] == ["FABRICATOR"]
+                         and action["kind"] == "end_turn", "Unexpected settled minion")
+                _check_fabricator_clear(frame, legal, player, summons)
+                won = True  # _credit below still verifies every ID, summon and final status.
+            else:
+                won = None if obs.get("outstanding_choice") else _combat(view, legal, act_index=act_index)
             if initial and obs["combat"]["phase"] in ("Start", "Play"):
                 _check_status(obs["combat"]["creatures"])
                 _require(won is None and player["alive"] and legal
                          and not obs.get("outstanding_rewards")
                          and kind == ("card_choice" if obs.get("outstanding_choice") else "combat_action")
-                         and any(c["side"] == "Enemy" and c["alive"] for c in obs["combat"]["creatures"]),
+                         and (any(c["side"] == "Enemy" and c["alive"] for c in obs["combat"]["creatures"])
+                              or (kind == "combat_action" and obs["combat"].get("reviving") is True)),
                          "Invalid active opening")
             elif initial:
                 _require(won and all(row["outcome"] == "defeated" for row in frame["enemy_outcomes"]),

@@ -986,3 +986,83 @@ visits and cannot identify purchase, reward or upgrade decisions.
 ```powershell
 .\.venv\Scripts\python.exe -B -W error -m tests.analyze_ppo_decks --history runs/ppo-baseline-1344261900747977-u2000 --folder runs/v10-eval-1344261900747977-u2000 --window 500
 ```
+
+### Tactical replay pilot
+
+Two isolated CUDA learners copied the same update 2,000 policy. Both
+used run ID `2256002` in different directories. The first 40 complete
+results matched exactly. All 240 scheduled seed and draw assignments
+matched with no replacements. Both learners reloaded with identical
+weights, optimizer and history. Six updates test the implementation and
+give a first timing estimate. They cannot establish a learning trend.
+
+| Per learner | Focused | Tactical |
+| --- | ---: | ---: |
+| Setup | 10.74 s | 10.58 s |
+| First update | 16.22 s | 13.86 s |
+| Mean of five warm updates | 7.55 s | 8.53 s |
+| Job wall time | 66.53 s | 69.28 s |
+| Verified pairs / attempts | 20 / 48 | 31 / 72 |
+| Verified boss pairs | 5 | 10 |
+| Card menus | 4 | 5 |
+
+Tactical verified five final boss pairs and one fight where only one
+branch won in that turn cycle. All five card pairs came from Act 1.
+The four later attempts missed the assigned offer or act. A separate
+coverage check used the starting policy and 16 draws per later act
+assigned to card menus before play. Twelve reached Act 2 and nine reached
+Act 3 in their respective groups. Three and two pairs verified. All five
+were at the first eligible menu. Monitor sparse late offers over a longer
+run. The coverage check supplied no training data.
+
+The [synthetic probe](../src/behavior_probe.py) gave the starting,
+Focused and Tactical policies 31.0%, 31.0% and 39.1% probability of
+choosing Strike with exact lethal. With one extra enemy HP the rates
+were 28.1%, 27.9% and 34.0%. Tactical also increased aggression when
+Strike fell short. Defend against a buff fell from 81.9% to 46.2%,
+but against a defending enemy it remained 80.3%. In the pilot training
+games Tactical played Defend in 128 of 312 estimated Strike finishes
+and 1,390 of 7,486 quiet opportunities. The corresponding Focused
+counts were 136/306 and 1,375/7,720. These are imperfect estimates.
+
+All three frozen policies played the same 500 development cases with
+the corrected returning-player builds. All 1,500 outcomes verified.
+
+| Policy | Act 1 won | Act 3 reached | Final boss | Wins | Overgrowth wins | Underdocks wins |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Starting update 2,000 | 409 | 237 | 127 | 13 | 5 | 8 |
+| Focused after six updates | 396 | 231 | 127 | 12 | 4 | 8 |
+| Tactical after six updates | 401 | 217 | 105 | 9 | 5 | 4 |
+
+Keep the existing policy as the reference. Tactical took about 13%
+longer per warm update and reached fewer final bosses. The stronger
+single-Strike probe is insufficient reason to switch the live policy.
+No pilot weights were deployed. The independent Act 1 speed check passed
+at 56.18× against the 50× target. Build and verification took 5.226 s,
+fresh processes 39.425 s, the first pooled batch 5.210 s, median warm
+evaluation 0.702 s and median training including breeding and saves
+0.880 s. Cold and reused traces matched and the checkpoint reloaded.
+
+Reproduce in a new, separate directory.
+
+```powershell
+$env:PYTHONPATH=(Resolve-Path runs/torch-prototype).Path
+$game="D:\Steam\steamapps\common\Slay the Spire 2"
+.\.venv\Scripts\python.exe -B -u -W error -m tests.check_v10 --isolated-simulator $game --history runs/ppo-baseline-1344261900747977-u2000 --folder runs/tactical-comparison --source 2000 --run-id 2256002 --updates 6 --tactical --cuda
+```
+
+### Returning campaign repairs
+
+The original 498 valid update 2,000 records matched exactly. Overgrowth
+`SPIREQ1712` progressed past Fabricator and later died. Underdocks
+`SPIREQ2450` ended in a confirmed Trial abandonment. The five other
+failures from the earlier checkpoint comparison also finished in targeted
+replays. The original evaluations and histories remain unchanged.
+
+Seventeen training failures could be matched to retained actors. Eleven
+Trial cases included ten confirmed abandonments and one cancellation
+followed by Accept and a later death. The six combat cases completed
+twice with identical outcomes, verified replay packets and reward sums.
+Do not extrapolate this to all 321 historical reserves. Unverified
+Hemokinesis deaths, unfinished Flex Potion prompts and action budget
+exhaustion still require a fresh trace or the original actor.

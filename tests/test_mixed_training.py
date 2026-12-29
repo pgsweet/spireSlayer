@@ -262,6 +262,29 @@ class MixedJobTests(TestCase):
         self.assertTrue(self.load().focused)
         self.assertEqual(ppo.pack(self.load().state), ppo.pack(restored.state))
 
+    def test_tactical_warm_start_from_focused_and_resume(self):
+        def rollouts(*args, pairs_per_area, pair_version, **kw):
+            return attention_rollouts(*args, **kw)
+
+        self.collect.side_effect = rollouts
+        job = self.load()
+        old = self.run_job(job, **MIXED, focused=True)
+        for flags in (dict(tactical=1), dict(tactical=True, focused=True), dict(tactical=True, v10=True)):
+            with self.assertRaises(ValueError):
+                job.request(1, old, **MIXED, warm=True, **flags)
+        new = self.run_job(job, **MIXED, warm=True, tactical=True)
+        self.assertNotEqual(new, old)
+        self.assertEqual(job.source["run_id"], old)
+        restored = self.load()
+        self.assertEqual(self.run_job(restored, updates=1), new)
+        self.assertEqual(self.collect.call_args.kwargs["pair_version"], counterfactual.TACTICAL)
+        self.assertEqual(self.collect.call_args.kwargs["pairs_per_area"], 6)
+        view = self.load().view()
+        self.assertTrue(view["tactical"] and view["v10"] and not view["focused"])
+        self.assertEqual(view["tactical_targets_per_update"], 12)
+        self.assertEqual(view["replay_targets_per_update"], 8)
+        self.assertEqual(view["history"][-1]["pairs"], counterfactual.counts([], tactical=True))
+
     def test_incomplete_rotating_check_retries_same_checkpoint_before_next_update(self):
         self.enterContext(patch.object(store, "INTERVAL", 2))
         self.enterContext(patch.object(store, "CAMPAIGN_INTERVAL", 2))

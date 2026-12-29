@@ -15,8 +15,12 @@ CAMPAIGN_PIN = "22900C3B5F8353B24D999810E7492615C8BF560EC2C84A1EBB0B69C7C0AFBBC7
 PRE_RECOVERY_HOSTS = {"overgrowth": "9176811988694BBC12FB73812F950495F162F6345F558A1309AB499EB05637B7",
                       "underdocks": "42F1FBC5F42DB987E0B63F320F40211BE209F2AABCBD6D9092A829EB427E6C1B"}
 PUNCH_PIN = "E53D44FBE61CE67C2F1C9EBAEDABAC2C24410028BCCA616E0649FBCD4B0C732A"
-RETURNING_PLAYER_PIN = "4CD4D04303D1EBA84D9DC91B4D549C94D3D8894E13C1FDF9D9B79EE3AF22F4B5"
-UNDERDOCKS_PIN = "9D267C6540661CAF34D8ECDFCE523B2E787273A1E3A40254B8CD1E4450301DB1"
+PRE_TRIAL_HOSTS = {"overgrowth": "4CD4D04303D1EBA84D9DC91B4D549C94D3D8894E13C1FDF9D9B79EE3AF22F4B5",
+                   "underdocks": "9D267C6540661CAF34D8ECDFCE523B2E787273A1E3A40254B8CD1E4450301DB1"}
+TRIAL_HOSTS = {"overgrowth": "7280DD3352484EB9FE724203A6F579C6F38A8BAC507FEAEA58E79FA4E77F9F21",
+               "underdocks": "67A53ABAE041FF41EE2A084EA14B09AD599BEA0EEE42980820E8DFC62B925926"}
+RETURNING_PLAYER_PIN = "7B1295A05512E69ED2AD41728EEFD919E51AC1715D5DFA2B8F35BAB40A74A7A3"
+UNDERDOCKS_PIN = "E8BF3AAF88B4E54A1E96E952F2684538B90E88468D0C962675AEC0D7737B693C"
 RETURNING_HOSTS = {"overgrowth": RETURNING_PLAYER_PIN, "underdocks": UNDERDOCKS_PIN}
 PRE_PROFILE_CAMPAIGN = "DCF0687FDA6F8CC8433D243835313596489C4E59040E5CF8BFE70C6A727F79BE"
 PRE_GROUP_CAMPAIGN = "D0342637478CFFAABC1FF8F7A41A5907C90ABBF9CCAA517574E5CAE12A510595"
@@ -148,6 +152,12 @@ def build(directory, *, act=False, campaign=False, returning_area=None):
                     raise ValueError("Changed intermediate Punch Off source")
             subprocess.run(["git", "apply", ROOT / "patches/divine-reward-continuation.patch"],
                            cwd=directory, check=True)
+            for patch, prior_hosts in (("trial-confirmation", PRE_TRIAL_HOSTS), ("thorns", TRIAL_HOSTS)):
+                digest = hashlib.sha256(core.read_bytes().replace(b"\r\n", b"\n")).hexdigest().upper()
+                if digest != prior_hosts[returning_area]:
+                    raise ValueError(f"Changed intermediate returning-player source before {patch}")
+                subprocess.run(["git", "apply", ROOT / "patches" / f"divine-{patch}.patch"],
+                               cwd=directory, check=True)
             verify_sources(directory, act=True, campaign=True, returning_area=returning_area)
     project = "src/Sts2.NativeSim.GodotHost/Sts2.NativeSim.GodotHost.csproj"
     subprocess.run(["dotnet", "build", project, "-c", "Debug", "-m:1",

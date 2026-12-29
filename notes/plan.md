@@ -183,6 +183,12 @@ $env:PYTHONPATH = (Resolve-Path runs/torch-prototype).Path
 - [x] Review [2,000 Focused updates](mixed-regression.md#focused-replay-at-2000-updates)
   and compare [decks at boss entry](mixed-regression.md#deck-composition-at-boss-entry).
   Keep the 500 reserved maps sealed.
+- [x] Verify [Trial, Fabricator, Test Subject and Battleworn Dummy](mixed-regression.md#returning-campaign-repairs)
+  on the returning builds. Keep confirmed abandonment distinct from death.
+- [x] Add [Tactical replay](../CODE_BIBLE.md#tactical-replay), verify action-conditioned
+  predictions on NumPy and CUDA, and run a [matched pilot](mixed-regression.md#tactical-replay-pilot).
+- [ ] Check late card coverage, final boss reach, wins and time per update
+  over the first 100 updates before extending this experiment.
 
 ## Mixed recovery and V9
 

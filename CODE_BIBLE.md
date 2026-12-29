@@ -459,8 +459,9 @@ defeat for every enemy. Lord's Parasol purchases keep native inventory
 identities and resume through nested prompts. Custom rewards suspend their
 parent while a child choice is active. Full potion belts exclude rejected
 pickups in both room and custom rewards, preserving all skips and slots.
-Trial's Double Down opens an Abandon Run confirmation. The host explicitly
-stops before that transition and the trial carries no score. The campaign host
+Trial's Double Down opens an Abandon Run confirmation. The original campaign
+host stops at that boundary. [Returning hosts](#mixed-v8-training) expose the
+two buttons to the policy. The campaign host
 tracks each card draft by its reward index. Taking or skipping one
 closes only that draft. Check the resolved index and native selection
 state before taking any reward.
@@ -1033,8 +1034,9 @@ fresh and the added projection is zero. Existing V10 weights transfer intact.
 
 [PPOTraining](src/ppo_training.py) accepts a single objective on a new
 expanded mixed job. `slow=true` selects lower-rate V8 (schema 15).
-`v10=true` selects schema 16, `weighted=true` selects schema 17 and
-`focused=true` selects schema 18. All four use 0.00003, including on CUDA.
+`v10=true` selects schema 16, `weighted=true` selects schema 17,
+`focused=true` selects schema 18 and `tactical=true` selects schema 19.
+All five use 0.00003, including on CUDA.
 The API accepts only one flag.
 Internally, schema 17 sets both `v10` (actor and replay) and `weighted`
 (objective). Schema 16 omits the extra fields on disk.
@@ -1043,7 +1045,7 @@ The [store](src/ppo_checkpoint.py) verifies every batch's replay counters
 and binds the original actor fingerprint before any conversion. Resume
 infers settings from the saved run. A V10 parent cannot warm-start V8.
 
-[Replay](src/training/counterfactual.py) uses `ppo-strata-v1` on the first
+[Replay](src/training/counterfactual.py) for schemas 16–18 uses `ppo-strata-v1` on the first
 four slots per area, including any replacements. A separate RNG chooses full
 HP rest (3/8), injured rest (1/8), a card reward menu (1/8), elite (1/8)
 or boss (2/8). For the last three, draw Act 2 or Act 3 with probabilities
@@ -1076,6 +1078,37 @@ Frobenius norm capped at 0.03. Other weights, Adam state and update
 counts are unchanged by this extra step. See the [finite difference tests](tests/test_focused_learning.py),
 [checkpoint checks](tests/test_focused_checkpoint.py) and the
 [`--focused` pilot](notes/mixed-regression.md#v10-focused-replay).
+
+#### Tactical replay
+
+Schema 19 retains the V10 actor and Focused step. The
+[intervention protocol](src/training/counterfactual.py) `ppo-tactical-v1`
+assigns six attempts per area. For each attempt, five of twelve equally
+likely draws target Act 3 bosses, one Act 2 bosses, one later elites, two
+combat anywhere, two card menus and one a rest. Card menus require only
+card offers and exits to remain. One draw targets Act 1, the other Act 2
+or 3. The two runs share a verified prefix and a single changed decision.
+Only a complete, verified alternative supplies a second outcome vector.
+The actor still samples later decisions normally.
+
+The [learner](src/training/ppo.py) conditions seven future predictions on
+the selected action while keeping the value baseline state-only. The
+menu trace decay increases from 0.97 to 0.99. After validating the
+original defeat evidence, auxiliary target 7 becomes a fight win with
+zero remaining turn cycles. The immediate defeat target stays separate.
+Both backends finish with the same small CPU prediction update on the
+paired decisions. The step uses masked cross-entropy with norm capped at
+0.01. It contributes no extra PPO samples or optimizer steps. Terminal
+fitness alone determines the sign of the policy contrast.
+
+The dashboard counts Act 3 bosses within boss pairs, early and late
+deck offers separately, and combat pairs where only one continuation
+won in the current turn cycle. See the [replay tests](tests/test_tactical_replay.py),
+[CPU and GPU checks](tests/check_ppo_torch.py) and
+[isolated comparison](tests/check_v10.py). The
+[deck report](tests/analyze_ppo_decks.py) reads verified checkpoint
+history and matching frozen panels, including boss inventories and HP.
+It never supplies features, rewards or evaluation feedback to training.
 
 #### Rotating development maps
 
@@ -1165,8 +1198,26 @@ The [returning builds](tests/check_linked_build.py) handle
 [Punch Off](patches/divine-punch-off.patch) in Underdocks,
 [duplicate summoned Gas Bomb death notifications](patches/divine-recovery.patch)
 and [Lord's Parasol follow-ups](patches/divine-reward-continuation.patch).
-Both current schemas record the host pair per batch. Legacy schema 13
-batches without the field retain the original pins. Failed rollout slots
+The [Trial patch](patches/divine-trial-confirmation.patch) preserves the
+event callbacks and exposes a separate confirmation menu. Cancel must
+return to the unchanged event. Confirm requires native abandonment,
+zero HP and [matching menu and terminal evidence](src/training/trial_event.py).
+Only completed progress counts. The `abandoned` outcome stays separate
+from deaths and invalid cases. See [tests](tests/test_trial_confirmation.py).
+
+The [combat patch](patches/divine-thorns.patch) checks native room completion
+when Fabricator dies on its own turn and then summons a living minion.
+[The pilot](tests/check_act_pilot.py) verifies the summon, ledger and
+reward boundary without awarding the bot as a kill. Test Subject can be
+reviving on turn one. Battleworn Dummy can finish before a player decision
+only with the corresponding selected setting, initial roster and verified
+defeat. See [combat ending checks](tests/test_campaign_endings.py).
+
+Each mixed batch binds its host pair. Legacy schema 13 batches without
+the field retain the original pins. The loader checks the historical
+`PRE_TRIAL_HOSTS` for pre-repair rows and allows one-way advancement to
+the current hosts. The intermediate `TRIAL_HOSTS` is a build check only.
+Failed rollout slots
 log scheduler-owned map, draw, area, actor digest and replacement.
 
 #### Isolated learning experiments

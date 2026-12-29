@@ -12,9 +12,12 @@ from .act_one import _require
 VERSION = "ppo-pair-v1"
 PROMPTS = "ppo-prompt-v1"
 V10 = "ppo-strata-v1"
-VERSIONS = (VERSION, PROMPTS, V10)
+TACTICAL = "ppo-tactical-v1"
+V10_PROTOCOLS = (V10, TACTICAL)
+VERSIONS = (VERSION, PROMPTS, *V10_PROTOCOLS)
 PROMPTS_PER_AREA = 8
 V10_PER_AREA = 4
+TACTICAL_PER_AREA = 6
 MEAN_ROW = 160
 
 
@@ -62,8 +65,25 @@ def v10_target(draw):
     return Target("combat_action", act, int(rng.geometric(1 / 8)) - 1, room)
 
 
+def tactical_target(draw):
+    """Allocate more attempts to rare final fights without looking ahead for survivors."""
+    rng = np.random.default_rng([draw, 5])
+    bucket = int(rng.integers(12))
+    if bucket < 6:
+        return Target("combat_action", 2 if bucket < 5 else 1, int(rng.geometric(1 / 16)) - 1, "Boss")
+    if bucket == 6:
+        return Target("combat_action", int(rng.integers(1, 3)), int(rng.geometric(1 / 10)) - 1, "Elite")
+    if bucket < 9:
+        # Include ordinary fights at different depths, even before the first elite.
+        return Target("combat_action", None, int(rng.geometric(1 / 120)) - 1, "fight")
+    if bucket < 11:
+        act = 0 if bucket == 9 else int(rng.integers(1, 3))
+        return Target("room_reward_choice", act, int(rng.geometric(.35)) - 1, "cards")
+    return Target("rest_choice", None, 0, "full" if rng.integers(2) else "injured")
+
+
 def _eligible(bucket, obs, route):
-    if not bucket:
+    if not bucket or bucket == "fight":
         return True
     visible = obs["visible"]
     if bucket in ("full", "injured"):
@@ -71,6 +91,12 @@ def _eligible(bucket, obs, route):
     if bucket == "deck":
         return any(a["parameters"].get("reward_kind") in ("card", "specialcard")
                    for a in obs["decision"]["legal_actions"])
+    if bucket == "cards":
+        # Wait until only a card offer and its exits remain. A gold or potion
+        # choice on the same screen would otherwise count as a deck comparison.
+        params = [a["parameters"] for a in obs["decision"]["legal_actions"]]
+        offers = {p["reward_index"] for p in params if p.get("reward_kind") in ("card", "specialcard")}
+        return bool(offers) and all("reward_index" not in p or p["reward_index"] in offers for p in params)
     depth = visible["floor"] - 1
     _require(0 < depth <= len(route), "Missing current room during paired replay")
     return route[depth - 1]["point_type"] == bucket
@@ -81,7 +107,8 @@ class Intervention:
         _require(version in VERSIONS, "Unknown intervention protocol")
         self.draw = draw
         self.index = position(draw) if version == VERSION else None
-        self.target = v10_target(draw) if version == V10 else target(draw) if version == PROMPTS else None
+        picker = {V10: v10_target, TACTICAL: tactical_target, PROMPTS: target}.get(version)
+        self.target = picker(draw) if picker else None
         self.seen = 0
         self.original = None
         self.changed = False
@@ -115,6 +142,7 @@ class Contrast:
     kind: str
     trace: str
     details: dict | None = None
+    other_outcomes: tuple | None = None
 
 
 def verify(case, digest, actor, path, paired, *, version=VERSION, outcomes=None):
@@ -127,7 +155,7 @@ def verify(case, digest, actor, path, paired, *, version=VERSION, outcomes=None)
         for i, (frame, _, _) in enumerate(path):
             obs = frame["observation"]
             act = obs["run"]["act_index"]
-            route = case["acts"][act]["route"] if version == V10 else ()
+            route = case["acts"][act]["route"] if version in V10_PROTOCOLS else ()
             if fork.matches(i, act, obs["decision"]["kind"], obs, route):
                 break
     index = fork.index
@@ -168,7 +196,12 @@ def verify(case, digest, actor, path, paired, *, version=VERSION, outcomes=None)
             wins = (outcomes[index][0], other_outcomes[index][0])
             _require(all(result in (0, 1) for result in wins), "Missing paired fight outcome")
             details.update(room=route[depth - 1]["point_type"], fight=wins[0], other_fight=wins[1])
-    return Contrast(index, slot, case["fitness"] - other["fitness"], obs["decision"]["kind"], trace, details)
+            if version == TACTICAL:
+                turns = (outcomes[index][9], other_outcomes[index][9])
+                _require(all(0 <= t < 1 for t in turns), "Missing paired turn evidence")
+                details["turn_flip"] = (wins[0] == 1 and turns[0] == 0) != (wins[1] == 1 and turns[1] == 0)
+    return Contrast(index, slot, case["fitness"] - other["fitness"], obs["decision"]["kind"], trace, details,
+                    tuple(other_outcomes[index]) if version == TACTICAL else None)
 
 
 def binding(case, other, digest, trace, *, version=VERSION):
@@ -179,7 +212,7 @@ def _full(pair):
     return pair.details["hp"] == pair.details["maximum"]
 
 
-def counts(paths, *, weighted=False):
+def counts(paths, *, weighted=False, tactical=False):
     pairs = [path.contrast for path in paths if path.contrast is not None]
     rests = [p for p in pairs if p.kind == "rest_choice"]
     fights = [p.details["room"] for p in pairs if p.kind == "combat_action"]
@@ -187,25 +220,38 @@ def counts(paths, *, weighted=False):
                   verified=len(pairs), rests=len(rests), full_hp=sum(map(_full, rests)),
                   elites=fights.count("Elite"), bosses=fights.count("Boss"),
                   late_deck=sum(p.kind == "room_reward_choice" for p in pairs))
-    if weighted:
+    if tactical:
+        early = sum(p.kind == "room_reward_choice" and p.details["act"] == 1 for p in pairs)
+        combat = [p.details for p in pairs if p.kind == "combat_action"]
+        result.update(attempted=2 * TACTICAL_PER_AREA, early_deck=early, late_deck=result["late_deck"] - early,
+                      combat=len(fights) - result["elites"] - result["bosses"],
+                      act3_bosses=sum(d["room"] == "Boss" and d["act"] == 3 for d in combat),
+                      turn_flips=sum(d["turn_flip"] for d in combat))
+    if weighted or tactical:
         # Delta is the original campaign minus the alternative.
         result.update(better=sum(p.delta < 0 for p in pairs), worse=sum(p.delta > 0 for p in pairs),
                       tied=sum(p.delta == 0 for p in pairs))
-    validate_counts(result, weighted=weighted)
+    validate_counts(result, weighted=weighted, tactical=tactical)
     return result
 
 
-def validate_counts(data, *, weighted=False):
+def validate_counts(data, *, weighted=False, tactical=False):
     fields = {"attempted", "reached", "verified", "rests", "full_hp", "elites", "bosses", "late_deck"}
     outcomes = {"better", "worse", "tied"}
-    if weighted:
+    groups = {"rests", "elites", "bosses", "late_deck"}
+    if tactical:
+        groups.update(("combat", "early_deck"))
+        fields.update(groups, ("act3_bosses", "turn_flips"))
+    if weighted or tactical:
         fields.update(outcomes)
     _require(isinstance(data, dict) and data.keys() == fields
         and all(type(n) is int and n >= 0 for n in data.values())
-        and data["verified"] <= data["reached"] <= data["attempted"] == 2 * V10_PER_AREA
+        and data["verified"] <= data["reached"] <= data["attempted"] == 2 * (TACTICAL_PER_AREA if tactical else V10_PER_AREA)
         and data["full_hp"] <= data["rests"]
-        and (not weighted or sum(data[k] for k in outcomes) == data["verified"])
-        and data["verified"] == sum(data[k] for k in ("rests", "elites", "bosses", "late_deck")),
+        and (not tactical or (data["act3_bosses"] <= data["bosses"]
+             and data["turn_flips"] <= data["bosses"] + data["elites"] + data["combat"]))
+        and (not (weighted or tactical) or sum(data[k] for k in outcomes) == data["verified"])
+        and data["verified"] == sum(data[k] for k in groups),
         "Invalid V10 replay counts")
 
 

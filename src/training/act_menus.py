@@ -2,6 +2,7 @@
 
 from urllib.parse import quote
 
+from . import trial_event
 from .act_one import _decision, _require, _same_json
 from .room_choices import _reward_actions, room_action_ids
 from .two_fights import _name, _number
@@ -104,6 +105,8 @@ def check_sphere_transition(previous, action, current):
 def _event(event, prompt):
     finished = _flag(event["finished"])
     _require(prompt == ("event_complete" if finished else "event_choice"), "Unexpected event phase")
+    if "confirmation" in event:
+        trial_event.check_menu(event, popup=True)
     if "sphere" in event:
         yield from _sphere(event)
         return
@@ -114,6 +117,8 @@ def _event(event, prompt):
         _require(i > previous, "Ambiguous event index")
         previous = i
         key = _name(option["text_key"])
+        if key in trial_event.BUTTONS:
+            _require("confirmation" in event, "Unexpected confirmation button")
         proceed = _flag(option["is_proceed"])
         locked, chosen = _flag(option["locked"]), _flag(option["chosen"])
         if not (finished or locked or chosen):

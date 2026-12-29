@@ -2,21 +2,23 @@
 
 ## Start here
 
-Mixed V10 run `4298676096628643` finished 100 Targeted replay updates
-from the previous run's update 100. Check the [dashboard](#check-the-dashboard)
-before acting. On the [same 500 development campaigns](mixed-regression.md#same-500-development-campaigns)
-the model cleared Act 1 in 352, entered Act 3 in 119 and won none.
-Full-HP Heal still occurred in 1,643 of 1,658 opportunities with Smith.
+Mixed V10 Focused run `1344261900747977` finished 2,000 updates from
+`4298676096628643` update 100. Check the [dashboard](#check-the-dashboard)
+before acting. On [493 matched development campaigns](mixed-regression.md#focused-replay-at-2000-updates)
+it reached Act 3 in 231 and won 13. The final bosses remain a major
+bottleneck. See [boss entry decks](mixed-regression.md#deck-composition-at-boss-entry).
 
-The proposed [overnight experiment](../README.md#v10-focused-replay)
-uses **Warm start** from this latest update 100, **V10 · Focused replay**,
-**Returning · both areas** and **2,000** updates. Expect about four hours.
-The [pilot](mixed-regression.md#v10-focused-replay) won 3/500 but reached
-Act 3 less often. Preserve the starting model. Review each 100-update
-block, including rotating maps, before using any trained policy. If the
-new job already started, use **Continue** for its saved objective. No pilot
-weights were deployed. Leave the dashboard idle unless the user starts a
-job or requests one. Never interrupt an active job without direction.
+[Tactical replay](../README.md#v10-tactical-replay) is an opt-in mixed
+objective. Its [six-update pilot](mixed-regression.md#tactical-replay-pilot)
+had a stronger single-Strike probe but won 9/500 versus 13/500 for the
+starting policy. Warm updates took 8.53 s compared with 7.55 s for Focused.
+To test it, use **Warm start** from Focused update 2,000,
+**V10 · Tactical replay** and **Returning · both areas**. Review a first
+100-update block, including verified pairs, Act 3 and rotating results,
+before deciding on a longer job. **Continue** on the original learner
+keeps Focused. No pilot weights were deployed. Leave the dashboard idle
+unless the user starts a job or requests one. Never interrupt an active
+job or live game without direction.
 
 ### First V10 run
 
@@ -144,6 +146,13 @@ saved on full updates and report measured percentage gains frequently.
   [Dashboard](http://127.0.0.1:8766/#simulator) on the PC, or the existing
   private [Tailscale route](../README.md#phone-access) on the phone. No
   live game window required. Never send live input or change the game save.
+- Focused run `1344261900747977` has a verified full backup in
+  `runs/ppo-baseline-1344261900747977-u2000/`. It contains 2,000 updates,
+  80 introductory, 20 recurring and 20 rotating assessments, optimizer
+  step 336,582, actor SHA-256
+  `319873f46de0524d37cac072b9c1f0ced7cc7584e54e37b2bc7e15f64dbc5a7d`.
+  The loader verifies earlier returning host pins on their original rows.
+  Use the corrected builds for new returning-player campaigns only.
 - The second V10 run has a verified resumable copy at
   `runs/ppo-baseline-4298676096628643-u100/`. It has 100 updates, four
   assessments, optimizer step 13,944 and actor SHA-256
@@ -188,7 +197,7 @@ saved on full updates and report measured percentage gains frequently.
   attempt (`SPIREP239`, draw `4231494953`) hit an unsupported popup in
   Trial → Double Down. Commit `fd4449f` extended per-slot recovery to
   seven reserves. The saved update used the fourth round and recorded
-  40 completed games and six replacements. The host now identifies the
+  40 completed games and six replacements. The original host identifies the
   confirmation explicitly and stops before abandoning. Never score an
   incomplete game or silently change its action.
 - See the [matched timings and bonus pilot](plan.md#ppo-training).
@@ -409,10 +418,10 @@ over the older investigations below.
    the saved batch evidence. Compare later-act outcomes against frozen
    evaluations. A recorded training win alone cannot establish performance
    on unseen maps. Keep the holdouts out of training and model selection.
-2. The remaining invalid cases on both replayed panels all involved
-   Trial → Double Down. A deliberate abandonment would need its own
-   terminal semantics. Do not treat it as death, force cancellation or
-   hide the native choice. For other errors, inspect the first worker
+2. Returning-player builds now verify the Trial confirmation, Fabricator
+   retaliation, first-turn Test Subject revival and Battleworn Dummy
+   opening victories. Confirmed abandonment has its own terminal result.
+   For other errors, inspect the first worker
    traceback. Keep unsupported event fights, ambiguous rosters or hands,
    unverified revivals, concurrent prompts and exhausted budgets unscored.
 3. Measure learning on [Act 1 holdouts](../README.md#unseen-maps), separate

@@ -54,6 +54,7 @@ class PPOTraining:
         self.v10 = row.get("v10", False)
         self.weighted = row.get("weighted", False)
         self.focused = row.get("focused", False)
+        self.tactical = row.get("tactical", False)
         self.source = row.get("source")
 
     @property
@@ -72,9 +73,10 @@ class PPOTraining:
                     context=self.context, combat=self.combat, action=self.action,
                     turn=self.state is not None and self.state.turn is not None,
                     v8_backend=self.v8_backend, mixed=self.mixed, source=self.source, v9=self.v9,
-                    slow=self.slow, v10=self.v10, weighted=self.weighted, focused=self.focused,
+                    slow=self.slow, v10=self.v10, weighted=self.weighted, focused=self.focused, tactical=self.tactical,
                     learning_rate=ppo.rate(v10=self.v10, v9=self.v9, slow=self.slow),
                     replay_targets_per_update=2 * counterfactual.V10_PER_AREA,
+                    tactical_targets_per_update=2 * counterfactual.TACTICAL_PER_AREA,
                     baseline_probe=baseline, campaign_interval=store.CAMPAIGN_INTERVAL,
                     generalization_interval=store.CAMPAIGN_INTERVAL,
                     generalization=[a["generalization"] for a in self.assessments if "generalization" in a],
@@ -107,12 +109,12 @@ class PPOTraining:
 
     def request(self, update, run_id, *, fresh=False, updates=None, stop=False, extended=None, relic_bonus=None,
                 attention=None, context=None, combat=None, action=None, mixed=None, warm=None,
-                v9=None, from_update=None, slow=None, v10=None, weighted=None, focused=None):
+                v9=None, from_update=None, slow=None, v10=None, weighted=None, focused=None, tactical=None):
         _require(mixed is None or (mixed is True and fresh and not stop and action is True
                                    and extended is True and relic_bonus is False),
                  "Mixed training requires a new expanded action policy without a relic bonus")
         _require(warm is None or (warm is True and mixed is True), "Warm start requires a new mixed run")
-        objectives = (slow, v10, weighted, focused)
+        objectives = (slow, v10, weighted, focused, tactical)
         selected = sum(flag is not None for flag in (v9, *objectives))
         _require(selected <= 1 and (v9 is None or (type(v9) is bool and mixed is True and (v9 or warm)))
                  and all(flag is None or (flag is True and mixed is True) for flag in objectives),
@@ -155,7 +157,7 @@ class PPOTraining:
                          "Cannot change mixed training settings on resume")
             if warm:
                 _require(self.state is not None and self.action and self.extended and (not self.mixed or selected)
-                         and (not self.v10 or v10 or weighted or focused) and self.update,
+                         and (not self.v10 or v10 or weighted or focused or tactical) and self.update,
                          "Warm start requires a compatible expanded policy")
                 if from_update is not None:
                     _require(0 < from_update < update and self.history[from_update - 1].get("action")
@@ -185,7 +187,8 @@ class PPOTraining:
                 self.slow = slow is True
                 self.weighted = weighted is True
                 self.focused = focused is True
-                self.v10 = v10 is True or self.weighted or self.focused
+                self.tactical = tactical is True
+                self.v10 = v10 is True or self.weighted or self.focused or self.tactical
                 self.previous = self.run_id, self.state, self.history, self.assessments
                 self.run_id, self.state, self.history, self.assessments = new_id, None, [], []
             elif self.state is None or (updates == 0 and not self._due()):
@@ -287,8 +290,11 @@ class PPOTraining:
         options = dict(history=curriculum, context=self.context, combat=self.combat, action=self.action)
         if self.mixed:
             options["mixed"] = True
-        replay = (dict(pairs_per_area=counterfactual.V10_PER_AREA, pair_version=counterfactual.V10)
-                  if self.v10 else {})
+        replay = {}
+        if self.tactical:
+            replay = dict(pairs_per_area=counterfactual.TACTICAL_PER_AREA, pair_version=counterfactual.TACTICAL)
+        elif self.v10:
+            replay = dict(pairs_per_area=counterfactual.V10_PER_AREA, pair_version=counterfactual.V10)
         for retry in range(store.RETRIES + 1):
             with self.runs.lock:
                 self._check_stop()
@@ -320,7 +326,8 @@ class PPOTraining:
             if self.extended:
                 pickups += len(trajectory.pickups if ready else ppo.relic_pickups(trajectory))
             trajectories.append(trajectory)
-        pairs = counterfactual.counts(trajectories, weighted=self.weighted or self.focused) if self.v10 else None
+        pairs = (counterfactual.counts(trajectories, weighted=self.weighted or self.focused, tactical=self.tactical)
+                 if self.v10 else None)
         with self.runs.lock:
             self._check_stop()
             self.phase = "learning"
@@ -329,7 +336,8 @@ class PPOTraining:
             record("cuda", int(backend == "cuda"))
             learned, stats = ppo.update(state, trajectories, [self.run_id, n], self.cancelled,
                                         extended=self.extended, relic_bonus=self.relic_bonus, backend=backend,
-                                        v9=self.v9, slow=self.slow, weighted=self.weighted, focused=self.focused)
+                                        v9=self.v9, slow=self.slow, weighted=self.weighted,
+                                        focused=self.focused, tactical=self.tactical)
         _require(stats["decisions"] == sum(map(len, trajectories)) and learned.step > state.step,
                  "Incomplete PPO update")
         decisions = None
@@ -344,7 +352,7 @@ class PPOTraining:
                                       upgrade=upgrading, decisions=decisions, baseline=baseline,
                                       mixed=self.mixed, source=self.source, v9=self.v9,
                                       slow=self.slow, v10=self.v10, weighted=self.weighted,
-                                      focused=self.focused, pairs=pairs)
+                                      focused=self.focused, tactical=self.tactical, pairs=pairs)
             self.state, self.previous = learned, None
             self.history = [*self.history, row]
             self.phase = None

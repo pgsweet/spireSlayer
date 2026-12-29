@@ -1,0 +1,133 @@
+Expose both Trial confirmation buttons in returning-player campaigns.
+Apply after divine-reward-continuation.patch. See divine-campaign.patch for upstream copyright and MIT license.
+
+--- a/src/Sts2.NativeSim.Core/PersistentNativeCombatEnvironment.cs
++++ b/src/Sts2.NativeSim.Core/PersistentNativeCombatEnvironment.cs
+@@ -235,3 +235,3 @@
+         Validate(request);
+-        if (_probe != null || _rewardCompletion != null || _pendingChoice != null ||
++        if (_trialPopup || _probe != null || _rewardCompletion != null || _pendingChoice != null ||
+             _pendingRewardsSet != null || _pendingRewardSelection != null)
+@@ -259,2 +259,4 @@
+         object manager = ReflectionTools.GetStatic(T("MegaCrit.Sts2.Core.Runs.RunManager"), "Instance")!;
++        if (ReflectionTools.Get(manager, "IsAbandoned") is not false)
++            throw new InvalidOperationException("Stale abandonment flag after run reset");
+         ReflectionTools.Invoke(manager, "SetStartedWithNeowFlag");
+@@ -1325,3 +1327,3 @@
+         object deck = ReflectionTools.Get(_player!, "Deck")!;
+-        object observation = new
++        var observation = new
+         {
+@@ -1334,5 +1336,10 @@
+         };
+-        _hash = ComputeStateHash(observation);
++        // Keep ordinary noncombat death payloads and their trace hashes unchanged.
++        object terminal = ReflectionTools.Get(IsolatedRunManager(), "IsAbandoned") is true
++            ? new { observation.schema_version, observation.game_build, observation.run, observation.decision,
++                    observation.terminal, observation.victory, abandoned = true }
++            : observation;
++        _hash = ComputeStateHash(terminal);
+         string handle = GetOrAddCurrentBranch();
+-        return new(observation, _hash, [], true, _runWon, handle, transition, ScoringFeatures());
++        return new(terminal, _hash, [], true, _runWon, handle, transition, ScoringFeatures());
+     }
+@@ -1592,2 +1599,49 @@
+
++    // Trial.DoubleDown only creates a confirmation screen. Preserve EventOption.Chosen,
++    // including its callbacks, and expose both native button identities to the policy.
++    private bool _trialPopup;
++    private static readonly string[] TrialButtons = ["GENERIC_POPUP.confirm", "GENERIC_POPUP.cancel"];
++
++    private static bool OpenTrialPopup(object __instance, ref Task __result)
++    {
++        var env = _activeEnvironment!;
++        if (!env._runMode || !env._eventMode || env._runStage != "event" || env._eventId != "TRIAL" ||
++            !ReferenceEquals(env._event, __instance) || env._trialPopup || !env.PlayerAlive() ||
++            env._pendingChoice != null || env._pendingRewardsSet != null ||
++            ReflectionTools.Get(env._run!, "CurrentActIndex") is not 2)
++            throw new ProtocolException("invalid_state", "Unexpected Trial confirmation");
++        env._trialPopup = true;
++        __result = Task.CompletedTask;
++        return false;
++    }
++
++    // Double Down has DisableOnChosen=false. Cancelling closes only the popup.
++    private bool EventOptionUsed(object option) => (bool)ReflectionTools.Get(option, "WasChosen")! &&
++        !(_eventId == "TRIAL" && ReflectionTools.Get(option, "TextKey") is "TRIAL.pages.REJECT.options.DOUBLE_DOWN"
++          && ReflectionTools.Get(option, "DisableOnChosen") is false);
++
++    private object IsolatedRunManager()
++    {
++        object manager = ReflectionTools.GetStatic(T("MegaCrit.Sts2.Core.Runs.RunManager"), "Instance")!;
++        if (!ReferenceEquals(ReflectionTools.Get(manager, "State"), _run) ||
++            ReflectionTools.Get(manager, "NetService")?.GetType() != T("MegaCrit.Sts2.Core.Multiplayer.NetSingleplayerGameService"))
++            throw new InvalidOperationException("Wrong isolated run manager");
++        return manager;
++    }
++
++    private async Task ChooseTrialButtonAsync(int index)
++    {
++        object manager = IsolatedRunManager();
++        if (_eventId != "TRIAL" || index is not (0 or 1) || !PlayerAlive() ||
++            ReflectionTools.Get(manager, "IsAbandoned") is not false)
++            throw new ProtocolException("invalid_state", "Unexpected Trial button");
++        _trialPopup = false;
++        if (index == 1) return;
++        // The single-player Yes callback schedules this native task. Await it
++        // before reading the terminal flag and HP or allowing a worker reset.
++        await (Task)ReflectionTools.Invoke(manager, "AbandonInternal")!;
++        if (ReflectionTools.Get(manager, "IsAbandoned") is not true || PlayerAlive())
++            throw new InvalidOperationException("Unconfirmed Trial abandonment");
++    }
++
+     private IReadOnlyList<LegalAction> BuildEventActions()
+@@ -1596,2 +1650,5 @@
+         if (_pendingChoice is not null) return BuildChoiceActions(_pendingChoice);
++        if (_trialPopup)
++            return TrialButtons.Select((key, i) => new LegalAction($"choose_event:{i}:{key}", "choose_event",
++                new Dictionary<string, object?> { ["option_index"] = i, ["text_key"] = key, ["is_proceed"] = false })).ToArray();
+         if (_sphere != null) return SphereActions();
+@@ -1602,3 +1659,3 @@
+             .Select((option, index) => (option, index))
+-            .Where(pair => pair.option is not null && !(bool)ReflectionTools.Get(pair.option, "IsLocked")! && !(bool)ReflectionTools.Get(pair.option, "WasChosen")!)
++            .Where(pair => pair.option is not null && !(bool)ReflectionTools.Get(pair.option, "IsLocked")! && !EventOptionUsed(pair.option))
+             .Select(pair =>
+@@ -1626,2 +1683,7 @@
+         if (_event is null) throw new ProtocolException("invalid_action", "No native event is active.");
++        if (_trialPopup)
++        {
++            await ChooseTrialButtonAsync(optionIndex);
++            return;
++        }
+         if (_sphere != null)
+@@ -1632,8 +1694,4 @@
+         object? option = ReflectionTools.Enumerate(ReflectionTools.Get(_event, "CurrentOptions")).ElementAtOrDefault(optionIndex);
+-        if (option is null || (bool)ReflectionTools.Get(option, "IsLocked")! || (bool)ReflectionTools.Get(option, "WasChosen")!)
++        if (option is null || (bool)ReflectionTools.Get(option, "IsLocked")! || EventOptionUsed(option))
+             throw new ProtocolException("invalid_action", $"Event option {optionIndex} is not selectable.");
+-        // The native confirm button calls RunManager.Abandon. Neither confirming
+-        // nor cancelling on behalf of the policy is a campaign transition.
+-        if (_eventId == "TRIAL" && ReflectionTools.Get(option, "TextKey") is "TRIAL.pages.REJECT.options.DOUBLE_DOWN")
+-            throw new ProtocolException("unsupported_choice", "Trial Double Down requires an Abandon Run confirmation");
+         object? roomBefore = _runMode ? ReflectionTools.Get(_run!, "CurrentRoom") : null;
+@@ -1710,3 +1768,3 @@
+             option_index = index, text_key = ReflectionTools.Get(option, "TextKey"), locked = ReflectionTools.Get(option, "IsLocked"),
+-            chosen = ReflectionTools.Get(option, "WasChosen"), is_proceed = ReflectionTools.Get(option, "IsProceed")
++            chosen = EventOptionUsed(option), is_proceed = ReflectionTools.Get(option, "IsProceed")
+         }).Where(option => option is not null).ToArray()!;
+@@ -1714,2 +1772,10 @@
+         object prompt = new { model_id = _eventId, options, finished };
++        if (_trialPopup)
++        {
++            if (finished || _pendingChoice != null || _pendingRewardsSet != null || _sphere != null)
++                throw new ProtocolException("invalid_state", "Concurrent Trial confirmation");
++            prompt = new { model_id = _eventId, confirmation = "ABANDON_RUN_CONFIRMATION", finished,
++                options = TrialButtons.Select((key, i) =>
++                    new { option_index = i, text_key = key, locked = false, chosen = false, is_proceed = false }).ToArray() };
++        }
+         if (_sphere != null)
+@@ -2773,2 +2839,4 @@
+         // hooks, rewards, and room completion continue through the shipped native implementation.
++        P(T("MegaCrit.Sts2.Core.Models.Events.Trial").GetMethod("DoubleDown",
++            BindingFlags.NonPublic | BindingFlags.Instance)!, nameof(OpenTrialPopup));
+         Type saveManager = T("MegaCrit.Sts2.Core.Saves.SaveManager");

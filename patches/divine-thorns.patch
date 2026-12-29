@@ -1,0 +1,125 @@
+Verify late Fabricator summons, first-turn revivals and Battleworn Dummy opening clears.
+Apply after divine-trial-confirmation.patch. See divine-campaign.patch for upstream copyright and MIT license.
+
+Verify first-turn revival, immediate Dummy results and the Fabricator summon after room completion.
+Apply after divine-trial-confirmation.patch. See divine-campaign.patch for upstream copyright and MIT license.
+
+--- a/src/Sts2.NativeSim.Core/PersistentNativeCombatEnvironment.cs
++++ b/src/Sts2.NativeSim.Core/PersistentNativeCombatEnvironment.cs
+@@ -50,6 +50,7 @@
+     private readonly Dictionary<string, (object Map, string Hash)> _layouts = new();
+     private bool _finished;
+     private DefeatProbe.DeathProbe? _probe;
++    private int? _settledMinion;
+     private Task? _rewardCompletion;
+     private bool _mapMode;
+     private bool _rewardMode;
+@@ -437,7 +438,9 @@
+                     _pendingChoice != null || _pendingRewardsSet != null)
+                     throw new InvalidOperationException("Unsettled combat result");
+             }
+-            var opening = action.Kind == "choose_map" && _runStage == "combat" && PlayerAlive()
++            bool dummyOpening = action.Kind == "choose_event" && _eventId == "BATTLEWORN_DUMMY" &&
++                _runStage == "combat" && !CombatContinues();
++            var opening = (action.Kind == "choose_map" || dummyOpening) && _runStage == "combat" && PlayerAlive()
+                 ? _probe?.OpeningEnemies() : null;
+             Clock?.Mark(ActionClock.Stage.Settle);
+             var result = Capture(new { kind = action.Kind, action_id = actionId, elapsed_ms = timer.Elapsed.TotalMilliseconds,
+@@ -829,6 +832,35 @@
+             throw new InvalidOperationException("Stale combat turn state");
+         return turn;
+     }
++    // Retaliation can kill Fabricator during its attack. The remainder of its native
++    // move can still summon a minion after the manager has already completed the room.
++    // Keep the bot alive in the observation and ledger. Do not start another turn.
++    private bool FinishedFabricator(object turn)
++    {
++        if (_runStage != "combat" || _probe == null || !ReferenceEquals(turn, TurnState()) ||
++            ReflectionTools.Get(turn, "IsInProgress") is not false ||
++            ReflectionTools.Get(turn, "PendingLoss") != null ||
++            ReflectionTools.Get(_manager!, "IsInProgress") is not false ||
++            ReflectionTools.Get(_manager!, "IsEnding") is not false ||
++            ReflectionTools.Get(_pcs!, "Phase")?.ToString() != "None" ||
++            ReflectionTools.Get(_run!, "CurrentActIndex") is not 2 ||
++            ReflectionTools.Get(_run!, "CurrentRoom") is not { } room ||
++            !ReferenceEquals(ReflectionTools.Get(room, "CombatState"), _combat) ||
++            ReflectionTools.Get(room, "RoomType")?.ToString() != "Monster" ||
++            ReflectionTools.Get(room, "IsPreFinished") is not true ||
++            Entry(ReflectionTools.Get(room, "Encounter")!) != "FABRICATOR_NORMAL")
++            return false;
++        var enemies = ReflectionTools.Enumerate(ReflectionTools.Get(_combat!, "Enemies"));
++        if (enemies.Count != 1 || enemies[0] is not { } bot ||
++            ReflectionTools.Get(bot, "IsPrimaryEnemy") is not false ||
++            ReflectionTools.Get(bot, "IsAlive") is not true ||
++            ReflectionTools.Get(bot, "CombatId") is not uint id ||
++            !ReflectionTools.Enumerate(ReflectionTools.Get(bot, "Powers")).Any(p => p != null && Entry(p) == "MINION_POWER"))
++            return false;
++        _settledMinion = checked((int)id);
++        return true;
++    }
++
+     private async Task EndTurnAsync()
+     {
+         object turn = TurnState();
+@@ -841,7 +873,11 @@
+         for (int i = 0; i < 2 && PlayerAlive() && CombatContinues(); i++)
+         {
+             if (ReflectionTools.Get(turn, "IsInProgress") is not true)
+-                throw new InvalidOperationException("Unexpected combat end");
++            {
++                if (i != 1 || !FinishedFabricator(turn))
++                    throw new InvalidOperationException("Unexpected combat end");
++                break;
++            }
+             await ((Task)ReflectionTools.Invoke(_manager!, "StartTurn", turn, null)!).ConfigureAwait(false);
+             if (ReflectionTools.Get(_pcs!, "Phase")!.ToString() == "Play") break;
+         }
+@@ -972,7 +1008,8 @@
+             ["piles"] = piles
+         };
+         if (reviving) combatObservation["reviving"] = true;
+-        if (playerAlive && (enemyAlive || reviving) && _pendingChoice == null)
++        if (_settledMinion != null) combatObservation["settled_minion"] = _settledMinion;
++        if (_settledMinion == null && playerAlive && (enemyAlive || reviving) && _pendingChoice == null)
+             combatObservation["playable_targets"] = PlayableTargets(reviving);
+         if (_reset!.CaptureOrbs || ReflectionTools.Get(_pcs!, "OrbQueue") is not null)
+         {
+@@ -1009,7 +1046,7 @@
+         // The terminal inventory must be independently cross-checked. During live
+         // combat only run identity and coordinates are consumed from the diagnostic
+         // score projection. The hashed observation and legal actions are unchanged.
+-        if (playerAlive && (enemyAlive || reviving))
++        if (_settledMinion == null && playerAlive && (enemyAlive || reviving))
+         {
+             object? point = ReflectionTools.Get(_run!, "CurrentMapPoint");
+             object? coord = point is null ? null : ReflectionTools.Get(point, "coord");
+@@ -1218,6 +1255,7 @@
+     private async Task StartLinkedCombatAsync(object room)
+     {
+         _runStage = "combat";
++        _settledMinion = null;
+         RebindEnteredCombat(room);
+         // CombatRoom already called SetUpCombat. Divine suppresses AfterCombatRoomLoaded.
+         object turn = TurnState();
+@@ -1232,10 +1270,10 @@
+         await (Task)ReflectionTools.InvokeStatic(T("MegaCrit.Sts2.Core.Hooks.Hook"), "BeforeCombatStart", _run, _combat)!;
+         await (Task)ReflectionTools.Invoke(_manager!, "StartTurn", turn, null)!;
+         string? phase = ReflectionTools.Get(_pcs!, "Phase")?.ToString();
+-        bool openingWin = _eventId == null && phase == "None" && !CombatContinues() &&
++        bool openingWin = (_eventId == null || _eventId == "BATTLEWORN_DUMMY") && phase == "None" && !CombatContinues() &&
+             ReflectionTools.Get(room, "RoomType")?.ToString() is "Monster" or "Elite";
+         if (ReflectionTools.Get(_pcs!, "TurnNumber") is not 1 || !PlayerAlive() ||
+-            !openingWin && (phase != "Play" || !Alive("Enemies")))
++            !openingWin && (phase != "Play" || !CombatContinues()))
+             throw new InvalidOperationException($"Unconfirmed first player decision: turn {ReflectionTools.Get(_pcs!, "TurnNumber")}, " +
+                 $"phase {ReflectionTools.Get(_pcs!, "Phase")}, player alive {PlayerAlive()}, enemies alive {Alive("Enemies")}");
+         _entered++;
+@@ -2589,7 +2627,7 @@
+
+     // Test Subject stays in the same fight at zero HP until its native RespawnMove.
+     // Preserve the real target list, turn sequence and death probe across forms.
+-    private bool CombatContinues() => Alive("Enemies") || TestSubjectReviving();
++    private bool CombatContinues() => _settledMinion == null && (Alive("Enemies") || TestSubjectReviving());
+
+     private bool TestSubjectReviving()
+     {

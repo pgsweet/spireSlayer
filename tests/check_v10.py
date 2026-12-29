@@ -18,7 +18,7 @@ from tests.check_linked_build import RETURNING_HOSTS
 from tests.check_mixed_ppo import _compare, _emit, _finish
 
 
-def verify(root, actor, run):
+def verify(root, actor, run, version=cf.V10):
     state = ppo.initialize(actor)
     if type(actor) is act_policy.ActionPolicy:
         state = ppo.upgrade_v10(state)
@@ -26,7 +26,7 @@ def verify(root, actor, run):
     with act_worker.prepared_mixed(root) as lanes:
         def collect(pairs):
             rows = act_worker.run_rollouts(lanes, state.actor, schedule, lambda *_: None, Event(),
-                                           critic=state.critic, pairs_per_area=pairs, pair_version=cf.V10)
+                                           critic=state.critic, pairs_per_area=pairs, pair_version=version)
             _require(not any(t.failed_alternative for _, t in rows), "Unverified alternative during replay")
             return [c for c, _ in rows], [t.contrast for _, t in rows if t.contrast]
 
@@ -88,6 +88,7 @@ def _warm(args, arm, selection, name):
     _require(child == run, "Warm request failed")
     result = _finish(job, root, arm, run, args.updates, args.cuda, name)
     _require(job.weighted == (name == "weighted") and job.focused == (name == "focused") and
+             job.tactical == (name == "tactical") and
              job.source["actor_sha256"] == sha256(act_policy.pack(actor)).hexdigest(), "Unexpected comparison job")
     return result
 
@@ -104,9 +105,9 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--repeat-v10", type=Path, metavar="PREVIOUS",
                       help="Repeat only V10 and check its campaign traces against a previous comparison.")
-    for name in ("weighted", "focused"):
+    for name in ("weighted", "focused", "tactical"):
         mode.add_argument("--" + name, dest="alternative", action="store_const", const=name,
-                          help=f"Compare targeted and {name} replay from one complete V10 checkpoint.")
+                          help=f"Compare {'focused' if name == 'tactical' else 'targeted'} and {name} replay from one complete V10 checkpoint.")
     args = parser.parse_args()
     root, folder, run = args.isolated_simulator, args.folder.resolve(), args.run_id
     _require(folder.parent == RUNS.resolve() and not folder.exists() and 0 < run < 2**52,
@@ -122,9 +123,11 @@ def main():
                      actor_sha256=sha256(act_policy.pack(selection[2])).hexdigest()), "Mismatched V10 reference")
     actors, slots, initial = {"source": selection[2]}, {}, {}
     folder.mkdir()
-    verify(root, selection[2], run)
+    tactical = args.alternative == "tactical"
+    verify(root, selection[2], run, cf.TACTICAL if tactical else cf.V10)
+    control = "focused" if tactical else "v10"
     other = args.alternative or "slow"
-    for name in ("v10", other):
+    for name in (control, other):
         arm = folder / name
         if args.alternative:
             actors[name], slots[name] = _warm(args, arm, selection, name)
@@ -141,9 +144,9 @@ def main():
             _require(matched == len(cases), "Different V10 trial after replay")
             return
         initial[name] = cases[:store.GAMES]
-    _require(initial[other] == initial["v10"], "V10 transfer changed the first batch")
-    _emit(initial=len(initial["v10"]), matched=sum(a == b for a, b in zip(*slots.values(), strict=True)),
-          total=len(slots["v10"]))
+    _require(initial[other] == initial[control], "V10 transfer changed the first batch")
+    _emit(initial=len(initial[control]), matched=sum(a == b for a, b in zip(*slots.values(), strict=True)),
+          total=len(slots[control]))
     evaluate(root, folder, actors)
 
 
