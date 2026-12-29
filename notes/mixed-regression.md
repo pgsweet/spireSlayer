@@ -668,3 +668,142 @@ $history="runs/ppo-baseline-4060282957518679-u2500"
 .\.venv\Scripts\python.exe -B -u -W error -m tests.check_v10 --isolated-simulator $game --history $history --folder runs/v10-comparison --cuda
 .\.venv\Scripts\python.exe -B -u -W error -m tests.check_v10 --isolated-simulator $game --history $history --folder runs/v10-repeat --repeat-v10 runs/v10-comparison --cuda
 ```
+
+## V10 update 100
+
+Run `2684024890816279` started from mixed V8 update 500 and completed
+100 targeted updates in 720.33 s including startup and assessments. Warm
+updates averaged 6.48 s with a median of 6.11 s. The [recovery copy](handoff.md#resume-safely)
+preserves the learner and its four assessments.
+
+| Sample | Act 1 clears | Act 3 entries | Final bosses | Wins |
+| --- | ---: | ---: | ---: | ---: |
+| V10 training, 4,000 games | 2,616 | 728 | 147 | 7 |
+| V10 recurring panel, 100 games | 75 | 20 | 5 | 1 |
+| Mixed V8 update 500, 500 development games | 299 | 111 | 29 | 4 |
+| V10 update 100, same 500 games | 328 | 105 | 27 | 0 |
+
+All 500 frozen campaigns per policy were valid. The [pilot panel](#frozen-v10-comparison)
+uses the same 250 seeds in both areas. Overgrowth Act 1 clears changed
+from 161 to 174 and Underdocks from 138 to 154. V10 alone cleared Act 1
+107 times and V8 alone 78 times. Averaging each seed's difference across
+areas gives a gain of 5.8 percentage points with an approximate 95% interval
+of +0.5 to +11.1. For Act 3 the difference was −1.2 points (−5.6 to +3.2).
+One training run and four total wins give little evidence about win rate.
+No live games or sealed final maps were used.
+
+The separate introductory panel scored 43, 44, 48 and 48 clears out of
+50. The recurring returning-player panel split Act 1 clears 40/50 and
+35/50, with 10 Act 3 entries in each area. Three training attempts were
+replaced after ambiguous endings involving self-damage or Fabricator and
+Thorns. None counted as a completed game.
+
+Across 1,171,313 training decisions, 1,565 of 1,577 full-HP rests with
+Smith available chose Heal. Of 800 assigned replay targets, 265 occurred
+and all verified. These covered 87 full-HP rests, 104 injured rests,
+16 elite fights, 23 boss fights and 35 late card menus. Only 38 updates
+covered both HP bands. On 47 archived menus with only HP changed, the
+mean predicted chance of healing was 99.91% at quarter HP and 99.88%
+at full HP.
+
+| Training diagnostic | First 25 updates | Last 25 updates |
+| --- | ---: | ---: |
+| Defend with no displayed attack | 21.54% | 15.04% |
+| Defend when a Strike appeared lethal | 30.61% | 36.94% |
+| Take offered gold | 70.96% | 53.39% |
+
+The Strike check estimates damage and can miss mechanics. These diagnostics
+describe decisions in the states visited. They never set rewards or legality.
+
+## V10 Weighted replay
+
+Two 10-update CUDA warm starts used isolated copies of V10 update 100
+and schedule 2176002. Each objective used the same 40 games per update
+and eight replay targets. [Weighted replay](../CODE_BIBLE.md#v10-targeted-replay)
+scales credit by the probability of the losing choice within each verified
+pair. It penalizes drift from the collecting policy. **Continue** preserves
+the original objective. No test policy was installed on the dashboard.
+
+The 16-campaign reuse check produced identical original paths with replay
+enabled, disabled and enabled again. Both pilots matched all 40 initial
+campaign records and all 400 seed and draw assignments. Both reloaded
+the full learner and history. No training attempt needed replacement.
+
+| Training observation | Targeted replay | Weighted replay |
+| --- | ---: | ---: |
+| Act 1 clears / 400 | 252 | 255 |
+| Act 3 entries / 400 | 73 | 63 |
+| Final boss encounters / 400 | 15 | 14 |
+| Victories | 1 | 0 |
+| Verified pairs / 80 targets | 28 | 28 |
+| Full-HP Heal with Smith available | 168/170 | 153/153 |
+| Defend with no displayed attack | 1,526/9,124 | 1,463/9,373 |
+| Defend on estimated Strike finish | 161/460 | 165/483 |
+| Gold taken / offered | 3,266/5,401 | 3,204/5,386 |
+| Setup (seconds) | 12.29 | 12.25 |
+| First update (seconds) | 13.86 | 11.59 |
+| Warm median / mean (seconds) | 6.08 / 6.02 | 5.77 / 5.91 |
+| Elapsed (seconds) | 82.05 | 79.20 |
+
+Of 28 verified alternatives in weighted replay, 13 improved campaign
+fitness, 12 did worse and three tied. Four were full-HP rests and ten
+were injured rests. The 47 archived menu probes still predicted Heal
+99.71% of the time at full HP and 99.82% at quarter HP. The behavior
+remains unresolved. The small timing difference includes variation
+in the campaigns. Neither ten-update job reached a scheduled assessment.
+
+### Frozen results after ten updates
+
+The same panel of 250 seeds in both areas was evaluated at draw 73001.
+Targeted replay hit an unverified Fabricator ending on Overgrowth
+`SPIREQ2329` with Thorns. All three comparisons exclude that area and
+seed. The saved and weighted policies each finished 500 valid campaigns.
+
+| Frozen policy | Overgrowth Act 1 / 249 | Underdocks Act 1 / 250 | Act 1 clears | Act 3 entries | Final bosses | Wins |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Update 100 | 173 | 154 | 327 | 104 | 27 | 0 |
+| Targeted warm start | 164 | 149 | 313 | 93 | 37 | 2 |
+| Weighted warm start | 167 | 150 | 317 | 87 | 16 | 0 |
+
+Of 499 matched campaigns, 33 reached the final boss only with Targeted
+replay, 12 only with Weighted replay and four with both. Prefer a short
+Targeted warm start for the next check. Both pilots reached Act 3 less
+often than the starting model. Two victories and one training schedule
+do not establish a win-rate improvement. The two pilots reset the optimizer.
+No direct comparison was made to continuing its saved state.
+
+### Rejected exploration setting
+
+An earlier disposable test also encouraged a uniform distribution over
+legal choices whenever the collector's top choice had at least 95%
+probability. Its weight was 0.08. On the 499 campaigns valid for all
+three policies, this test cleared Act 1 in 269 and entered Act 3 in 72.
+Standard targeted replay achieved 313 and 93. The starting policy achieved
+327 and 104. The test still healed at 144 of 145 full-HP opportunities.
+The extra uniform term was removed. The temporary results in
+`runs/explore-test-2176002/` are incompatible with the released learner.
+
+### Timing and verification
+
+[Single-observation attention](../src/training/attention.py) now indexes the
+one input row directly. Single-decision CPU microbenchmarks measured median
+savings of 6.3% in combat, 2.4% on maps and 6.8% on pickers. These percentages
+apply to the forward pass only. Frozen update 100 matched all 500 pre-change
+campaign records exactly, including trace evidence.
+
+The separate Act 1 speed check verified cold and reused traces and reloaded
+the checkpoint. Build and verification took 6.017 s, fresh processes 44.929 s
+and the first pooled batch 4.535 s. Five warm evaluations had a median of
+0.643 s, or 69.86× the fresh-process rate against a 50× requirement. The
+median with breeding and saves was 0.867 s. These timings measure the
+fixed Act 1 benchmark separately from the V10 campaign jobs.
+
+To reproduce the weighted comparison, choose a new output directory.
+Keep the reserved final evaluation separate.
+
+```powershell
+$env:PYTHONPATH=(Resolve-Path runs/torch-prototype).Path
+$game="D:\Steam\steamapps\common\Slay the Spire 2"
+$history="runs/ppo-baseline-2684024890816279-u100"
+.\.venv\Scripts\python.exe -B -u -W error -m tests.check_v10 --isolated-simulator $game --history $history --folder runs/weighted-comparison --source 100 --run-id 2176002 --updates 10 --weighted --cuda
+```

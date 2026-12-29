@@ -3,12 +3,12 @@
 New to the codebase? Start with the [current handoff](notes/handoff.md)
 and [code bible](CODE_BIBLE.md).
 
-**Current results.** The mixed V8 run reached its 2,500-update limit.
-Keep update 500 as the reference. Across [three independent training schedules](notes/mixed-regression.md#independent-rate-replications)
-the lower learning rate averaged 65.3% Act 1 clears, compared to 55.8%
-for standard V8 and 62.7% for the reference on 496 shared campaigns.
-The [training controls](#ppo-training) now offer that lower rate as a V8
-control alongside [V10 targeted replay](#v10-targeted-replay).
+**Current results.** [V10 update 100](notes/mixed-regression.md#v10-update-100)
+cleared Act 1 on 328 of 500 development campaigns, up from 299 for mixed V8
+update 500. Act 3 entries fell from 111 to 105 and wins from four to zero.
+Keep both checkpoints. In a [matched warm-start test](notes/mixed-regression.md#v10-weighted-replay),
+Targeted replay reached the final boss 37 times versus 16 for Weighted
+replay. The latter remains experimental.
 
 Spire Slayer is a Python project to build an AI that can win a single-player
 run of Slay the Spire 2. It captures the game, replays local PNGs and reads HP,
@@ -264,7 +264,7 @@ defaults to **Returning · both areas** and offers **Original · Overgrowth**
 for V8 reproduction. The player history is fixed for the life of the run.
 
 **Training objective** offers standard V8 (0.0001), lower-rate V8
-(0.00003), experimental V9 (0.00006) and V10 (0.00003).
+(0.00003), experimental V9 (0.00006) and both V10 objectives (0.00003).
 Warm starts from V10 keep the V10 architecture. New runs default to standard V8.
 V9 uses the same V8 policy format in Live Play. During training it predicts longer-term
 outcomes for the action taken, carries more credit across room decisions,
@@ -355,7 +355,15 @@ Earlier PPO runs stay on disk. Restarting the dashboard never starts training.
 
 #### V10 targeted replay
 
-To try V10 from the completed mixed V8 run, open **Simulator** → **PPO V8**
+For the next short run from V10 update 100, open **Simulator** → **PPO V10**
+→ **Warm start**. Keep **Update 100 · Latest**, **V10 · Targeted replay**
+and **Returning · both areas**. Enter **100** updates and confirm
+**Start new run from policy**. This resets the optimizer and value estimates
+as in the paired test. Allow about 12 minutes on this PC. Reassess before
+running longer. **Continue** retains the optimizer and was not tested in
+this comparison.
+
+To reproduce the transfer from a mixed V8 run, open **Simulator** → **PPO V8**
 → **Warm start**. Select **Update 500** under **Source checkpoint**,
 **V10 · Targeted replay** under **Training objective** and **100** updates.
 Leave **Returning · both areas** selected. Confirm **Start new run from policy**.
@@ -379,6 +387,21 @@ how many alternatives finished verification. Compare those counts with
 counts to judge coverage and frozen campaigns to judge playing strength.
 See the [25-update pilot](notes/mixed-regression.md#frozen-v10-comparison)
 before committing to a longer run.
+
+#### V10 Weighted replay
+
+To test this experimental objective, select **V10 · Weighted replay**
+instead of Targeted replay in **Warm start**. The saved policy carries
+over. Training restarts with fresh optimizer state and value estimates.
+**Continue** always keeps the saved objective.
+
+When the less likely of two legal choices produces a better campaign result,
+this objective gives that comparison more weight. It also penalizes large
+changes from the policy that played the games. The simulator, legal choices,
+reward and replay budget stay the same. The replay panel counts how often
+the alternative finished with better, worse or equal campaign fitness.
+See the [matched test](notes/mixed-regression.md#v10-weighted-replay) before
+interpreting those counts as evidence of better play.
 
 #### Compare and restore PPO checkpoints
 

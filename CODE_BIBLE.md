@@ -1033,7 +1033,10 @@ fresh and the added projection is zero. Existing V10 weights transfer intact.
 
 [PPOTraining](src/ppo_training.py) accepts a single objective on a new
 expanded mixed job. `slow=true` selects lower-rate V8 (schema 15).
-`v10=true` selects schema 16. Both use 0.00003, including on CUDA.
+`v10=true` selects schema 16 and `weighted=true` selects schema 17.
+All three use 0.00003, including on CUDA. The API accepts only one flag.
+Internally, schema 17 sets both `v10` (actor and replay) and `weighted`
+(objective). Schema 16 omits the extra fields on disk.
 Schema 16 pins the replay protocol, attempts per area and credit rule.
 The [store](src/ppo_checkpoint.py) verifies every batch's replay counters
 and binds the original actor fingerprint before any conversion. Resume
@@ -1049,6 +1052,18 @@ The alternative is uniform among the other legal actions. Retain the original
 PPO path even if the alternative fails. Credit uses only the signed difference
 in completed campaign fitness. Divide each rest contrast by the number of
 verified pairs in its HP band in the batch. Never impute missing pairs.
+
+Schema 17 additionally scales the signed gain by the losing option's
+collector probability conditional on the two options. Ties have zero gain.
+`better`, `worse` and `tied` count alternative outcomes and must sum to
+`verified`. The [NumPy loss](src/training/ppo.py) adds KL from the frozen
+collector (weight 0.5) on all rows. There is no pressure toward a uniform
+distribution. The [Torch path](src/training/ppo_torch.py)
+uses log-softmax and preserves double
+precision in the embedding gradient through forward observation rounding.
+See the [loss tests](tests/test_weighted_learning.py) and
+[checkpoint tests](tests/test_weighted_checkpoint.py). The restricted
+`--weighted` comparison warms both objectives from one V10 checkpoint.
 
 The [worker pool](src/act_worker.py) reserves two of the 64 host games
 before each paired request and releases one slot only on an explicit

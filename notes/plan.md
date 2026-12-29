@@ -165,9 +165,14 @@ $env:PYTHONPATH = (Resolve-Path runs/torch-prototype).Path
   On 1,000 V10 campaigns, 54 verified pairs included 18 full-HP rests,
   24 injured rests, five elites, five bosses and two later card menus.
   All 408 full-HP opportunities with Smith available still selected Heal.
-- [ ] Check full-HP and combat behavior over a longer run. Compare
-  returning-player clears and wins at a predetermined checkpoint on a
-  separate panel. Keep the 500 reserved maps out of development.
+- [x] Check [update 100](mixed-regression.md#v10-update-100) on the same
+  development panel. Act 1 improved, but the policy won 0/500 and still
+  healed at full HP in more than 99% of observed training opportunities.
+- [x] Add [V10 Weighted replay](mixed-regression.md#v10-weighted-replay), an
+  opt-in objective for surprising replay outcomes, and compare both
+  warm starts. Record better, worse and tied outcomes of verified replays.
+- [ ] Measure how the next 100 updates affect HP sensitivity, missed
+  finishes and survival beyond Act 1. Keep the 500 reserved maps sealed.
 
 ## Mixed recovery and V9
 

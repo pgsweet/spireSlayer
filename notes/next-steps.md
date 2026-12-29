@@ -7,6 +7,17 @@ unchanged throughout speed work.
 
 ## Before the next training run
 
+V10 targeted replay completed [100 updates](mixed-regression.md#v10-update-100).
+Keep update 100 and mixed V8 update 500 for comparison. For the next
+[Targeted replay test](../README.md#v10-targeted-replay), warm-start from V10
+update 100. The [weighted pilot](mixed-regression.md#v10-weighted-replay)
+reached fewer final bosses. Replicate on a separate schedule before
+considering it for a long run. Review behavior at 25 and the mixed campaign at 100. Check
+the same 47 rest menus with only HP changed. A lower Heal probability at
+every HP does not establish that the model learned when to heal. Compare
+Act 3 entries and wins on the same development maps before extending the run.
+Track rejected self-damage and Fabricator endings separately.
+
 The [baseline](handoff.md#resume-safely) is preserved. Mixed V8 reached
 2,500. The [two additional replications](mixed-regression.md#independent-rate-replications)
 support a lower rate for future V8 training. Keep 0.00003 distinct from

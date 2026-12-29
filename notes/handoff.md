@@ -2,6 +2,24 @@
 
 ## Start here
 
+V10 targeted run `2684024890816279` completed 100 updates from mixed
+V8 update 500. Check the [dashboard](#check-the-dashboard) before acting.
+The [frozen results](mixed-regression.md#v10-update-100) improved Act 1
+clears from 299 to 328 of 500, with 105 Act 3 entries and no wins.
+The policy still healed in 1,565 of 1,577 full-HP opportunities with
+Smith available. Retain both reference policies.
+
+For the next short test choose **Warm start**, **Update 100**,
+**V10 · Targeted replay**, **Returning · both areas** and **100** updates.
+**Continue** resumes the saved objective and optimizer. In the
+[isolated comparison](mixed-regression.md#v10-weighted-replay), Targeted
+replay reached 37 final bosses and won twice on 499 shared campaigns.
+Weighted replay reached 16 and won none. Keep Weighted replay experimental.
+No experimental learner was deployed. Leave busy jobs running unless
+the user requests a pause.
+
+### Earlier mixed training
+
 Mixed V8 run `4060282957518679` finished at the 2,500-update limit.
 It started from update 1,976 of `3322684396578780`. Keep mixed update
 500 as the reference. After the [first comparison](mixed-regression.md#frozen-comparison-after-100-updates)
@@ -29,16 +47,8 @@ with Smith available. Retain the baseline. Results under
 `runs/v10-test-2136002/` are isolated. Group positions 951–1000 are
 now development maps. No live V10 run has been measured.
 
-For a short [V10 experiment](../README.md#v10-targeted-replay), select
-**Warm start**, **Update 500** under **Source checkpoint**, **V10 · Targeted replay**
-under **Training objective** and 100 updates. The selector defaults to
-the latest checkpoint, so check the source before starting. Standard V8,
-lower-rate V8 and experimental V9 are separate options. Neither earlier
-ten-update branch improved Act 1 clears over update 500.
-Use **Continue** only to resume an existing learner with its saved
-objective. See [recovered trials and pilot](plan.md#mixed-recovery-and-v9). Check
-[current status](#check-the-dashboard) before acting. Leave busy jobs running
-unless the user requests a pause.
+The earlier standard V8 and experimental V9 ten-update branches did
+not improve Act 1 clears over update 500. See [recovered trials and pilot](plan.md#mixed-recovery-and-v9).
 
 The original run starts every campaign in Overgrowth with zero prior runs.
 On the same 246 valid independent map pairs, changing the prior run count
@@ -102,8 +112,8 @@ Never use a single replay pool for two actor sizes. Each training job
 owns its encoder buffer. The [dashboard](../README.md#ppo-training) now reports boss visits and
 observed inventory gains separately for training and the latest full
 assessment. The totals are derived from existing snapshots, so avoid
-interpreting gain frequencies as pick rates. Offline checks passed 678
-core Python tests, 64 JavaScript tests and six optional PyTorch tests
+interpreting gain frequencies as pick rates. Offline checks passed 794
+core Python tests, 88 JavaScript tests and 12 optional PyTorch tests
 on both CPU and CUDA.
 
 For reported training bugs, the user wants a focused fix, a brief
@@ -116,7 +126,13 @@ saved on full updates and report measured percentage gains frequently.
   [Dashboard](http://127.0.0.1:8766/#simulator) on the PC, or the existing
   private [Tailscale route](../README.md#phone-access) on the phone. No
   live game window required. Never send live input or change the game save.
-- The completed mixed run has a verified SQLite backup at
+- V10 update 100 has a verified resumable copy at
+  `runs/ppo-baseline-2684024890816279-u100/`. It has four assessments,
+  step 13,872 and actor SHA-256
+  `d3c759e1a1f91f8c391bed2f33cea7c666fa5245fc9927569635b0e72c516614`.
+  The [recovery utility](../README.md#compare-and-restore-ppo-checkpoints)
+  copied the run to a separate store. Keep the active database intact.
+- The completed mixed V8 run has a verified SQLite backup at
   `runs/ppo-baseline-4060282957518679-u2500/`. It includes 2,500 updates,
   100 assessments and optimizer step 339,678. Final actor SHA-256
   `cbb433a14f497c7bdba71d2743477f376a6423835a8abc4957d85feaf537b8a3`.
