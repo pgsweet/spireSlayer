@@ -91,7 +91,7 @@ class LaunchTests(TestCase):
     def _check_frozen_policy(self, original, version):
         manifest = Path(__file__).with_name("SpireObserver.json")
         self.manifest.write_bytes(manifest.read_bytes())
-        self.assertEqual(json.loads(self.manifest.read_bytes())["version"], "0.8.1")
+        self.assertEqual(json.loads(self.manifest.read_bytes())["version"], "0.9.0")
         saved = act_policy.unpack(act_policy.pack(original))
         with patch.object(play.Checkpoints, "load_actor", return_value=(73, 500, saved)):
             folder, selected, game = play.launch_ppo(73, 500)

@@ -89,6 +89,12 @@ def _menu_label(action, obs):
         room = {"RestSite": "Rest site"}.get(params["point_type"], params["point_type"])
         return f"{room} · row {params['row']}, column {params['col'] + 1}"
     if kind == "choose_event":
+        if "sphere" in obs["event"]:
+            tool = obs["event"]["sphere"]["tool"]
+            if tool == "Select":
+                return params["text_key"].rsplit(".", 1)[-1] + " divination"
+            row, column = divmod(params["option_index"], act_menus.SPHERE_EDGE)
+            return f"{tool} · row {row + 1}, column {column + 1}"
         title = "Proceed" if params["is_proceed"] else _name(params["text_key"].split(".")[-1])
         return f"{title} · option {params['option_index'] + 1}"
     if kind == "choose_rest":
@@ -162,6 +168,10 @@ def _project(frame):
     actions = [dict(action_id=k, kind=kind, parameters=p) for k, kind, p in _offers(obs, fields[0])]
     if len(actions) != len(commands):
         raise ValueError("Incomplete live menu commands")
+    # Sphere controls use canonical IDs. A stale fog grid can have the same
+    # number of cells but bind a given slot to an entirely different square.
+    if fields[0] == "event" and "sphere" in obs["event"] and commands != [a["action_id"] for a in actions]:
+        raise ValueError("Conflicting Crystal Sphere controls")
     decision = dict(obs["decision"], legal_actions=actions)
     projected = dict(frame, observation=dict(obs, decision=decision), legal_actions=actions)
     return projected, {a["action_id"]: command for a, command in zip(actions, commands, strict=True)}

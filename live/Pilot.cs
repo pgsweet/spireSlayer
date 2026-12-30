@@ -121,7 +121,7 @@ internal sealed class Pilot(string directory, bool audit = false)
 
     public void Tick(long now, object frame, Dictionary<string, Action> commands,
                      bool menu = false, ulong screen = 0, string? mechanical = null,
-                     bool combatPrompt = false, RouteMap? map = null)
+                     bool combatPrompt = false, RouteMap? map = null, int minimumPreviewMs = 0)
     {
         // A suspended card or potion can require several picks and a confirmation.
         // Only executor completion releases the parent, including after F8 resume.
@@ -184,7 +184,7 @@ internal sealed class Pilot(string directory, bool audit = false)
             if (audit) Record(new { @event = "preview", request, reply.ActionId, reply.Label,
                                     route = map != null && Guide != null ? reply.Route : null });
         }
-        long left = DelayMs - (now - previewAt);
+        long left = Math.Max(DelayMs, minimumPreviewMs) - (now - previewAt);
         Status = "Next move";
         Next = $"{Math.Max(0, left) / 1000.0:0.0}s · {preview.Label}";
         if (left > 0) return;

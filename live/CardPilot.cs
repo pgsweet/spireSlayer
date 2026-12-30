@@ -26,11 +26,13 @@ internal static class CardPilot
     private sealed record Picks(ulong Screen, HashSet<CardModel> Cards, bool Complete);
     private static Picks? picks;
     private static CardMenu.Prompt<CardModel>? combat;
+    private static DeckWindow? deck;
     private static (ulong Screen, ulong Bundle)? bundlePick;
     public static void Reset()
     {
         picks = null;
         combat = null;
+        deck = null;
         bundlePick = null;
     }
 
@@ -118,8 +120,90 @@ internal static class CardPilot
         holder.IsVisibleInTree() && !holder.IsQueuedForDeletion() && Ready(holder.Hitbox)
         && Read<bool>(holder, "_isClickable");
 
+    private static void Press(NGridCardHolder holder)
+    {
+        if (holder.EmitSignal(NCardHolder.SignalName.Pressed, holder) != Error.Ok)
+            throw new InvalidOperationException("Card selection was declined");
+    }
+
+    // Only mandatory single picks on the two verified deck screens use the
+    // scrolling path. A combat pile or an incomplete generic grid still waits.
+    private sealed class DeckWindow(ulong screen, Task task, IReadOnlyList<CardModel> cards)
+    {
+        private readonly CardMenu.Prompt<CardModel> prompt = new(screen, task, cards);
+        private readonly int[] upgrades = cards.Select(c => c.CurrentUpgradeLevel).ToArray();
+        public ulong Screen => screen;
+        public CardModel? Target { get; private set; }
+        public bool Current(ulong id, Task current, IReadOnlyList<CardModel> offered) =>
+            prompt.IsCurrent(id, current) && prompt.Matches(offered)
+            && upgrades.SequenceEqual(offered.Select(c => c.CurrentUpgradeLevel));
+
+        public static bool Available(NCardGrid grid) =>
+            grid.IsVisibleInTree() && !grid.IsQueuedForDeletion() && !grid.IsAnimatingOut && !grid.IsShowingUpgrades
+            && !Read<bool>(grid, "_needsReinit") && Read<bool>(grid, "_scrollingEnabled")
+            && !Read<bool>(grid, "_isDragging") && !Read<bool>(grid, "_scrollbarPressed");
+
+        public Dictionary<CardModel, Action>? Bind(NCardGrid grid)
+        {
+            if (!Available(grid)) return null;
+            var rows = Read<List<List<NGridCardHolder>>>(grid, "_cardRows");
+            if (rows.Count < 2 || rows[0].Count == 0 || rows[1].Count == 0) return null;
+            int columns = rows[0].Count, start = Read<int>(grid, "_slidingWindowCardIndex");
+            var backing = Read<List<CardModel>>(grid, "_cards");
+            var holders = grid.CurrentlyDisplayedCardHolders.Where(h => h.IsVisibleInTree()).ToArray();
+            if (holders.Any(h => h.CardModel == null || !Usable(h)) ||
+                !CardMenu.WindowMatches(prompt.Cards, backing, holders.Select(h => h.CardModel!).ToArray(),
+                                        start, columns, rows.Count)) return null;
+            var container = Read<Control>(grid, "_scrollContainer");
+            float first = rows[0][0].Position.Y, pitch = rows[1][0].Position.Y - first;
+            float height = grid.Size.Y, content = container.Size.Y;
+            if (!(height > 0 && content > height && pitch > 0) || !float.IsFinite(first + pitch + content))
+                return null;
+            var actions = new Dictionary<CardModel, Action>(ReferenceEqualityComparer.Instance);
+            for (int i = 0; i < backing.Count; i++)
+            {
+                var card = backing[i];
+                var holder = i >= start && i - start < holders.Length ? holders[i - start] : null;
+                float y = (holder?.Position.Y ?? 0) + container.Position.Y;
+                if (holder != null && y >= 0 && y < height)
+                    actions.Add(card, () => Pick(card, holder));
+                else if (Target == null)
+                {
+                    float position = CardMenu.ScrollPosition(i, start, columns, first, pitch, height, content);
+                    actions.Add(card, () =>
+                    {
+                        Target = card;
+                        grid.SetScrollPosition(position);
+                    });
+                }
+            }
+            return actions;
+        }
+
+        private void Pick(CardModel card, NGridCardHolder holder)
+        {
+            if (!Usable(holder) || !ReferenceEquals(holder.CardModel, card))
+                throw new InvalidOperationException("Deck control changed");
+            deck = null;
+            picks = new(screen, new(ReferenceEqualityComparer.Instance) { card }, true);
+            Press(holder);
+        }
+    }
+
     public static (string Token, Action Execute)? Confirm(Control screen)
     {
+        if (deck is { Target: { } target } window && screen.GetInstanceId() == window.Screen)
+        {
+            if (!Waiting(screen) || Read<HashSet<CardModel>>(screen, "_selectedCards").Count != 0 ||
+                Read<CardSelectorPrefs>(screen, "_prefs") is not { MinSelect: 1, MaxSelect: 1 } ||
+                !window.Current(window.Screen, Read<TaskCompletionSource<IEnumerable<CardModel>>>(screen, "_completionSource").Task,
+                    Read<IReadOnlyList<CardModel>>(screen, "_cards"))) return null;
+            var grid = Read<NCardGrid>(screen, "_grid");
+            if (window.Bind(grid) is not { } bindings || !bindings.TryGetValue(target, out var click) ||
+                grid.GetCardHolder(target) is not { } holder || !Usable(holder) ||
+                !ReferenceEquals(holder.CardModel, target)) return null;
+            return ($"pick-scrolled:{grid.GetInstanceId()}:{holder.GetInstanceId()}", click);
+        }
         if (screen is NChooseABundleSelectionScreen && bundlePick is { } chosen
             && chosen.Screen == screen.GetInstanceId())
         {
@@ -161,7 +245,8 @@ internal static class CardPilot
         bool grid = IsGrid(screen);
         if ((!grid && screen is not NChooseACardSelectionScreen) || !Waiting(screen)) return null;
         ulong id = screen.GetInstanceId();
-        if (prompt == null && picks?.Screen != id) Reset();
+        if (prompt == null && picks?.Screen != id && deck?.Screen != id) Reset();
+        if (deck?.Target != null) return null;
         var cards = prompt?.Cards ?? Read<IReadOnlyList<CardModel>>(screen, "_cards");
         var selected = new HashSet<CardModel>();
         int min, max;
@@ -178,6 +263,19 @@ internal static class CardPilot
             selected = Read<HashSet<CardModel>>(screen, "_selectedCards");
             if (picks is null ? selected.Count != 0 : picks.Complete || !picks.Cards.SetEquals(selected)) return null;
             holders = view.CurrentlyDisplayedCardHolders;
+            if (screen is NDeckCardSelectScreen or NDeckTransformSelectScreen &&
+                min == 1 && prefs.MaxSelect == 1 && selected.Count == 0 &&
+                (deck != null || cards.Count > holders.Count()))
+            {
+                var task = Read<TaskCompletionSource<IEnumerable<CardModel>>>(screen, "_completionSource").Task;
+                var window = deck ?? new DeckWindow(id, task, cards);
+                if (!window.Current(id, task, cards) || window.Bind(view) is not { } bindings) return null;
+                deck = window;
+                var choices = cards.Select(c => new CardMenu.Option(c.Id.Entry, c.CurrentUpgradeLevel, false,
+                                                                    bindings[c])).ToArray();
+                var offer = CardMenu.Choice($"live-{id}-{task.Id}", choices, 1, 1, null, commands, Operation(screen));
+                return offer == null ? null : Menu(run, "card_choice", "outstanding_choice", offer, commands);
+            }
             if (selected.Count >= min && selected.Count < max)
             {
                 if (screen is NDeckUpgradeSelectScreen) return null;
@@ -223,8 +321,7 @@ internal static class CardPilot
                 if (grid) picks = new(id, new(selected, ReferenceEqualityComparer.Instance) { card },
                     selected.Count + 1 == max);
                 // Card holders subscribe to Pressed rather than the button's Released.
-                if (holder.EmitSignal(NCardHolder.SignalName.Pressed, holder) != Error.Ok)
-                    throw new InvalidOperationException("Card selection was declined");
+                Press(holder);
             }));
         }
         // The simulator treats combat choose-a-card as unknown because some

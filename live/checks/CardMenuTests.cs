@@ -7,6 +7,7 @@ static class CardMenuTests
 
     public static void Run()
     {
+        CheckDeckWindow();
         var task = new TaskCompletionSource();
         var first = new Copy("STRIKE");
         var second = new Copy("STRIKE");
@@ -68,6 +69,35 @@ static class CardMenuTests
         cards[2] = cards[2] with { Pick = null };
         if (CardMenu.Choice("f", cards, 1, 2, Done, commands) != null || commands.Count != 0)
             throw new Exception("Incomplete card picker exposed a partial menu");
+    }
+
+    private static void CheckDeckWindow()
+    {
+        foreach (int count in new[] { 26, 27, 29, 55 })
+        {
+            // All copies have the same name. A recycled holder can only
+            // represent the instance now occupying its native grid position.
+            var cards = Enumerable.Range(0, count).Select(_ => new Copy("STRIKE")).ToArray();
+            var top = cards[..25];
+            int start = (count - 1) / 5 * 5 - 20;
+            if (!CardMenu.WindowMatches(cards, cards, top, 0, 5, 5) ||
+                !CardMenu.WindowMatches(cards, cards, cards[start..], start, 5, 5) ||
+                CardMenu.WindowMatches(cards, cards[..^1], top, 0, 5, 5) ||
+                CardMenu.WindowMatches(cards, cards, top[..24], 0, 5, 5) ||
+                CardMenu.WindowMatches(cards, cards, top, 5, 5, 5) ||
+                CardMenu.WindowMatches(cards, cards, cards[1..26], 1, 5, 5))
+                throw new Exception("Bad deck window boundaries");
+            top[1] = new Copy("STRIKE");
+            if (CardMenu.WindowMatches(cards, cards, top, 0, 5, 5))
+                throw new Exception("Replaced holder accepted");
+            cards[^1] = cards[0];
+            if (CardMenu.WindowMatches(cards, cards, cards[..25], 0, 5, 5))
+                throw new Exception("Duplicate backing reference accepted");
+        }
+        if (CardMenu.ScrollPosition(25, 0, 5, 200, 380, 1000, 2500) != -1500 ||
+            CardMenu.ScrollPosition(0, 5, 5, 580, 380, 1000, 2500) != 0 ||
+            CardMenu.ScrollPosition(11, 5, 5, 580, 380, 1000, 2500) != -460)
+            throw new Exception("Scroll must center the target row within native limits");
     }
 
     public static void WriteHandAudit(string folder)

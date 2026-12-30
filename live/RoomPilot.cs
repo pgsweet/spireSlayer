@@ -1,5 +1,6 @@
 using Godot;
 using MegaCrit.Sts2.Core.Map;
+using MegaCrit.Sts2.Core.Nodes.Events.Custom.CrystalSphere;
 using MegaCrit.Sts2.Core.Nodes.Rooms;
 using MegaCrit.Sts2.Core.Nodes.Screens;
 using MegaCrit.Sts2.Core.Nodes.Screens.CardSelection;
@@ -17,11 +18,13 @@ internal sealed class RoomPilot
 {
     private readonly MerchantPilot shop = new();
     private readonly RewardPilot rewards = new();
+    private readonly CrystalSpherePilot sphere = new();
 
     public void Cancel()
     {
         CardPilot.Reset();
         rewards.Cancel();
+        sphere.Cancel();
     }
 
     public void Tick(Pilot pilot, long now, RunState run)
@@ -39,6 +42,7 @@ internal sealed class RoomPilot
         RouteMap? map = null;
         (string Token, Action Execute)? navigation = null;
         string? label = null;
+        int minimumPreviewMs = 0;
         if (NMapScreen.Instance?.IsOpen == true)
         {
             navigation = MapPilot.Opening(run);
@@ -46,6 +50,11 @@ internal sealed class RoomPilot
         }
         else switch (screen)
         {
+            case NCrystalSphereScreen board:
+                navigation = sphere.Proceed(run, board);
+                label = "Leave Crystal Sphere";
+                if (navigation == null) frame = sphere.Capture(run, board, commands);
+                break;
             case NEventRoom:
                 navigation = EventPilot.Dialogue(run);
                 label = "Continue dialogue";
@@ -57,11 +66,13 @@ internal sealed class RoomPilot
                     pilot.Pause("Final boss complete");
                     return;
                 }
-                frame = rewards.Capture(run, offers, commands);
+                frame = rewards.Capture(run, offers, commands, out navigation);
+                label = navigation?.Token == "leave-reviewed-rewards" ? "Leave rewards" : "Open card reward";
                 break;
             case NCardRewardSelectionScreen pick:
                 navigation = rewards.Confirm(pick);
-                label = "Confirm card reward";
+                label = rewards.Reviewing ? "Skip card reward" : "Confirm card reward";
+                if (rewards.Reviewing) minimumPreviewMs = 1000;
                 break;
             case NRestSiteRoom rest:
                 frame = Rest(run, rest, commands);
@@ -85,7 +96,8 @@ internal sealed class RoomPilot
         if (navigation is { } step)
         {
             commands.Add(step.Token, step.Execute);
-            pilot.Tick(now, new { step.Token }, commands, true, screen.GetInstanceId(), label ?? step.Token);
+            pilot.Tick(now, new { step.Token }, commands, true, screen.GetInstanceId(), label ?? step.Token,
+                minimumPreviewMs: minimumPreviewMs);
         }
         else if (frame != null && commands.Count > 0)
             pilot.Tick(now, frame, commands, true, screen.GetInstanceId(), map: map);

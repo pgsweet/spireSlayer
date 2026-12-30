@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch
 
-from live.advisor import Champion, PPOActor, advise, load_champion
+from live.advisor import Champion, PPOActor, advise, decode, load_champion
 from live.play import answer
 from src import act_training, act_worker
 from src.training import act_policy
@@ -20,6 +20,7 @@ from tests.test_act_map import frame_for
 from tests.test_act_menus import event, rest, shop, treasure
 from tests.test_act_policy import card_prompt, visible
 from tests.test_act_training import batch
+from tests.test_event_regressions import sphere
 from tests.test_linked_policy import combat_frame
 from tests.test_room_choices import action, menu, rewards
 
@@ -36,7 +37,88 @@ def opening():
     return menu("event_choice", actions, event=dict(model_id="NEOW", finished=False, options=options))
 
 
+def projected_sphere(frame):
+    projected = deepcopy(frame)
+    commands = [a["action_id"] for a in projected.pop("legal_actions")]
+    del projected["observation"]["decision"]["legal_actions"]
+    return dict(projected, build_menu=True, command_ids=commands)
+
+
 class AdvisorTests(TestCase):
+    def test_test_subject_revival_can_end_turn_without_an_enemy_target(self):
+        actor = PPOActor(1, 1, act_policy.V10Policy(1))
+        frame = visible(combat_frame())
+        obs = frame["observation"]
+        obs["run"]["act_index"] = 2
+        obs["visible"]["boss"] = "TEST_SUBJECT_BOSS"
+        combat = obs["combat"]
+        combat.update(reviving=True, playable_targets=[None, [], None])
+        combat["creatures"].pop()
+        combat["creatures"][1].update(model_id="TEST_SUBJECT", hp=0, alive=False,
+                                       powers=[dict(model_id="ADAPTABLE_POWER", amount=1)])
+        frame["legal_actions"][:] = frame["legal_actions"][1::2]
+        self.assertEqual({r["action_id"] for r in advise(actor, frame)}, {"block", "end"})
+        combat["playable_targets"][1] = None
+        frame["legal_actions"].pop(0)
+        packet = dict(request=str(uuid4()), frame=frame)
+        rng = np.random.default_rng(11)
+        self.assertEqual(answer(packet, actor, rng)["action_id"], "end")
+        del combat["reviving"]
+        self.assertIn("error", answer(packet, actor, rng))
+
+    def test_large_deck_choices_include_identical_copies_beyond_first_window(self):
+        actor = PPOActor(1, 1, act_policy.V10Policy(1))
+        for purpose, count in (("remove", 26), ("transform", 29)):
+            with self.subTest(purpose=purpose):
+                frame = card_prompt(count, 1, 1)
+                obs = frame["observation"]
+                obs["run"]["act_index"] = 2
+                choice = obs["outstanding_choice"]
+                choice.pop("selected_ids")
+                choice["purpose"] = purpose
+                for i, option in enumerate(choice["options"]):
+                    option.update(option_id=f"card-{i}", upgrades=0)
+                del frame["legal_actions"], obs["decision"]["legal_actions"]
+                commands = [f"cards:{i}" for i in range(count)]
+                frame.update(build_menu=True, command_ids=commands)
+                self.assertCountEqual([row["action_id"] for row in advise(actor, frame)], commands)
+                with self.assertRaises(ValueError):
+                    advise(actor, dict(frame, command_ids=commands[:25]))
+
+    def test_divinations_match_training_slots_and_show_tool_or_cell(self):
+        actor = PPOActor(1, 1, act_policy.V10Policy(11))
+        for tool in ("Select", "Small", "Big"):
+            with self.subTest(tool=tool):
+                native = sphere(tool, remaining=6)
+                native["observation"]["run"]["act_index"] = 1
+                expected = act_policy.encode_act(native, model=actor.model, act_index=1, campaign=True)
+                frame = projected_sphere(native)
+                commands = frame["command_ids"]
+                decision, labels, bindings = decode(frame, model=actor.model)
+                self.assertEqual(decision.slots, expected.slots)
+                np.testing.assert_array_equal(decision.vector, expected.vector)
+                self.assertEqual(bindings, {key: key for key in commands})
+                names = (["Small divination", "Big divination"] if tool == "Select" else
+                         [f"{tool} · row 1, column 2", f"{tool} · row 2, column 5", f"{tool} · row 11, column 11"])
+                self.assertEqual(labels, dict(zip(commands, names, strict=True)))
+                packet = dict(request=str(uuid4()), frame=frame)
+                reply = answer(packet, actor, np.random.default_rng(14))
+                self.assertEqual(reply["action_id"], expected.sample(actor.model, np.random.default_rng(14)))
+                self.assertEqual(reply["label"], labels[reply["action_id"]])
+
+    def test_divinations_reject_wrong_bindings_and_hidden_item_data(self):
+        actor = PPOActor(1, 1, act_policy.V10Policy(5))
+        for tool in ("Select", "Big"):
+            frame = projected_sphere(sphere(tool))
+            commands = frame["command_ids"]
+            for invalid in (commands[::-1], commands[:-1], commands + ["extra"],
+                            ["choose_event:0:CRYSTAL_SPHERE.Cell.0.0", *commands[1:]]):
+                with self.subTest(tool=tool, invalid=invalid), self.assertRaises(ValueError):
+                    decode(dict(frame, command_ids=invalid), model=actor.model)
+            frame["observation"]["event"]["sphere"]["items"] = ["hidden relic"]
+            packet = dict(request=str(uuid4()), frame=frame)
+            self.assertEqual(set(answer(packet, actor, np.random.default_rng(11))), {"request", "error"})
+
     def test_live_ally_preserves_ironclad_choices_and_rejects_ambiguous_targets(self):
         frame = visible(combat_frame())
         obs = frame["observation"]

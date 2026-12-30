@@ -36,6 +36,17 @@ the visible holders and gates Proceed on completed voting and animation.
 Test with live.test_observer, live.test_campaign_frames, live.test_launch
 and live.test_advisor.
 
+Observer 0.9.0 adds four live checks. RewardPilot uses RewardReview to
+revalidate each ordinary offer before Skip and the entire menu before a
+deferred Proceed. Pilot enforces a one-second minimum on that Skip preview.
+CardPilot binds mandatory one-card deck selections to the full native list,
+scrolls when needed and rechecks task, ordered copies and current holder.
+CrystalSpherePilot and CrystalSphereMenu bind the visible fog grid to
+the canonical event commands and wait for the selected cell to clear.
+CombatProjection sets `reviving` only for a confirmed Test Subject
+revival in the Act 3 boss room. Keep this exception aligned with the
+campaign host and `act_one._combat`. Zero HP alone never qualifies.
+
 Standalone `live.play --audit` creates a local session header. Pilot
 appends request frames, previews, returned dispatches, navigation and
 pauses. [live.audit](live/audit.py) reuses live.advisor.decode for the
@@ -1596,7 +1607,7 @@ one read-only transaction and freezes the requested weights. The latest
 learner is replaced on continuation. Only assessment intervals retain
 separate actor blobs in `batches`. Back up the [complete store](notes/handoff.md#resume-safely)
 before advancing an intermediate baseline. PPO supports Observer 0.6.0,
-0.7.0, 0.8.0 and 0.8.1. Versions 0.7.0 and later project V6 offer details and
+0.7.0, 0.8.0, 0.8.1 and 0.9.0. Versions 0.7.0 and later project V6 offer details and
 next room types. In 0.8.0, `CardPilot.TickCombat` binds the current top overlay,
 selection task, exact card instances and legal controls. Generated cards and
 discard or exhaust choices share the existing policy. `Pilot` keeps the parent

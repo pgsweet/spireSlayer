@@ -4,6 +4,9 @@ using MegaCrit.Sts2.Core.Entities.Creatures;
 using MegaCrit.Sts2.Core.Entities.Players;
 using MegaCrit.Sts2.Core.Entities.Potions;
 using MegaCrit.Sts2.Core.GameActions;
+using MegaCrit.Sts2.Core.Map;
+using MegaCrit.Sts2.Core.Models.Monsters;
+using MegaCrit.Sts2.Core.Models.Powers;
 using MegaCrit.Sts2.Core.MonsterMoves.Intents;
 using MegaCrit.Sts2.Core.Runs;
 
@@ -13,6 +16,21 @@ namespace SpireObserver;
 // only within that same callback, after matching a fresh frame to the request.
 internal static class CombatProjection
 {
+    // Match the campaign host's TestSubjectReviving exception. Zero HP
+    // alone is never evidence that a fight is still playable.
+    private static bool TestSubjectReviving(RunState run, CombatState state)
+    {
+        if (run.CurrentActIndex != 2 || run.CurrentMapPoint?.PointType != MapPointType.Boss ||
+            run.Act.BossEncounter.Id.Entry != "TEST_SUBJECT_BOSS" ||
+            CombatManager.Instance is not { IsInProgress: true, IsOverOrEnding: false } ||
+            state.Enemies is not [{ Monster: TestSubject, CurrentHp: 0, IsDead: true } enemy])
+            return false;
+        var power = enemy.Powers.OfType<AdaptablePower>().SingleOrDefault();
+        return power != null && ReferenceEquals(power.Owner, enemy) &&
+            typeof(AdaptablePower).GetProperty("IsReviving", System.Reflection.BindingFlags.Instance |
+                System.Reflection.BindingFlags.NonPublic)?.GetValue(power) is true;
+    }
+
     private static object Describe(Creature creature, CombatState state)
     {
         var move = creature.Monster?.NextMove;
@@ -46,9 +64,10 @@ internal static class CombatProjection
             run.AscensionLevel != 0 || state.CurrentSide != CombatSide.Player)
             throw new InvalidOperationException("Expected a solo A0 player turn");
         var player = state.Players[0];
+        bool reviving = !state.Enemies.Any(e => e.IsAlive);
         if (player != run.Players[0] || player.Character.Id.Entry != "IRONCLAD" ||
             player.PlayerCombatState is not { Phase: PlayerTurnPhase.Play } pcs ||
-            !player.Creature.IsAlive || !state.Enemies.Any(e => e.IsAlive))
+            !player.Creature.IsAlive || (reviving && !TestSubjectReviving(run, state)))
             throw new InvalidOperationException("Expected active Ironclad combat");
 
         var actions = new List<object>();
@@ -126,12 +145,13 @@ internal static class CombatProjection
         Offer("end_turn", "end_turn", new { },
               () => manager.ActionQueueSynchronizer.RequestEnqueue(new EndPlayerTurnAction(player, turn)));
 
-        var combat = new
+        var combat = new Dictionary<string, object>
         {
-            phase = pcs.Phase.ToString(), turn, energy = pcs.Energy, max_energy = pcs.MaxEnergy,
-            creatures = state.Creatures.Select(c => Describe(c, state)).ToArray(),
-            piles = new[] { new { name = "Hand", cards = hand } }, playable_targets = targets
+            ["phase"] = pcs.Phase.ToString(), ["turn"] = turn, ["energy"] = pcs.Energy, ["max_energy"] = pcs.MaxEnergy,
+            ["creatures"] = state.Creatures.Select(c => Describe(c, state)).ToArray(),
+            ["piles"] = new[] { new { name = "Hand", cards = hand } }, ["playable_targets"] = targets
         };
+        if (reviving) combat.Add("reviving", true);
         var visible = new
         {
             current_hp = player.Creature.CurrentHp, max_hp = player.Creature.MaxHp, gold = player.Gold,

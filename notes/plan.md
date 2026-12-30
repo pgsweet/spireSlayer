@@ -9,7 +9,18 @@ The checklists are a **capability inventory**, grouped by responsibility. Work o
 any group with saved examples or synthetic inputs. The milestones below describe
 what we can demonstrate when those pieces work together.
 
-## Live route checks
+## Live route and prompt checks
+
+- [x] Observer 0.9.0 offline checks cover opening ordinary card offers
+  before skipping, choosing a divination and covered cell, and matching
+  offscreen copies on large removal and transformation grids.
+- [x] Allow a verified Test Subject revival through the live projection.
+  A synthetic V10 decision can still play a legal untargeted card or end
+  the turn. The previous live exception occurred before inference.
+- [ ] Verify these changes in live play, including both phase transitions.
+  Compare actual room completion and native targets with the preview.
+  Track phase transitions separately in a future simulator report. First
+  versus last HP cannot measure damage across revivals.
 
 - [x] Rescore the route at each new map stop. Offline tests cover an HP
   change that shifts a later fork while the next room stays fixed, a stale

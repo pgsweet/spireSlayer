@@ -230,5 +230,23 @@ static class PilotTests
         pilot.CheckTimeout(35301);
         Check(!pilot.Running && pilot.Status.Contains("UnsupportedSelector")
               && Records().Last().Contains("UnsupportedSelector"), "blocked selector timeout diagnostic");
+
+        pilot.NewRun();
+        pilot.Toggle();
+        int skips = 0;
+        void Skip(long now, int picker) => pilot.Tick(now, new { picker },
+            new() { ["skip"] = () => skips++ }, menu: true, screen: 7,
+            mechanical: "Skip card reward", minimumPreviewMs: 1000);
+        Skip(36000, 1);
+        Skip(36100, 1);
+        Skip(36900, 1);
+        Check(skips == 0 && pilot.Next.Contains("Skip card reward"), "skip preview too short");
+        Skip(37100, 2);
+        Skip(37200, 2);
+        Skip(38199, 2);
+        Check(skips == 0, "replaced offer inherited an old skip");
+        Skip(38200, 2);
+        Skip(39400, 2);
+        Check(skips == 1 && pilot.DelayMs == 250, "one visible skip without changing normal speed");
     }
 }

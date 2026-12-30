@@ -31,6 +31,20 @@ combat cards and potions. Forced navigation such as advancing dialogue and
 confirming an already chosen card uses the same preview delay. A skipped
 room reward can remain visible until the model proceeds.
 
+Observer 0.9.0 opens ordinary card rewards before skipping or leaving them.
+The policy already sees every offered card and upgrade in the reward menu.
+The picker shows the cards for at least one second before using the native
+Skip button. This does not sample a second decision. The pilot pauses if
+backing out could consume a linked reward or if the offer changes.
+
+For shop removals and transformations that require one card, the pilot
+can scroll a large deck to the exact copy chosen from the full offer.
+At Crystal Sphere it chooses a divination size and a covered cell for
+each reveal. It cannot see items under the fog. While Test Subject is
+down, the game must confirm a revival before the pilot can continue with
+legal actions including End Turn. No action is forced by the boss name.
+These changes have offline coverage and still need live verification.
+
 Pause with F8 before taking over. The pilot waits on unrecognized screens
 and can resume as soon as a supported screen returns. Version 0.4.0 handles
 simple hand selections such as exhaust, plus upgrade prompts. It verifies
@@ -58,7 +72,7 @@ still need individual live checks. The test profile had no Standard seed
 field and Custom was locked. No same-seed comparison with the simulator
 or live Act 3 win was established.
 
-For standalone PPO play with Observer 0.6.0, 0.7.0, 0.8.0 or 0.8.1, run
+For standalone PPO play with Observer 0.6.0, 0.7.0, 0.8.0, 0.8.1 or 0.9.0, run
 ` .\.venv\Scripts\python.exe -B -m live.play --ppo ` from the repository root.
 Use `--ppo UPDATE` to pin a retained update in the active run. Add `--plan-route` or
 `--audit` for the optional features below. Keep the companion running.
@@ -179,7 +193,7 @@ disappear on game exit. Interrupted sessions may leave local observations.
 
 ### Optional decision log
 
-For a supervised V8 test with Observer 0.8.1, run this from the repository
+For a supervised V8 test with Observer 0.9.0, run this from the repository
 root. It **starts the game** with the latest PPO update. Use the separate
 test profile and the controls above.
 

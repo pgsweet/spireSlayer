@@ -10,4 +10,6 @@ EventMenuTests.Run(args.Single());
 CardMenuTests.Run();
 CardMenuTests.WriteHandAudit(args.Single());
 TreasureMenuTests.Run();
+RewardReviewTests.Run();
+CrystalSphereMenuTests.Run(args.Single());
 MapTests.Run(args.Single());

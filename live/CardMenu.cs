@@ -23,6 +23,22 @@ internal static class CardMenu
             && remaining.Count == 0;
     }
 
+    // A scrolling grid has one complete backing list but only a sliding
+    // window of holders. Do not infer missing choices from the player's deck.
+    public static bool WindowMatches<T>(IReadOnlyList<T> cards, IReadOnlyList<T> backing,
+        IReadOnlyList<T> displayed, int start, int columns, int rows) where T : class =>
+        columns > 0 && rows > 0 && start >= 0 && start < backing.Count && start % columns == 0
+        && displayed.Count == Math.Min((long)columns * rows, backing.Count - start)
+        && SameCards(cards, backing)
+        && displayed.SequenceEqual(backing.Skip(start).Take(displayed.Count), ReferenceEqualityComparer.Instance);
+
+    public static float ScrollPosition(int index, int start, int columns, float firstCenter, float pitch,
+                                       float height, float contentHeight)
+    {
+        float center = firstCenter + (index / columns - start / columns) * pitch;
+        return Math.Clamp(height / 2 - center, height - contentHeight, 0);
+    }
+
     // Command order mirrors act_prompts.card_picks/_selections: optional
     // finish first, followed by the remaining cards in original slot order.
     public static object? Choice(string choiceId, IReadOnlyList<Option> cards, int min, int max,

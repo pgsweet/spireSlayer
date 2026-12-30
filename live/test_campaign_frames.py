@@ -14,6 +14,7 @@ from live.audit import decisions
 from live.play import answer
 from src.training import act_policy
 from tests.test_act_map import frame_for, point
+from tests.test_event_regressions import sphere
 from tests.test_room_choices import action, menu
 
 
@@ -74,6 +75,19 @@ class CampaignFrameTests(TestCase):
         self.assertEqual(commands, bindings)
         self.assertEqual(live.slots, native.slots)
         np.testing.assert_array_equal(live.vector, native.vector)
+
+    def test_compiled_divinations_match_only_the_visible_training_offer(self):
+        actor = PPOActor(9, 17, act_policy.V10Policy(5))
+        visible = dict(training_frames())["event"]["observation"]["visible"]
+        for tool in ("Select", "Big"):
+            with self.subTest(tool=tool):
+                frame = json.loads((self.folder / f"sphere-{tool.lower()}.json").read_bytes())
+                reference = sphere(tool)
+                obs = frame["observation"]
+                self.assertEqual(obs["event"], reference["observation"]["event"])
+                self.assertEqual(frame["command_ids"], [a["action_id"] for a in reference["legal_actions"]])
+                reference["observation"]["visible"] = visible
+                self.assertEqual(advise(actor, frame), advise(actor, reference))
 
     def test_v7_generated_and_pile_choices_bind_to_only_current_controls(self):
         self._check_generated_and_pile_choices(act_policy.CombatPolicy(5))

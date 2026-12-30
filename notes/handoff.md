@@ -2,6 +2,11 @@
 
 ## Start here
 
+[Observer 0.9.0](../live/README.md) adds live card review, scrolling
+deck selections, Crystal Sphere divinations and Test Subject revival
+support. These are offline-tested changes. Live verification remains
+open. The training host already handles the revival separately.
+
 Mixed V10 Forecast run `181004427499397` completed 2,500 updates
 from Focused `1344261900747977` update 2,000 via Tactical
 `2103352025782436` update 100. The [overnight report](forecast-2500.md)
