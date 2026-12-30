@@ -26,14 +26,35 @@ class V10CheckpointTests(TestCase):
         return dict(attempted=2 * cf.V10_PER_AREA, reached=5, verified=4,
                     rests=1, elites=1, bosses=1, late_deck=1, full_hp=1)
 
-    def save(self, state, history, *, run=17, checkpoint=None, **settings):
+    def save(self, state, history, *, run=17, checkpoint=None, decisions=None, **settings):
         n = len(history) + 1
         slots = store.schedule(run, n, 0, history=history, action=True, mixed=True)
         cases = [campaign_case(seed, draw, 0, track=True) for seed, draw in slots]
         metrics = dict(policy_loss=0, value_loss=0, entropy=0, kl=0, decisions=len(slots), outcome_loss=0)
         return (checkpoint or self.checkpoint).save(
-            run, n, state, 0, cases, metrics, history=history, decisions=decision_stats.count([]),
+            run, n, state, 0, cases, metrics, history=history,
+            decisions=decision_stats.count([]) if decisions is None else decisions,
             mixed=True, **settings)
+
+    def test_quiet_context_survives_reload_alongside_earlier_diagnostics(self):
+        from live.ppo_probe import _combat
+        from tests.test_turn_evidence import DEFEND, labels
+
+        state = ppo.upgrade_v10(self.old)
+        options = dict(v10=True, pairs=self.counts())
+        first = self.save(state, [], **options)
+        before = self.checkpoint.path.read_bytes()
+        choices = decision_stats.count([(_combat("Buff", False), DEFEND, 0)], [labels(0, 0)])
+        bad = dict(choices, quiet_only_defend=1)
+        with self.assertRaisesRegex(ValueError, "Inconsistent quiet"):
+            self.save(state, [first], decisions=bad, **options)
+        self.assertEqual(self.checkpoint.path.read_bytes(), before)
+        second = self.save(state, [first], decisions=choices, **options)
+        run, loaded, rows, _ = self.checkpoint.load()
+        self.assertEqual((run, rows), (17, [first, second]))
+        self.assertNotIn("quiet_only", rows[0]["behavior"])
+        self.assertEqual(rows[1]["behavior"]["quiet_attack_defend"], 1)
+        self.assertEqual(ppo.pack(loaded), ppo.pack(state))
 
     def assess(self, state):
         intro = [dict(generation=2, seed=s, outcome="invalid") for s in act_worker.HOLDOUTS]
