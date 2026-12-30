@@ -2,31 +2,21 @@
 
 ## Start here
 
-Mixed V10 Tactical run `2103352025782436` completed 100 updates from
-Focused run `1344261900747977` update 2,000. Check the
-[dashboard](#check-the-dashboard) before acting. On
-[500 matched development campaigns](mixed-regression.md#tactical-replay-at-100-updates)
-Tactical reached Act 3 in 211 and won 12, versus 237 and 13 for Focused.
-Only 13 training pairs changed the turn winner and eight covered late
-card menus. Keep Focused as the reference. **Continue** on Tactical
-preserves its learning settings.
+Mixed V10 Forecast run `181004427499397` completed 2,500 updates
+from Focused `1344261900747977` update 2,000 via Tactical
+`2103352025782436` update 100. The [overnight report](forecast-2500.md)
+separates training, recurring, rotating and frozen development results.
+Check the [dashboard](#check-the-dashboard) before acting. The run
+reached its update limit. The overnight preset applied to the preceding
+Tactical run. Do not restart it as a way of continuing Forecast.
 
-For the next experiment open **Simulator** → **PPO V10** →
-[Overnight preset](../README.md#v10-forecast-replay). Verify the
-previous Focused policy above, both returning areas, Forecast replay
-and 2,500 updates. Allow roughly 7–8 hours including evaluations.
-The preset fills in a warm start and requires confirmation. After
-the first save, **Continue** resumes Forecast. Manual warm starts
-still default to the latest policy. Leave the dashboard idle unless
-the user requests training. Never interrupt an active job or live game
-without direction.
-
-The [Forecast pilot](mixed-regression.md#forecast-pilot) won 15/500
-against 13 for Focused and 13 for Coverage. It reached fewer final
-bosses. The [averaging comparison](mixed-regression.md#additional-averaging-windows)
-also remains inconclusive. No pilot weights were deployed. Keep the
-[repaired losses](mixed-regression.md#two-verified-losses) separate
-from the original invalid counts.
+See the [follow-up plan](next-steps.md#before-the-next-training-run).
+Preserve the current learner. Leave training and Live Play idle unless
+the user requests them. No live trials were part of this analysis.
+The [Forecast pilot](mixed-regression.md#forecast-pilot) and earlier
+[averaging comparison](mixed-regression.md#additional-averaging-windows)
+are historical. Keep the [repaired losses](mixed-regression.md#two-verified-losses)
+separate from the original invalid counts.
 
 The [reset comparison](mixed-regression.md#focused-reset-comparison)
 found no clear restart benefit. The [private continuation](mixed-regression.md#intact-continuation-and-averaging)
@@ -170,6 +160,13 @@ saved on full updates and report measured percentage gains frequently.
   [Dashboard](http://127.0.0.1:8766/#simulator) on the PC, or the existing
   private [Tailscale route](../README.md#phone-access) on the phone. No
   live game window required. Never send live input or change the game save.
+- Forecast run `181004427499397` has a verified export at
+  `runs/ppo-baseline-181004427499397-u2500/`. The update 2,500 actor
+  SHA-256 is `8ce9c02316d5aeffb9119298c691774c2e2847cdf0356ffe594c92ece32e0ec5`.
+  The export holds this learner and its history. Use the original
+  dashboard store to access earlier full optimizer states. Development
+  cases are under `runs/dec30-forecast-2500/` and the matched action
+  audit under `runs/dec30-turns-2376003/`. Keep both out of training.
 - Tactical run `2103352025782436` has a verified full backup in
   `runs/ppo-baseline-2103352025782436-u100/`. Update 100 actor SHA-256
   `d8bcf632673f18d8aaaf95aa731666bc3da5bd05f69c9dd640a9f2dbd780e15e`.

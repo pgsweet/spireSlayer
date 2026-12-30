@@ -7,35 +7,57 @@ unchanged throughout speed work.
 
 ## Before the next training run
 
-Preserve [Focused update 2,000](mixed-regression.md#focused-replay-at-2000-updates).
-Keep [Tactical update 100](mixed-regression.md#tactical-replay-at-100-updates)
-for comparison. Its quiet-turn results hid a low-HP regression.
-[Three short schedules](mixed-regression.md#focused-reset-comparison)
-gave no clear advantage to a reset. The [duration pilot](mixed-regression.md#duration-pilot)
-lost ground. Preserve the original learner for comparison.
+[Forecast update 2,500](forecast-2500.md) completed the full schedule.
+Keep the verified learner and the [Focused reference](mixed-regression.md#focused-replay-at-2000-updates).
+The overnight preset was for the completed Tactical run. Leave the
+dashboard idle. These are proposed experiments, not deployed changes.
 
-1. Use the [overnight preset](../README.md#v10-forecast-replay) to
-   start a separate Forecast learner from the Focused policy. Track
-   final boss visits, wins and Act 3 entries by area at 100-update
-   intervals. Compare the final policy and the four-policy mean on the
-   same development maps as the [earlier windows](mixed-regression.md#additional-averaging-windows).
-   Keep the final maps sealed.
-2. Use the [branch audit](mixed-regression.md#checking-missed-finishes)
-   to measure the gap between observed outcomes, predicted outcomes
-   and policy probabilities. Sample independent hands for the next
-   diagnostic, including a one-HP-short control. Keep diagnostic action
-   identities and printed damage out of learning.
-3. Review replacements and invalid campaigns by host. Recheck the
-   [two verified losses](mixed-regression.md#two-verified-losses)
-   if the native combat lifecycle changes.
-
-Compare exact damage and one short with the same hand, intent and block.
-Report late cards per minute, final-boss pairs, fight wins, turn wins and
-HP-loss differences separately. Review Act 2 survival in Overgrowth,
-Act 3 entry and wins on the same development maps. Keep the rotating
-panels separate. Compare HP and deck composition at boss entry without
-turning card associations into action labels. A short early improvement
-did not persist through 100 Tactical updates.
+1. **Verify decisions on the actual game and isolate failures.** With a
+   separately authorized set of live trials, use the saved 2,500 actor.
+   Start with 10 random seeds and 10 matched simulator seeds. Record the
+   first divergence in menus, legal actions, intent, HP or outcome per
+   matched seed. Count interventions separately from deaths. If the
+   campaign stalls, fix the first reproducible bridge problem before
+   changing learning. Independently reproduce the three replaced maps
+   and two alternate-play failures in the [reliability log](forecast-2500.md#reliability-and-cost)
+   with their original evidence where available. Preserve unsupported
+   cases as invalid unless the native terminal ledger or prompt verifies.
+   Check the separate Underdocks `SPIREQ3112` result with the retained
+   2,400 policy and draw 73001.
+2. **Investigate the [late gold drop](forecast-2500.md#frozen-behavior-check)
+   and missed wins.** Capture complete reward prompts on new isolated
+   training draws. Split gold-only, linked rewards and early exits.
+   Compare updates 2,400 through 2,500 on identical observations.
+   Verify whether the amount, alternatives, potion capacity and menu
+   state are visible and consistent in both adapters. Use the
+   [branch audit](mixed-regression.md#checking-missed-finishes) on
+   400 frozen draws, including one-energy hands, quiet turns, full-HP
+   rest and gold menus. Re-run legal alternatives from the same state.
+   Report immediate fight wins, HP loss, campaign survival and whether
+   skipping gold resolved another linked reward. Keep one-HP-short
+   controls. Split final boss results by starting area, entry HP,
+   deck size and encounter. Check predicted win probabilities against
+   observed outcomes on training draws. Keep development cases out of
+   all training labels. Never treat missing damage as zero.
+3. **Test one change at a time.** First compare the existing Forecast
+   sampler against more late boss coverage at the same budget of
+   12 attempts per update. Prioritize underserved Act 3 encounters
+   for sampling across training games only. Keep one shared policy,
+   current rules, legal masks, campaign rewards and outcome-only credit.
+   Avoid card rankings or encounter-specific move rules. If few attempts
+   reach a usable branch, measure the yield before increasing the budget.
+   Compare both arms from the same 2,500 actor with identical warm-start
+   settings, draws and simulator builds. Use 100 updates per arm for a
+   cost and stability screen. This cannot establish a win-rate gain.
+4. **Decide whether to scale.** Target at most 10% extra warm update
+   time over an unchanged control measured separately on the
+   same hardware. Require exact reload, report all replacements and
+   retain the 50× matched speed gate. Check overall wins, Queen and Test
+   Subject conversion, Act 1 clears and Act 3 entries on both matched
+   development panels. Show paired differences by seed, including
+   uncertainty. If promising, repeat on a disjoint training schedule
+   and extend both to 500 updates. Defer a full night until the gain
+   repeats without an early-act regression. Keep the final maps sealed.
 
 The [baseline](handoff.md#resume-safely) is preserved. Mixed V8 reached
 2,500. The [two additional replications](mixed-regression.md#independent-rate-replications)

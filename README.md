@@ -3,20 +3,12 @@
 New to the codebase? Start with the [current handoff](notes/handoff.md)
 and [code bible](CODE_BIBLE.md).
 
-**Current results.** On [500 matched development campaigns](notes/mixed-regression.md#tactical-replay-at-100-updates),
-Focused update 2,000 reached Act 3 in 237 and won 13. Tactical update
-100 reached Act 3 in 211 and won 12. Focused remains the reference for
-[Coverage replay](#v10-coverage-replay). Its [short pilot](notes/mixed-regression.md#coverage-replay-pilot)
-verified low-HP fights and more late card offers. The
-[overnight preset](#v10-forecast-replay) starts an experimental warm
-run from Focused. [Six updates](notes/mixed-regression.md#forecast-pilot)
-gave 15 wins in 500 campaigns, with fewer final boss visits than Focused.
-The difference is uncertain. The
-[reset experiments](notes/mixed-regression.md#focused-reset-comparison)
-found no clear benefit from restarting. See the
-[matched branch replays](notes/mixed-regression.md#checking-missed-finishes)
-for the missed finishes and [checkpoint comparison](notes/mixed-regression.md#intact-continuation-and-averaging)
-for the latest simulator evidence.
+**Current results.** On [1,000 matched simulator campaigns](notes/forecast-2500.md),
+Forecast update 2,500 reached Act 3 in 579 and won 69. Focused update
+2,000 reached Act 3 in 459 and won 23. Forecast blocked less often
+with an estimated finish available, took gold less often and rested
+more often at full health. See the [next experiments](notes/next-steps.md#before-the-next-training-run)
+for live checks and follow-up work on reward menus and final bosses.
 
 Spire Slayer is a Python project to build an AI that can win a single-player
 run of Slay the Spire 2. It captures the game, replays local PNGs and reads HP,
@@ -363,8 +355,9 @@ Earlier PPO runs stay on disk. Restarting the dashboard never starts training.
 
 #### V10 Forecast replay
 
-For the current completed Tactical run, open **Simulator** → **PPO V10**
-and select **Overnight preset**. Check that the warm start summary names
+The [completed Forecast run](notes/forecast-2500.md) reached the update
+limit. The **Overnight preset** was offered on the preceding completed
+Tactical run under **Simulator** → **PPO V10**. On that run the summary names
 the previous Focused run `1344261900747977`, update **2,000**, with
 **Returning · both areas**, **V10 · Forecast replay** and **2,500**
 updates. The count is editable. The preset only fills in the form.
