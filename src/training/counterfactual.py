@@ -14,12 +14,17 @@ PROMPTS = "ppo-prompt-v1"
 V10 = "ppo-strata-v1"
 TACTICAL = "ppo-tactical-v1"
 COVERAGE = "ppo-coverage-v1"
-V10_PROTOCOLS = (V10, TACTICAL, COVERAGE)
+BOSS_REPLAY = "ppo-boss-replay-v1"
+_HP_PROTOCOLS = (COVERAGE, BOSS_REPLAY)
+_TURN_PROTOCOLS = (TACTICAL, *_HP_PROTOCOLS)
+V10_PROTOCOLS = (V10, *_TURN_PROTOCOLS)
 VERSIONS = (VERSION, PROMPTS, *V10_PROTOCOLS)
 PROMPTS_PER_AREA = 8
 V10_PER_AREA = 4
 TACTICAL_PER_AREA = 6
 COVERAGE_PER_AREA = 6
+BOSS_REPLAY_PER_AREA = COVERAGE_PER_AREA
+BOSS_REPLAY_OFFSET = 12
 MEAN_ROW = 160
 _HP_BANDS = {"hp_1_4": range(1, 5), "hp_5_8": range(5, 9), "hp_9_12": range(9, 13)}
 
@@ -101,6 +106,20 @@ def coverage_target(draw):
     return Target("rest_choice", None, 0, "full" if rng.integers(2) else "injured")
 
 
+def boss_replay_target(draw):
+    """Keep the original 3/12 boss draws and assign another 3/12 to later choices."""
+    plan = coverage_target(draw)
+    if plan.bucket != "cards":
+        return plan
+    # Thin cards-only draws uniformly across acts. A short boss fight simply
+    # misses its target. The final path length never enters the assignment.
+    rng = np.random.default_rng([draw, 7])
+    if rng.integers(4) == 0:
+        return plan
+    skip = BOSS_REPLAY_OFFSET + int(rng.geometric(1 / 16)) - 1
+    return Target("combat_action", 2, skip, "Boss")
+
+
 def _eligible(bucket, obs, route):
     if not bucket or bucket == "fight":
         return True
@@ -131,7 +150,8 @@ class Intervention:
         _require(version in VERSIONS, "Unknown intervention protocol")
         self.draw = draw
         self.index = position(draw) if version == VERSION else None
-        picker = {V10: v10_target, TACTICAL: tactical_target, COVERAGE: coverage_target, PROMPTS: target}.get(version)
+        picker = {V10: v10_target, TACTICAL: tactical_target, COVERAGE: coverage_target,
+                  BOSS_REPLAY: boss_replay_target, PROMPTS: target}.get(version)
         self.target = picker(draw) if picker else None
         self.seen = 0
         self.original = None
@@ -220,17 +240,17 @@ def verify(case, digest, actor, path, paired, *, version=VERSION, outcomes=None)
             wins = (outcomes[index][0], other_outcomes[index][0])
             _require(all(result in (0, 1) for result in wins), "Missing paired fight outcome")
             details.update(room=route[depth - 1]["point_type"], fight=wins[0], other_fight=wins[1])
-            if version in (TACTICAL, COVERAGE):
+            if version in _TURN_PROTOCOLS:
                 turns = (outcomes[index][9], other_outcomes[index][9])
                 _require(all(0 <= t < 1 for t in turns), "Missing paired turn evidence")
                 details["turn_flip"] = (wins[0] == 1 and turns[0] == 0) != (wins[1] == 1 and turns[1] == 0)
-            if version == COVERAGE:
+            if version in _HP_PROTOCOLS:
                 # Both losses use the same verified starting HP and maximum.
                 losses = (outcomes[index][8], other_outcomes[index][8])
                 _require(all(0 <= loss <= 1 for loss in losses), "Missing paired HP evidence")
                 details["hp_swing"] = losses[0] != losses[1]
     return Contrast(index, slot, case["fitness"] - other["fitness"], obs["decision"]["kind"], trace, details,
-                    tuple(other_outcomes[index]) if version in (TACTICAL, COVERAGE) else None)
+                    tuple(other_outcomes[index]) if version in _TURN_PROTOCOLS else None)
 
 
 def binding(case, other, digest, trace, *, version=VERSION):

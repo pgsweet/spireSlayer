@@ -9,8 +9,10 @@ unchanged throughout speed work.
 
 [Forecast update 2,500](forecast-2500.md) completed the full schedule.
 Keep the verified learner and the [Focused reference](mixed-regression.md#focused-replay-at-2000-updates).
-The overnight preset was for the completed Tactical run. Leave the
-dashboard idle. These are proposed experiments, not deployed changes.
+The [Boss replay preset](../README.md#v10-boss-replay) is available on
+the completed Forecast learner. It changes replay sampling only. A full
+overnight run is experimental. Compare its retained checkpoints against
+Forecast without assuming improved win rates from a short speed check.
 
 1. **Verify decisions on the actual game and isolate failures.** With a
    separately authorized set of live trials, use the saved 2,500 actor.
@@ -39,7 +41,7 @@ dashboard idle. These are proposed experiments, not deployed changes.
    deck size and encounter. Check predicted win probabilities against
    observed outcomes on training draws. Keep development cases out of
    all training labels. Never treat missing damage as zero.
-3. **Test one change at a time.** First compare the existing Forecast
+3. **Test one change at a time.** Compare the existing Forecast
    sampler against more late boss coverage at the same budget of
    12 attempts per update. Prioritize underserved Act 3 encounters
    for sampling across training games only. Keep one shared policy,
@@ -56,8 +58,9 @@ dashboard idle. These are proposed experiments, not deployed changes.
    Subject conversion, Act 1 clears and Act 3 entries on both matched
    development panels. Show paired differences by seed, including
    uncertainty. If promising, repeat on a disjoint training schedule
-   and extend both to 500 updates. Defer a full night until the gain
-   repeats without an early-act regression. Keep the final maps sealed.
+   and extend both to 500 updates. If running a full night first, retain
+   the baseline and compare the same early checkpoints before recommending
+   Boss replay for future runs. Keep the final maps sealed.
 
 The [baseline](handoff.md#resume-safely) is preserved. Mixed V8 reached
 2,500. The [two additional replications](mixed-regression.md#independent-rate-replications)

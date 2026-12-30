@@ -353,6 +353,24 @@ limit, **Run evaluation** can finish a missing final assessment.
 **New run** and **Warm start** change the resumable PPO run only after the first save.
 Earlier PPO runs stay on disk. Restarting the dashboard never starts training.
 
+#### V10 Boss replay
+
+From the completed Forecast update **2,500**, open **Simulator** →
+**PPO V10** → **Overnight preset** on the PC. Check **Update 2,500 · Latest**,
+**Returning · both areas**, **V10 · Boss replay** and **2,500** new updates.
+The preset only fills the form. Click **Start new run from policy** to
+begin. After the first save use **Continue**. The new run copies the
+policy, resets predictions and optimizer state, and preserves Forecast
+on disk. Each update collects 40 full campaigns across both areas.
+
+This experiment keeps Forecast's learning rule and 12 replay attempts per
+update. Half of attempts now target Act 3 bosses on average, up from a
+quarter. The extra attempts come from card-only reward comparisons and
+start at the 13th decision with more than one legal action in the boss
+fight or later. Short fights can miss the target. Check the verified
+Act 3 boss count, card choices, earlier act clears and rotating results
+before judging the tradeoff. No particular move earns extra credit.
+
 #### V10 Forecast replay
 
 The [completed Forecast run](notes/forecast-2500.md) reached the update

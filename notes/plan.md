@@ -30,6 +30,31 @@ what we can demonstrate when those pieces work together.
   training version. Keep the live and simulator inputs aligned and exclude
   future encounters.
 
+## V10 Boss replay readiness
+
+- [x] Warm-start [Boss replay](../README.md#v10-boss-replay) from the
+  completed Forecast actor. The preset requires explicit confirmation.
+  On 2,400 deterministic assignments, 1,199 targeted Act 3 bosses,
+  including 572 redirected from card menus to later decisions.
+- [x] Isolated CUDA cost check on two copies of Forecast 2,500, schedule
+  2410091. Both arms matched the source, all 40 initial cases and 160
+  schedule slots. Both reloaded exactly with no replacements or failed
+  alternatives. A separate 16-case check reproduced traces across worker
+  reuse and unchanged original outcomes with replay off.
+
+| Four updates per arm | Setup | First update | Mean of next three | Verified pairs / attempts | Act 3 boss pairs |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Forecast | 10.74 s | 17.40 s | 9.03 s | 31/48 | 2 |
+| Boss replay | 10.78 s | 14.92 s | 9.72 s | 34/48 | 7 |
+
+The warm difference was +7.6% on this small sample. No assessments ran.
+The separate matched Act 1 check measured 44.834 s fresh, 4.880 s pooled
+cold, 0.703 s median warm (63.75×) and 1.000 s including breeding and
+saves. Local comparison files are under `runs/boss-cuda-ready-2410091/`.
+
+- [ ] Compare win rates, verified replay yields, early-act survival and
+  deck choices on longer runs. This check does not establish a strength gain.
+
 ## Returning-player evaluation
 
 - [x] Verify the native player history used by frozen V8 evaluation.

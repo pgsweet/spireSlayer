@@ -101,6 +101,7 @@ def _finish(job, root, folder, run, updates, cuda, name):
              and restored.v10 == job.v10 and restored.slow == job.slow and restored.weighted == job.weighted
              and restored.focused == job.focused and restored.tactical == job.tactical
              and restored.coverage == job.coverage and restored.forecast == job.forecast
+             and restored.boss_replay == job.boss_replay
              and ppo.pack(restored.state) == ppo.pack(job.state) and restored.history == job.history
              and restored.assessments == job.assessments, "Changed mixed learner after reload")
     summary = job.profile.view()

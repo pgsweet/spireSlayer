@@ -27,13 +27,16 @@ const ppoObjectives = {
     note: "Coverage replay samples low enemy HP and later card choices. It learns from verified differences in HP loss and fight length without move labels." },
   forecast: { version: "V10", rate: 0.00003,
     note: "Experimental Forecast replay compares combat outcomes with the model’s predicted chance of winning the fight this turn." },
+  boss_replay: { version: "V10", rate: 0.00003,
+    note: "Boss replay keeps Forecast’s outcome credit. Half the replay budget targets Act 3 boss decisions on average, including later choices. This leaves fewer card reward comparisons. No moves are ranked in advance." },
 };
-const replayModes = ["forecast", "coverage", "tactical", "focused", "weighted"];
+const replayModes = ["boss_replay", "forecast", "coverage", "tactical", "focused", "weighted"];
 const savedObjective = (t) => replayModes.find((key) => t[key] === true) ??
   (t.v10 ? "v10" : t.slow ? "slow" : t.v9 ? "v9" : "v8");
 const ppoVersion = (t) => ppoObjectives[savedObjective(t)].version;
 const ppoModel = (t) => {
   if (!t.action) return "Earlier checkpoint";
+  if (t.boss_replay) return "V10 numeric attention · Boss replay";
   if (t.forecast) return "V10 numeric attention · Forecast replay";
   if (t.coverage) return "V10 numeric attention · Coverage replay";
   if (t.tactical) return "V10 numeric attention · Tactical replay";
@@ -61,6 +64,8 @@ function usesMixedTraining({ training, fresh, warm }) {
 }
 
 function availableObjective(t, warm, key) {
+  if (key === "boss_replay") return warm && t.mixed === true && t.v10 === true &&
+    supportsReplay(t, key) && t.boss_replay_targets_per_update === 12;
   return Object.hasOwn(ppoObjectives, key) && (!replayModes.includes(key) || supportsReplay(t, key)) &&
     (!warm || !t.v10 || ppoObjectives[key].version === "V10");
 }
@@ -84,9 +89,14 @@ function previousPolicy(t, objective = $("#ppoObjective").value) {
     Number.isSafeInteger(p.update) && p.update > 0 && /^[a-f0-9]{64}$/.test(p.actor_sha256) ? p : null;
 }
 
-function canPrepareOvernight(t) {
-  return canWarmStart(t) && t.status === "completed" && t.tactical && t.forecast === false &&
-    !ppoAssessmentDue(t) && !ppoCampaignDue(t) && !!previousPolicy(t, "forecast");
+function overnightObjective(t) {
+  if (!canWarmStart(t) || t.status !== "completed" || ppoAssessmentDue(t) || ppoCampaignDue(t)) return null;
+  if (t.tactical && t.forecast === false && previousPolicy(t, "forecast")) return "forecast";
+  const latest = t.history.at(-1);
+  if (t.forecast === true && t.boss_replay === false && t.update === 2500 && t.limit >= t.update &&
+      t.run_id && latest?.update === t.update && latest.action === true &&
+      availableObjective(t, true, "boss_replay")) return "boss_replay";
+  return null;
 }
 
 function warmStartOptions(t, selected) {
@@ -167,8 +177,8 @@ function ppoControls(t) {
   const warm = canWarmStart(t);
   show("#warmPpo", warm);
   $("#warmPpo").disabled = !warm || $("#newPpo").disabled;
-  const overnight = canPrepareOvernight(t);
-  show("#overnightPpo", overnight);
+  const overnight = overnightObjective(t);
+  show("#overnightPpo", !!overnight);
   $("#overnightPpo").disabled = !overnight || $("#newPpo").disabled;
   const note = $("#ppoLaunchNote");
   let message = "";
@@ -185,7 +195,8 @@ function ppoControls(t) {
         : t.v10 ? "Warm start copies a V10 policy into a new V10 learner."
         : "Warm start copies a saved policy into V8, V9 or V10 training.";
       if (!limit) message += " Continue keeps the current training settings.";
-      if (overnight) message += " Overnight preset opens Forecast replay with the previous run’s policy.";
+      if (overnight === "forecast") message += " Overnight preset opens Forecast replay with the previous run’s policy.";
+      if (overnight === "boss_replay") message += " Overnight preset opens Boss replay with this run’s latest policy.";
     } else if (warm && supportsV9(t)) {
       message = "Warm start copies a saved policy into V8 or experimental V9 training.";
       if (!limit) message += " Continue keeps the current training settings.";
@@ -209,7 +220,7 @@ function ppoBudget(t, start, target, extended, objective) {
   const count = (interval) => Math.floor(target / interval) - Math.floor(start / interval);
   const games = fmt((target - start) * t.games_per_update);
   const v10 = ppoObjectives[objective].version === "V10";
-  const targets = ["forecast", "coverage", "tactical"].includes(objective)
+  const targets = ["boss_replay", "forecast", "coverage", "tactical"].includes(objective)
     ? t[objective + "_targets_per_update"] : t.replay_targets_per_update;
   const replays = v10 && targets ? ` · up to ${fmt((target - start) * targets)} targeted replays` : "";
   const act1 = count(t.interval) + (start && ppoAssessmentDue(t) ? 1 : 0);
@@ -381,7 +392,8 @@ const simulator = {
     const ppo = kind === "ppo";
     if (ppo && !canTrainV8(t, fresh)) return;
     if (warm && (!ppo || !fresh || !canWarmStart(t) || this.locked || this.data.busy)) return;
-    if (overnight && (!warm || !canPrepareOvernight(t))) return;
+    const preset = overnight && warm ? overnightObjective(t) : null;
+    if (overnight && !preset) return;
     const upgrade = ppo && !fresh && !t.action;
     const replacing = fresh && (ppo ? t.update > 0 : act ? t.run_id !== 0 : hasCheckpoint(t));
     const start = fresh ? 0 : ppo ? t.update : t.generation;
@@ -395,13 +407,13 @@ const simulator = {
     if (ppo) {
       for (const key of Object.keys(ppoObjectives)) {
         const option = $("#ppoObjective option[value=" + key + "]");
-        if (option) option.disabled = option.hidden = !availableObjective(t, warm, key);
+        if (option) option.disabled = option.hidden = fresh ? !availableObjective(t, warm, key) : key !== savedObjective(t);
       }
-      $("#ppoObjective").value = overnight ? "forecast" : fresh && !warm ? "v8" : savedObjective(t);
+      $("#ppoObjective").value = preset ?? (fresh && !warm ? "v8" : savedObjective(t));
       const choose = warm && supportsV9(t);
       show("#ppoFromLabel", choose);
       $("#ppoFrom").disabled = !choose;
-      if (choose) warmStartOptions(t, overnight ? "parent" : t.update);
+      if (choose) warmStartOptions(t, preset === "forecast" ? "parent" : t.update);
     } else if (act && replacing)
       summary.textContent = "Start with a fresh population? The first save replaces your generation " + t.generation + " checkpoint.";
     else if (replacing)
@@ -563,7 +575,8 @@ const simulator = {
         t.tactical !== training.tactical || t.tactical_targets_per_update !== training.tactical_targets_per_update ||
         t.coverage !== training.coverage || t.coverage_targets_per_update !== training.coverage_targets_per_update ||
         t.forecast !== training.forecast || t.forecast_targets_per_update !== training.forecast_targets_per_update ||
-        t.limit !== training.limit || (this.launch.overnight && !canPrepareOvernight(t)) ||
+        t.boss_replay !== training.boss_replay || t.boss_replay_targets_per_update !== training.boss_replay_targets_per_update ||
+        t.limit !== training.limit || (this.launch.overnight && !overnightObjective(t)) ||
         t.slow !== training.slow || t.generalization_interval !== training.generalization_interval ||
         t.learning_rate !== training.learning_rate ||
         t.replay_targets_per_update !== training.replay_targets_per_update ||
@@ -2017,10 +2030,11 @@ function ppoPairs(rows) {
   show("#ppoPairs", visible);
   if (!visible) return;
   const sum = (field) => fmt(rows.reduce((total, row) => total + row.pairs[field], 0));
-  const forecast = rows.every((row) => row.forecast);
+  const boss = rows.every((row) => row.boss_replay);
+  const forecast = boss || rows.every((row) => row.forecast);
   const coverage = forecast || rows.every((row) => row.coverage);
   const tactical = coverage || rows.every((row) => row.tactical);
-  $("#ppoPairTitle").textContent = forecast ? "Forecast replay" : coverage ? "Coverage replay"
+  $("#ppoPairTitle").textContent = boss ? "Boss replay" : forecast ? "Forecast replay" : coverage ? "Coverage replay"
     : tactical ? "Tactical replay" : "Targeted replay";
   $("#ppoPairSummary").textContent = `Targets sampled ${sum("attempted")} · Reached ${sum("reached")} · Verified pairs ${sum("verified")}`;
   const outcomes = rows.every((row) => ["better", "worse", "tied"].every((key) => Number.isInteger(row.pairs[key])));
@@ -2398,7 +2412,7 @@ const ppoView = {
     // Saved rows are immutable. Keep the selected chart point during progress polls.
     const key = [t.run_id, t.update, t.assessments.length, t.campaign_assessments?.length,
       t.generalization?.length, t.generalization_interval, t.extended, t.action, t.mixed, t.v9, t.v10,
-      t.weighted, t.focused, t.tactical, t.coverage, t.forecast, t.slow, t.baseline_probe?.update].join(":");
+      t.weighted, t.focused, t.tactical, t.coverage, t.forecast, t.boss_replay, t.slow, t.baseline_probe?.update].join(":");
     if (this.historyKey === key) return;
     this.historyKey = key;
     const latest = t.history.at(-1);

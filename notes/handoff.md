@@ -12,8 +12,11 @@ from Focused `1344261900747977` update 2,000 via Tactical
 `2103352025782436` update 100. The [overnight report](forecast-2500.md)
 separates training, recurring, rotating and frozen development results.
 Check the [dashboard](#check-the-dashboard) before acting. The run
-reached its update limit. The overnight preset applied to the preceding
-Tactical run. Do not restart it as a way of continuing Forecast.
+reached its update limit. The [overnight preset](../README.md#v10-boss-replay)
+on this completed run prepares Boss replay from its own latest actor.
+It starts a separate learner only on confirmation. Once that learner
+saves, use Continue to retain it. The earlier Tactical preset used a
+different policy and objective.
 
 The [quiet-turn replay](forecast-2500.md#defend-when-another-card-was-playable)
 found 1,023 of 1,517 Forecast Defends had no other kind of card playable.

@@ -90,6 +90,7 @@ def _warm(args, arm, selection, name):
     result = _finish(job, root, arm, run, args.updates, args.cuda, name)
     _require(job.weighted == (name == "weighted") and job.focused == (name == "focused") and
              job.tactical == (name == "tactical") and job.coverage == (name == "coverage") and
+             job.forecast == (name == "forecast") and job.boss_replay == (name == "boss_replay") and
              job.source["actor_sha256"] == sha256(act_policy.pack(actor)).hexdigest(), "Unexpected comparison job")
     return result
 
@@ -103,7 +104,11 @@ def main():
     parser.add_argument("--updates", type=int, choices=range(2, 101), default=25)
     parser.add_argument("--run-id", type=int, default=2136002)
     parser.add_argument("--cuda", action="store_true")
+    parser.add_argument("--timing-only", action="store_true",
+                        help="Verify paired training and reload without running the frozen development panel.")
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--boss-replay", dest="alternative", action="store_const", const="boss_replay",
+                      help="Compare Forecast and Boss replay from a single mixed V10 checkpoint.")
     mode.add_argument("--repeat-v10", type=Path, metavar="PREVIOUS",
                       help="Repeat only V10 and check its campaign traces against a previous comparison.")
     for name in ("weighted", "focused", "tactical", "coverage"):
@@ -124,9 +129,10 @@ def main():
                      actor_sha256=sha256(act_policy.pack(selection[2])).hexdigest()), "Mismatched V10 reference")
     actors, slots, initial = {"source": selection[2]}, {}, {}
     folder.mkdir()
-    protocol = {"tactical": cf.TACTICAL, "coverage": cf.COVERAGE}.get(args.alternative, cf.V10)
+    protocol = {"tactical": cf.TACTICAL, "coverage": cf.COVERAGE,
+                "boss_replay": cf.BOSS_REPLAY}.get(args.alternative, cf.V10)
     verify(root, selection[2], run, protocol)
-    control = "v10" if protocol == cf.V10 else "focused"
+    control = {cf.V10: "v10", cf.BOSS_REPLAY: "forecast"}.get(protocol, "focused")
     other = args.alternative or "slow"
     for name in (control, other):
         arm = folder / name
@@ -148,7 +154,8 @@ def main():
     _require(initial[other] == initial[control], "V10 transfer changed the first batch")
     _emit(initial=len(initial[control]), matched=sum(a == b for a, b in zip(*slots.values(), strict=True)),
           total=len(slots[control]))
-    evaluate(root, folder, actors)
+    if not args.timing_only:
+        evaluate(root, folder, actors)
 
 
 if __name__ == "__main__":

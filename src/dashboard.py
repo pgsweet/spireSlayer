@@ -409,7 +409,10 @@ class Handler(BaseHTTPRequestHandler):
                             if args[model] is not True:
                                 return self._error(400)
                             expected.add(model)
-                    objectives = args.keys() & {"v9", "slow", "v10", "weighted", "focused", "tactical", "coverage", "forecast"}
+                    objectives = args.keys() & {"v9", "slow", "v10", "weighted", "focused", "tactical",
+                                                "coverage", "forecast", "boss_replay"}
+                    if "boss_replay" in objectives and args.get("warm") is not True:
+                        return self._error(400)
                     if objectives:
                         if len(objectives) != 1 or args.get("fresh") is not True or args.get("mixed") is not True:
                             return self._error(400)

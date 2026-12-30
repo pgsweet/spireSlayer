@@ -302,6 +302,7 @@
                   </table>
                 </div>
                 <p>HP removed measures net damage to a single starting enemy across fights with tracking data.
+                  For Test Subject, this can miss damage dealt before a revival.
                   Card counts combine all recorded decks at boss entry.</p>
                 <div id="bossDecks"></div>
               </div>
@@ -601,7 +602,8 @@
                   </table>
                 </div>
                 <p>Win rates count only boss fights reached. HP, deck size and relics are averages on entry.
-                  Damage uses fights with a single starting enemy and a known outcome.</p>
+                  Damage uses fights with a single starting enemy and a known outcome.
+                  Test Subject can show 0% HP removed after a revival even if the model cleared an earlier phase.</p>
                 <div class="row ppo-toolbar">
                   <div role="group" aria-label="Inventory type" class="ppo-switch">
                     <button id="ppoCards" aria-pressed="true">Cards</button>
@@ -960,6 +962,7 @@
                 <option value="tactical" disabled hidden>V10 · Tactical replay</option>
                 <option value="coverage" disabled hidden>V10 · Coverage replay</option>
                 <option value="forecast" disabled hidden>V10 · Forecast replay</option>
+                <option value="boss_replay" disabled hidden>V10 · Boss replay</option>
               </select><i data-icon="chevron-down"></i>
             </span>
           </label>

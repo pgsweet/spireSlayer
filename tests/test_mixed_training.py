@@ -56,6 +56,20 @@ class DashboardTests(TestCase):
             self.assertEqual(self.post(json.dumps(params), path)[0], 201)
             request.assert_called_once_with(**params, stop=False)
 
+    def test_boss_replay_requires_direct_warm_launch(self):
+        self.restart((Path("fake"),))
+        path = "/api/ppo-training"
+        params = dict(MIXED, update=2500, run_id=5, boss_replay=True)
+        with patch.object(PPOTraining, "request", return_value=9) as request:
+            for change in ({}, dict(warm=True, from_parent=True), dict(warm=True, forecast=True),
+                           dict(warm=True, boss_replay=1), dict(warm=True, fresh=False)):
+                self.assertEqual(self.post(json.dumps(params | change), path)[0], 400, change)
+            request.assert_not_called()
+            for change in (dict(warm=True), dict(warm=True, from_update=100)):
+                self.assertEqual(self.post(json.dumps(params | change), path)[0], 201)
+                request.assert_called_once_with(**params, **change, stop=False)
+                request.reset_mock()
+
     def test_explicit_new_environment_only(self):
         self.restart((Path("fake"),))
         path = "/api/ppo-training"
@@ -361,6 +375,40 @@ class MixedJobTests(TestCase):
         self.assertEqual(self.collect.call_args.kwargs["pairs_per_area"], 6)
         self.assertTrue(self.load().forecast)
         self.assertTrue(ppo.pack(self.load().state) == ppo.pack(restored.state))
+
+    def test_boss_replay_copies_current_v10_and_resumes_its_sampler(self):
+        def rollouts(*args, pairs_per_area, pair_version, **kw):
+            return attention_rollouts(*args, **kw)
+
+        self.collect.side_effect = rollouts
+        job = self.load()
+        old = self.run_job(job, **MIXED, forecast=True)
+        expected = ppo.pack(ppo.initialize(job.state.actor))
+        before = job.store.path.read_bytes()
+        for flags in ({}, dict(warm=True, from_parent=True), dict(warm=True, coverage=True),
+                      dict(warm=True, forecast=True), dict(warm=True, v10=True)):
+            with self.subTest(flags=flags), self.assertRaises(ValueError):
+                job.request(1, old, **MIXED, boss_replay=True, **flags)
+        self.assertEqual(job.store.path.read_bytes(), before)
+        with patch.object(ppo, "update", wraps=ppo.update) as learn:
+            new = self.run_job(job, **MIXED, warm=True, boss_replay=True)
+            self.assertEqual(ppo.pack(learn.call_args.args[0]), expected)
+            self.assertTrue(learn.call_args.kwargs["forecast"])
+        self.assertNotEqual(old, new)
+        restored = self.load()
+        view = restored.view()
+        self.assertEqual(view["source"]["run_id"], old)
+        self.assertTrue(view["boss_replay"] and view["v10"] and not view["forecast"])
+        self.assertEqual(view["boss_replay_targets_per_update"], 12)
+        self.assertTrue(view["history"][0]["boss_replay"])
+        self.assertEqual(view["history"][0]["pairs"], counterfactual.counts([], coverage=True))
+        with self.assertRaises(ValueError):
+            restored.request(1, new, updates=1, forecast=True)
+        self.assertEqual(self.run_job(restored, updates=1), new)
+        for call in self.collect.call_args_list[-2:]:
+            self.assertEqual(call.kwargs["pair_version"], counterfactual.BOSS_REPLAY)
+            self.assertEqual(call.kwargs["pairs_per_area"], 6)
+        self.assertEqual(ppo.pack(self.load().state), ppo.pack(restored.state))
 
     def test_tactical_warm_start_from_focused_and_resume(self):
         def rollouts(*args, pairs_per_area, pair_version, **kw):

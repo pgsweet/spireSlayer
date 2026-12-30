@@ -1109,8 +1109,9 @@ fresh and the added projection is zero. Existing V10 weights transfer intact.
 expanded mixed job. `slow=true` selects lower-rate V8 (schema 15).
 `v10=true` selects schema 16, `weighted=true` selects schema 17,
 `focused=true` selects schema 18, `tactical=true` selects schema 19,
-`coverage=true` selects schema 20 and `forecast=true` selects schema 21.
-All seven use 0.00003, including on CUDA.
+`coverage=true` selects schema 20, `forecast=true` selects schema 21
+and `boss_replay=true` selects schema 22.
+All eight use 0.00003, including on CUDA.
 The API accepts only one flag.
 Internally, schema 17 sets both `v10` (actor and replay) and `weighted`
 (objective). Schema 16 omits the extra fields on disk.
@@ -1256,6 +1257,28 @@ policy and schedule for both comparison arms. It verifies reload and
 frozen development cases. The [window check](tests/check_averaging_windows.py)
 reconstructs the same four-snapshot mean in each of two consecutive
 Focused blocks, with no write access to the source.
+
+#### Boss replay
+
+Schema 22 requires a direct warm start from the active mixed V10 run.
+Select its latest actor or a retained assessed actor. The first save
+rechecks the source under the write transaction. Continue restores
+`boss_replay`. The public objective flags are mutually exclusive.
+The trainer uses Forecast credit internally on both backends.
+
+Protocol `ppo-boss-replay-v1` assigns six slots per area as in Coverage.
+In [counterfactual.py](src/training/counterfactual.py) a separate draw
+redirects three quarters of the card-only targets to an Act 3 boss.
+Skip 12 nonforced boss decisions plus the usual geometric skip with
+probability 1/16. This raises the expected fraction of boss targets
+from 3/12 to 6/12. Sampling never inspects who survived, the boss
+identity or the future length of the fight. The counterfactual pairs
+reuse Forecast verification and counters. An unreached target produces
+no pair. Test with `tests.test_boss_replay`, `tests.test_boss_replay_checkpoint`,
+`tests.test_mixed_training` and `tests/ppo_view.test.cjs`. For a disposable
+matched comparison use `tests.check_v10 --boss-replay --source 2500`
+with a new folder, run ID and the verified Forecast history. Add
+`--timing-only` for a cost check without development panels.
 
 #### Rotating development maps
 

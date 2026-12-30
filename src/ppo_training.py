@@ -57,6 +57,7 @@ class PPOTraining:
         self.tactical = row.get("tactical", False)
         self.coverage = row.get("coverage", False)
         self.forecast = row.get("forecast", False)
+        self.boss_replay = row.get("boss_replay", False)
         self.source = row.get("source")
         self.parent_policy = (self.store.parent_policy(self.run_id, self.update, self.source)
                               if self.v10 and self.mixed else None)
@@ -83,6 +84,8 @@ class PPOTraining:
                     coverage=self.coverage, forecast=self.forecast, parent_policy=self.parent_policy,
                     coverage_targets_per_update=2 * counterfactual.COVERAGE_PER_AREA,
                     forecast_targets_per_update=2 * counterfactual.COVERAGE_PER_AREA,
+                    boss_replay=self.boss_replay,
+                    boss_replay_targets_per_update=2 * counterfactual.BOSS_REPLAY_PER_AREA,
                     tactical_targets_per_update=2 * counterfactual.TACTICAL_PER_AREA,
                     baseline_probe=baseline, campaign_interval=store.CAMPAIGN_INTERVAL,
                     generalization_interval=store.CAMPAIGN_INTERVAL,
@@ -117,14 +120,15 @@ class PPOTraining:
     def request(self, update, run_id, *, fresh=False, updates=None, stop=False, extended=None, relic_bonus=None,
                 attention=None, context=None, combat=None, action=None, mixed=None, warm=None,
                 v9=None, from_update=None, slow=None, v10=None, weighted=None, focused=None, tactical=None,
-                coverage=None, forecast=None, from_parent=None):
+                coverage=None, forecast=None, boss_replay=None, from_parent=None):
         _require(mixed is None or (mixed is True and fresh and not stop and action is True
                                    and extended is True and relic_bonus is False),
                  "Mixed training requires a new expanded action policy without a relic bonus")
         _require(warm is None or (warm is True and mixed is True), "Warm start requires a new mixed run")
         _require(from_parent is None or (from_parent is True and warm is True and (coverage is True or forecast is True)
                                          and from_update is None), "Previous policy requires a Coverage or Forecast warm start")
-        objectives = (slow, v10, weighted, focused, tactical, coverage, forecast)
+        _require(boss_replay is None or warm is True, "Boss replay requires a warm start")
+        objectives = (slow, v10, weighted, focused, tactical, coverage, forecast, boss_replay)
         selected = sum(flag is not None for flag in (v9, *objectives))
         _require(selected <= 1 and (v9 is None or (type(v9) is bool and mixed is True and (v9 or warm)))
                  and all(flag is None or (flag is True and mixed is True) for flag in objectives),
@@ -166,8 +170,10 @@ class PPOTraining:
                 _require(extended is not False and relic_bonus is not True,
                          "Cannot change mixed training settings on resume")
             if warm:
+                _require(not boss_replay or (self.mixed and self.v10), "Boss replay requires a mixed V10 policy")
                 _require(self.state is not None and self.action and self.extended and (not self.mixed or selected)
-                         and (not self.v10 or v10 or weighted or focused or tactical or coverage or forecast) and self.update,
+                         and (not self.v10 or v10 or weighted or focused or tactical or coverage or forecast or boss_replay)
+                         and self.update,
                          "Warm start requires a compatible expanded policy")
                 if from_parent:
                     _require(self.parent_policy is not None, "No retained previous V10 policy")
@@ -204,8 +210,10 @@ class PPOTraining:
                 self.tactical = tactical is True
                 self.coverage = coverage is True
                 self.forecast = forecast is True
+                self.boss_replay = boss_replay is True
                 self.parent_policy = None
-                self.v10 = v10 is True or self.weighted or self.focused or self.tactical or self.coverage or self.forecast
+                self.v10 = any((v10, self.weighted, self.focused, self.tactical, self.coverage,
+                                self.forecast, self.boss_replay))
                 self.previous = self.run_id, self.state, self.history, self.assessments
                 self.run_id, self.state, self.history, self.assessments = new_id, None, [], []
             elif self.state is None or (updates == 0 and not self._due()):
@@ -310,7 +318,9 @@ class PPOTraining:
         if self.mixed:
             options["mixed"] = True
         replay = {}
-        if self.coverage or self.forecast:
+        if self.boss_replay:
+            replay = dict(pairs_per_area=counterfactual.BOSS_REPLAY_PER_AREA, pair_version=counterfactual.BOSS_REPLAY)
+        elif self.coverage or self.forecast:
             replay = dict(pairs_per_area=counterfactual.COVERAGE_PER_AREA, pair_version=counterfactual.COVERAGE)
         elif self.tactical:
             replay = dict(pairs_per_area=counterfactual.TACTICAL_PER_AREA, pair_version=counterfactual.TACTICAL)
@@ -347,8 +357,10 @@ class PPOTraining:
             if self.extended:
                 pickups += len(trajectory.pickups if ready else ppo.relic_pickups(trajectory))
             trajectories.append(trajectory)
+        # Boss replay changes which decisions are sampled, retaining Forecast's credit and metrics.
+        forecast_credit = self.forecast or self.boss_replay
         pairs = (counterfactual.counts(trajectories, weighted=self.weighted or self.focused,
-                                       tactical=self.tactical, coverage=self.coverage or self.forecast)
+                                       tactical=self.tactical, coverage=self.coverage or forecast_credit)
                  if self.v10 else None)
         with self.runs.lock:
             self._check_stop()
@@ -359,7 +371,7 @@ class PPOTraining:
             learned, stats = ppo.update(state, trajectories, [self.run_id, n], self.cancelled,
                                         extended=self.extended, relic_bonus=self.relic_bonus, backend=backend,
                                         v9=self.v9, slow=self.slow, weighted=self.weighted,
-                                        focused=self.focused, tactical=self.tactical, coverage=self.coverage, forecast=self.forecast)
+                                        focused=self.focused, tactical=self.tactical, coverage=self.coverage, forecast=forecast_credit)
         _require(stats["decisions"] == sum(map(len, trajectories)) and learned.step > state.step,
                  "Incomplete PPO update")
         decisions = None
@@ -375,7 +387,7 @@ class PPOTraining:
                                       mixed=self.mixed, source=self.source, v9=self.v9,
                                       slow=self.slow, v10=self.v10, weighted=self.weighted,
                                       focused=self.focused, tactical=self.tactical, coverage=self.coverage, forecast=self.forecast,
-                                      pairs=pairs)
+                                      boss_replay=self.boss_replay, pairs=pairs)
             self.state, self.previous = learned, None
             self.history = [*self.history, row]
             self.phase = None
