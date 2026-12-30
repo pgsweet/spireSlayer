@@ -493,6 +493,21 @@ in that folder. Tactical, Coverage and Forecast label a win this turn.
 Other V10 learners predict at least one enemy defeat in the turn cycle.
 These estimates do not drive Live Play directly.
 
+#### Defend with no incoming attack
+
+In the simulator's PPO breakdown, select a training window. New V8+
+rollouts distinguish hands with only playable basic Defends from hands
+with alternative cards. The rates include decisions when the policy
+could have ended its turn or used a potion. Attack, other Skill, Power,
+unclassified card, estimated Strike finish and possible block synergy
+can overlap. Order counts put each quiet Defend in one position among
+observed card plays. A last play can still have alternatives.
+
+Older summaries cannot recover the hand. The coverage note shows which
+updates have the additional evidence. See the [400-draw comparison](notes/forecast-2500.md#defend-when-another-card-was-playable)
+for the completed Forecast and Focused policies. These diagnostics
+describe simulator decisions and do not affect how the model plays.
+
 #### Compare and restore PPO checkpoints
 
 In **Compare campaign checkpoints**, choose two recurring mixed campaign

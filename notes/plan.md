@@ -203,6 +203,9 @@ $env:PYTHONPATH = (Resolve-Path runs/torch-prototype).Path
   on matched training schedules and replay the
   [intact continuation and four-actor average](mixed-regression.md#intact-continuation-and-averaging)
   separately from the dashboard.
+- [x] Separate [quiet Defends by playable alternatives and order](../README.md#defend-with-no-incoming-attack)
+  and [verify both frozen policies](forecast-2500.md#defend-when-another-card-was-playable)
+  on 400 matched simulator draws apiece.
 - [x] Measure [last-energy decisions](mixed-regression.md#checking-missed-finishes)
   and replay all legal alternatives to 56 observed Defends. Separate
   immediate defeats, same-cycle wins and final fight HP.

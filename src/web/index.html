@@ -523,6 +523,26 @@
             </div>
             <p id="ppoDeltaNote"></p>
             <p id="ppoChoiceNote">Combat counts require a playable Defend. A possible finish uses one or two basic Strikes against a single enemy without active powers. Relics or card effects can change the result. Full HP heals count only when Smith was available.</p>
+            <section id="ppoQuiet" aria-labelledby="ppoQuietTitle" hidden>
+              <h3 id="ppoQuietTitle">Defend with no incoming attack</h3>
+              <p id="ppoQuietCoverage"></p>
+              <div id="ppoQuietDetail" hidden>
+                <p id="ppoQuietSummary"></p>
+                <div class="ppo-grid ppo-breakdown">
+                  <section aria-labelledby="ppoQuietRateTitle">
+                    <h4 id="ppoQuietRateTitle">How often did it choose Defend?</h4>
+                    <div id="ppoQuietRates"></div>
+                    <p>Counts use playable cards only. Potions and End Turn are separate actions. The first two rows split all eligible decisions. Other rows can overlap.</p>
+                  </section>
+                  <section aria-labelledby="ppoQuietOrderTitle">
+                    <h4 id="ppoQuietOrderTitle">When did it play Defend?</h4>
+                    <div id="ppoQuietOrder"></div>
+                    <p>Each Defend counts once by its position among observed card plays that turn. The last card played could still have had alternatives.</p>
+                    <p>Barricade or Juggernaut can make block useful. These counts show the options the policy had, without judging the play.</p>
+                  </section>
+                </div>
+              </div>
+            </section>
             <section id="ppoTurns" aria-labelledby="ppoTurnTitle" hidden>
               <h3 id="ppoTurnTitle">Did the fight end in a win this turn?</h3>
               <div class="generation-scroll" tabindex="0">

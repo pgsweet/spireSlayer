@@ -2041,6 +2041,63 @@ function ppoPairs(rows) {
   $("#ppoPairNote").textContent = note + "Each verified pair compares two choices from the same decision.";
 }
 
+function ppoCountBar(label, count, total, previous) {
+  const row = actNode("div", null, "ppo-bar");
+  const track = actNode("div", null, "ppo-track");
+  const rate = total ? count / total : null;
+  const fill = actNode("div");
+  fill.style.width = (rate ?? 0) * 100 + "%";
+  track.append(fill);
+  const values = [actNode("span", label), actNode("small", total ? fmt(count) + " / " + fmt(total) : "—"),
+    actNode("strong", total ? pct(rate) : "—")];
+  if (previous !== undefined) {
+    const change = previous && total && previous.total ? ppoPoints(rate - previous.count / previous.total) + " pp"
+      : previous ? "—" : "";
+    values.push(actNode("small", change));
+  }
+  row.append(...values, track);
+  return row;
+}
+
+const quietOptions = [
+  ["Only Defends playable", "only"], ["Attack available", "attack"], ["Other Skill available", "skill"],
+  ["Power available", "power"], ["Unclassified card available", "unknown"],
+  ["Possible Strike finish", "finish"], ["Possible block synergy", "synergy"],
+];
+const quietOrder = [
+  ["Only card played", "alone"], ["First of several", "first"],
+  ["Between other plays", "middle"], ["Last of several", "last"],
+];
+const quietFields = ["quiet", "quiet_defend", "quiet_only_after",
+  ...quietOptions.flatMap(([, key]) => ["quiet_" + key, "quiet_" + key + "_defend"]),
+  ...quietOrder.map(([, key]) => "quiet_" + key)];
+
+function ppoQuietChoices(rows) {
+  // Older rows contribute to the original overall rate, never to these denominators.
+  const measured = rows.filter((r) => quietFields.every((field) => Number.isInteger(r.behavior?.[field])));
+  show("#ppoQuiet", rows.some((r) => Number.isInteger(r.behavior?.no_attack)));
+  show("#ppoQuietDetail", measured.length > 0);
+  $("#ppoQuietCoverage").textContent = measured.length
+    ? `Playable card and turn order data cover ${fmt(measured.length)} of ${fmt(rows.length)} updates.`
+    : "These updates did not record playable alternatives and play order together.";
+  const summary = $("#ppoQuietSummary");
+  if (!measured.length) {
+    summary.textContent = "";
+    return;
+  }
+  const c = ppoTotals(measured);
+  const only = c.quiet_only_defend, played = c.quiet_defend;
+  summary.textContent = !c.quiet ? "No eligible decisions in these updates."
+    : !played ? `The policy never chose Defend in ${fmt(c.quiet)} eligible decisions.`
+    : `Defend was the only playable card in ${fmt(only)} of ${fmt(played)} Defend decisions (${pct(only / played)}).` +
+      (only ? ` In ${fmt(c.quiet_only_after)} of those ${fmt(only)}, the policy had already played a card that turn.` : "");
+  $("#ppoQuietRates").replaceChildren(
+    ppoCountBar("Another card playable", played - only, c.quiet - c.quiet_only),
+    ...quietOptions.map(([label, key]) => ppoCountBar(label, c["quiet_" + key + "_defend"], c["quiet_" + key])));
+  $("#ppoQuietOrder").replaceChildren(
+    ...quietOrder.map(([label, key]) => ppoCountBar(label, c["quiet_" + key], played)));
+}
+
 function ppoTurnOutcomes(rows) {
   const measured = rows.filter((r) => Number.isInteger(r.behavior?.strict));
   show("#ppoTurns", measured.length > 0);
@@ -2067,6 +2124,7 @@ function ppoBreakdown(history, campaign) {
   const now = ppoTotals(rows);
   ppoAreas(rows, campaign);
   ppoPairs(rows);
+  ppoQuietChoices(rows);
   ppoTurnOutcomes(rows);
   const before = history.length >= width * 2 ? ppoTotals(history.slice(-2 * width, -width)) : null;
   const range = rows[0].update === rows.at(-1).update ? "Update " + rows[0].update
@@ -2078,20 +2136,8 @@ function ppoBreakdown(history, campaign) {
     ? `Changes are in percentage points (pp) against the previous ${width} updates. A dash means no eligible decisions.`
     : "A dash means no data. Changes appear when a full previous window is available.";
   function bar(label, key, total = "games") {
-    const row = actNode("div", null, "ppo-bar");
-    const track = actNode("div", null, "ppo-track");
-    const opportunities = ppoOpportunities(now, total);
-    const previous = before && ppoOpportunities(before, total);
-    const rate = opportunities ? now[key] / opportunities : null;
-    const count = rate === null ? "—" : fmt(now[key]) + " / " + fmt(opportunities);
-    const fill = actNode("div");
-    fill.style.width = (rate ?? 0) * 100 + "%";
-    track.append(fill);
-    let change = before ? "—" : "";
-    if (rate !== null && previous) change = ppoPoints(rate - before[key] / previous) + " pp";
-    row.append(actNode("span", label), actNode("small", count), actNode("strong", rate === null ? "—" : pct(rate)),
-      actNode("small", change), track);
-    return row;
+    const previous = before && { count: before[key], total: ppoOpportunities(before, total) };
+    return ppoCountBar(label, now[key], ppoOpportunities(now, total), previous);
   }
   $("#ppoStages").replaceChildren(bar("Act 1 boss reached", "bosses"), bar("Act 1 won", "clears"),
     bar("Act 3 reached", "act3"), bar("Campaign won", "victories"), bar("Wins after reaching Act 3", "victories", "act3"));

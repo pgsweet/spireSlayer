@@ -10,6 +10,11 @@ Check the [dashboard](#check-the-dashboard) before acting. The run
 reached its update limit. The overnight preset applied to the preceding
 Tactical run. Do not restart it as a way of continuing Forecast.
 
+The [quiet-turn replay](forecast-2500.md#defend-when-another-card-was-playable)
+found 1,023 of 1,517 Forecast Defends had no other kind of card playable.
+Use the [new breakdown](../README.md#defend-with-no-incoming-attack) for
+future training rows. Do not label historical quiet rates as mistakes.
+
 See the [follow-up plan](next-steps.md#before-the-next-training-run).
 Preserve the current learner. Leave training and Live Play idle unless
 the user requests them. No live trials were part of this analysis.

@@ -232,3 +232,33 @@ objective. No move label or forced gold pickup follows from this test.
 $game="D:\Steam\steamapps\common\Slay the Spire 2"
 .\.venv\Scripts\python.exe -B -u -W error -m tests.check_turns --isolated-simulator $game --history runs/ppo-baseline-1344261900747977-u2000 runs/ppo-baseline-181004427499397-u2500 --run-id 2376003 --batches 10 --folder runs/forecast-turn-repeat
 ```
+
+## Defend when another card was playable
+
+Repeated the [frozen behavior check](#frozen-behavior-check) with the
+[new counters](../README.md#defend-with-no-incoming-attack). Each of
+800 campaign traces and all original counters matched the earlier logs.
+The replay used six simulator workers and two replay encoders. Local
+output is in `runs/quiet-turns-2376003/`. No training history was edited.
+
+| Quiet decision context | Focused 2,000 | Forecast 2,500 |
+|---|---:|---:|
+| Defend with another card playable | 1,726/12,293 (14.04%) | 494/12,604 (3.92%) |
+| Defend with only basic Defends playable | 685/799 (85.7%) | 1,023/1,126 (90.9%) |
+| Defend with any Attack available | 1,630/11,852 | 371/11,973 |
+| Defend with another Skill available | 283/3,605 | 116/4,274 |
+| Defend with a Power available | 75/1,299 | 56/1,385 |
+| Defend with an estimated Strike finish | 107/211 | 13/160 |
+| Defend with a possible block synergy | 20/100 | 12/64 |
+
+Forecast had only basic Defends playable in 1,023/1,517 (67.4%) of
+its quiet Defends. It had already played a card on 1,019 of those
+1,023 occasions. End Turn or a potion could still be legal. Of the
+1,517 Defends, two were the only observed card play, 92 were first
+among multiple plays, 421 were in the middle and 1,002 were last.
+Alternatives and order answer different questions. A final play can
+still have alternatives, and multiple copies of Defend may be legal.
+
+The 3.92% rate measures selection when there was another card available.
+It cannot measure motive or whether a different play would have won.
+Use the underlying states for a future counterfactual replay.

@@ -784,6 +784,24 @@ Each group counts decisions, Defends and observed turn wins following
 Defend or other choices. [Validation](tests/test_turn_evidence.py) accepts
 complete legacy or detailed groups. Never mix formats within a batch.
 The dashboard reports how many updates have evidence in a mixed window.
+
+New V8+ rows add a complete optional group of quiet decision counts.
+`quiet_only` means every legal card play was a basic Defend. Ignore
+potions and End Turn for this split. Deduplicate alternative types per
+decision using hand identity and the legal menu. Attack, non-Defend Skill,
+Power and other or unknown types can overlap. The existing Strike
+estimate supplies `quiet_finish`. Positive Barricade or Juggernaut on a
+living player supplies `quiet_synergy`. The corresponding `_defend`
+fields count selections. Neither condition proves an action was good.
+
+Group observed card plays by verified act, floor and combat turn across
+nested prompts. `quiet_alone`, `quiet_first`, `quiet_middle` and
+`quiet_last` partition quiet Defends. `quiet_only_after` counts only-Defend
+selections following a card play. [Counter tests](tests/test_quiet_choices.py)
+and [checkpoint tests](tests/test_v10_checkpoint.py) cover consistency,
+rejection before save and mixed-age histories. The [dashboard](src/web/benchmark.js)
+pools complete rows in the selected window. Old records remain unchanged.
+
 [The frozen audit](tests/check_turns.py) pairs training-only maps by
 area, seed and draw and checks for unchanged learner bytes.
 [The branch audit](tests/check_turn_forks.py) takes those logs and the

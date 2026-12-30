@@ -1396,6 +1396,68 @@ test("Turn outcomes separate last-energy choices, pool counts and exclude missin
   assert.equal(fixture({ ...run, history: history.slice(0, 1) }).$("#ppoTurns").hidden, true);
 });
 
+function quietHistory(behaviors) {
+  const run = extendedRun({ update: behaviors.length });
+  const history = behaviors.map((behavior, i) => ({
+    ...run.history[0], update: i + 1, behavior: { ...behavior, no_attack: behavior.quiet,
+      no_attack_defend: behavior.quiet_defend },
+  }));
+  return fixture({ ...run, history });
+}
+
+const quietSample = {
+  quiet: 12, quiet_defend: 5, quiet_only: 4, quiet_only_defend: 3, quiet_only_after: 2,
+  quiet_attack: 6, quiet_attack_defend: 2, quiet_skill: 4, quiet_skill_defend: 1,
+  quiet_power: 1, quiet_power_defend: 0, quiet_unknown: 1, quiet_unknown_defend: 0,
+  quiet_finish: 3, quiet_finish_defend: 1, quiet_synergy: 2, quiet_synergy_defend: 2,
+  quiet_alone: 1, quiet_first: 1, quiet_middle: 1, quiet_last: 2,
+};
+
+test("Quiet Defend separates legal alternatives from order and pools only complete observations", () => {
+  const html = readFileSync(require.resolve("../src/web/index.html"), "utf8");
+  for (const id of ["ppoQuiet", "ppoQuietCoverage", "ppoQuietSummary", "ppoQuietDetail", "ppoQuietRates", "ppoQuietOrder"])
+    assert.ok(html.includes('id="' + id + '"'), id);
+  const zero = Object.fromEntries(Object.keys(quietSample).map((key) => [key, 0]));
+  const single = { ...zero, quiet: 1, quiet_defend: 1, quiet_only: 1, quiet_only_defend: 1, quiet_alone: 1 };
+  const { $ } = quietHistory([{ quiet: 500, quiet_defend: 100 }, { ...quietSample, quiet_power: undefined },
+    { ...quietSample, quiet_only_after: null }, quietSample, single]);
+  assert.equal($("#ppoQuiet").hidden, false);
+  assert.equal($("#ppoQuietDetail").hidden, false);
+  assert.match($("#ppoQuietCoverage").textContent, /2 of 5 updates/);
+  assert.match($("#ppoQuietSummary").textContent, /4 of 6.*66\.7%.*2 of (?:those )?4/);
+  const bars = (id) => Object.fromEntries($(id).children.map((r) =>
+    [r.children[0].textContent, r.children.slice(1, 3).map((c) => c.textContent).join(" ")]));
+  assert.deepEqual(bars("#ppoQuietRates"), {
+    "Another card playable": "2 / 8 25.0%", "Only Defends playable": "4 / 5 80.0%",
+    "Attack available": "2 / 6 33.3%", "Other Skill available": "1 / 4 25.0%",
+    "Power available": "0 / 1 0.0%", "Unclassified card available": "0 / 1 0.0%",
+    "Possible Strike finish": "1 / 3 33.3%", "Possible block synergy": "2 / 2 100.0%",
+  });
+  assert.deepEqual(bars("#ppoQuietOrder"), {
+    "Only card played": "2 / 6 33.3%", "First of several": "1 / 6 16.7%",
+    "Between other plays": "1 / 6 16.7%", "Last of several": "2 / 6 33.3%",
+  });
+});
+
+test("Quiet Defend explains missing history, respects the selected window and handles no plays", () => {
+  const old = { quiet: 60, quiet_defend: 20 };
+  const { $ } = quietHistory([quietSample, ...Array(25).fill(old)]);
+  assert.match($("#ppoQuietCoverage").textContent, /1 of 26 updates/);
+  $("#ppoWindow").value = "25";
+  $("#ppoWindow").onchange();
+  assert.equal($("#ppoQuietDetail").hidden, true);
+  assert.match($("#ppoQuietCoverage").textContent, /did not record/i);
+  assert.equal($("#ppoQuietSummary").textContent, "");
+  const zero = Object.fromEntries(Object.keys(quietSample).map((key) => [key, 0]));
+  const empty = quietHistory([{ ...zero, quiet: 3, quiet_attack: 3 }]).$;
+  assert.match(empty("#ppoQuietSummary").textContent, /never chose Defend/);
+  assert.equal(empty("#ppoQuietRates").children[0].children[2].textContent, "0.0%");
+  assert.equal(empty("#ppoQuietRates").children[1].children[2].textContent, "—");
+  assert.equal(empty("#ppoQuietOrder").children[0].children[2].textContent, "—");
+  assert.match(quietHistory([zero]).$("#ppoQuietSummary").textContent, /No eligible decisions/);
+  assert.equal(fixture(extendedRun()).$("#ppoQuiet").hidden, true);
+});
+
 test("Training rates pool opportunities, compare equal windows and isolate the first V8 update", () => {
   const run = extendedRun({ update: 151 });
   const history = Array.from({ length: 151 }, (_, i) => ({
