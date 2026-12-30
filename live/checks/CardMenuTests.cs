@@ -8,6 +8,7 @@ static class CardMenuTests
     public static void Run()
     {
         CheckDeckWindow();
+        CheckDrawOffer();
         var task = new TaskCompletionSource();
         var first = new Copy("STRIKE");
         var second = new Copy("STRIKE");
@@ -69,6 +70,31 @@ static class CardMenuTests
         cards[2] = cards[2] with { Pick = null };
         if (CardMenu.Choice("f", cards, 1, 2, Done, commands) != null || commands.Count != 0)
             throw new Exception("Incomplete card picker exposed a partial menu");
+    }
+
+    private static void CheckDrawOffer()
+    {
+        var first = new Copy("STRIKE");
+        var second = new Copy("STRIKE");
+        var rage = new Copy("RAGE");
+        var visible = new[] { second, first, rage };
+        var pile = new[] { rage, first, second };
+        var offered = CardMenu.DrawOffer(pile, null, visible);
+        var shuffled = CardMenu.DrawOffer([first, second, rage], null, visible);
+        if (offered == null || shuffled == null ||
+            !offered.SequenceEqual(visible, ReferenceEqualityComparer.Instance) ||
+            !shuffled.SequenceEqual(visible, ReferenceEqualityComparer.Instance))
+            throw new Exception("Hidden draw order leaked into a combat offer");
+
+        bool Strike(Copy card) => card.Model == "STRIKE";
+        var filtered = CardMenu.DrawOffer(pile, Strike, visible[..2]);
+        if (filtered == null || !filtered.SequenceEqual(visible[..2], ReferenceEqualityComparer.Instance) ||
+            CardMenu.DrawOffer(pile, Strike, visible) != null ||
+            CardMenu.DrawOffer(pile, null, visible[..2]) != null ||
+            CardMenu.DrawOffer(pile, null, [second, second, rage]) != null ||
+            CardMenu.DrawOffer(pile, null, [second, new Copy("STRIKE"), rage]) != null ||
+            CardMenu.DrawOffer(pile, _ => false, []) != null)
+            throw new Exception("Draw selector accepted an incomplete, stale or unfiltered grid");
     }
 
     private static void CheckDeckWindow()

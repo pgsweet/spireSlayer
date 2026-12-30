@@ -8,9 +8,91 @@ static class PilotTests
         if (!ok) throw new InvalidOperationException(message);
     }
 
+    private static void RequestRetries(string path)
+    {
+        Directory.CreateDirectory(path);
+        var pilot = new Pilot(path, audit: true);
+        pilot.Adjust(-30);
+        pilot.Toggle();
+        string request = Path.Combine(path, "request.json");
+        string reply = Path.Combine(path, "reply.json");
+        var calls = new List<long>();
+        void Tick(long now, int hand = 4) => pilot.Tick(now, new { hand }, new() { ["strike"] = () => calls.Add(now) });
+        int Offers() => File.Exists(path + ".jsonl")
+            ? File.ReadLines(path + ".jsonl").Count(line => line.Contains("\"offer\"")) : 0;
+        JsonElement Packet(string suffix = "") => JsonSerializer.Deserialize<JsonElement>(File.ReadAllBytes(request + suffix));
+        void Answer(Guid id) => File.WriteAllText(reply,
+            JsonSerializer.Serialize(new { request = id, action_id = "strike", label = "Strike" }));
+
+        // Simulate the Python reader still holding the previous request across the rename.
+        var old = Guid.NewGuid();
+        Answer(old);
+        if (OperatingSystem.IsWindows()) File.WriteAllText(request, JsonSerializer.Serialize(new { request = old }));
+        else Directory.CreateDirectory(request); // POSIX allows replacing a file open for reading.
+        using (var reader = OperatingSystem.IsWindows() ? File.OpenRead(request) : null)
+        {
+            Tick(0);
+            Tick(100);
+            Tick(200);
+            Check(pilot.Running && pilot.Status == "Retrying model request" && pilot.Next == "" && Offers() == 0,
+                  "blocked publish must wait without sending");
+        }
+        if (!OperatingSystem.IsWindows()) Directory.Delete(request);
+        Guid pending = Packet(".tmp").GetProperty("request").GetGuid();
+        Tick(300);
+        Guid current = Packet().GetProperty("request").GetGuid();
+        Tick(400);
+        Check(current == pending && current != old && pilot.Next == "" && Offers() == 1,
+              "ignore stale answer and publish once");
+        Answer(current);
+        Tick(500);
+        Tick(750);
+        Tick(850);
+        Check(calls.SequenceEqual([750L]) && Offers() == 1, "retry dispatched once with current native callback");
+        pilot.Completed("Strike");
+
+        File.Delete(request);
+        Directory.CreateDirectory(request);
+        Tick(900, 3);
+        Tick(1000, 3);
+        Guid cancelled = Packet(".tmp").GetProperty("request").GetGuid();
+        Directory.Delete(request);
+        Tick(1100, 2);
+        Check(!File.Exists(request) && Offers() == 1, "changed offer must cancel failed publication");
+        Tick(1200, 2);
+        var next = Packet();
+        Check(next.GetProperty("request").GetGuid() != cancelled &&
+              next.GetProperty("frame").GetProperty("hand").GetInt32() == 2 && Offers() == 2,
+              "new stable offer did not replace the blocked request");
+        Answer(cancelled);
+        Tick(1300, 2);
+        Check(pilot.Next == "" && calls.Count == 1, "old answer reused after offer change");
+
+        File.Delete(request);
+        Directory.CreateDirectory(request);
+        Tick(1400, 1);
+        Tick(1500, 1);
+        pilot.Pause("Focus lost");
+        Directory.Delete(request);
+        Tick(1600, 1);
+        pilot.Toggle();
+        Tick(2700, 1);
+        Check(!File.Exists(request) && Offers() == 2 && calls.Count == 1, "pause must cancel pending publication");
+        Directory.CreateDirectory(request);
+        Tick(2800, 1);
+        Tick(3799, 1);
+        Check(pilot.Running, "retry timer leaked across interruption");
+        Tick(3800, 1);
+        Directory.Delete(request);
+        Tick(3900, 1);
+        Check(!pilot.Running && pilot.Status.Contains("request.json") && !File.Exists(request)
+              && Offers() == 2 && calls.Count == 1, "persistent request lock must pause with a specific error");
+    }
+
     public static void Run(string path)
     {
         Directory.CreateDirectory(path);
+        RequestRetries(Path.Combine(path, "retries"));
         var pilot = new Pilot(path, audit: true);
         int calls = 0;
         var commands = new Dictionary<string, Action> { ["strike"] = () => calls++ };

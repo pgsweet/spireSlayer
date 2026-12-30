@@ -65,13 +65,27 @@ internal static class CardPilot
         {
             var pile = Read<CardPile>(screen, "_pile");
             var player = state.Players.Single().PlayerCombatState;
-            if (player == null || !(ReferenceEquals(player.DiscardPile, pile) || ReferenceEquals(player.ExhaustPile, pile)))
+            var filter = ReadNullable<Func<CardModel, bool>>(screen, "_filter");
+            if (pile.Type == PileType.Draw && ReferenceEquals(player?.DrawPile, pile))
+            {
+                // The native draw picker sorts by rarity, then alphabetically.
+                // Wait for the entire sorted grid before binding the prompt.
+                var grid = Read<NCardGrid>(screen, "_grid");
+                if (!grid.IsVisibleInTree() || grid.IsAnimatingOut || grid.IsShowingUpgrades ||
+                    CardMenu.DrawOffer(pile.Cards, filter, grid.CurrentlyDisplayedCards) is not { } offer)
+                {
+                    pilot.WaitForPrompt(now, "draw pile controls");
+                    return;
+                }
+                cards = offer;
+            }
+            else if (ReferenceEquals(player?.DiscardPile, pile) || ReferenceEquals(player?.ExhaustPile, pile))
+                cards = filter == null ? pile.Cards : pile.Cards.Where(filter).ToArray();
+            else
             {
                 pilot.WaitForPrompt(now, "unsupported combat pile");
                 return;
             }
-            var filter = ReadNullable<Func<CardModel, bool>>(screen, "_filter");
-            cards = filter == null ? pile.Cards : pile.Cards.Where(filter).ToArray();
         }
         else cards = Read<IReadOnlyList<CardModel>>(screen, "_cards");
 

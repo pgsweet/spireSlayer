@@ -11,6 +11,7 @@ internal sealed class Pilot(string directory, bool audit = false)
                                 JsonElement? Route = null);
     private byte[]? last;
     private Guid request;
+    private bool publishing;
     private Reply? preview;
     private long requestedAt, previewAt, sentAt;
     private bool awaitingAction;
@@ -47,6 +48,7 @@ internal sealed class Pilot(string directory, bool audit = false)
     {
         last = null;
         request = Guid.Empty;
+        publishing = false;
         preview = null;
         Next = "";
         Status = reason;
@@ -152,9 +154,31 @@ internal sealed class Pilot(string directory, bool audit = false)
             if (map != null) Guide = null;
             request = Guid.NewGuid();
             requestedAt = now;
+            publishing = true;
+        }
+        if (publishing)
+        {
+            // A Windows reader can briefly prevent replacement of request.json.
+            // Retry only after the next capture passes the same stability checks.
+            if (now - requestedAt >= 1000)
+            {
+                Pause("Timed out writing request.json · check file access");
+                return;
+            }
             string path = Path.Combine(directory, "request.json");
-            File.WriteAllBytes(path + ".tmp", JsonSerializer.SerializeToUtf8Bytes(new { request, frame }, Json));
-            File.Move(path + ".tmp", path, true);
+            byte[] packet = JsonSerializer.SerializeToUtf8Bytes(new { request, frame }, Json);
+            try
+            {
+                File.WriteAllBytes(path + ".tmp", packet);
+                File.Move(path + ".tmp", path, true);
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                Status = "Retrying model request";
+                return;
+            }
+            publishing = false;
+            requestedAt = now;
             if (audit) Record(new { @event = "offer", request, frame });
             Status = "Waiting for model";
             return;

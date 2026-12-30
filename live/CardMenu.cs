@@ -23,6 +23,16 @@ internal static class CardMenu
             && remaining.Count == 0;
     }
 
+    // Draw order is private. Only use the filtered pile to verify membership,
+    // and bind model slots to the order the player sees in the picker.
+    public static IReadOnlyList<T>? DrawOffer<T>(IReadOnlyList<T> pile, Func<T, bool>? filter,
+        IEnumerable<T> displayed) where T : class
+    {
+        var visible = displayed.ToArray();
+        var eligible = filter == null ? pile : pile.Where(filter).ToArray();
+        return SameCards(eligible, visible) ? visible : null;
+    }
+
     // A scrolling grid has one complete backing list but only a sliding
     // window of holders. Do not infer missing choices from the player's deck.
     public static bool WindowMatches<T>(IReadOnlyList<T> cards, IReadOnlyList<T> backing,

@@ -11,7 +11,12 @@ Keep the saved policies. Check the [dashboard](#check-the-dashboard) for
 any subsequent job. The completed Boss replay learner is at its update
 limit. No new training or live play was started during analysis.
 
-[Observer 0.9.0](../live/README.md) adds live card review, scrolling
+[Observer 0.9.1](../live/README.md) addresses three live hand waits after
+Armaments, the Droplet of Precognition draw picker and a locked request
+file. Offline regressions pass. Check for a same-turn decision after an
+upgrade and a completed draw choice in the next supervised game.
+
+Observer 0.9.0 added live card review, scrolling
 deck selections, Crystal Sphere divinations and Test Subject revival
 support. These are offline-tested changes. Live verification remains
 open. The training host already handles the revival separately.

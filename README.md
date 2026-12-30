@@ -27,7 +27,7 @@ or resumes the run. F7 and F9 adjust the move preview delay.
 For a supervised V8 test, use the [PPO audit command](live/README.md#optional-decision-log).
 [PlayWithAudit.cmd](live/PlayWithAudit.cmd) launches a Campaign champion
 with route planning and a private log. See the [live V8 results](notes/plan.md#live-v8-audit).
-With Spire Observer 0.6.0 through 0.9.0, the map highlights the next room in gold and
+With Spire Observer 0.6.0 through 0.9.1, the map highlights the next room in gold and
 the rest of the planned route in turquoise. F8 pauses for inspection.
 The mod also reports the purpose of supported card pickers to v4 champions.
 
@@ -697,7 +697,7 @@ so multiple choices in a turn can share a win. The table reports how many
 updates have this evidence. Older data stays blank. The comparison is
 observational and cannot establish what another action would have done.
 
-Check [Observer 0.9.0](live/README.md) for combat choices such
+Check [Observer 0.9.1](live/README.md) for combat choices such
 as Skill Potion, Headbutt and confirmations.
 
 To compare training speed from a completed V6 update on disposable copies,

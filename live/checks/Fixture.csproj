@@ -11,6 +11,7 @@
     <Compile Include="../Pilot.cs" Link="Pilot.cs" />
     <Compile Include="../EventMenu.cs" Link="EventMenu.cs" />
     <Compile Include="../CardMenu.cs" Link="CardMenu.cs" />
+    <Compile Include="../HandGate.cs" Link="HandGate.cs" />
     <Compile Include="../TreasureMenu.cs" Link="TreasureMenu.cs" />
     <Compile Include="../RewardReview.cs" Link="RewardReview.cs" />
     <Compile Include="../CrystalSphereMenu.cs" Link="CrystalSphereMenu.cs" />

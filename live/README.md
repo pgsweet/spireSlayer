@@ -45,6 +45,13 @@ down, the game must confirm a revival before the pilot can continue with
 legal actions including End Turn. No action is forced by the boss name.
 These changes have offline coverage and still need live verification.
 
+Observer 0.9.1 lets the pilot continue after Armaments moves an upgraded
+card to the end of the displayed hand. If it still waits, the HUD shows
+whether the card count differs, a card is busy or the copies differ.
+Droplet of Precognition can use the draw picker when all eligible cards
+are visible. The pilot retries a locked model request for up to one second
+while the offer stays the same. A persistent lock pauses play.
+
 Pause with F8 before taking over. The pilot waits on unrecognized screens
 and can resume as soon as a supported screen returns. Version 0.4.0 handles
 simple hand selections such as exhaust, plus upgrade prompts. It verifies
@@ -72,7 +79,7 @@ still need individual live checks. The test profile had no Standard seed
 field and Custom was locked. No same-seed comparison with the simulator
 or live Act 3 win was established.
 
-For standalone PPO play with Observer 0.6.0, 0.7.0, 0.8.0, 0.8.1 or 0.9.0, run
+For standalone PPO play with Observer 0.6.0, 0.7.0, 0.8.0, 0.8.1, 0.9.0 or 0.9.1, run
 ` .\.venv\Scripts\python.exe -B -m live.play --ppo ` from the repository root.
 Use `--ppo UPDATE` to pin a retained update in the active run. Add `--plan-route` or
 `--audit` for the optional features below. Keep the companion running.
@@ -193,7 +200,7 @@ disappear on game exit. Interrupted sessions may leave local observations.
 
 ### Optional decision log
 
-For a supervised V8 test with Observer 0.9.0, run this from the repository
+For a supervised V8 test with Observer 0.9.1, run this from the repository
 root. It **starts the game** with the latest PPO update. Use the separate
 test profile and the controls above.
 

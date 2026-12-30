@@ -11,6 +11,11 @@ what we can demonstrate when those pieces work together.
 
 ## Live route and prompt checks
 
+- [x] Observer 0.9.1 offline tests cover reordered hand controls after
+  Armaments, complete draw offers in displayed order and transient
+  request file locks. Incomplete or busy hands still block actions.
+- [ ] Verify continued play on the same turn after Armaments and a
+  Droplet of Precognition choice in a supervised game.
 - [x] Observer 0.9.0 offline checks cover opening ordinary card offers
   before skipping, choosing a divination and covered cell, and matching
   offscreen copies on large removal and transformation grids.

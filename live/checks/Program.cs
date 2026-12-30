@@ -8,6 +8,7 @@ log.Write(turn with { Hp = 51, Block = 3 });
 PilotTests.Run(Path.Combine(args.Single(), Guid.NewGuid().ToString("N")));
 EventMenuTests.Run(args.Single());
 CardMenuTests.Run();
+HandGateTests.Run();
 CardMenuTests.WriteHandAudit(args.Single());
 TreasureMenuTests.Run();
 RewardReviewTests.Run();

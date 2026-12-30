@@ -56,16 +56,9 @@ internal static class CombatGate
             return "Waiting for potion controls";
 
         var cards = PileType.Hand.GetPile(player).Cards;
-        var holders = hand.ActiveHolders;
-        if (holders.Count != cards.Count) return "Waiting for hand";
-        for (int i = 0; i < cards.Count; ++i)
-        {
-            var holder = holders[i];
-            if (!ReferenceEquals(holder.CardModel, cards[i]) || !holder.IsVisibleInTree()
-                || holder.InSelectMode || hand.IsAwaitingPlay(holder))
-                return "Waiting for hand";
-        }
-        return null;
+        return HandGate.BlockReason(cards, hand.ActiveHolders, holder =>
+            holder.IsVisibleInTree() && !holder.IsQueuedForDeletion() && !holder.InSelectMode
+            && !hand.IsAwaitingPlay(holder) ? holder.CardModel : null);
     }
 
     // Potion popups are children of their holder, outside the screen stack.
