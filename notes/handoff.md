@@ -2,6 +2,15 @@
 
 ## Start here
 
+Mixed V10 Boss replay run `823134075269537` completed 2,500 updates
+from Forecast 2,500. The [overnight comparison](boss-replay-2500.md)
+found 72 versus 69 wins on 1,000 matched development campaigns.
+Boss replay 2,400 won 93 on the same cases. Test it first, then
+check the lead on fresh maps before choosing a new training baseline.
+Keep the saved policies. Check the [dashboard](#check-the-dashboard) for
+any subsequent job. The completed Boss replay learner is at its update
+limit. No new training or live play was started during analysis.
+
 [Observer 0.9.0](../live/README.md) adds live card review, scrolling
 deck selections, Crystal Sphere divinations and Test Subject revival
 support. These are offline-tested changes. Live verification remains
@@ -11,12 +20,9 @@ Mixed V10 Forecast run `181004427499397` completed 2,500 updates
 from Focused `1344261900747977` update 2,000 via Tactical
 `2103352025782436` update 100. The [overnight report](forecast-2500.md)
 separates training, recurring, rotating and frozen development results.
-Check the [dashboard](#check-the-dashboard) before acting. The run
-reached its update limit. The [overnight preset](../README.md#v10-boss-replay)
-on this completed run prepares Boss replay from its own latest actor.
-It starts a separate learner only on confirmation. Once that learner
-saves, use Continue to retain it. The earlier Tactical preset used a
-different policy and objective.
+The [overnight preset](../README.md#v10-boss-replay) applied to
+Forecast and used that run's own latest actor. The earlier Tactical
+preset used a different policy and objective.
 
 The [quiet-turn replay](forecast-2500.md#defend-when-another-card-was-playable)
 found 1,023 of 1,517 Forecast Defends had no other kind of card playable.
