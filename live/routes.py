@@ -65,6 +65,7 @@ class RoutePlanner:
     def reset(self):
         self._map = self._inventory = self._seed = None
         self._visited = self.steps = ()
+        self._replanned = False
 
     def choose(self, frame):
         model = self.champion.model
@@ -84,12 +85,16 @@ class RoutePlanner:
         visited = tuple(map(_coord, path["visited"]))
         advanced = len(visited) - len(self._visited)
         route = self._visited + tuple((s.col, s.row) for s in self.steps)
-        continuing = identity == self._map and advanced >= 0 and visited == route[:len(visited)]
+        same_map = identity == self._map
+        continuing = same_map and advanced >= 0 and visited == route[:len(visited)]
         seed = self._seed if continuing else int(self._rng.integers(2**63))
-        if continuing and inventory == self._inventory:
-            steps = self.steps[advanced:]
+        # Reuse only an identical preview (e.g. F8 resume). Even with unchanged
+        # HP and inventory, score the real visited path at every new map stop.
+        if continuing and advanced == 0 and inventory == self._inventory:
+            steps, replanned = self.steps, self._replanned
         else:
             steps = _rollout(obs, decision, points, model, seed)
+            replanned = same_map and advanced >= 0 and steps != self.steps[advanced:]
 
         # Only a member of the newly checked real menu can become a command.
         first = steps[0]
@@ -98,7 +103,13 @@ class RoutePlanner:
         if key not in labels:
             raise ValueError("Planned destination unavailable")
         self._map, self._visited, self._inventory = identity, visited, deepcopy(inventory)
-        self._seed, self.steps = seed, steps
+        self._seed, self.steps, self._replanned = seed, steps, replanned
+        label = labels[key]
+        if replanned:
+            elites = sum(points[coord]["point_type"] == "Elite" for coord in visited)
+            room = "Rest site" if first.room == "RestSite" else first.room
+            label = (f"Replanned · {room} · {visible['current_hp']} HP · "
+                     f"{elites} {'elite' if elites == 1 else 'elites'}")
         columns = " ".join(str(s.col + 1) for s in steps)
-        return dict(action_id=key, label=f"{labels[key]}\nPath  {columns}",
+        return dict(action_id=key, label=f"{label}\nPath  {columns}",
                     route=[dict(col=s.col, row=s.row) for s in steps])

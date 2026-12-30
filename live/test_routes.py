@@ -86,7 +86,7 @@ class RouteTests(TestCase):
             self.assertEqual(obs["map"]["visited"], [dict(row=s.row, col=s.col) for s in self.planner.steps[:i]])
             self.assertEqual(obs["map"]["points"], seen[0]["map"]["points"])
 
-    def test_updated_inventory_can_change_a_later_fork_and_stale_actions_never_execute(self):
+    def _use_hp_sensitive_policy(self):
         model = self.champion.model
         # One frozen synthetic neuron flips at 67.5 HP. No weight changes between offers.
         for param in model._parameters():
@@ -94,6 +94,9 @@ class RouteTests(TestCase):
         model._w1[0, linked_policy.INPUTS] = 100
         model._b1[0] = -67.5
         model._w2[act_policy.MAP, 0] = 1000
+
+    def test_updated_inventory_can_change_a_later_fork_and_stale_actions_never_execute(self):
+        self._use_hp_sensitive_policy()
         self.planner.choose(route_frame())
         self.assertEqual(self.planner.steps[1].col, 0)
         changed = route_frame(0)
@@ -106,6 +109,38 @@ class RouteTests(TestCase):
             self.assertEqual(set(result), {"request", "error"})
         other = route_frame(2)
         self.assertIn(self.planner.choose(other)["action_id"], {"choose_map:1:2", "choose_map:2:2"})
+
+    def test_real_map_return_rescores_even_if_inventory_matches_the_forecast(self):
+        points = [point(0, 1, "Elite", 0, 1), point(0, 2, "Unknown", 6),
+                  point(1, 2, "Shop", 6), point(6, 3, "Boss")]
+        self.planner.choose(route_frame(points=points))
+        projected = self.planner.steps[1:]
+        frame = route_frame(0, points=points)
+        with patch.object(act_policy, "encode_act", wraps=act_policy.encode_act) as encode:
+            response = self.planner.choose(frame)
+        self.assertEqual(encode.call_count, 2)
+        self.assertIs(encode.call_args_list[0].args[0], frame)
+        self.assertEqual(self.planner.steps, projected)
+        self.assertNotIn("Replanned", response["label"])
+        with patch.object(act_policy.Decision, "sample", side_effect=AssertionError("rerolled menu")):
+            self.assertEqual(self.planner.choose(frame), response)
+
+    def test_revised_suffix_and_elite_history_show_up_even_if_next_room_is_unchanged(self):
+        points = [point(0, 1, "Elite", 0), point(0, 2, "Monster", 0, 1),
+                  point(0, 3, "Elite", 6), point(1, 3, "RestSite", 6), point(6, 4, "Boss")]
+        self._use_hp_sensitive_policy()
+        initial = self.planner.choose(route_frame(points=points))
+        self.assertEqual(initial["route"][2], dict(col=0, row=3))
+        frame = route_frame(0, points=points)
+        frame["observation"]["visible"]["current_hp"] = 65
+        response = self.planner.choose(frame)
+        self.assertEqual(response["action_id"], "choose_map:0:2")
+        self.assertEqual(response["route"][1], dict(col=1, row=3))
+        self.assertEqual(response["label"], "Replanned · Monster · 65 HP · 1 elite\nPath  1 2 7")
+        self.assertEqual(self.planner.choose(frame), response)
+        after = route_frame(0, 0, points=points)
+        after["observation"]["visible"]["current_hp"] = 65
+        self.assertNotIn("Replanned", self.planner.choose(after)["label"])
 
     def test_pause_reordering_inventory_changes_and_new_run(self):
         frame = route_frame()

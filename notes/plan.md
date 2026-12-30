@@ -9,6 +9,16 @@ The checklists are a **capability inventory**, grouped by responsibility. Work o
 any group with saved examples or synthetic inputs. The milestones below describe
 what we can demonstrate when those pieces work together.
 
+## Live route checks
+
+- [x] Rescore the route at each new map stop. Offline tests cover an HP
+  change that shifts a later fork while the next room stays fixed, a stale
+  reply, and stable retries. The revised HUD label counts visited Elite
+  nodes in this act. Live verification remains open.
+- [ ] Evaluate prior elite encounter identities as observations in a future
+  training version. Keep the live and simulator inputs aligned and exclude
+  future encounters.
+
 ## Returning-player evaluation
 
 - [x] Verify the native player history used by frozen V8 evaluation.

@@ -97,11 +97,15 @@ Starting midway through an act plans from the current location.
 
 The frozen network makes every choice. It projects the visible paths with
 current HP, deck, gold, relics and potions held constant. Unknown rooms
-stay unknown. When the map returns, unchanged state keeps the remaining
-plan. Inventory or HP changes trigger a new projection using the same
-random draws at each remaining row. A changed map or different path
-starts a new plan. The pilot checks the actual controls before every
-move. No future clicks are queued.
+stay unknown. Every new map stop scores the remaining path again using
+the actual visited rooms and current inventory. A repeated preview keeps
+the same plan. The same random draw per row lets a health change affect
+a fork without rerolling unrelated choices. A changed map or different
+path starts a new plan. When a forecast changes on the same map,
+**Replanned** shows current HP and the number of Elite spaces visited
+this act. The network sees their map positions and visited flags.
+Specific elite encounter names are unavailable. The pilot checks the
+actual controls before every move. No future clicks are queued.
 
 This gives a preview and a consistent route. It cannot predict fight
 results or compare the survival chances of alternative paths. Planning

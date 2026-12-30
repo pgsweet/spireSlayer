@@ -49,7 +49,10 @@ planner belongs to one frozen session. It validates the real map through
 live.advisor.decode, then encodes projected map choices one row at a
 time through the same act_policy encoder and sampler. Only map history,
 floor and legal destinations advance. A private draw per row keeps
-replanning stable after inventory changes. Bind the next coordinate
+replanning stable after inventory changes. Each new visited prefix
+triggers a full projection. Only an unchanged preview can reuse it.
+The revised route label counts visited Elite map nodes for display.
+Bind the next coordinate
 against each newly validated menu. All later coordinates are display
 data only. No changes to simulator sampling or stored weights.
 Test with live.test_routes, live.test_launch and tests.test_act_map.

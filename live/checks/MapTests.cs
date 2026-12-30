@@ -31,6 +31,7 @@ internal static class MapTests
             first.GetProperty("legal_actions")[0].GetProperty("action_id").GetString() != "choose_map:1:1" ||
             commands.Count != 2 || chosen != 0) throw new Exception("Invalid opening");
         CheckRoute(folder, first, points, commands, right, left, boss);
+        CheckReplan(folder);
         CheckLaterBoss();
         if (chosen != 0) throw new Exception("Overlay dispatched a cancelled action");
         commands["choose_map:3:1"]();
@@ -46,6 +47,57 @@ internal static class MapTests
         controls[left] = () => chosen = 1;
         if (Frame(0, 2, right).ValueKind != JsonValueKind.Null || commands.Count != 0)
             throw new Exception("Unexpected map control was accepted");
+    }
+
+    private static void CheckReplan(string folder)
+    {
+        var start = new RouteCoord(3, 1);
+        var next = new RouteCoord(3, 2);
+        var elite = new RouteCoord(2, 3);
+        var rest = new RouteCoord(4, 3);
+        var boss = new RouteCoord(3, 4);
+        var map = new RouteMap(0, "BOSS", [
+            new(start, "Monster", [next]), new(next, "Monster", [elite, rest]),
+            new(elite, "Elite", [boss]), new(rest, "RestSite", [boss]), new(boss, "Boss", [])
+        ], [start]);
+        string path = Directory.CreateDirectory(Path.Combine(folder, Guid.NewGuid().ToString("N"))).FullName;
+        var pilot = new Pilot(path);
+        int clicks = 0;
+        var controls = new Dictionary<RouteCoord, Action> { [next] = () => clicks++ };
+        void Tick(long now, int hp)
+        {
+            var commands = new Dictionary<string, Action>();
+            var frame = MapProjection.Capture(map.Act, 2, map.Boss, floor => new { floor, current_hp = hp },
+                map.Points, map.Visited, controls, commands) ?? throw new Exception("Missing map frame");
+            pilot.Tick(now, frame, commands, menu: true, screen: 9, map: map);
+        }
+        void Answer(RouteCoord fork)
+        {
+            var packet = JsonSerializer.Deserialize<JsonElement>(File.ReadAllBytes(Path.Combine(path, "request.json")));
+            var route = new[] { next, fork, boss }.Select(c => new { col = c.Col, row = c.Row });
+            File.WriteAllText(Path.Combine(path, "reply.json"), JsonSerializer.Serialize(new
+                { request = packet.GetProperty("request"), action_id = "choose_map:3:2", label = "Monster", route }));
+        }
+        pilot.Toggle();
+        Tick(0, 70);
+        Tick(80, 70);
+        Answer(elite);
+        Tick(160, 70);
+        if (pilot.Guide?.Remaining(map).SequenceEqual([next, elite, boss]) != true)
+            throw new Exception("Initial forecast missing");
+        // Same screen, first action and label. Only HP and the projected fork differ.
+        Tick(240, 20);
+        Tick(320, 20);
+        Tick(400, 20);
+        if (pilot.Guide != null || pilot.Next != "") throw new Exception("Stale forecast survived new request");
+        Answer(rest);
+        Tick(480, 20);
+        Tick(1700, 20);
+        if (pilot.Guide?.Remaining(map).SequenceEqual([next, rest, boss]) != true || clicks != 0)
+            throw new Exception("New forecast did not replace the suffix and reset the preview delay");
+        Tick(2000, 20);
+        Tick(2100, 20);
+        if (clicks != 1) throw new Exception("Replanned step did not dispatch exactly once");
     }
 
     private static void CheckLaterBoss()
