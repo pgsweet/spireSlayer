@@ -62,7 +62,8 @@ NETWORKS = 25
 ACT_STEPS = 1600
 CAMPAIGN_STEPS = 4800
 _WORKERS = 4
-POOL_SIZE = max(1, min(12, (os.cpu_count() or 2) - 2))
+# A small amount of overlap hides pipe waits on the 16-thread host.
+POOL_SIZE = min(17, (os.cpu_count() or 1) + 1)
 CAMPAIGN_WORKERS = min(16, os.cpu_count() or 2)
 LANE_LIMIT = 64
 POLICY_BYTES = act.POLICY_BYTES
@@ -117,6 +118,7 @@ class _Lanes:
         self.lanes = []
         self.stack = ExitStack()
         self.encoders = None
+        self.previous_steps = {}
 
     def recycle(self, index, error=None):
         lane = self.lanes[index]
@@ -268,6 +270,11 @@ def validate_mixed_request(request):
 
 
 def _same_snapshot(header, previous):
+    if len(header) == 5:
+        # A population slot can play its other map with the same immutable
+        # weights. Draw, slot, version and digest must all still agree.
+        return (previous is not None and len(previous) == 6 and type(previous[-1]) is bytes
+                and header[1:] == previous[1:-1])
     if previous is None or len(previous) != 7 or header[3:5] != previous[3:5]:
         return False
     # A V10 intervention may be followed by ordinary on-policy collection.
@@ -276,11 +283,12 @@ def _same_snapshot(header, previous):
             (header[3] == act.V10_VERSION and header[5] == rollout.VERSION and previous[5] in counterfactual.V10_PROTOCOLS))
 
 
-def write_request(stream, request, previous=None):
-    """Reuse the last immutable PPO snapshot only within this open pipe."""
+def write_request(stream, request, previous=None, *, population=False):
+    """Reuse only the last immutable snapshot within this open pipe."""
     header, payload = request[:-1], request[-1]
-    cacheable = (len(header) == 6 and header[5] in (rollout.VERSION, PPO_EVAL, PPO_TEST)
-                 and type(payload) is bytes)
+    cacheable = type(payload) is bytes and (
+        (population and len(header) == 5) or
+        (len(header) == 6 and header[5] in (rollout.VERSION, PPO_EVAL, PPO_TEST)))
     reuse = cacheable and _same_snapshot(header, previous) and previous[-1] is payload
     if reuse:
         header = [*header, "reuse"]
@@ -298,11 +306,14 @@ def read_request(stream, *, allow_practice=False, previous=None):
         return None
     _require(line.endswith(b"\n"), "Invalid Act header length")
     header = json.loads(line, object_pairs_hook=unique_fields)
-    reuse = isinstance(header, list) and len(header) == 7 and header[-1] == "reuse"
+    reuse = isinstance(header, list) and len(header) in (6, 7) and header[-1] == "reuse"
     if reuse:
         header.pop()
-        _require(allow_practice and header[5] in (rollout.VERSION, PPO_EVAL, PPO_TEST)
-                 and _same_snapshot(header, previous), "Missing or stale PPO snapshot")
+        if len(header) == 5:
+            _require(not allow_practice and _same_snapshot(header, previous), "Missing or stale Act snapshot")
+        else:
+            _require(allow_practice and header[5] in (rollout.VERSION, PPO_EVAL, PPO_TEST)
+                     and _same_snapshot(header, previous), "Missing or stale PPO snapshot")
     _require(isinstance(header, list) and (len(header) == 5 or
              (allow_practice and len(header) == 6 and _valid_extension(header))), "Invalid Act header")
     size = _payload_size(header[3])
@@ -732,6 +743,17 @@ def _run_trials(runtime, models, draw, progress, cancelled, seeds, *, practice=F
     # Interleave seeds to spread costly maps and reduce the tail of each batch.
     schedule = ((seed, slot) for slot, seed in product(models, seeds)) if lanes else product(seeds, models)
     total = len(seeds) * len(models)
+    pair_maps = tuple(seeds) if lanes and not lanes.campaign and len(models) > 1 and len(seeds) == 2 else ()
+    if pair_maps:
+        # Start the longest games first when repeating a panel. Step counts
+        # affect dispatch order only. Never reuse actions or trial results.
+        schedule = [(pair_maps[(position + turn) % 2], slot)
+                    for turn in range(2) for position, slot in enumerate(models)]
+        steps = lanes.previous_steps
+        if steps.keys() == set(schedule):
+            schedule.sort(key=steps.__getitem__, reverse=True)
+        else:
+            steps = {}
     if rollouts:
         schedule = ((seed, 0, trial_draw) for seed, trial_draw in rollouts)
         total = len(rollouts)
@@ -762,6 +784,7 @@ def _run_trials(runtime, models, draw, progress, cancelled, seeds, *, practice=F
         for future in recycle:
             future.result()
         pending = {}
+        preferred = {}
         while len(cases) < total:
             if cancelled.is_set():
                 raise InterruptedError
@@ -772,7 +795,14 @@ def _run_trials(runtime, models, draw, progress, cancelled, seeds, *, practice=F
                     free.extend(indices[group])
                 while free and queue:
                     index = free.pop()
-                    pending[pool.submit(task, index, *queue.popleft())] = index
+                    # Keep similarly sized work on the same pipe for weight
+                    # reuse. Any idle lane can still take the second map.
+                    args = preferred.get(index)
+                    if args is not None and args in queue and (not steps or steps[args] >= 0.92 * steps[queue[0]]):
+                        queue.remove(args)
+                    else:
+                        args = queue.popleft()
+                    pending[pool.submit(task, index, *args)] = index
             done, _ = wait(pending, return_when=FIRST_COMPLETED)
             for future in done:
                 index = pending.pop(future)
@@ -795,10 +825,15 @@ def _run_trials(runtime, models, draw, progress, cancelled, seeds, *, practice=F
                     continue
                 if not grouped or lanes.lanes[index]["count"] < LANE_LIMIT:
                     available[group].append(index)
+                if pair_maps:
+                    other = pair_maps[1] if result["seed"] == pair_maps[0] else pair_maps[0]
+                    preferred[index] = (other, result["network"])
                 if cancelled.is_set():
                     raise InterruptedError
                 cases.append(result)
                 progress(len(cases), total, result[0] if evidence else result)
     if cancelled.is_set():
         raise InterruptedError
+    if pair_maps:
+        lanes.previous_steps = {(case["seed"], case["network"]): case["steps"] for case in cases}
     return cases

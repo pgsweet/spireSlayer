@@ -68,9 +68,7 @@ def verify_sources(directory, *, act=False, campaign=False, returning_area=None)
     if returning_area == "underdocks":
         pins["Core/DeathProbe.cs"] = "0D67CD4998913283A620D98220705B4E529AA1FBB3CCA8E4547DF0C4A361CA3E"
     if act:
-        pins["Core/ReflectionTools.cs"] = ("82E7E66AEAB8A41F9D9F81A21380D2CC7C529CF6C7DBAD04B18E8972F2E82262"
-                                           if campaign else
-                                           "7131D2F480928E5D0C35C45ECC11E0CFE13D69B994980A8CCE60B6C8E8ADA8A5")
+        pins["Core/ReflectionTools.cs"] = "82E7E66AEAB8A41F9D9F81A21380D2CC7C529CF6C7DBAD04B18E8972F2E82262"
     for name, expected in pins.items():
         if act and name == "Core/PersistentNativeCombatEnvironment.cs":
             expected = CAMPAIGN_PIN if campaign else ACT_PIN
@@ -78,7 +76,7 @@ def verify_sources(directory, *, act=False, campaign=False, returning_area=None)
                 expected = RETURNING_HOSTS[returning_area]
         if act and name == "GodotHost/Main.cs":
             expected = ("DA4AC41450BF3BE32531339459CFA72200BAE3C6935C535AA383702682F319D6" if campaign else
-                        "60F3A172DF84A2EAFB95F388993F06E2D97CAF782EFF70D6A708D95F3CC28E64")
+                        "16C0E5FD3094401DFC1D59261D0991915447743867CFF8D34EB0640F60744CA1")
         path = directory / "src" / f"Sts2.NativeSim.{name}"
         data = path.read_bytes().replace(b"\r\n", b"\n")
         if hashlib.sha256(data).hexdigest().upper() != expected:
@@ -135,7 +133,7 @@ def build(directory, *, act=False, campaign=False, returning_area=None):
             if hashlib.sha256(core.read_bytes().replace(b"\r\n", b"\n")).hexdigest().upper() != PRE_PROFILE_CAMPAIGN:
                 raise ValueError("Changed intermediate grouped campaign source")
             subprocess.run(["git", "apply", ROOT / "patches/divine-campaign-profile.patch"], cwd=directory, check=True)
-            subprocess.run(["git", "apply", ROOT / "patches/divine-campaign-dispatch.patch"], cwd=directory, check=True)
+        subprocess.run(["git", "apply", ROOT / "patches/divine-campaign-dispatch.patch"], cwd=directory, check=True)
         verify_sources(directory, act=True, campaign=campaign)
         if returning_area:
             subprocess.run(["git", "apply", ROOT / "patches/divine-returning-player.patch"], cwd=directory, check=True)

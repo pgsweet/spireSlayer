@@ -6,11 +6,12 @@ from hashlib import sha256
 from io import BytesIO
 from itertools import product
 import json
+import os
 from pathlib import Path
 import sqlite3
 from tempfile import TemporaryDirectory
 from threading import Event
-from unittest import TestCase
+from unittest import TestCase, skipUnless
 from unittest.mock import patch
 
 from src import act_training as training, act_worker as worker
@@ -293,6 +294,119 @@ class SpeedTests(TestCase):
         for invalid in (b" " * 512 + encoded, b"{}\n"):
             with self.assertRaises(ValueError):
                 worker.read_request(BytesIO(invalid))
+
+    def test_population_reuses_only_the_same_immutable_actor_on_one_pipe(self):
+        data = b"weights"
+        self.enterContext(patch.object(worker, "_payload_size", return_value=len(data)))
+        first = [worker.SEEDS[0], 31, 7, worker.act.VERSION, sha256(data).hexdigest(), data]
+        second = [worker.SEEDS[1], *first[1:]]
+        wire = BytesIO()
+        cached = worker.write_request(wire, first, population=True)
+        start = wire.tell()
+        worker.write_request(wire, second, cached, population=True)
+        self.assertEqual(wire.getvalue()[start:], json.dumps([*second[:-1], "reuse"]).encode() + b"\n")
+        wire.seek(0)
+        previous = worker.read_request(wire)
+        self.assertEqual(previous, first)
+        request = worker.read_request(wire, previous=previous)
+        self.assertEqual(request, second)
+        self.assertIs(request[-1], previous[-1])
+        self.assertIsNone(worker.read_request(wire))
+        for stale in (None, [*first[:-1], b"short"], [*first[:-1], bytearray(data)],
+                      [*first[:4], "wrong", data], [*first[:3], worker.act.EMBEDDING_VERSION, *first[4:]],
+                      [*first[:2], 8, *first[3:]], [first[0], 32, *first[2:]]):
+            wire.seek(start)
+            with self.assertRaises(ValueError):
+                worker.read_request(wire, previous=stale)
+        wire.seek(start)
+        with self.assertRaises(ValueError):
+            worker.read_request(wire, previous=previous, allow_practice=True)
+        for changed in ([*second[:-1], memoryview(data).tobytes()], [*second[:2], 8, *second[3:]]):
+            stream = BytesIO()
+            worker.write_request(stream, changed, cached, population=True)
+            self.assertTrue(stream.getvalue().endswith(data))
+        wire.seek(start)
+        corrupt = worker.read_request(wire, previous=[*first[:-1], bytes(len(data))])
+        with self.assertRaisesRegex(ValueError, "weight digest"):
+            worker._trial(self.fail, self.fail, corrupt)
+
+    def test_population_favors_same_lane_without_waiting_for_the_last_actor(self):
+        self.enterContext(patch.object(worker.bridge, "verify_sources"))
+        self.enterContext(patch.object(worker.bridge, "_host_digest", return_value="pin"))
+        self.enterContext(patch.object(worker, "pack_policy", side_effect=lambda slot: bytes([slot])))
+        with worker._Lanes(("root", "build", "pin"), 2) as runtime:
+            seen = [[], []]
+            released = Event()
+
+            def send(index, request):
+                seed, draw, network, _, digest, payload = request
+                seen[index].append((network, seed))
+                self.assertEqual(payload, bytes([network]))
+                if network == 0 and seed == worker.SEEDS[0]:
+                    self.assertTrue(released.wait(5), "A free lane must take the last pending map")
+                elif network == 0:
+                    released.set()
+                return [result(seed, draw, network), digest]
+
+            with patch.object(runtime, "send", send):
+                cases = worker.run_population(runtime, list(range(worker.NETWORKS)), 42, lambda *_: None, Event())
+            self.assertCountEqual(((c["network"], c["seed"]) for c in cases),
+                                  product(range(worker.NETWORKS), worker.SEEDS))
+            self.assertEqual(sorted(map(len, seen)), [1, 2 * worker.NETWORKS - 1])
+            busy = max(seen, key=len)
+            self.assertEqual(busy[-1], (0, worker.SEEDS[1]))
+            for first, second in zip(busy[:-1:2], busy[1::2], strict=True):
+                self.assertEqual(first[0], second[0])
+                self.assertNotEqual(first[1], second[1])
+
+    def test_repeat_prioritizes_long_games_only_from_the_last_completed_panel(self):
+        self.enterContext(patch.object(worker.bridge, "verify_sources"))
+        self.enterContext(patch.object(worker.bridge, "_host_digest", return_value="pin"))
+        self.enterContext(patch.object(worker, "pack_policy", return_value=b"data"))
+        first, second = worker.SEEDS
+        seen = []
+        stop = Event()
+
+        def send(index, request):
+            seed, draw, network, _, digest, _ = request
+            seen.append((seed, network))
+            case = result(seed, draw, network)
+            if draw == 1:
+                case["steps"] = {(second, 24): 110, (first, 10): 100}.get((seed, network), 10)
+            return [case, digest]
+
+        with (worker._Lanes(("root", "build", "pin"), 1) as runtime,
+              patch.object(runtime, "send", send)):
+            def run(draw, seeds=worker.SEEDS, progress=lambda *_: None):
+                seen.clear()
+                worker.run_population(runtime, [None] * worker.NETWORKS, draw, progress, stop, seeds=seeds)
+
+            run(1)
+            self.assertEqual(seen[0], (first, 0))
+            with self.assertRaises(InterruptedError):
+                run(2, progress=lambda *_: stop.set())
+            stop.clear()
+            run(3)
+            self.assertEqual(seen[:2], [(second, 24), (first, 10)])
+            self.assertCountEqual(seen, product(worker.SEEDS, range(worker.NETWORKS)))
+            run(1)
+            other = next(seed for seed in worker.TRAINING_POOL if seed not in worker.SEEDS)
+            run(4, (other, second))
+            self.assertEqual(seen[0], (other, 0))
+
+    @skipUnless(os.name == "nt", "Windows simulator pipe")
+    def test_request_pipe_transmits_large_payload_and_closes_on_failure(self):
+        from concurrent.futures import ThreadPoolExecutor
+        payload = bytes(range(256)) * 4096
+        with self.assertRaisesRegex(RuntimeError, "aborted"):
+            with (ThreadPoolExecutor(max_workers=1) as pool,
+                  worker.bridge._request_pipe(True) as (reader, writer)):
+                pending = pool.submit(reader.read, len(payload))
+                writer.write(payload)
+                writer.flush()
+                self.assertEqual(pending.result(timeout=5), payload)
+                raise RuntimeError("aborted")
+        self.assertTrue(reader.closed and writer.closed)
 
     def test_reuse_rollover_and_cancellation(self):
         counts, closed = [], []

@@ -176,7 +176,7 @@ def _child(root, directory, scratch, *, act=False, pooled=False, campaign=False,
                     print(json.dumps([exc.case, request[4]], allow_nan=False), flush=True)
                     raise
                 print(json.dumps(result, allow_nan=False), flush=True)
-                previous = request if len(request) == 7 else None
+                previous = request if not campaign or len(request) == 7 else None
         if act:
             from src.act_worker import ENCODED_SIZE
             from tests.check_act_pilot import pilot_request
@@ -228,6 +228,21 @@ _MIXED_POOLS = {"overgrowth": "--mixed-overgrowth-pool", "underdocks": "--mixed-
 
 
 @contextmanager
+def _request_pipe(pooled):
+    """Keep large immutable weight transfers from blocking on a small Windows pipe."""
+    if not pooled:
+        yield subprocess.PIPE, None
+        return
+    import msvcrt
+    import win32pipe
+
+    read_end, write_end = win32pipe.CreatePipe(None, 256 * 1024)
+    with (open(msvcrt.open_osfhandle(read_end.Detach(), os.O_RDONLY | os.O_BINARY), "rb") as reader,
+          open(msvcrt.open_osfhandle(write_end.Detach(), os.O_WRONLY | os.O_BINARY), "wb") as writer):
+        yield reader, writer
+
+
+@contextmanager
 def _lane(root, directory, *, act=False, pooled=False, campaign=False, returning_area=None,
            mixed=False, turn_audit=False):
     if turn_audit and not mixed:
@@ -257,8 +272,14 @@ def _lane(root, directory, *, act=False, pooled=False, campaign=False, returning
         if pooled or campaign:
             env["OPENBLAS_NUM_THREADS"] = "1"
             env["MKL_NUM_THREADS"] = "1"
-        with subprocess.Popen(command, cwd=RUNS.parent, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                              env=env, creationflags=subprocess.CREATE_NO_WINDOW) as child:
+        with (_request_pipe(pooled) as (input_stream, command_writer),
+              subprocess.Popen(command, cwd=RUNS.parent, stdin=input_stream, stdout=subprocess.PIPE,
+                               env=env, creationflags=subprocess.CREATE_NO_WINDOW) as child):
+            if command_writer is not None:
+                # Only the child may retain the read end. Its exit must unblock any pending write.
+                input_stream.close()
+            else:
+                command_writer = child.stdin
             previous = None
 
             def execute(key):
@@ -279,10 +300,10 @@ def _lane(root, directory, *, act=False, pooled=False, campaign=False, returning
                                 limit += 256
                             if key[5] in counterfactual.VERSIONS:
                                 limit = 2 * limit + 256
-                    previous = write_request(child.stdin, key, previous)
+                    previous = write_request(command_writer, key, previous, population=pooled and not campaign)
                 else:
-                    child.stdin.write(json.dumps(key).encode() + b"\n")
-                child.stdin.flush()
+                    command_writer.write(json.dumps(key).encode() + b"\n")
+                command_writer.flush()
                 line = child.stdout.readline(limit)
                 if not line.endswith(b"\n"):
                     raise RuntimeError("Restricted worker closed before trial result")
@@ -291,7 +312,7 @@ def _lane(root, directory, *, act=False, pooled=False, campaign=False, returning
             try:
                 yield execute
             finally:
-                child.stdin.close()
+                command_writer.close()
                 try:
                     child.wait(timeout=40)
                 except subprocess.TimeoutExpired:
