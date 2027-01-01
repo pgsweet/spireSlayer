@@ -70,6 +70,31 @@ class BossReplayCheckpointTests(TestCase):
                 self.save(12, [], source=candidate, boss_replay=True)
         self.assertEqual(self.db.load()[2], [original])
 
+    def test_balanced_requires_direct_v10_and_pins_sampler_on_resume(self):
+        with self.assertRaisesRegex(ValueError, "active V10 source"):
+            self.save(13, [], source=self.source, balanced_replay=True)
+        self.save(11, [], forecast=True)
+        old = self.save(12, [], source=self.source, boss_replay=True)
+        self.assertNotIn("balanced_replay", old)
+        source = dict(self.source, run_id=12)
+        with self.assertRaisesRegex(ValueError, "direct V10 source"):
+            self.save(13, [], balanced_replay=True)
+        first = self.save(13, [], source=source, balanced_replay=True)
+        self.assertTrue(first["v10"] and first["balanced_replay"])
+        self.assertFalse({"forecast", "coverage", "boss_replay"} & first.keys())
+        with self.db._reader() as db:
+            parent, current = [json.loads(raw) for raw, in db.execute(
+                "SELECT spec FROM learners WHERE run>=12 ORDER BY id")]
+        self.assertEqual(current, dict(parent, schema=23, replay="ppo-balanced-replay-v1", source=source))
+        before = sha256(self.db.path.read_bytes()).digest()
+        for flags in (dict(boss_replay=True), dict(boss_replay=True, balanced_replay=True),
+                      dict(balanced_replay=True, pairs=counterfactual.counts([], tactical=True))):
+            with self.subTest(flags=flags), self.assertRaises(ValueError):
+                self.save(13, [first], source=source, **flags)
+        self.assertEqual(sha256(self.db.path.read_bytes()).digest(), before)
+        second = self.save(13, [first], source=source, balanced_replay=True)
+        self.assertEqual(self.db.load()[2], [first, second])
+
     def test_changed_sampler_rejected_even_with_consistent_digests(self):
         self.save(11, [], forecast=True)
         self.save(12, [], source=self.source, boss_replay=True)

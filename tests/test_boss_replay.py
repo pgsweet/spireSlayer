@@ -17,6 +17,27 @@ DELAYED_DRAW = 6  # Act 2 cards in Coverage, thirteenth Act 3 boss decision in B
 
 
 class BossReplayTests(TestCase):
+    def test_balanced_restores_only_late_card_draws_and_keeps_all_other_targets(self):
+        self.assertEqual(cf.BALANCED_REPLAY_PER_AREA, 6)
+        counts = Counter()
+        for draw in range(2400):
+            forecast = cf.coverage_target(draw)
+            boss = cf.Intervention(draw, cf.BOSS_REPLAY).target
+            balanced = cf.Intervention(draw, cf.BALANCED_REPLAY).target
+            if balanced != boss:
+                self.assertEqual(balanced, forecast)
+                self.assertEqual((balanced.kind, balanced.bucket, balanced.skip), ("room_reward_choice", "cards", 0))
+                self.assertIn(balanced.act, (1, 2))
+                self.assertEqual((boss.kind, boss.bucket, boss.act), ("combat_action", "Boss", 2))
+                self.assertGreaterEqual(boss.skip, 12)
+            if forecast.bucket == "cards":
+                counts[forecast.act] += 1
+                counts["kept", forecast.act] += balanced == forecast
+            counts["boss"] += balanced.bucket == "Boss"
+        for act, fraction in enumerate((.25, .75, .75)):
+            self.assertAlmostEqual(counts["kept", act] / counts[act], fraction, delta=.08)
+        self.assertAlmostEqual(counts["boss"] / 2400, 4.5 / 12, delta=.03)
+
     def test_preassigned_mix_keeps_coverage_draws_except_three_quarters_of_cards(self):
         counts = Counter()
         cards, delayed = set(), set()
@@ -93,8 +114,8 @@ class BossReplayTests(TestCase):
 
         control = packet(case, "end")
 
-        def prepare():
-            return ppo.prepare(case, digest, control, actor, critic, paired=paired, pair_version=cf.BOSS_REPLAY)
+        def prepare(version=cf.BOSS_REPLAY):
+            return ppo.prepare(case, digest, control, actor, critic, paired=paired, pair_version=version)
 
         path = prepare()
         self.assertEqual(len(path), 13)
@@ -116,6 +137,14 @@ class BossReplayTests(TestCase):
         with self.assertRaisesRegex(ValueError, "Mismatched counterfactual history"):
             prepare()
         paired[1] = packet(other, slots[slot])
+        # The same draw reaches the same boss decision under both samplers.
+        # Require identical outcome evidence but reject cross-protocol packets.
+        with self.assertRaisesRegex(ValueError, "Mismatched counterfactual evidence"):
+            prepare(cf.BALANCED_REPLAY)
+        paired[-1] = cf.binding(case, other, digest, trace, version=cf.BALANCED_REPLAY)
+        self.assertEqual(prepare(cf.BALANCED_REPLAY).contrast, path.contrast)
+        with self.assertRaisesRegex(ValueError, "Mismatched counterfactual evidence"):
+            prepare()
         paired[-1] = cf.binding(case, other, digest, trace, version=cf.COVERAGE)
         with self.assertRaisesRegex(ValueError, "Mismatched counterfactual evidence"):
             prepare()

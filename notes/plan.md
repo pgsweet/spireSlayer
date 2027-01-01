@@ -28,8 +28,7 @@ what we can demonstrate when those pieces work together.
   the turn. The previous live exception occurred before inference.
 - [ ] Verify these changes in live play, including both phase transitions.
   Compare actual room completion and native targets with the preview.
-  Track phase transitions separately in a future simulator report. First
-  versus last HP cannot measure damage across revivals.
+  First versus last HP cannot measure damage across revivals.
 
 - [x] Rescore the route at each new map stop. Offline tests cover an HP
   change that shifts a later fork while the next room stays fixed, a stale
@@ -38,6 +37,20 @@ what we can demonstrate when those pieces work together.
 - [ ] Evaluate prior elite encounter identities as observations in a future
   training version. Keep the live and simulator inputs aligned and exclude
   future encounters.
+
+## V10 Balanced replay readiness
+
+- [x] Compare the retained Boss replay policies and Forecast on a
+  [third disjoint development panel](balanced-replay.md). The 2,400 actor
+  retained its lead in Act 3 boss visits and observed wins.
+- [x] Add a direct mixed V10 warm start with a separate sampler and
+  resume checks. Preserve 12 attempts per update and Forecast credit.
+  The preset previews 2,400 on the tested run and waits for confirmation.
+- [x] Report Test Subject transitions separately for measured fights.
+  Display reach and deaths by form with coverage in the boss report.
+  Chart verified boss and later card pairs per replay attempt.
+- [ ] Compare longer-run results to the starting policy and check the
+  unmeasured Test Subject transitions before interpreting phase rates.
 
 ## V10 Boss replay readiness
 

@@ -353,6 +353,29 @@ limit, **Run evaluation** can finish a missing final assessment.
 **New run** and **Warm start** change the resumable PPO run only after the first save.
 Earlier PPO runs stay on disk. Restarting the dashboard never starts training.
 
+#### V10 Balanced replay
+
+For the [completed Boss replay run](notes/balanced-replay.md), select
+**Simulator** → **PPO V10** → **Overnight preset**. Check **Update 2,400**,
+**Returning · both areas**, **V10 · Balanced replay** and **2,500** new
+updates. Click **Start new run from policy** to begin. The preset fills
+the form without starting a job. It applies only to the tested Boss
+replay run and requires the retained assessment at 2,400. Use **Warm
+start** to choose a different retained mixed V10 actor.
+
+The new learner copies only the selected policy. It verifies that earlier
+checkpoint on the first update, so expect a longer initial wait.
+**Continue** resumes the new learner after its first save. Each update
+still uses 20 campaigns per area and 12 replay attempts. Balanced replay
+redirects fewer Act 2–3 card comparisons to late boss decisions.
+The learning rate is 0.00003. Game rules and legal actions are unchanged.
+
+In the training trend picker, **Share of replay attempts** shows the
+fraction that produced verified pairs overall, at Act 3 bosses or at
+Act 2–3 card menus. These fractions measure practice, not win rates.
+The boss report shows Test Subject phase reach and deaths when recorded.
+Its denominator excludes fights without a verified sequence of forms.
+
 #### V10 Boss replay
 
 From the completed Forecast update **2,500**, open **Simulator** →

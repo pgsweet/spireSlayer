@@ -7,6 +7,17 @@ unchanged throughout speed work.
 
 ## Before the next training run
 
+The [Boss replay comparison](balanced-replay.md) supports warm-starting
+Balanced replay from Boss replay 2,400. The [overnight preset](../README.md#v10-balanced-replay)
+requires confirmation. Keep the original source and its assessments.
+For the new run compare the final and earlier retained policies against
+the copied actor on matched development campaigns. Track verified later
+card and boss comparisons per attempt, Test Subject coverage and deaths
+by form, rotating wins, Act 1 survival, and time per warm update.
+The final reserved maps remain sealed. Verify the Observer fixes separately.
+
+### Earlier Forecast experiments
+
 [Forecast update 2,500](forecast-2500.md) completed the full schedule.
 Keep the verified learner and the [Focused reference](mixed-regression.md#focused-replay-at-2000-updates).
 The [Boss replay preset](../README.md#v10-boss-replay) is available on

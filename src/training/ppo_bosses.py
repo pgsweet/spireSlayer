@@ -2,6 +2,8 @@
 
 from collections import Counter, defaultdict
 
+from . import boss_stats
+
 
 def summarize(cases):
     """Collect exact totals from verified, valid campaigns in one batch."""
@@ -22,6 +24,7 @@ def summarize(cases):
             counts["relic_samples"] += 1
             if "bosses" in metrics:
                 entry = metrics["bosses"][index]
+                boss_stats.add_phases(counts, entry, stage["cleared"])
                 counts["hp"] += entry["hp"]
                 counts["deck"] += len(entry["cards"])
                 counts["samples"] += 1
@@ -45,6 +48,7 @@ def combine(batches):
     for (act, boss), counts in totals.items():
         rows.append(dict(
             act=act, boss=boss, attempts=counts["attempts"], wins=counts["wins"],
+            **boss_stats.phase_report(counts),
             samples=counts["samples"], relic_samples=counts["relic_samples"],
             damage_samples=counts["damage_samples"],
             hp=_mean(counts["hp"], counts["samples"]),

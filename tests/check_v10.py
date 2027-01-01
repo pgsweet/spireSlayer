@@ -38,15 +38,16 @@ def verify(root, actor, run, version=cf.V10):
         _emit(reused=len(first[0]), pairs=Counter(pair.kind for pair in first[1]))
 
 
-def panel(actor, *, secondary=False):
-    """Positions 951–1000 or a separate 901–950 per group. Keep the final panel sealed."""
-    section = slice(900, 950) if secondary else slice(950, 1000)
+def panel(actor, *, secondary=False, third=False):
+    """Three disjoint sets of 50 per group. Keep the final panel sealed."""
+    _require(not (secondary and third), "Choose one development panel")
+    start = 850 if third else 900 if secondary else 950
     return tuple(seed for group in act_worker.PPO_GROUP_IDS
-                 for seed in act_worker.evaluation_panel(actor, group=group, per_group=1000)[section])
+                 for seed in act_worker.evaluation_panel(actor, group=group, per_group=1000)[start:start + 50])
 
 
-def evaluate(root, folder, actors, *, secondary=False):
-    seeds = panel(actors["source"], secondary=secondary)
+def evaluate(root, folder, actors, *, secondary=False, third=False):
+    seeds = panel(actors["source"], secondary=secondary, third=third)
     results = {name: {} for name in actors}
     for area in act_worker.MIXED_AREAS:
         with act_worker.prepared(root, campaign=True, returning_area=area) as lanes:
@@ -91,6 +92,7 @@ def _warm(args, arm, selection, name):
     _require(job.weighted == (name == "weighted") and job.focused == (name == "focused") and
              job.tactical == (name == "tactical") and job.coverage == (name == "coverage") and
              job.forecast == (name == "forecast") and job.boss_replay == (name == "boss_replay") and
+             job.balanced_replay == (name == "balanced_replay") and
              job.source["actor_sha256"] == sha256(act_policy.pack(actor)).hexdigest(), "Unexpected comparison job")
     return result
 
@@ -109,6 +111,8 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--boss-replay", dest="alternative", action="store_const", const="boss_replay",
                       help="Compare Forecast and Boss replay from a single mixed V10 checkpoint.")
+    mode.add_argument("--balanced-replay", dest="alternative", action="store_const", const="balanced_replay",
+                      help="Compare Boss and Balanced replay from a single mixed V10 checkpoint.")
     mode.add_argument("--repeat-v10", type=Path, metavar="PREVIOUS",
                       help="Repeat only V10 and check its campaign traces against a previous comparison.")
     for name in ("weighted", "focused", "tactical", "coverage"):
@@ -130,9 +134,9 @@ def main():
     actors, slots, initial = {"source": selection[2]}, {}, {}
     folder.mkdir()
     protocol = {"tactical": cf.TACTICAL, "coverage": cf.COVERAGE,
-                "boss_replay": cf.BOSS_REPLAY}.get(args.alternative, cf.V10)
+                "boss_replay": cf.BOSS_REPLAY, "balanced_replay": cf.BALANCED_REPLAY}.get(args.alternative, cf.V10)
     verify(root, selection[2], run, protocol)
-    control = {cf.V10: "v10", cf.BOSS_REPLAY: "forecast"}.get(protocol, "focused")
+    control = {cf.V10: "v10", cf.BOSS_REPLAY: "forecast", cf.BALANCED_REPLAY: "boss_replay"}.get(protocol, "focused")
     other = args.alternative or "slow"
     for name in (control, other):
         arm = folder / name

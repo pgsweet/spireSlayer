@@ -306,7 +306,7 @@ test("A new mixed learner defaults to V8 and only offers V10 with returning play
   const html = readFileSync(require.resolve("../src/web/index.html"), "utf8");
   const choices = html.match(/<select id="ppoObjective"[\s\S]*?<\/select>/)[0];
   assert.deepEqual([...choices.matchAll(/<option value="(.*?)"/g)].map((m) => m[1]),
-    ["v8", "slow", "v9", "v10", "weighted", "focused", "tactical", "coverage", "forecast", "boss_replay"]);
+    ["v8", "slow", "v9", "v10", "weighted", "focused", "tactical", "coverage", "forecast", "boss_replay", "balanced_replay"]);
   assert.match(choices, /<option value="boss_replay" disabled hidden>V10 · Boss replay<\/option>/);
   assert.match(choices, /<option value="forecast" disabled hidden>V10 · Forecast replay<\/option>/);
   assert.match(choices, /<option value="tactical" disabled hidden>V10 · Tactical replay<\/option>/);
@@ -624,6 +624,62 @@ function forecastRun(extra = {}) {
     campaign_assessments: [{ update: 2500, valid: 100, invalid: 0, clears: 70, act3: 30, victories: 1 }], ...extra });
 }
 
+function bossRun(extra = {}) {
+  const t = forecastRun({ run_id: 823134075269537, forecast: false, boss_replay: true,
+    balanced_replay: false, balanced_replay_targets_per_update: 12, ...extra });
+  t.history.unshift({ ...t.history[0], update: 2400 });
+  t.assessments.unshift({ ...t.assessments[0], update: 2400 });
+  return t;
+}
+
+test("Balanced preset previews the evaluated 2400 actor and only starts on confirmation", async () => {
+  const { $, requests, submit } = fixture(bossRun());
+  assert.equal($("#overnightPpo").hidden, false);
+  assert.match($("#ppoLaunchNote").textContent, /Balanced replay.*2,400/);
+  $("#overnightPpo").onclick();
+  assert.equal($("#ppoObjective").value, "balanced_replay");
+  assert.equal(Number($("#ppoFrom").value), 2400);
+  assert.match($("#trainingSummary").textContent, /2,400.*optimizer/);
+  assert.match($("#trainingPreview").textContent, /100,000 training games.*30,000 targeted replays.*2,500 rotating/);
+  assert.equal(requests.length, 0);
+  await submit();
+  assert.deepEqual(requests[0][2], { update: 2500, run_id: 823134075269537, fresh: true, updates: 2500,
+    attention: true, extended: true, relic_bonus: false, action: true, mixed: true, balanced_replay: true,
+    warm: true, from_update: 2400 });
+});
+
+test("A pending retained warm start identifies the source while the learner is verified", () => {
+  const { $, simulator } = fixture(bossRun({ status: "running", update: 0, target: 2500,
+    boss_replay: false, balanced_replay: true, source: { run_id: 8, update: 2400, parent_update: 2500 } }));
+  assert.match($("#ppoStage").textContent, /verifying policy 2,400/);
+  Object.assign(simulator.data.ppo, { phase: "rollout", done: 2, total: 40 });
+  simulator.render();
+  assert.match($("#ppoStage").textContent, /Playing campaigns/);
+  assert.equal($("#ppoCount").textContent, "2 / 40 games");
+});
+
+test("A missing, stale or unrelated source never silently switches the Balanced preset to latest", async () => {
+  const stale = bossRun();
+  stale.assessments.shift();
+  for (const run of [stale, bossRun({ run_id: 99 }), bossRun({ balanced_replay_targets_per_update: 10 }),
+    bossRun({ mixed: false }), bossRun({ balanced_replay: undefined }), bossRun({ campaign_assessments: [] })]) {
+    const outside = fixture(run);
+    assert.equal(outside.$("#overnightPpo").hidden, true);
+    const { $, simulator, submit, requests } = fixture(bossRun());
+    $("#overnightPpo").onclick();
+    simulator.data.ppo = run;
+    await submit();
+    assert.equal(requests.length, 0);
+  }
+  const { $, submit, requests } = fixture(bossRun());
+  $("#newPpo").onclick();
+  assert.equal($("#ppoObjective option[value=balanced_replay]").disabled, true);
+  $("#ppoObjective").value = "balanced_replay";
+  $("#ppoObjective").onchange();
+  await submit();
+  assert.equal(requests.length, 0);
+});
+
 test("Completed Forecast offers Boss replay overnight from its latest policy without starting it", async () => {
   const { $, requests, submit } = fixture(forecastRun({ parent_policy: null }));
   assert.equal($("#overnightPpo").hidden, false);
@@ -808,10 +864,10 @@ test("Coverage warm starts default to this run and discard the previous source o
 });
 
 test("Continue and stop preserve the V10 and lower-rate V8 objectives without overrides", async () => {
-  for (const mode of ["slow", "v10", "weighted", "focused", "tactical", "coverage", "forecast", "boss_replay"]) {
+  for (const mode of ["slow", "v10", "weighted", "focused", "tactical", "coverage", "forecast", "boss_replay", "balanced_replay"]) {
     const run = mixedRun({ v10: mode !== "slow", weighted: false, [mode]: true, learning_rate: 0.00003,
       tactical_targets_per_update: 12, coverage_targets_per_update: 12, forecast_targets_per_update: 12,
-      boss_replay_targets_per_update: 12, source: { update: 500 } });
+      boss_replay_targets_per_update: 12, balanced_replay_targets_per_update: 12, source: { update: 500 } });
     const { $, requests, submit } = fixture(run);
     const version = mode === "slow" ? "V8" : "V10";
     assert.equal($("#ppoMode").textContent, "PPO " + version);
@@ -820,7 +876,7 @@ test("Continue and stop preserve the V10 and lower-rate V8 objectives without ov
     $("#startPpo").onclick();
     assert.equal($("#ppoObjective").value, mode);
     assert.equal($("#ppoObjective").disabled, true);
-    const budget = ["tactical", "coverage", "forecast", "boss_replay"].includes(mode) ? "1,200" : "800";
+    const budget = ["tactical", "coverage", "forecast", "boss_replay", "balanced_replay"].includes(mode) ? "1,200" : "800";
     assert.equal($("#trainingPreview").textContent.includes(`up to ${budget} targeted replays`), version === "V10");
     await submit();
     assert.deepEqual(requests[0][2], { update: 500, run_id: 9, fresh: false, updates: 100,
@@ -886,9 +942,9 @@ test("Tactical replay splits deck choices and identifies combat subsets in the s
   assert.match($("#ppoPairNote").textContent, /25.*full HP.*25.*Act 3.*50.*turn/i);
 });
 
-for (const name of ["Coverage", "Forecast", "Boss"]) {
+for (const name of ["Coverage", "Forecast", "Boss", "Balanced"]) {
   test(`${name} replay shows overlapping HP loss and fight outcomes within the selected window`, () => {
-    const mode = name === "Boss" ? "boss_replay" : name.toLowerCase();
+    const mode = name.toLowerCase() + (["Boss", "Balanced"].includes(name) ? "_replay" : "");
     const run = coverageRun({ tactical: false, [mode]: true, update: 26 });
     run.history = Array.from({ length: 26 }, (_, i) => ({ ...run.history[0], update: i + 1, v10: true, [mode]: true,
       pairs: { attempted: 12, reached: 11, verified: 10, rests: 1, full_hp: 1, combat: 3, elites: 1, bosses: 2,
@@ -906,6 +962,27 @@ for (const name of ["Coverage", "Forecast", "Boss"]) {
     assert.equal(counts["Regular fights"], "75");
   });
 }
+
+test("Replay trends pool assigned attempts, keep empty windows blank and reject incomplete history", () => {
+  const run = bossRun();
+  run.history = [0, 1, 2].map((i) => ({ ...run.history[0], update: i + 1, v10: true, boss_replay: true,
+    pairs: { attempted: [12, 6, 0][i], verified: [8, 4, 0][i], reached: [8, 4, 0][i],
+      act3_bosses: [2, 1, 0][i], late_deck: [1, 3, 0][i], early_deck: 0,
+      rests: 0, full_hp: 0, combat: 0, elites: 0, bosses: 0, turn_flips: 0, hp_swings: 0, fight_flips: 0 } }));
+  const { $, simulator } = fixture(run);
+  for (const [metric, mean] of [["pairs_verified", "66.7%"], ["pairs_act3_bosses", "16.7%"],
+    ["pairs_late_deck", "22.2%"]]) {
+    $("#ppoMetric").value = metric;
+    $("#ppoMetric").onchange();
+    assert.equal($("#ppoScore").textContent, "—");
+    assert.equal($("#ppoMean").textContent, mean);
+    assert.match($("#ppoHelp").textContent, /attempts/);
+  }
+  delete simulator.data.ppo.history[0].pairs;
+  $("#ppoMetric").onchange();
+  assert.equal($("#ppoMetric").value, "fitness");
+  assert.equal($("#ppoReplayOptions").disabled, true);
+});
 
 test("Mixed area breakdown pools training windows separately from valid full campaign results", () => {
   const t = extendedRun({ mixed: true, source: { update: 1976 }, update: 100 });
@@ -1614,6 +1691,28 @@ test("Held-out trend keeps invalid panels as gaps, distinguishes zero wins and e
   simulator.render();
   assert.equal(wins()[2].textContent, "—");
   assert.doesNotMatch(wins()[3].textContent, /2 \/ 98/);
+});
+
+test("Test Subject progress counts measured phases only and clears when history lacks evidence", async () => {
+  const t = extendedRun({ update: 100 });
+  Object.assign(t.history[0], { boss2: 22, boss3: 12 });
+  const boss = { act: 3, boss: "TEST_SUBJECT_BOSS", attempts: 12, wins: 2, damage_samples: 0 };
+  const phases = { samples: 10, downed_once: 8, revived_once: 7, downed_twice: 4, revived_twice: 4,
+    wins: 1, deaths: [3, 3, 3] };
+  const report = { first: t.history[0].update, update: 100, run_id: 9, games: 80, cards: [], relics: [] };
+  const { $, simulator } = fixture(t, {}, async (url) => ({ ...report, bosses: [
+    url.endsWith("/25") ? boss : { ...boss, phases }] }));
+  simulator.render();
+  await new Promise(setImmediate);
+  assert.equal($("#ppoPhases").hidden, false);
+  assert.match($("#ppoPhaseSample").textContent, /10 of 12.*8.*4/);
+  const bars = $("#ppoPhaseBars").children;
+  assert.deepEqual(bars.map((b) => b.children[1].textContent), ["100.0%", "70.0%", "40.0%"]);
+  assert.match(bars[2].children[3].textContent, /4 reached.*3 deaths.*1 won/);
+  $("#ppoWindow").value = "25";
+  $("#ppoWindow").onchange();
+  await new Promise(setImmediate);
+  assert.equal($("#ppoPhases").hidden, true);
 });
 
 test("Boss and item reports follow the active window, reject stale responses and support search", async () => {

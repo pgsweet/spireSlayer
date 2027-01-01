@@ -438,6 +438,11 @@
                       <option value="boss3" id="ppoBoss3Option">Act 3 boss reach rate</option>
                       <option value="victories">Campaign win rate</option>
                       <optgroup id="ppoDecisionOptions" label="Decisions"></optgroup>
+                      <optgroup id="ppoReplayOptions" label="Share of replay attempts">
+                        <option value="pairs_verified">All verified pairs</option>
+                        <option value="pairs_act3_bosses">Act 3 boss pairs</option>
+                        <option value="pairs_late_deck">Act 2–3 deck pairs</option>
+                      </optgroup>
                       <option value="entropy">Entropy</option>
                       <option value="kl">KL divergence</option>
                       <option id="ppoLossOption" value="outcome_loss">Outcome log loss</option>
@@ -592,6 +597,11 @@
               </div>
               <div id="ppoReportBody" hidden>
                 <div id="ppoBossActs"></div>
+                <section id="ppoPhases" aria-labelledby="ppoPhaseTitle" hidden>
+                  <h3 id="ppoPhaseTitle">Test Subject phases</h3>
+                  <p id="ppoPhaseSample"></p>
+                  <div id="ppoPhaseBars"></div>
+                </section>
                 <div class="generation-scroll" id="ppoBossTable" tabindex="0">
                   <table aria-label="Boss outcomes by act and encounter">
                     <thead><tr>
@@ -963,6 +973,7 @@
                 <option value="coverage" disabled hidden>V10 · Coverage replay</option>
                 <option value="forecast" disabled hidden>V10 · Forecast replay</option>
                 <option value="boss_replay" disabled hidden>V10 · Boss replay</option>
+                <option value="balanced_replay" disabled hidden>V10 · Balanced replay</option>
               </select><i data-icon="chevron-down"></i>
             </span>
           </label>

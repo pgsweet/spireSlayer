@@ -2,14 +2,20 @@
 
 ## Start here
 
-Mixed V10 Boss replay run `823134075269537` completed 2,500 updates
-from Forecast 2,500. The [overnight comparison](boss-replay-2500.md)
-found 72 versus 69 wins on 1,000 matched development campaigns.
-Boss replay 2,400 won 93 on the same cases. Test it first, then
-check the lead on fresh maps before choosing a new training baseline.
-Keep the saved policies. Check the [dashboard](#check-the-dashboard) for
-any subsequent job. The completed Boss replay learner is at its update
-limit. No new training or live play was started during analysis.
+Before launching, check the [dashboard](#check-the-dashboard) for any
+subsequent job. Mixed V10 Boss replay `823134075269537` finished 2,500
+updates. Use the [Balanced replay preset](../README.md#v10-balanced-replay)
+from its retained **2,400** actor. The [new panel](balanced-replay.md)
+found 49 wins versus 33 at 2,500 and 35 for Forecast in 500 campaigns
+per policy. The [prior comparison](boss-replay-2500.md) found 93, 72 and
+69 wins respectively across 1,000 other campaigns. Group positions
+851–1,000 are now development data. Keep the separate final panel sealed.
+
+The verified Boss replay learner copy is under
+`runs/boss-replay-2500-before-balanced/`. Keep using the active dashboard
+store for warm starts. The cost checks are disposable. After a first save
+use Continue. The old run stays on disk. For frozen comparisons against
+the recorded parent see [check the next run](balanced-replay.md#check-the-next-run).
 
 [Observer 0.9.2](../live/README.md) adds scrolling for large draw,
 discard and exhaust prompts. Check the game log for `prolonged wait`

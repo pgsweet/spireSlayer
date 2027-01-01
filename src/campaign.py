@@ -200,6 +200,11 @@ def evaluate(runtime, model, info, seed, draw):
                 elif "bosses" not in case["metrics"] and "metrics" in replay:
                     # Historical trials predate boss-entry observations.
                     replay["metrics"] = {k: v for k, v in replay["metrics"].items() if k != "bosses"}
+                elif (len(saved := case["metrics"].get("bosses", ())) == 3 and "phases" not in saved[2]
+                      and len(rows := replay.get("metrics", {}).get("bosses", ())) == 3 and "phases" in rows[2]):
+                    # Older Test Subject visits lack the down/revive diagnostic.
+                    last = {k: v for k, v in rows[2].items() if k != "phases"}
+                    replay["metrics"] = dict(replay["metrics"], bosses=[*rows[:2], last])
                 _require(replay == case, "Saved campaign did not match")
             else:
                 _require(acts[0]["trace_sha256"] == case["trace_sha256"], "Saved Act 1 trace did not match")

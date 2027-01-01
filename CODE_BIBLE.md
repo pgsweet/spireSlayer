@@ -1293,6 +1293,36 @@ matched comparison use `tests.check_v10 --boss-replay --source 2500`
 with a new folder, run ID and the verified Forecast history. Add
 `--timing-only` for a cost check without development panels.
 
+#### Balanced replay and phase tracking
+
+Schema 23 stores `balanced_replay` and protocol `ppo-balanced-replay-v1`.
+As with Boss replay, only a direct mixed V10 warm start is accepted.
+`counterfactual._card_or_boss` preserves the original draw stream and
+delayed offsets. On the Coverage menu draws it keeps one quarter of
+Act 1 and three quarters of Act 2–3 card targets, averaging 4.5 Act 3
+boss attempts and 2.25 later card attempts per 12. Forecast credit,
+optimizer and legal masks are unchanged. The preset in
+[benchmark.js](src/web/benchmark.js) is specific to the measured run.
+Training trends pool verified counts over all attempts in the selected
+window. Use `tests.check_v10 --balanced-replay --source 2400` for the
+isolated Boss replay control and Balanced replay comparison.
+
+[boss_stats.py](src/training/boss_stats.py) records optional
+`metrics.bosses[2].phases` with downed and revived counts for Test Subject.
+It follows the same combat ID through observed reviving states and the
+100, 200 and 300 max HP forms of the pinned single-player game. Missing
+evidence stays unmeasured. A death while down belongs to the last
+confirmed form. Only the final kill counts toward the combat ledger.
+Both boss summaries share the same phase counters. Campaign replay
+compares phase evidence when recorded, preserving prior rows without it.
+See `tests.test_boss_stats` and `tests/ppo_view.test.cjs`.
+
+[check_replay_progress](tests/check_replay_progress.py) reads a V10
+checkpoint and its retained V10 starting policy from the active history.
+The third development panel uses positions 851–900 in each group with
+both areas and draw 73001. Its data stays separate from training and
+the final reserved maps.
+
 #### Rotating development maps
 
 At each V10 campaign assessment, [the coordinator](src/ppo_training.py)

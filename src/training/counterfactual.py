@@ -15,7 +15,8 @@ V10 = "ppo-strata-v1"
 TACTICAL = "ppo-tactical-v1"
 COVERAGE = "ppo-coverage-v1"
 BOSS_REPLAY = "ppo-boss-replay-v1"
-_HP_PROTOCOLS = (COVERAGE, BOSS_REPLAY)
+BALANCED_REPLAY = "ppo-balanced-replay-v1"
+_HP_PROTOCOLS = (COVERAGE, BOSS_REPLAY, BALANCED_REPLAY)
 _TURN_PROTOCOLS = (TACTICAL, *_HP_PROTOCOLS)
 V10_PROTOCOLS = (V10, *_TURN_PROTOCOLS)
 VERSIONS = (VERSION, PROMPTS, *V10_PROTOCOLS)
@@ -24,6 +25,7 @@ V10_PER_AREA = 4
 TACTICAL_PER_AREA = 6
 COVERAGE_PER_AREA = 6
 BOSS_REPLAY_PER_AREA = COVERAGE_PER_AREA
+BALANCED_REPLAY_PER_AREA = COVERAGE_PER_AREA
 BOSS_REPLAY_OFFSET = 12
 MEAN_ROW = 160
 _HP_BANDS = {"hp_1_4": range(1, 5), "hp_5_8": range(5, 9), "hp_9_12": range(9, 13)}
@@ -108,13 +110,22 @@ def coverage_target(draw):
 
 def boss_replay_target(draw):
     """Keep the original 3/12 boss draws and assign another 3/12 to later choices."""
+    return _card_or_boss(draw, late_card_quarters=1)
+
+
+def balanced_replay_target(draw):
+    """Keep three quarters of Acts 2–3 card targets and one quarter of Act 1."""
+    return _card_or_boss(draw, late_card_quarters=3)
+
+
+def _card_or_boss(draw, *, late_card_quarters):
     plan = coverage_target(draw)
     if plan.bucket != "cards":
         return plan
-    # Thin cards-only draws uniformly across acts. A short boss fight simply
-    # misses its target. The final path length never enters the assignment.
+    # Sharing the draw keeps the delayed boss offset identical across both
+    # protocols. Short fights miss their target without any backfilling.
     rng = np.random.default_rng([draw, 7])
-    if rng.integers(4) == 0:
+    if rng.integers(4) < (1 if plan.act == 0 else late_card_quarters):
         return plan
     skip = BOSS_REPLAY_OFFSET + int(rng.geometric(1 / 16)) - 1
     return Target("combat_action", 2, skip, "Boss")
@@ -151,7 +162,8 @@ class Intervention:
         self.draw = draw
         self.index = position(draw) if version == VERSION else None
         picker = {V10: v10_target, TACTICAL: tactical_target, COVERAGE: coverage_target,
-                  BOSS_REPLAY: boss_replay_target, PROMPTS: target}.get(version)
+                  BOSS_REPLAY: boss_replay_target, BALANCED_REPLAY: balanced_replay_target,
+                  PROMPTS: target}.get(version)
         self.target = picker(draw) if picker else None
         self.seen = 0
         self.original = None

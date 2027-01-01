@@ -70,6 +70,20 @@ class DashboardTests(TestCase):
                 request.assert_called_once_with(**params, **change, stop=False)
                 request.reset_mock()
 
+    def test_balanced_requires_one_direct_mixed_warm_start(self):
+        self.restart((Path("fake"),))
+        path = "/api/ppo-training"
+        params = dict(MIXED, update=2500, run_id=5, balanced_replay=True, warm=True, from_update=2400)
+        with patch.object(PPOTraining, "request", return_value=9) as request:
+            for change in (dict(warm=False), dict(boss_replay=True), dict(from_parent=True),
+                           dict(balanced_replay=1), dict(mixed=False), dict(fresh=False)):
+                self.assertEqual(self.post(json.dumps(params | change), path)[0], 400, change)
+            for missing in ("warm", "mixed"):
+                self.assertEqual(self.post(json.dumps({k: v for k, v in params.items() if k != missing}), path)[0], 400)
+            request.assert_not_called()
+            self.assertEqual(self.post(json.dumps(params), path)[0], 201)
+            request.assert_called_once_with(**params, stop=False)
+
     def test_explicit_new_environment_only(self):
         self.restart((Path("fake"),))
         path = "/api/ppo-training"
@@ -409,6 +423,57 @@ class MixedJobTests(TestCase):
             self.assertEqual(call.kwargs["pair_version"], counterfactual.BOSS_REPLAY)
             self.assertEqual(call.kwargs["pairs_per_area"], 6)
         self.assertEqual(ppo.pack(self.load().state), ppo.pack(restored.state))
+
+    def test_balanced_warm_start_from_retained_boss_and_resume(self):
+        self.enterContext(patch.object(store, "INTERVAL", 2))
+        rows = [dict(generation=2, seed=s, outcome="invalid") for s in act_worker.HOLDOUTS]
+        self.enterContext(patch.object(holdout, "compare", return_value=rows))
+
+        def rollouts(*args, pairs_per_area, pair_version, **kw):
+            return attention_rollouts(*args, **kw)
+
+        self.collect.side_effect = rollouts
+        job = self.load()
+        self.run_job(job, **MIXED, forecast=True)
+        previous = self.run_job(job, **dict(MIXED, updates=3, warm=True, boss_replay=True))
+        expected = job.store.load_actor(previous, 2)[2]
+        before = job.store.path.read_bytes()
+        for flags in ({}, dict(warm=True, from_parent=True), dict(warm=True, boss_replay=True),
+                      dict(warm=True, forecast=True), dict(warm=True, from_update=1)):
+            with self.subTest(flags=flags), self.assertRaises(ValueError):
+                job.request(3, previous, **MIXED, balanced_replay=True, **flags)
+        self.assertEqual(job.store.path.read_bytes(), before)
+        with patch.object(ppo, "update", wraps=ppo.update) as learn:
+            new = self.run_job(job, **MIXED, warm=True, from_update=2, balanced_replay=True)
+            self.assertEqual(ppo.pack(learn.call_args.args[0]), ppo.pack(ppo.initialize(expected)))
+            self.assertTrue(learn.call_args.kwargs["forecast"])
+        restored = self.load()
+        view = restored.view()
+        self.assertEqual(view["source"], dict(run_id=previous, update=2, parent_update=3,
+                         actor_sha256=sha256(act_policy.pack(expected)).hexdigest()))
+        self.assertTrue(view["balanced_replay"] and view["v10"] and view["history"][0]["balanced_replay"])
+        self.assertFalse(view["boss_replay"] or view["forecast"])
+        self.assertEqual(view["balanced_replay_targets_per_update"], 12)
+        self.assertEqual(view["history"][0]["pairs"], counterfactual.counts([], coverage=True))
+        with self.assertRaises(ValueError):
+            restored.request(1, new, updates=1, boss_replay=True)
+        self.assertEqual(self.run_job(restored, updates=1), new)
+        for call in self.collect.call_args_list[-2:]:
+            self.assertEqual(call.kwargs["pair_version"], counterfactual.BALANCED_REPLAY)
+            self.assertEqual(call.kwargs["pairs_per_area"], 6)
+        self.assertEqual(ppo.pack(self.load().state), ppo.pack(restored.state))
+        from tests.check_replay_progress import selected
+        for update in (1, 2):
+            with self.assertRaises(ValueError):
+                selected(job.store, previous, update)
+        with self.assertRaisesRegex(ValueError, "Missing retained assessment"):
+            selected(job.store, new, 1)
+        self.assertEqual(self.run_job(restored, updates=1), new)
+        for update in (2, 3):
+            source, actors = selected(job.store, new, update)
+            self.assertEqual((source["run_id"], source["update"]), (previous, 2))
+            self.assertEqual(act_policy.pack(actors["source"]), act_policy.pack(expected))
+            self.assertEqual(act_policy.pack(actors["candidate"]), act_policy.pack(job.store.load_actor(new, update)[2]))
 
     def test_tactical_warm_start_from_focused_and_resume(self):
         def rollouts(*args, pairs_per_area, pair_version, **kw):
