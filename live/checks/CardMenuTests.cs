@@ -9,6 +9,7 @@ static class CardMenuTests
     {
         CheckDeckWindow();
         CheckDrawOffer();
+        CheckScrollingPile();
         var task = new TaskCompletionSource();
         var first = new Copy("STRIKE");
         var second = new Copy("STRIKE");
@@ -74,27 +75,72 @@ static class CardMenuTests
 
     private static void CheckDrawOffer()
     {
+        static IReadOnlyList<Copy>? Offer(Copy[] pile, Func<Copy, bool>? filter, Copy[] visible) =>
+            CardMenu.PileOffer(pile, filter, visible, visible, 0, visible.Length, 1);
         var first = new Copy("STRIKE");
         var second = new Copy("STRIKE");
         var rage = new Copy("RAGE");
         var visible = new[] { second, first, rage };
         var pile = new[] { rage, first, second };
-        var offered = CardMenu.DrawOffer(pile, null, visible);
-        var shuffled = CardMenu.DrawOffer([first, second, rage], null, visible);
+        var offered = Offer(pile, null, visible);
+        var shuffled = Offer([first, second, rage], null, visible);
         if (offered == null || shuffled == null ||
             !offered.SequenceEqual(visible, ReferenceEqualityComparer.Instance) ||
             !shuffled.SequenceEqual(visible, ReferenceEqualityComparer.Instance))
             throw new Exception("Hidden draw order leaked into a combat offer");
 
         bool Strike(Copy card) => card.Model == "STRIKE";
-        var filtered = CardMenu.DrawOffer(pile, Strike, visible[..2]);
+        var filtered = Offer(pile, Strike, visible[..2]);
         if (filtered == null || !filtered.SequenceEqual(visible[..2], ReferenceEqualityComparer.Instance) ||
-            CardMenu.DrawOffer(pile, Strike, visible) != null ||
-            CardMenu.DrawOffer(pile, null, visible[..2]) != null ||
-            CardMenu.DrawOffer(pile, null, [second, second, rage]) != null ||
-            CardMenu.DrawOffer(pile, null, [second, new Copy("STRIKE"), rage]) != null ||
-            CardMenu.DrawOffer(pile, _ => false, []) != null)
+            Offer(pile, Strike, visible) != null ||
+            Offer(pile, null, visible[..2]) != null ||
+            Offer(pile, null, [second, second, rage]) != null ||
+            Offer(pile, null, [second, new Copy("STRIKE"), rage]) != null ||
+            Offer(pile, _ => false, []) != null)
             throw new Exception("Draw selector accepted an incomplete, stale or unfiltered grid");
+    }
+
+    private static void CheckScrollingPile()
+    {
+        var sorted = Enumerable.Range(0, 31).Select(_ => new Copy("STRIKE")).ToArray();
+        var pile = sorted.Reverse().Append(new Copy("RAGE")).ToArray();
+        var top = sorted[..25];
+        bool Strike(Copy card) => card.Model == "STRIKE";
+        var offer = CardMenu.PileOffer(pile, Strike, sorted, top, 0, 5, 5);
+        var bottom = CardMenu.PileOffer(pile.Reverse().ToArray(), Strike, sorted, sorted[10..], 10, 5, 5);
+        if (offer == null || bottom == null || !offer.SequenceEqual(sorted, ReferenceEqualityComparer.Instance) ||
+            !bottom.SequenceEqual(offer, ReferenceEqualityComparer.Instance))
+            throw new Exception("A recycled grid prevented a complete, sorted 31-card draw choice");
+        if (CardMenu.PileOffer(pile, Strike, sorted, top, 5, 5, 5) != null ||
+            CardMenu.PileOffer(pile, Strike, sorted, top[..24], 0, 5, 5) != null ||
+            CardMenu.PileOffer(pile, Strike, sorted[..30], top, 0, 5, 5) != null ||
+            CardMenu.PileOffer(pile, null, sorted, top, 0, 5, 5) != null)
+            throw new Exception("An incomplete or stale combat window became actionable");
+
+        var task = new TaskCompletionSource();
+        int upgrade = 0;
+        var previous = sorted[0];
+        var target = sorted[^1];
+        var prompt = new CardMenu.GridPrompt<Copy>(7, task.Task, offer,
+            c => ReferenceEquals(c, target) ? upgrade : 0, [previous], 1, 2);
+        if (!prompt.Current(7, task.Task, bottom, [previous], 1, 2) ||
+            !prompt.Selected(previous) || prompt.Selected(target) ||
+            prompt.Current(7, task.Task, bottom, [sorted[1]], 1, 2) ||
+            prompt.Current(7, task.Task, bottom, [previous], 1, 3) ||
+            prompt.Current(7, task.Task, bottom, [previous], 0, 2) ||
+            prompt.Current(7, task.Task, sorted.Reverse().ToArray(), [previous], 1, 2) ||
+            prompt.Current(7, new TaskCompletionSource().Task, bottom, [previous], 1, 2))
+            throw new Exception("A changed selection inherited the scrolled target");
+        var picked = prompt.With(target);
+        if (picked.Count != 2 || !picked.Contains(previous) || !picked.Contains(target) || prompt.Selected(target))
+            throw new Exception("A multi-pick lost the original copy or changed the pending selection");
+        upgrade++;
+        if (prompt.Current(7, task.Task, bottom, [previous], 1, 2))
+            throw new Exception("A changed upgrade inherited the scrolled target");
+        upgrade--;
+        task.SetResult();
+        if (prompt.Current(7, task.Task, bottom, [previous], 1, 2))
+            throw new Exception("A completed task inherited the scrolled target");
     }
 
     private static void CheckDeckWindow()

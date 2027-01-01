@@ -21,6 +21,7 @@ internal sealed class CombatSession(SceneTree tree, string directory)
     private RoomPilot rooms = new();
     private ActionExecutor? executor;
     private readonly PilotKeys keys = new(tree.Root);
+    private readonly HandGate.WaitTimer controlWait = new();
     private long nextCheck;
     private long lastTick;
     private string lastStatus = "";
@@ -78,6 +79,7 @@ internal sealed class CombatSession(SceneTree tree, string directory)
             if (adjust != 0) pilot.Adjust(adjust);
             if (toggle) pilot.Toggle();
             pilot.CheckTimeout(now);
+            string? blocked = null;
             if (pilot.Running)
             {
                 if (!focused || owner.IsPaused || NDevConsole.IsConsoleVisible ||
@@ -95,7 +97,12 @@ internal sealed class CombatSession(SceneTree tree, string directory)
                 else if (NCombatRoom.Instance?.Ui?.Hand is { IsInCardSelection: true } hand)
                     pilot.WaitForPrompt(now, $"NPlayerHand.{hand.CurrentMode}");
                 else if (CombatGate.BlockReason(state) is { } reason)
+                {
                     pilot.Wait(reason);
+                    if (reason.StartsWith("Waiting for hand", StringComparison.Ordinal) ||
+                        reason is "Waiting for combat controls" or "Waiting for potion controls")
+                        blocked = reason;
+                }
                 else
                 {
                     var commands = new Dictionary<string, Action>();
@@ -103,6 +110,8 @@ internal sealed class CombatSession(SceneTree tree, string directory)
                     pilot.Tick(now, frame, commands);
                 }
             }
+            if (controlWait.Due(now, blocked) && state != null)
+                GD.Print($"Spire Observer: prolonged wait · {blocked} · {CombatGate.DescribeControls(state)}");
             if (!pilot.Running) CancelSelections();
             if (pilot.Guide is not { } guide || !MapPilot.ShowRoute(run, guide, routeInk))
                 routeInk.Hide();

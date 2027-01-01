@@ -50,10 +50,15 @@ campaign host and `act_one._combat`. Zero HP alone never qualifies.
 In Observer 0.9.1, CombatGate uses HandGate to match every ready holder
 to a unique native hand card by reference. Armaments can change holder
 order. CombatProjection keeps pile order and plays the captured instance.
-CardMenu.DrawOffer verifies the full filtered draw pile against the picker
-and uses displayed order only. Pilot retries a failed request write or
+Pilot retries a failed request write or
 rename for up to one second while the frame remains stable. A pause or
 changed offer cancels publication. The reply timeout starts after success.
+
+In 0.9.2, CardMenu.PileOffer checks the full filtered draw, discard or
+exhaust pile against the scrollable grid in picker order. CardPilot.GridWindow
+and CardMenu.GridPrompt bind task, copy, upgrade and selection limits across
+scrolling. HandGate.WaitTimer triggers a controls diagnostic once after
+2.5 seconds without altering the decision or the legal mask.
 
 Standalone `live.play --audit` creates a local session header. Pilot
 appends request frames, previews, returned dispatches, navigation and
@@ -1638,7 +1643,7 @@ one read-only transaction and freezes the requested weights. The latest
 learner is replaced on continuation. Only assessment intervals retain
 separate actor blobs in `batches`. Back up the [complete store](notes/handoff.md#resume-safely)
 before advancing an intermediate baseline. PPO supports Observer 0.6.0,
-0.7.0, 0.8.0, 0.8.1, 0.9.0 and 0.9.1. Versions 0.7.0 and later project V6 offer details and
+0.7.0, 0.8.0, 0.8.1, 0.9.0, 0.9.1 and 0.9.2. Versions 0.7.0 and later project V6 offer details and
 next room types. In 0.8.0, `CardPilot.TickCombat` binds the current top overlay,
 selection task, exact card instances and legal controls. Generated cards and
 discard or exhaust choices share the existing policy. `Pilot` keeps the parent

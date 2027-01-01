@@ -91,12 +91,12 @@ def _start(generation, selection=None, *, audit=False, ppo_selection=None):
         raise ValueError("Game build changed. Recheck mod compatibility first.")
     manifest = GAME / "mods" / "SpireObserver" / "SpireObserver.json"
     mod = json.loads(manifest.read_bytes()) if manifest.is_file() else None
-    ppo_versions = ("0.6.0", "0.7.0", "0.8.0", "0.8.1", "0.9.0", "0.9.1")
+    ppo_versions = ("0.6.0", "0.7.0", "0.8.0", "0.8.1", "0.9.0", "0.9.1", "0.9.2")
     if (not isinstance(mod, dict) or mod.get("version") not in ("0.3.0", "0.4.0", "0.5.0", *ppo_versions)
             or not manifest.with_suffix(".dll").is_file()):
-        raise ValueError("Install Spire Observer 0.9.1 first")
+        raise ValueError(f"Install Spire Observer {ppo_versions[-1]} first")
     if audit and mod["version"] == "0.3.0":
-        raise ValueError("Install Spire Observer 0.9.1 for decision audits")
+        raise ValueError(f"Install Spire Observer {ppo_versions[-1]} for decision audits")
     if game_open():
         raise ValueError("Close the existing game before starting a pilot session")
     directory = ROOT / "runs/simulator-dashboard"
@@ -104,7 +104,7 @@ def _start(generation, selection=None, *, audit=False, ppo_selection=None):
         if generation is not None or selection is not None:
             raise ValueError("Choose one Live Play model")
         if mod["version"] not in ppo_versions:
-            raise ValueError("Install Spire Observer 0.6.0, 0.7.0, 0.8.0, 0.8.1, 0.9.0 or 0.9.1 for PPO")
+            raise ValueError(f"Install Spire Observer {', '.join(ppo_versions[:-1])} or {ppo_versions[-1]} for PPO")
         champion = PPOActor(*Checkpoints(directory).load_actor(*ppo_selection))
         # Verifying a long run can take seconds. The game may have started meanwhile.
         if game_open():

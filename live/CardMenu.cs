@@ -23,14 +23,31 @@ internal static class CardMenu
             && remaining.Count == 0;
     }
 
-    // Draw order is private. Only use the filtered pile to verify membership,
-    // and bind model slots to the order the player sees in the picker.
-    public static IReadOnlyList<T>? DrawOffer<T>(IReadOnlyList<T> pile, Func<T, bool>? filter,
-        IEnumerable<T> displayed) where T : class
+    // The grid sorts the draw pile before assigning its recycled holders.
+    // Use the filtered pile only to verify membership. No draw order is exposed.
+    public static IReadOnlyList<T>? PileOffer<T>(IReadOnlyList<T> pile, Func<T, bool>? filter,
+        IReadOnlyList<T> backing, IReadOnlyList<T> displayed, int start, int columns, int rows) where T : class
     {
-        var visible = displayed.ToArray();
         var eligible = filter == null ? pile : pile.Where(filter).ToArray();
-        return SameCards(eligible, visible) ? visible : null;
+        return WindowMatches(eligible, backing, displayed, start, columns, rows) ? backing.ToArray() : null;
+    }
+
+    // Scrolling and pressing are separate ticks. Bind both to the initial
+    // prompt, card versions, legal counts and previously selected copies.
+    public sealed class GridPrompt<T>(ulong screen, Task task, IReadOnlyList<T> cards,
+        Func<T, int> upgrade, IEnumerable<T> selected, int min, int max) where T : class
+    {
+        private readonly Prompt<T> prompt = new(screen, task, cards);
+        private readonly int[] upgrades = cards.Select(upgrade).ToArray();
+        private readonly HashSet<T> chosen = new(selected, ReferenceEqualityComparer.Instance);
+        public IReadOnlyList<T> Cards => prompt.Cards;
+        public bool Current(ulong id, Task current, IReadOnlyList<T> offered,
+            IEnumerable<T> picks, int minimum, int maximum) =>
+            prompt.IsCurrent(id, current) && prompt.Matches(offered)
+            && upgrades.SequenceEqual(offered.Select(upgrade))
+            && minimum == min && maximum == max && chosen.SetEquals(picks) && chosen.IsSubsetOf(offered);
+        public bool Selected(T card) => chosen.Contains(card);
+        public HashSet<T> With(T card) => new(chosen, ReferenceEqualityComparer.Instance) { card };
     }
 
     // A scrolling grid has one complete backing list but only a sliding

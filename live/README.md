@@ -52,6 +52,14 @@ Droplet of Precognition can use the draw picker when all eligible cards
 are visible. The pilot retries a locked model request for up to one second
 while the offer stays the same. A persistent lock pauses play.
 
+Observer 0.9.2 can also scroll a large combat draw, discard or exhaust
+picker. It verifies the entire set of eligible cards, uses the order in
+the picker and checks the exact copy again before selecting it. A changed
+selection, uncertain grid or unsupported selection limit still blocks play.
+If the pilot waits at least 2.5 seconds for hand, potion or combat controls,
+the game log records one `prolonged wait` line with energy and control counts.
+This diagnostic works without a decision audit.
+
 Pause with F8 before taking over. The pilot waits on unrecognized screens
 and can resume as soon as a supported screen returns. Version 0.4.0 handles
 simple hand selections such as exhaust, plus upgrade prompts. It verifies
@@ -79,7 +87,7 @@ still need individual live checks. The test profile had no Standard seed
 field and Custom was locked. No same-seed comparison with the simulator
 or live Act 3 win was established.
 
-For standalone PPO play with Observer 0.6.0, 0.7.0, 0.8.0, 0.8.1, 0.9.0 or 0.9.1, run
+For standalone PPO play with Observer 0.6.0, 0.7.0, 0.8.0, 0.8.1, 0.9.0, 0.9.1 or 0.9.2, run
 ` .\.venv\Scripts\python.exe -B -m live.play --ppo ` from the repository root.
 Use `--ppo UPDATE` to pin a retained update in the active run. Add `--plan-route` or
 `--audit` for the optional features below. Keep the companion running.
@@ -200,7 +208,7 @@ disappear on game exit. Interrupted sessions may leave local observations.
 
 ### Optional decision log
 
-For a supervised V8 test with Observer 0.9.1, run this from the repository
+For a supervised V8 test with Observer 0.9.2, run this from the repository
 root. It **starts the game** with the latest PPO update. Use the separate
 test profile and the controls above.
 

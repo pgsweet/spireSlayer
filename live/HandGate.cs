@@ -2,6 +2,28 @@ namespace SpireObserver;
 
 internal static class HandGate
 {
+    // Normal animations settle quickly. Keep a single diagnostic per
+    // uninterrupted wait, even without an opt-in decision audit.
+    internal sealed class WaitTimer
+    {
+        private string? reason;
+        private long since;
+        private bool reported;
+
+        public bool Due(long now, string? current)
+        {
+            if (reason != current)
+            {
+                reason = current;
+                since = now;
+                reported = false;
+            }
+            if (current == null || reported || now - since < 2500) return false;
+            reported = true;
+            return true;
+        }
+    }
+
     public static string? BlockReason<TCard, THolder>(IReadOnlyList<TCard> cards,
         IReadOnlyList<THolder> holders, Func<THolder, TCard?> readyCard) where TCard : class
     {

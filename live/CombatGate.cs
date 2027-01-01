@@ -61,6 +61,18 @@ internal static class CombatGate
             && !hand.IsAwaitingPlay(holder) ? holder.CardModel : null);
     }
 
+    // Diagnostic only. No hidden cards, player identifiers or action callbacks.
+    public static string DescribeControls(CombatState state)
+    {
+        if (state.Players.Single().PlayerCombatState is not { } player ||
+            NCombatRoom.Instance?.Ui?.Hand is not { } hand) return "No active hand";
+        var holders = hand.ActiveHolders;
+        return $"side={state.CurrentSide} phase={player.Phase} energy={player.Energy} mode={hand.CurrentMode} " +
+            $"cards={PileType.Hand.GetPile(state.Players[0]).Cards.Count} holders={holders.Count} " +
+            $"queued={holders.Count(h => h.IsQueuedForDeletion() || hand.IsAwaitingPlay(h))} " +
+            $"selected={holders.Count(h => h.InSelectMode)} hidden={holders.Count(h => !h.IsVisibleInTree())}";
+    }
+
     // Potion popups are children of their holder, outside the screen stack.
     public static bool PotionControlsReady() =>
         NRun.Instance?.GlobalUi?.TopBar?.PotionContainer is { } potions && !HasPotionPopup(potions);

@@ -11,7 +11,11 @@ Keep the saved policies. Check the [dashboard](#check-the-dashboard) for
 any subsequent job. The completed Boss replay learner is at its update
 limit. No new training or live play was started during analysis.
 
-[Observer 0.9.1](../live/README.md) addresses three live hand waits after
+[Observer 0.9.2](../live/README.md) adds scrolling for large draw,
+discard and exhaust prompts. Check the game log for `prolonged wait`
+if combat stalls again. Verify these changes in supervised live play.
+
+Observer 0.9.1 addresses three live hand waits after
 Armaments, the Droplet of Precognition draw picker and a locked request
 file. Offline regressions pass. Check for a same-turn decision after an
 upgrade and a completed draw choice in the next supervised game.

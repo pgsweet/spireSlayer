@@ -11,6 +11,10 @@ what we can demonstrate when those pieces work together.
 
 ## Live route and prompt checks
 
+- [x] Observer 0.9.2 offline checks cover a filtered 31-card combat pile,
+  stale copies, interrupted scrolls, prior selections and a single log
+  message after a prolonged control wait.
+- [ ] Verify a selection outside the initial visible rows in live play.
 - [x] Observer 0.9.1 offline tests cover reordered hand controls after
   Armaments, complete draw offers in displayed order and transient
   request file locks. Incomplete or busy hands still block actions.

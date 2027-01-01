@@ -7,6 +7,14 @@ internal static class HandGateTests
 
     public static void Run()
     {
+        var wait = new HandGate.WaitTimer();
+        const string busy = "Waiting for hand · busy card";
+        const string controls = "Waiting for combat controls";
+        if (wait.Due(0, busy) || wait.Due(2499, busy) || !wait.Due(2500, busy)
+            || wait.Due(5000, busy) || wait.Due(5010, controls) || wait.Due(7000, null)
+            || wait.Due(8000, controls) || !wait.Due(10500, controls))
+            throw new Exception("A prolonged control wait should be logged once, with a fresh timer after recovery");
+
         static bool Ready(Copy[] hand, params Holder[] controls) =>
             HandGate.BlockReason(hand, controls, h => h.Ready ? h.Card : null) == null;
 
