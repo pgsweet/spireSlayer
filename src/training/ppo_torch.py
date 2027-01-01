@@ -317,9 +317,12 @@ def learn(result, samples, advantages, targets, labels, rng, cancelled, *, devic
         with torch.no_grad():
             w = SimpleNamespace(**{k: t.view(shape) for k, t, shape in
                                    zip(names, weights.split(sizes), shapes, strict=True)})
-            for start in range(0, len(samples), ppo.MINIBATCH):
+            # Frozen predictions are independent and retain no gradients.
+            # Group them on CUDA without changing any optimizer minibatch.
+            span = 1024 if device == "cuda" else ppo.MINIBATCH
+            for start in range(0, len(samples), span):
                 ppo._check_cancel(cancelled)
-                stop = min(len(samples), start + ppo.MINIBATCH)
+                stop = min(len(samples), start + span)
                 batch = data.batch(np.arange(start, stop), w._embeddings)
                 delta = _forward(w, data, batch, forecast=True)
                 data.targets[start:stop, 0].add_(delta, alpha=ppo.FORECAST_WEIGHT)

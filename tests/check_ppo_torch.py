@@ -4,7 +4,7 @@ from hashlib import sha256
 from threading import Event
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import numpy as np
 import torch
@@ -149,6 +149,28 @@ class TorchParityTests(unittest.TestCase):
         self.check_update("mixed", multiple=True, forecast=True)
         self.check_update("combat", forecast=True)
         self.check_update("menu", forecast=True)
+
+    def test_cuda_groups_frozen_predictions_without_changing_optimizer_batches(self):
+        if "cuda" not in self.backends:
+            self.skipTest("Requires the optional CUDA learner")
+        state = ppo.upgrade_v10(self.state)
+        path = _episode(state, "combat")
+        paths = [path] * (1024 // len(path) + 1)
+        sizes = {True: [], False: []}
+        forward = ppo_torch._forward
+
+        def observe(w, data, batch, **options):
+            frozen = options.get("forecast", False)
+            self.assertEqual(torch.is_grad_enabled(), not frozen)
+            sizes[frozen].append(len(batch.x))
+            return forward(w, data, batch, **options)
+
+        with patch.object(ppo_torch, "_forward", observe):
+            learned, metrics = ppo.update(state, paths, [133, 2], Event(), backend="cuda",
+                                          extended=True, forecast=True)
+        self.assertEqual(sizes[True], [1024, metrics["decisions"] - 1024])
+        self.assertEqual(learned.step - state.step, len(sizes[False]))
+        self.assertLessEqual(max(sizes[False]), ppo.MINIBATCH)
 
     def test_tactical_turn_wins_and_pair_predictions(self):
         self.state = ppo.upgrade_v10(self.state)

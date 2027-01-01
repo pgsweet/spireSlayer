@@ -115,24 +115,31 @@ class PracticeTests(TestCase):
         extended = [*response, worker.pack_gradient(*response, Gradient())]
         encoded = json.dumps(extended).encode() + b"\n"
         self.assertGreater(len(encoded), 65536)
-        child = Mock(stdin=BytesIO(), stdout=BytesIO(encoded + json.dumps(response).encode() + b"\n" + encoded),
+        reader, writer = BytesIO(), BytesIO()
+        child = Mock(stdin=None, stdout=BytesIO(encoded + json.dumps(response).encode() + b"\n" + encoded),
                      returncode=0)
         self.enterContext(patch.object(bridge, "TemporaryDirectory", return_value=nullcontext("scratch")))
+        channel = self.enterContext(patch.object(bridge, "_request_pipe", return_value=nullcontext((reader, writer))))
         self.enterContext(patch.object(bridge.subprocess, "run"))
-        self.enterContext(patch.object(bridge.subprocess, "Popen", return_value=nullcontext(child)))
+        launch = self.enterContext(patch.object(bridge.subprocess, "Popen", return_value=nullcontext(child)))
         self.enterContext(patch.object(bridge.subprocess, "CREATE_NO_WINDOW", 0, create=True))
         self.enterContext(patch.dict(bridge.os.environ, SystemRoot="system"))
         request = [*self.header, worker.PRACTICE, self.weights]
         ordinary = [*self.header, self.weights]
         with bridge._lane(Path("root"), Path("build"), act=True, pooled=True, campaign=True) as send:
+            channel.assert_called_once_with(True)
+            self.assertIs(launch.call_args.kwargs["stdin"], reader)
+            self.assertTrue(reader.closed)
             self.assertEqual(send(request), extended)
             self.assertEqual(send(ordinary), response)
-            pipe = BytesIO(child.stdin.getvalue())
+            pipe = BytesIO(writer.getvalue())
             self.assertEqual(worker.read_request(pipe, allow_practice=True), request)
             self.assertEqual(worker.read_request(pipe), ordinary)
             self.assertIsNone(worker.read_request(pipe))
             with self.assertRaises(RuntimeError):
                 send(ordinary)  # The ordinary result still has its original 64 KiB limit.
+        self.assertTrue(writer.closed)
+        child.wait.assert_called_once_with(timeout=40)
 
     def test_corrupt_or_swapped_gradients_fail_closed(self):
         case = campaign_case(*self.header[:3], track=True)

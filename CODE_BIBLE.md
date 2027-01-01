@@ -958,9 +958,9 @@ use stream events and exclude initial device setup and replay transfer.
 The [campaign dispatch patch](patches/divine-campaign-dispatch.patch)
 shortens Godot's idle sleep in the dedicated headless server and shares
 compiled getters by resolved .NET member. Always resolve the concrete
-type first and read the current instance on every call. The build pins
-the campaign host and reflection helper separately from the Act 1
-versions. The gameplay core and its checkpoint identifier stay unchanged.
+type first and read the current instance on every call. Act 1 and campaign
+share the dispatch patch and reader pin. The build checks separate host
+entry points and preserves each gameplay core and checkpoint identifier.
 Check [synthetic .NET accessors](tests/check_campaign_dispatch.py) and
 the [frozen V8 simulator comparison](tests/benchmark_simulator.py)
 before accepting dispatch changes. Compare the trace digest, retry count,
@@ -1264,8 +1264,9 @@ adjustment before the first optimizer step and keep it constant across
 epochs. The campaign value target remains unchanged.
 
 [CUDA and Torch CPU](src/training/ppo_torch.py) run a detached minibatch
-pass over the same encoded observations. CUDA forward timing includes
-that pass. [Unit tests](tests/test_forecast.py) check the expected value,
+pass over the same encoded observations. CUDA groups up to 1,024 frozen
+predictions per call. Optimizer minibatches still hold up to 256 examples.
+CUDA forward timing includes that pass. [Unit tests](tests/test_forecast.py) check the expected value,
 action independence, actor credit and unchanged campaign targets.
 [Parity tests](tests/check_ppo_torch.py) cover mixed batches and menus.
 [The paired launcher](tests/check_forecast.py) copies the verified
@@ -1549,9 +1550,14 @@ on load or commit. Champion `fitness` is not necessarily the maximum because
 clears rank first. Never fill legacy scores with zero or graph partial batches.
 
 `src/act_worker.py` sends exact weights to up to 16 restricted campaign
-workers or 12 Act 1 workers. The
-read lease precedes build verification and lasts through worker shutdown.
-Pooled requests use a bounded header then exactly POLICY_BYTES raw bytes.
+workers or 17 Act 1 workers. The read lease precedes build verification
+and lasts through worker shutdown. Pooled requests use a bounded header
+and the version's exact payload size, or a verified reference to the
+previous immutable snapshot on that pipe. For Act 1 populations the draw,
+slot, version and digest must match. A fresh policy is constructed and
+verified for each game. The scheduler uses steps from the last complete
+matching panel to start long games first. Idle workers can take either
+map. Mixed campaign queues, pair assignments and retries are separate.
 Reset only after confirmed end, at most 64 trials per host. Only the initial
 map graph is reused: verify its hash, fresh player, path and RNG. Hash the
 full native observation before sending just the hand from the combat piles.
