@@ -330,6 +330,29 @@ def _potions(obs, slots, creatures):
         slots[index] = action["action_id"]
 
 
+_CARD_INDEX = {name: i for i, name in enumerate(linked.CARDS)}
+
+
+@lru_cache(maxsize=512)
+def _creature_template(model_id, powers, intents):
+    """Cache only identity, ordered power stacks and intent names. None denotes the player."""
+    codes = np.zeros((3, BITS), dtype=np.float32)
+    codes[0] = _identity(model_id)
+    amounts = {}
+    for name, amount in powers:
+        amounts[name] = amounts.get(name, 0) + amount
+        codes[1] += _identity(name) * (amount / 10)
+    stats = [0, 0, 0, *(amounts.get(k, 0) / 10 for k in linked.POWERS)]
+    if intents is not None:
+        for name in intents:
+            codes[2] += _identity(name)
+        stats = [*(model_id == k for k in linked.ENEMIES), *stats,
+                 *(k in intents for k in linked.INTENTS), 0, 0]
+    features = np.asarray(stats, dtype=np.float32)
+    codes.flags.writeable = features.flags.writeable = False
+    return codes.reshape(-1), features
+
+
 def _combat_features(frame, prefix, extra, slots, legal, overflow, campaign, embeddings, trace, act_index):
     obs, player = _pilot_view(frame["observation"])
     _require(obs.get("outstanding_choice") is None and obs.get("outstanding_rewards") is None,
@@ -349,20 +372,17 @@ def _combat_features(frame, prefix, extra, slots, legal, overflow, campaign, emb
                    *(_number(combat[k]) / 10 for k in ("energy", "max_energy", "turn"))]
     for i, c in enumerate([player, *enemies]):
         start = i * 3 * BITS
-        codes = (extra[start:start + 3 * BITS] if i <= MAX_ENEMIES
-                 else overflow[:3 * BITS]).reshape(3, BITS)
-        codes[0] = _identity(c["model_id"])
-        stats = [_number(c["hp"]) / 100, _number(c["max_hp"]) / 100, _number(c["block"]) / 20]
-        amounts = {}
+        codes = extra[start:start + 3 * BITS] if i <= MAX_ENEMIES else overflow[:3 * BITS]
+        stats = _number(c["hp"]) / 100, _number(c["max_hp"]) / 100, _number(c["block"]) / 20
+        powers = []
         for power in c["powers"]:
             name, amount = _name(power["model_id"]), power["amount"]
             _require(type(amount) is int, "Invalid power")
-            amounts[name] = amounts.get(name, 0) + amount
-            codes[1] += _identity(name) * (amount / 10)
-        stats.extend(amounts.get(k, 0) / 10 for k in linked.POWERS)
+            powers.append((name, amount))
         if not i:
             prefix[0] = 1
-            prefix[6:6 + linked.STATS] = stats
+            codes[:], prefix[6:6 + linked.STATS] = _creature_template(c["model_id"], tuple(powers), None)
+            prefix[6:9] = stats
             continue
         intents = c["next_move"]["intents"]
         # Battleworn Dummy's timed encounter has a real, empty native move.
@@ -370,29 +390,31 @@ def _combat_features(frame, prefix, extra, slots, legal, overflow, campaign, emb
             _require(campaign and act_index == 2 and intents == []
                      and c["model_id"] in ("BATTLE_FRIEND_V1", "BATTLE_FRIEND_V2", "BATTLE_FRIEND_V3")
                      and c["next_move"].get("id") == "NOTHING_MOVE"
-                     and amounts.get("BATTLEWORN_DUMMY_TIME_LIMIT_POWER", 0) > 0, "Missing intents")
-        types = set()
+                     and sum(v for k, v in powers if k == "BATTLEWORN_DUMMY_TIME_LIMIT_POWER") > 0,
+                     "Missing intents")
+        types = []
         damage = repeats = 0
         for intent in intents:
-            name = _name(intent["intent_type"])
-            types.add(name)
-            codes[2] += _identity(name)
+            types.append(_name(intent["intent_type"]))
             if intent.get("damage") is not None:
                 damage += _number(intent["damage"])
                 repeats += _number(intent["repeats"])
         base = linked.HEADER + (i - 1) * linked.ENEMY_WIDTH
         features = (prefix[base:base + linked.ENEMY_WIDTH] if i <= MAX_ENEMIES
                     else overflow[3 * BITS:3 * BITS + linked.ENEMY_WIDTH])
-        features[:] = [
-            *(c["model_id"] == k for k in linked.ENEMIES), *stats,
-            *(k in types for k in linked.INTENTS), damage / 20, repeats / 5]
+        codes[:], features[:] = _creature_template(c["model_id"], tuple(powers), tuple(types))
+        features[len(linked.ENEMIES):len(linked.ENEMIES) + 3] = stats
+        features[-2:] = damage / 20, repeats / 5
     for i, card in enumerate(hand):
         name = _name(card["model_id"])
         start = linked.HEADER + MAX_ENEMIES * linked.ENEMY_WIDTH + i * linked.CARD_WIDTH
         cost = card["energy_cost"]
         _require(type(cost) is int and type(card["costs_x"]) is bool, "Invalid cost")
-        prefix[start:start + linked.CARD_WIDTH] = [
-            *(name == k for k in linked.CARDS), _number(card["upgrades"]), cost / 5]
+        index = _CARD_INDEX.get(name)
+        if index is not None:
+            prefix[start + index] = 1
+        prefix[start + linked.CARD_WIDTH - 2] = _number(card["upgrades"])
+        prefix[start + linked.CARD_WIDTH - 1] = cost / 5
         start = (MAX_ENEMIES + 1) * 3 * BITS + i * (BITS + 1)
         source = embeddings if trace is None else trace.at(linked.INPUTS + _CONTEXT + start)
         extra[start:start + BITS] = _identity(name) if source is None else source.embedding(CARD, name)

@@ -10,6 +10,51 @@ from tests.test_linked_policy import combat_frame
 
 
 class FrozenEncodingTests(TestCase):
+    def test_repeated_creatures_refresh_stats_intents_powers_and_card_costs(self):
+        model = act.V10Policy(1)
+        model.freeze_embeddings()
+        frame = visible(combat_frame())
+        combat = frame["observation"]["combat"]
+        foe = combat["creatures"][1]
+        foe["powers"] = [dict(model_id="STRENGTH_POWER", amount=n) for n in (1, -2)]
+        foe["next_move"] = dict(intents=[dict(intent_type="Attack", damage=3, repeats=1)])
+        first = act.encode_act(frame, model=model).vector
+        foe.update(hp=20, block=7)
+        foe["next_move"]["intents"][0].update(damage=6, repeats=2)
+        card = combat["piles"][0]["cards"][0]
+        card.update(energy_cost=0, upgrades=1, costs_x=True)
+        second = act.encode_act(frame, model=model).vector
+        start = act.linked.HEADER
+        stats = start + len(act.linked.ENEMIES)
+        end = start + act.linked.ENEMY_WIDTH
+        hand = start + act.MAX_ENEMIES * act.linked.ENEMY_WIDTH
+        np.testing.assert_array_equal(first[stats:stats + 4], np.float32([.25, .43, 0, -.1]))
+        np.testing.assert_array_equal(second[stats:stats + 4], np.float32([.20, .43, .35, -.1]))
+        np.testing.assert_array_equal(second[end - 2:end], np.float32([.3, .4]))
+        np.testing.assert_array_equal(second[hand:hand + act.linked.CARD_WIDTH], [1, 0, 0, 0, 0, 0, 0, 1, 0])
+        foe["powers"][1]["amount"] = 3
+        foe["next_move"]["intents"] = [dict(intent_type="Buff")]
+        card["model_id"] = "UNFAMILIAR"
+        third = act.encode_act(frame, model=model).vector
+        self.assertEqual(third[stats + 3], np.float32(.4))
+        np.testing.assert_array_equal(third[end - 7:end], [0, 1, 0, 0, 0, 0, 0])
+        np.testing.assert_array_equal(third[hand:hand + len(act.linked.CARDS)], 0)
+        foe["powers"][0]["amount"] = True
+        with self.assertRaisesRegex(ValueError, "Invalid power"):
+            act.encode_act(frame, model=model)
+
+    def test_identical_worker_copies_share_only_immutable_embedding_bytes(self):
+        first, second, changed = (act.V10Policy(19) for _ in range(3))
+        changed._embeddings.flat[0] += 1
+        for model in (first, second, changed):
+            model.freeze_embeddings()
+        self.assertIsNot(first._embeddings, second._embeddings)
+        self.assertTrue(first._embeddings.base is second._embeddings.base)
+        self.assertIsNot(first._embeddings.base, changed._embeddings.base)
+        self.assertEqual(first._embeddings.flat[0] + 1, changed._embeddings.flat[0])
+        with self.assertRaises(ValueError):
+            second._embeddings.flags.writeable = True
+
     def test_frozen_vectors_and_rng_match_mutable_models_and_dense_inference(self):
         for seed in (1, 5):
             original = act.policy(seed, embeddings=True)

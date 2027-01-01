@@ -108,12 +108,16 @@ class Replay:
         self.numbers = [(put(indices), put(scale)) for indices, scale in (
             (a._PLAYER_NUMBERS, a._PLAYER_SCALES), (a._FOE_NUMBERS, a._FOE_SCALES),
             (a._MOVE_NUMBERS, a._MOVE_SCALES))]
-        table = ppo_net._Table(samples)
+        # A hand or inventory repeats across decisions. Store its lookup
+        # recipes once, keeping an ordered index for every contribution.
+        recipes = {}
         self.refs = np.r_[0, np.cumsum([len(s.refs) for s in samples])]
-        self.indices = put(table.indices.reshape(len(table.weights), -1))
-        self.weights = put(table.weights)
-        # Each embedding writes a contiguous span. Store just its first column.
-        self.dest = put(table.locations[1][table.target, 0])
+        rows = (recipes.setdefault(ref, len(recipes)) for sample in samples for ref in sample.refs)
+        self.ref_rows = put(np.fromiter(rows, dtype=np.intp, count=self.refs[-1]))
+        self.indices = put(np.asarray([ppo_net._table_rows(kind, name) for _, kind, name, _ in recipes],
+                                      dtype=np.intp))
+        self.weights = put(np.array([weight for _, _, _, weight in recipes], dtype=float)[:, None])
+        self.dest = put(np.array([column for column, _, _, _ in recipes], dtype=np.intp))
         self.channels = put(np.arange(a.BITS))
 
     def batch(self, ids, embeddings):
@@ -128,6 +132,8 @@ class Replay:
         ids, legal, owner, kinds, chosen, refs, holder, maps, menus, spheres = (
             self.put(np.concatenate(parts)).split(list(map(len, parts))))
         x = self.fixed.index_select(0, ids).double()
+        # Only recipes are fixed. Read the current embedding table after every Adam step.
+        refs = self.ref_rows[refs]
         features = embeddings.flatten(0, 1).index_select(0, self.indices[refs].flatten()).reshape(-1, a.BITS)
         features = features * self.weights[refs]
         # Repeated deck and offer references accumulate before float32 observation rounding.

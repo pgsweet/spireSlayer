@@ -55,7 +55,7 @@ def _frozen_lookups(payload):
     def inventory(cards, relics):
         return tuple(np.frombuffer(v.tobytes(), dtype=np.float64) for v in _inventory(table, cards, relics))
 
-    return embedding, inventory
+    return embedding, inventory, payload
 
 
 class EmbeddingPolicy(NeuralPolicy):
@@ -85,7 +85,10 @@ class EmbeddingPolicy(NeuralPolicy):
 
     def freeze_embeddings(self):
         """Opt worker copies into lookup reuse. Cloning restores writable, uncached arrays."""
-        self._embeddings = np.ndarray(_SHAPE, dtype=np.float64, buffer=self._embeddings.tobytes())
+        # Replicas of one actor share the exact bytes key, so a cache hit on
+        # each hand card doesn't compare the entire table again.
+        _, _, payload = _frozen_lookups(self._embeddings.tobytes())
+        self._embeddings = np.ndarray(_SHAPE, dtype=np.float64, buffer=payload)
 
     def embedding(self, kind, name):
         if type(self._embeddings.base) is bytes:

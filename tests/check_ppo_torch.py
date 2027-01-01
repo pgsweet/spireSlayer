@@ -232,6 +232,31 @@ class TorchParityTests(unittest.TestCase):
                 want, = torch.autograd.grad(dense, x, gradients)
                 torch.testing.assert_close(got, want, rtol=0, atol=0)
 
+    def test_shared_embedding_recipe_matches_repeated_and_shuffled_lookups(self):
+        state = ppo.upgrade_v10(self.state)
+        samples = _episode(state).samples
+        ids = np.array([2, 0, 4, 1])
+        fresh = state.actor._embeddings.copy()
+        zeros = np.zeros(len(samples))
+        recipes = {ref for sample in samples for ref in sample.refs}
+        self.assertLess(len(recipes), sum(len(s.refs) for s in samples))
+        table = ppo_net._Table([samples[i] for i in ids])
+        for backend in self.backends:
+            device = "cuda" if backend == "cuda" else "cpu"
+            with self.subTest(backend=backend):
+                data = ppo_torch.Replay(samples, zeros, zeros, zeros, device)
+                self.assertEqual(len(data.indices), len(recipes))
+                for factor in (1., -0.75):
+                    embeddings = data.put(fresh * factor).requires_grad_()
+                    x = data.batch(ids, embeddings).x
+                    dx = torch.arange(x.numel(), dtype=x.dtype, device=device).reshape_as(x) % 23
+                    grad, = torch.autograd.grad(x, embeddings, dx)
+                    expected = data.fixed[ids].cpu().double().numpy()
+                    table.insert(expected, fresh * factor)
+                    np.testing.assert_array_equal(x.detach().cpu(), expected)
+                    np.testing.assert_allclose(grad.cpu(), table.gradient(dx.cpu().numpy(), fresh),
+                                               rtol=1e-12, atol=1e-12)
+
     def test_v10_nonzero_numeric_query_matches_after_shuffling(self):
         self.state = ppo.upgrade_v10(self.state)
         self.state.actor.gauge_query[:] = act.V10Policy(43).gauge_query
