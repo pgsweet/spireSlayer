@@ -1011,8 +1011,9 @@ end-to-end test. See [measured results](notes/handoff.md#speed-checks).
 Run the matched speed check outside a training job. It builds a temporary
 host, checks 50 fresh-process trials against the versioned digest (3,738
 steps for policy v2, 3,751 for v1),
-then compares every result to cold and repeated warm evaluations. Five more
-generations breed and save into a temporary directory. Nothing is added to
+then compares every result to cold and repeated warm evaluations. Each
+requested repeat also runs a generation with breeding and a save in a
+temporary directory. Nothing is added to
 the dashboard. Close training before updating the game: the job holds the
 verified runtime files read-only until its workers exit.
 
@@ -1021,11 +1022,13 @@ verified runtime files read-only until its workers exit.
 ```
 
 The default 50× target applies to median warm **Act 1 evaluation**.
-The [matched Windows check](notes/plan.md#ppo-training) measured 45.103 s
-fresh, 4.621 s on the first pooled batch and 0.634 s warm (71.19×).
-Build and verification took 6.079 s separately. The median warm generation
-including breeding and persistence took 0.872 s. Longer paths and periodic
-host replacement add time. The check exits nonzero below its target.
+Add `--repeats 7 --target 100` to test the 100× goal. The
+[matched Windows check](notes/worker-speed.md) measured 36.559 s fresh,
+5.429 s on the first pooled batch and 0.543 s warm (67.34×).
+Build and verification took 5.160 s separately. The median warm generation
+including breeding and persistence took 0.773 s. The check exits nonzero
+below its requested target. Use the [mixed V10 measurements](notes/worker-speed.md#v10-balanced-replay)
+to estimate the cost of the overnight preset.
 
 ## Act 1 pilot
 

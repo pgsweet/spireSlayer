@@ -418,6 +418,12 @@ The legal mask comes from verified simulator data, never screenshots.
 
 ## Speed checks
 
+See the [worker and V10 measurements](worker-speed.md) for the current
+16-thread machine. The seven-repeat Act 1 test passed the 50× minimum
+and missed 100×. Preserve the full-trace check across worker lifetimes.
+Earlier .NET optimization changed a trace after several matching batches.
+The CUDA changes leave the learning schedule and saved model formats intact.
+
 Run only while training is idle. [Campaign commands](../README.md#campaign-performance)
 cover read-only replay and disposable training. Compare identical population,
 maps, draw, steps and full result digest. Generation 515's old digest is

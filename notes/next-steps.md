@@ -126,6 +126,15 @@ separate while seed entry is locked.
 
 ## Speed experiments in priority order
 
+Start with the [matched worker and V10 comparison](worker-speed.md).
+The 100× Act 1 target is still open. Keep the original native compilation
+settings because alternative settings changed trial traces after reuse.
+For Balanced replay, start by separating native choice execution from
+waiting for continuation callbacks on identical recorded menus. Measure
+both members of each replay pair separately from the ordinary games.
+CUDA now groups 1,024 frozen predictions per call. Changes to the
+256-sample optimizer batches would be separate learning experiments.
+
 1. **Native execution.** [Dispatch measurements](plan.md#headless-campaign-dispatch)
    cover shorter idle waits and shared property readers. Separate game
    logic from host overhead within card plays, turn transitions, nested

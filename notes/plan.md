@@ -9,6 +9,17 @@ The checklists are a **capability inventory**, grouped by responsibility. Work o
 any group with saved examples or synthetic inputs. The milestones below describe
 what we can demonstrate when those pieces work together.
 
+## Worker throughput
+
+- [x] The [matched Act 1 check](worker-speed.md) verifies the 3,738-step
+  trace, worker reuse and disposable training saves. Warm evaluation
+  fell from 0.664 s to 0.543 s on the 16-thread machine.
+- [ ] Reach 100× versus fresh launches. The current paired ratio was
+  67.34×. Retest both times after changes to the native host.
+- [x] Run V10 replay with shared gradient storage and larger frozen CUDA
+  prediction batches. Keep the optimizer at 256 and compare full campaign
+  records on the [same schedule](worker-speed.md#v10-balanced-replay).
+
 ## Live route and prompt checks
 
 - [x] Observer 0.9.2 offline checks cover a filtered 31-card combat pile,
