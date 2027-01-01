@@ -23,6 +23,30 @@ class _ObservationRound(torch.autograd.Function):
         return gradient
 
 
+class _ReadObservation(torch.autograd.Function):
+    """Gather the four learnable views with a single observation-sized gradient."""
+
+    @staticmethod
+    def forward(ctx, x, hand, owner, cols, menus, menu_end):
+        ctx.save_for_backward(hand, owner, cols, menus)
+        ctx.shape, ctx.menu_end = x.shape, menu_end
+        return (x[:, hand], x[owner[:, None], cols],
+                x[:, a._SEGMENTS[1]], x[menus, a._MENU:menu_end])
+
+    @staticmethod
+    def backward(ctx, dhand, dtokens, dinventory, dmenu):
+        hand, owner, cols, menus = ctx.saved_tensors
+        dx = dhand.new_zeros(ctx.shape)
+        # Hand, inventory and menu occupy disjoint columns. A token can refer
+        # to any of them, and several legal targets may share the same card.
+        dx[:, hand] = dhand
+        dx[:, a._SEGMENTS[1]] = dinventory
+        if len(menus):
+            dx[menus, a._MENU:ctx.menu_end] = dmenu
+        dx.index_put_((owner[:, None], cols), dtokens, accumulate=True)
+        return dx, None, None, None, None, None
+
+
 def _ranges(offsets, ids):
     """Rows in a packed ragged array, in minibatch order, and their new owners."""
     lengths = offsets[ids + 1] - offsets[ids]
@@ -68,8 +92,17 @@ class Replay:
                                        np.where(mask[:, act.MAP:act.MENU].any(1), a._MAP_MODE, a._SPHERE_MODE)))
         self.kinds = a._KINDS[self.modes[owner], slots]
         _require((self.kinds >= 0).all() and not flags[:, 1].any(), "Unexpected attention action")
-        self.columns = put(a._COLUMNS[self.modes[owner], slots])
+        # Keep one shared layout rather than expanding every token into a
+        # full row of column indices on the host and transferring that copy.
+        self.columns = put(a._COLUMNS)
+        self.routes = put(self.modes[owner])
         self.slots = put(slots)
+        # Visible options carry fixed kind bits, including masked choices.
+        # Use the last occupied row, not the number of legal actions.
+        visible = (cols >= a._MENU) & (cols < act.INPUTS)
+        self.menu_ends = np.full(n, a._MENU, dtype=np.intp)
+        widths = (cols[visible] - a._MENU) // act._OPTION + 1
+        np.maximum.at(self.menu_ends, rows[visible], a._MENU + widths * act._OPTION)
         self.hand, self.foes = put(a._HAND_COLS), put(a._ENEMY_COLS)
         self.bins = put(a._BINS)
         self.numbers = [(put(indices), put(scale)) for indices, scale in (
@@ -79,13 +112,16 @@ class Replay:
         self.refs = np.r_[0, np.cumsum([len(s.refs) for s in samples])]
         self.indices = put(table.indices.reshape(len(table.weights), -1))
         self.weights = put(table.weights)
-        self.dest = put(table.locations[1][table.target])
+        # Each embedding writes a contiguous span. Store just its first column.
+        self.dest = put(table.locations[1][table.target, 0])
+        self.channels = put(np.arange(a.BITS))
 
     def batch(self, ids, embeddings):
         legal, owner = _ranges(self.offsets, ids)
         refs, holder = _ranges(self.refs, ids)
         chosen = self.counts[ids].cumsum() - self.counts[ids] + self.chosen[ids]
         modes = self.modes[ids]
+        menu_end = int(self.menu_ends[ids[modes == a._MENU_MODE]].max(initial=a._MENU))
         parts = [ids, legal, owner, self.kinds[legal], chosen, refs, holder,
                  *(np.flatnonzero(modes == mode) for mode in (a._MAP_MODE, a._MENU_MODE, a._SPHERE_MODE))]
         # One upload for all variable-length index lists, with no device-to-host size queries.
@@ -95,14 +131,16 @@ class Replay:
         features = embeddings.flatten(0, 1).index_select(0, self.indices[refs].flatten()).reshape(-1, a.BITS)
         features = features * self.weights[refs]
         # Repeated deck and offer references accumulate before float32 observation rounding.
-        x.index_put_((holder[:, None], self.dest[refs]), features, accumulate=True)
+        x.index_put_((holder[:, None], self.dest[refs, None] + self.channels), features, accumulate=True)
         # Older CUDA checkpoints retain their original backward rounding.
         x = _ObservationRound.apply(x) if self.weighted else x.float().double()
+        slots = self.slots[legal]
         return SimpleNamespace(x=x, owner=owner, kinds=kinds, chosen=chosen,
                                weighted=self.weighted,
                                contrasts=None if self.contrasts is None else self.contrasts[legal],
-                               maps=maps, menus=menus, spheres=spheres, cols=self.columns[legal],
-                               slots=self.slots[legal], old=self.old[legal], targets=self.targets[ids])
+                               maps=maps, menus=menus, menu_end=menu_end, spheres=spheres,
+                               cols=self.columns[self.routes[legal], slots], slots=slots,
+                               old=self.old[legal], targets=self.targets[ids])
 
     def encode_numbers(self, data, group):
         cols, scale = self.numbers[group]
@@ -142,19 +180,20 @@ def _forward(w, data, batch, *, v9=False, condition=False, forecast=False):
     n = len(x)
     fixed = x.detach()
     combat = (fixed[:, 0] != 0).double()[:, None]
-    hand = x[:, data.hand] * combat[:, None]
+    hand, tokens, context, options = _ReadObservation.apply(
+        x, data.hand, owner, batch.cols, batch.menus, batch.menu_end)
+    hand = hand * combat[:, None]
     foes = fixed[:, data.foes] * combat[:, None]
-    tokens = x[owner[:, None], batch.cols]
     bottles = (fixed[:, a._POTIONS:a._COMBAT].reshape(n, -1, a.BITS).sum(1)
                + fixed[:, act.MENU_INPUTS:act.ATTENTION_INPUTS].reshape(n, -1, a.BITS).sum(1))
     menu = x.new_zeros((n, 2 * act._OPTION))
     m = batch.menus
     if len(m):
-        options = x[m, a._MENU:act.INPUTS].reshape(len(m), -1, act._OPTION)
+        options = options.reshape(len(m), -1, act._OPTION)
         counts = options.detach().ne(0).any(2).sum(1, keepdim=True)
         selected = options[:, :, -1] * options[:, :, act.KINDS.index("choose_cards")]
         menu[m] = torch.cat((options.sum(1) / counts, (selected[:, :, None] * options).sum(1)), 1)
-    parts = [x[:, region] if i == 1 else fixed[:, region] for i, region in enumerate(a._SEGMENTS)]
+    parts = [context if i == 1 else fixed[:, region] for i, region in enumerate(a._SEGMENTS)]
     inputs = torch.cat((*parts, bottles, hand.sum(1) / a._HAND_DIVISOR,
                         foes.sum(1) / a._FOE_DIVISOR, menu), 1)
     base = inputs @ w.context + w.bias

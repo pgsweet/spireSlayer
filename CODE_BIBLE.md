@@ -915,7 +915,11 @@ advantages and targets. The local dashboard flag `--ppo-cuda` selects it
 only for V8 with the turn projection. `v8_backend` is process configuration,
 outside the checkpoint and web request. Torch runs in the learner process
 only. Sparse embedding references and fixed observations transfer once
-per update. Device float64 weights and Adam moments return in the existing
+per update. Replay indexes a shared column layout by mode and slot.
+Menu pooling includes masked options through the last visible row.
+`_ReadObservation` accumulates repeated action references into one
+observation gradient shared with the hand, inventory and menu reads.
+Device float64 weights and Adam moments return in the existing
 order after complete passes. Keep the legal mask, chosen action, float32
 observation rounding, auxiliary masks, epoch KL cutoff and value baseline
 aligned with NumPy. Verify with [optional parity checks](tests/check_ppo_torch.py)

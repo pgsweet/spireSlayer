@@ -181,6 +181,35 @@ class TorchParityTests(unittest.TestCase):
     def test_all_legal_probabilities_and_predictions_match_after_shuffling(self):
         self.check_shuffled()
 
+    def test_packed_indices_and_observation_gradients_match_dense_gathers(self):
+        # A selected, unavailable card in the final slot must still reach the menu pool.
+        prompt = card_prompt(16, selected=("15",))
+        prompt["observation"]["outstanding_choice"]["options"][-1]["model_id"] = "MASKED"
+        selected = ppo_net.encode(self.state, prompt, "choose_cards:q:pick:0")
+        samples = [selected, *_episode(self.state).samples]
+        zeros = np.zeros(len(samples))
+        for backend in self.backends:
+            with self.subTest(backend=backend):
+                device = "cuda" if backend == "cuda" else "cpu"
+                data = ppo_torch.Replay(samples, zeros, zeros, zeros, device)
+                ids = np.array([2, 0, 1])
+                batch = data.batch(ids, data.put(self.state.actor._embeddings))
+                self.assertEqual(batch.menu_end, attention._MENU + 17 * act._OPTION)
+                self.assertEqual(batch.x[1, batch.menu_end - 1].item(), 1)
+                expected = attention._COLUMNS[data.modes[ids][batch.owner.cpu()], batch.slots.cpu()]
+                np.testing.assert_array_equal(batch.cols.cpu(), expected)
+                x = batch.x.detach().requires_grad_()
+                actual = ppo_torch._ReadObservation.apply(x, data.hand, batch.owner, batch.cols,
+                                                         batch.menus, batch.menu_end)
+                dense = (x[:, data.hand], x[batch.owner[:, None], batch.cols],
+                         x[:, attention._SEGMENTS[1]], x[batch.menus, attention._MENU:batch.menu_end])
+                # Per-position gradients expose swaps and repeated token references.
+                gradients = [torch.arange(t.numel(), device=device, dtype=t.dtype).reshape_as(t)
+                             for t in dense]
+                got, = torch.autograd.grad(actual, x, gradients)
+                want, = torch.autograd.grad(dense, x, gradients)
+                torch.testing.assert_close(got, want, rtol=0, atol=0)
+
     def test_v10_nonzero_numeric_query_matches_after_shuffling(self):
         self.state = ppo.upgrade_v10(self.state)
         self.state.actor.gauge_query[:] = act.V10Policy(43).gauge_query
