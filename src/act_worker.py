@@ -161,7 +161,7 @@ class _Lanes:
         reply = lane["send"](request)
         # Reserve space for both games before dispatch. Only an explicit
         # missed target ran one game. A failed alternative retires the worker.
-        if budget == 2 and isinstance(reply, list) and len(reply) == 4 and reply[3] == []:
+        if budget == 2 and isinstance(reply, list) and len(reply) in (4, 5) and reply[3] == []:
             lane["count"] -= 1
         return reply
 
@@ -696,9 +696,11 @@ def _run_trials(runtime, models, draw, progress, cancelled, seeds, *, practice=F
             raise TrialFailure(seed, trial_draw, network) from exc
         timing = None
         if branch:
-            _require(isinstance(reply, list) and len(reply) == 4, "Missing counterfactual envelope")
+            _require(isinstance(reply, list) and len(reply) in (4, 5), "Missing counterfactual envelope")
             alternate = reply[3]
             _require(alternate is None or isinstance(alternate, list), "Invalid counterfactual envelope")
+            if len(reply) == 5:
+                timing = ppo_profile.pair_metrics(reply[4], played=bool(alternate))
             reply = reply[:3]
             if alternate is None:
                 lanes.recycle(index, RuntimeError("Incomplete alternative"))

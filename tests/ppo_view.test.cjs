@@ -1193,6 +1193,18 @@ test("Job timings refresh during an unchanged update and distinguish missing cou
   assert.equal($("#ppoWorkerTimes").children[9].children[1].textContent, "6.00 s");
   assert.equal($("#ppoWorkerTimes").children[14].children[1].textContent, "4.50 s");
   assert.equal($("#ppoWorkerTimes").children[15].children[1].textContent, "6.20 s");
+  const counters = () => Object.fromEntries([...$("#ppoWorkerTimes").children].map(
+    row => row.children.map(cell => cell.textContent)));
+  assert.equal(counters()["Choices ≥10 ms"], undefined);
+  Object.assign(t.performance.detail, { choice_calls: 123.5, slow_choices: 2.5, slow_choice_s: .35,
+    turn_calls: 2400, slow_turns: 0, slow_turn_s: 0, pair_base_games: 12, pair_alt_games: 6.25,
+    pair_base_simulation: 18, pair_alt_simulation: 7 });
+  simulator.render();
+  assert.equal(counters()["Choices ≥10 ms"], "2.5 of 123.5");
+  assert.equal(counters()["Time in slow choices"], "350 ms");
+  assert.equal(counters()["Turn ends ≥10 ms"], "0.0 of 2400.0");
+  assert.equal(counters()["Replay alternatives"], "6.3 of 12.0");
+  assert.equal(counters()["Alternative simulation"], "7.00 s");
   assert.equal($("#ppoLearningTimes").children[2].children[1].textContent, "1.45 s");
   assert.equal($("#ppoWorkerStats").children[0].children[1].textContent, "63.5%");
   const timing = () => $("#ppoTimeStats").children.find((row) => row.children[0].textContent === "Rotating map checks");

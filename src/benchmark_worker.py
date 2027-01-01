@@ -156,25 +156,33 @@ def _child(root, directory, scratch, *, act=False, pooled=False, campaign=False,
                         return
                 elif returning_area and (len(request) != 7 or request[5] != PPO_TEST):
                     raise ValueError("Returning player requires independent evaluation")
+                pair_times = None
                 try:
                     if not campaign:
                         result = act_trial(play, call, request, holdout=request[0] in HOLDOUTS)
                     elif len(request) == 7 and request[5] in counterfactual.VERSIONS:
                         if not mixed:
                             raise ValueError("Expected mixed training host")
-                        result = paired_request(call, request)
+                        if os.environ.get("SPIRE_PPO_PAIR_TIMING") == "1":
+                            pair_times = []
+                        result = paired_request(call, request, timings=pair_times)
                     elif len(request) == 7 and request[5] == rollout.VERSION and os.environ.get("SPIRE_PPO_TIMING") == "1":
                         result = profiled_request(call, request)
                     else:
                         result = training_request(call, request)
                 except IncompleteBranch as exc:
-                    print(json.dumps([*exc.args[0], None], allow_nan=False), flush=True)
+                    result = [*exc.args[0], None]
+                    if pair_times is not None:
+                        result.append(pair_times)
+                    print(json.dumps(result, allow_nan=False), flush=True)
                     raise exc.__cause__ from None
                 except EvaluationFailure as exc:
                     # The trial has no verified terminal state. Report only its
                     # bounded category and terminate this host without a reset.
                     print(json.dumps([exc.case, request[4]], allow_nan=False), flush=True)
                     raise
+                if pair_times is not None:
+                    result = (*result, pair_times)
                 print(json.dumps(result, allow_nan=False), flush=True)
                 previous = request if not campaign or len(request) == 7 else None
         if act:
@@ -269,6 +277,8 @@ def _lane(root, directory, *, act=False, pooled=False, campaign=False, returning
         # Older dashboard processes still expect exactly three rollout fields.
         if pooled and campaign:
             env["SPIRE_PPO_TIMING"] = "1"
+            if mixed:
+                env["SPIRE_PPO_PAIR_TIMING"] = "1"
         if pooled or campaign:
             env["OPENBLAS_NUM_THREADS"] = "1"
             env["MKL_NUM_THREADS"] = "1"
@@ -299,7 +309,7 @@ def _lane(root, directory, *, act=False, pooled=False, campaign=False, returning
                             if key[5] == rollout.VERSION:
                                 limit += 256
                             if key[5] in counterfactual.VERSIONS:
-                                limit = 2 * limit + 256
+                                limit = 2 * limit + 4096
                     previous = write_request(command_writer, key, previous, population=pooled and not campaign)
                 else:
                     command_writer.write(json.dumps(key).encode() + b"\n")

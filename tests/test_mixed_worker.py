@@ -124,6 +124,26 @@ class MixedWorkerTests(TestCase):
             lanes.send(0, request)
             self.assertEqual(lanes.lanes[0]["count"], 3)
 
+    def test_profiled_pair_preserves_trajectory_and_counts_only_completed_games(self):
+        schedule = list(zip(worker.ACTION_POOL[:2], range(2)))
+        phase = dict(simulation=1, encoding=.1, inference=.2, packet=.1)
+        with (worker.prepared_mixed("root") as lanes, patch.object(lanes, "replay_pool") as replay,
+              patch.object(bridge, "_lane") as launch, ppo_profile.collect()):
+            def reply(request):
+                seed, draw, slot, _, digest, _, _ = request
+                return [campaign_case(seed, draw, slot, track=True), digest, "packet",
+                        ["alt"] if draw else [], [phase, phase] if draw else [phase]]
+            launch.return_value.__enter__.return_value.side_effect = reply
+            replay.return_value.submit.return_value.result.return_value = Mock(timing=None)
+            worker.run_rollouts(lanes, self.model, schedule, lambda *_: None, Event(),
+                                critic=object(), pairs_per_area=1)
+            calls = {c.args[1]["draw"]: c.kwargs for c in replay.return_value.submit.call_args_list}
+            self.assertEqual(calls[0]["paired"], [])
+            self.assertEqual(calls[1]["paired"], ["alt"])
+            self.assertEqual(calls[0]["timing"]["simulation"], 1)
+            self.assertEqual(calls[1]["timing"]["simulation"], 2)
+            self.assertEqual(sorted(lane["count"] for lane in lanes.lanes), [1, 2])
+
     def test_failed_alternative_retires_only_its_worker_and_preserves_control(self):
         schedule = list(zip(worker.ACTION_POOL[:4], range(4)))
         with (worker.prepared_mixed("root") as lanes, patch.object(lanes, "replay_pool") as replay,

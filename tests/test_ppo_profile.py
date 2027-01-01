@@ -85,6 +85,38 @@ class PerformanceTests(TestCase):
         self.job.finish("completed")
         self.assertEqual(self.job.view()["updates"], 1)
 
+    def test_native_delays_are_counted_only_on_their_own_actions(self):
+        with profile.collect() as timing:
+            for kind, ticks in (("choice", 100000), ("choice", 99999), ("end_turn", 400000)):
+                stages = [0] * len(profile.NATIVE_STAGES)
+                stages[profile.NATIVE_STAGES.index("native_" + kind)] = ticks
+                profile.record_rpc([ticks, 0, *stages], 0)
+        self.assertEqual(timing["choice_calls"], 2)
+        self.assertEqual(timing["slow_choices"], 1)
+        self.assertEqual(timing["turn_calls"], 1)
+        self.assertEqual(timing["slow_turns"], 1)
+        self.assertAlmostEqual(timing["slow_choice_s"], .01)
+        self.assertAlmostEqual(timing["slow_turn_s"], .04)
+        row = dict(timing, simulation=1, inference=.5, encoding=.2, packet=.1)
+        self.assertIsNotNone(profile.worker_metrics(row))
+        for corrupt in (dict(slow_choices=3), dict(turn_calls=.5), dict(slow_turn_s=1), dict(slow_turns=0)):
+            self.assertIsNone(profile.worker_metrics(row | corrupt))
+
+    def test_paired_times_are_separate_and_cannot_inject_parent_counters(self):
+        first = dict(simulation=1, inference=.5, encoding=.2, packet=.1)
+        second = dict(first, simulation=2)
+        combined = profile.pair_metrics([first, second], played=True)
+        self.assertEqual(combined["simulation"], 3)
+        self.assertEqual(combined["pair_base_simulation"], 1)
+        self.assertEqual(combined["pair_alt_simulation"], 2)
+        self.assertEqual(combined["pair_alt_games"], 1)
+        single = profile.pair_metrics([first], played=False)
+        self.assertEqual(single["pair_alt_games"], 0)
+        self.assertEqual(single["simulation"], 1)
+        for bad in (None, [], [first], [first, second, second], [first, dict(second, save=1)]):
+            self.assertIsNone(profile.pair_metrics(bad, played=True))
+        self.assertIsNone(profile.pair_metrics([first, second], played=False))
+
     def test_only_bounded_worker_data_and_local_counters_are_used(self):
         row = dict(simulation=1, inference=.5, encoding=.2, packet=.1)
         self.assertEqual(profile.worker_metrics(row), row)

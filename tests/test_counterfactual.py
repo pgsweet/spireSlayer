@@ -252,6 +252,12 @@ class PairTests(TestCase):
             campaign.paired_request(None, req)
         self.assertEqual(error.exception.args[0], (case, "digest", ["base"]))
         self.assertIsInstance(error.exception.__cause__, RuntimeError)
+        timings = []
+        with self.assertRaises(campaign.IncompleteBranch) as profiled:
+            campaign.paired_request(None, req, timings=timings)
+        self.assertEqual(profiled.exception.args, error.exception.args)
+        self.assertEqual(len(timings), 1)
+        self.assertIn("packet", timings[0])
 
     def test_reset_comparison_preserves_actor_and_recomputes_zero_baseline(self):
         from src.training.ppo_net import Sample

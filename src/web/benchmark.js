@@ -2334,6 +2334,8 @@ function ppoTiming(t) {
     : s > 0 && s < .001 ? "<1 ms" : Math.round(s * 1000) + " ms";
   const percent = (n) => Number.isFinite(n) ? n.toFixed(1) + "%" : "—";
   const rate = (n) => Number.isFinite(n) ? fmt(Math.round(n)) : "—";
+  const ofTotal = (part, total) => Number.isFinite(part) && Number.isFinite(total)
+    ? part.toFixed(1) + " of " + total.toFixed(1) : "—";
   const eta = t.status === "running" && !t.cancelling && Number.isFinite(job.eta_s);
   $("#ppoTimingSummary").textContent = [
     jobDuration(job.elapsed_s) + " elapsed",
@@ -2409,6 +2411,17 @@ function ppoTiming(t) {
       ["Legal actions", time(d.native_legal)], ["Observation", time(d.native_observation)],
       ["State hash", time(d.native_hash)], ["Other capture", time(d.native_capture)],
       ["Validation", time(d.native_validate)], ["Settling actions", time(d.native_settle)],
+    ] : []),
+    ...(Number.isFinite(d.choice_calls) ? [
+      ["Choices ≥10 ms", ofTotal(d.slow_choices, d.choice_calls)],
+      ["Time in slow choices", time(d.slow_choice_s)],
+      ["Turn ends ≥10 ms", ofTotal(d.slow_turns, d.turn_calls)],
+      ["Time in slow turn ends", time(d.slow_turn_s)],
+    ] : []),
+    ...(Number.isFinite(d.pair_base_games) ? [
+      ["Replay alternatives", ofTotal(d.pair_alt_games, d.pair_base_games)],
+      ["Paired base simulation", time(d.pair_base_simulation)],
+      ["Alternative simulation", time(d.pair_alt_simulation ?? 0)],
     ] : []),
   ]);
 }

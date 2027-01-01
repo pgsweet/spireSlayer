@@ -24,6 +24,11 @@ NATIVE_STAGES = ("native_reset", "native_validate", "native_play", "native_end_t
                  "native_construct", "native_map", "native_event", "native_reward", "native_choice",
                  "native_advance", "native_potion")
 _CAMPAIGN_WORKER = _DETAILED_WORKER.union(NATIVE_STAGES)
+_ACTION_TIMES = _CAMPAIGN_WORKER | {"choice_calls", "turn_calls", "slow_choices",
+                                   "slow_turns", "slow_choice_s", "slow_turn_s"}
+_ACTION_INDEX = tuple((NATIVE_STAGES.index(stage) + 2, stage, label) for stage, label in
+                      (("native_choice", "choice"), ("native_end_turn", "turn")))
+_SLOW_TICKS = 100_000  # 10 ms in TimeSpan ticks. Diagnostic only.
 
 
 @contextmanager
@@ -60,33 +65,70 @@ def timed(name):
 
 def record_rpc(ticks, decode):
     """TimeSpan ticks (100 ns). A bad diagnostic never invalidates a game."""
-    if (type(ticks) is not list or len(ticks) not in (2, 2 + len(NATIVE_STAGES))
+    values = _current.get()
+    if (values is None or type(ticks) is not list or len(ticks) not in (2, 2 + len(NATIVE_STAGES))
             or not all(type(t) is int and 0 <= t <= 300_000_000 for t in ticks)
             or sum(ticks[2:]) > ticks[0]):
         return
-    record("native", ticks[0] / 10_000_000)
-    record("serialize", ticks[1] / 10_000_000)
-    record("decode", decode)
+    values["native"] += ticks[0] / 10_000_000
+    values["serialize"] += ticks[1] / 10_000_000
+    values["decode"] += decode
     if len(ticks) > 2:
+        # Most stages are zero on any one RPC. Initialize the full schema
+        # once per game and charge only the active stages thereafter.
+        if "choice_calls" not in values:
+            values.update(dict.fromkeys(_ACTION_TIMES - _DETAILED_WORKER, 0))
         for name, value in zip(NATIVE_STAGES, ticks[2:], strict=True):
-            record(name, value / 10_000_000)
+            if value:
+                values[name] += value / 10_000_000
+        for index, _, label in _ACTION_INDEX:
+            if ticks[index]:
+                values[label + "_calls"] += 1
+                if ticks[index] >= _SLOW_TICKS:
+                    values["slow_" + label + "s"] += 1
+                    values["slow_" + label + "_s"] += ticks[index] / 10_000_000
 
 
 def worker_metrics(data):
     """Only propagate bounded numerical diagnostics from a restricted worker."""
-    if (type(data) is not dict or data.keys() not in (_WORKER, _DETAILED_WORKER, _CAMPAIGN_WORKER)
+    if (type(data) is not dict or data.keys() not in (_WORKER, _DETAILED_WORKER, _CAMPAIGN_WORKER, _ACTION_TIMES)
             or not all(type(v) in (int, float) and 0 <= v <= 86400 for v in data.values())):
         return None
     if data.keys() == _WORKER:
         return data
     # The residual includes request encoding, pipe I/O and scheduler delays.
     residual = data["simulation"] - data["native"] - data["serialize"] - data["decode"]
-    if data.keys() == _CAMPAIGN_WORKER:
+    if data.keys() == _ACTION_TIMES:
+        for _, stage, label in _ACTION_INDEX:
+            calls, slow = data[label + "_calls"], data["slow_" + label + "s"]
+            duration = data["slow_" + label + "_s"]
+            if (type(calls) is not int or type(slow) is not int or slow > calls
+                    or (not slow and duration) or duration > data[stage] + 1e-9
+                    or duration + 1e-9 < slow * _SLOW_TICKS / 10_000_000):
+                return None
+    if "native_play" in data:
         remaining = data["native"] - sum(data[name] for name in NATIVE_STAGES)
         if remaining < -1e-9:
             return None
         data = dict(data, native_other=max(0.0, remaining))
     return dict(data, transport=residual) if residual >= 0 else None
+
+
+def pair_metrics(rows, *, played):
+    """Validate each completed game on a paired lane before adding its times."""
+    if type(rows) is not list or len(rows) != 1 + played:
+        return None
+    combined = Counter(pair_alt_games=0)
+    for label, row in zip(("pair_base_", "pair_alt_"), rows):
+        game = worker_metrics(row)
+        if game is None:
+            return None
+        combined.update(game)
+        combined[label + "games"] = 1
+        for key in ("simulation", "encoding", "inference", "native_choice", "native_end_turn"):
+            if key in game:
+                combined[label + key] = game[key]
+    return dict(combined)
 
 
 class Profile:

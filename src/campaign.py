@@ -35,7 +35,7 @@ def frozen_request(call, request):
     return _play_campaign(call, request)
 
 
-def paired_request(call, request):
+def paired_request(call, request, *, timings=None):
     """Two complete native runs on one mixed training lane, one decision changed."""
     from src.training import counterfactual as cf, rollout
     act_worker.validate_mixed_request(request)
@@ -43,12 +43,21 @@ def paired_request(call, request):
     trial = [*request[:5], request[-1]]
     fork = cf.Intervention(request[1], request[5])
 
-    def collect():
+    def play_branch(exchange, trial):
+        from .ppo_profile import timed
         recorder = rollout.Recorder(outcomes=True, long_term=True, combat=True, action=True)
-        result, digest = _play_campaign(call, trial, ppo=True, recorder=recorder, intervention=fork)
+        result, digest = _play_campaign(exchange, trial, ppo=True, recorder=recorder, intervention=fork)
         case = training_case(result)
         act_worker.validate_case(case, ppo=True, action=True)
-        return case, digest, recorder.pack(case, digest)
+        with timed("packet"):
+            return case, digest, recorder.pack(case, digest)
+
+    def collect():
+        if timings is None:
+            return play_branch(call, trial)
+        result, metrics = _profile_game(play_branch, call, trial)
+        timings.append(metrics)
+        return result
 
     base = collect()
     if fork.original is None:
@@ -68,8 +77,7 @@ class IncompleteBranch(RuntimeError):
     """An invalid alternative cannot invalidate the already completed control."""
 
 
-def profiled_request(call, request):
-    """Add parallel diagnostics outside the signed case and compressed evidence."""
+def _profile_game(play, call, request):
     from .ppo_profile import collect, timed
 
     def exchange(*args):
@@ -77,8 +85,14 @@ def profiled_request(call, request):
             return call(*args)
 
     with collect() as timing:
-        result = training_request(exchange, request)
-    return *result, dict(timing)
+        result = play(exchange, request)
+    return result, dict(timing)
+
+
+def profiled_request(call, request):
+    """Add parallel diagnostics outside the signed case and compressed evidence."""
+    result, metrics = _profile_game(training_request, call, request)
+    return *result, metrics
 
 
 def training_request(call, request):
