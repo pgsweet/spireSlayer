@@ -303,7 +303,11 @@ and CPU and GPU use. System counters include other applications. GPU usage
 tracks the busiest engine. Missing readings appear as dashes.
 The worker breakdown includes separate host stages such as playing cards,
 ending turns, building maps and computing state hashes. These are totals
-across concurrent workers within **Host processing**.
+across concurrent workers within **Host processing**. Paired replay now
+includes the original game and each completed alternative. Their simulator
+times are also shown separately. The slow-choice and turn-end rows show how
+many calls took at least 10 ms and the time spent in those calls. Counts and
+times are averages per saved update. These rows overlap the stage totals.
 
 Use **Time per update** to see what delayed a save. The campaign workers
 and replay encoders run concurrently. Only the wait for unfinished replay
@@ -1023,10 +1027,10 @@ verified runtime files read-only until its workers exit.
 
 The default 50× target applies to median warm **Act 1 evaluation**.
 Add `--repeats 7 --target 100` to test the 100× goal. The
-[matched Windows check](notes/worker-speed.md) measured 36.559 s fresh,
-5.429 s on the first pooled batch and 0.543 s warm (67.34×).
-Build and verification took 5.160 s separately. The median warm generation
-including breeding and persistence took 0.773 s. The check exits nonzero
+[matched Windows check](notes/worker-speed.md) measured 36.742 s fresh,
+5.599 s on the first pooled batch and 0.548 s warm (67.09×).
+Build and verification took 5.130 s separately. The median warm generation
+including breeding and persistence took 0.816 s. The check exits nonzero
 below its requested target. Use the [mixed V10 measurements](notes/worker-speed.md#v10-balanced-replay)
 to estimate the cost of the overnight preset.
 

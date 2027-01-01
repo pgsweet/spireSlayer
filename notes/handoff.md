@@ -17,6 +17,13 @@ store for warm starts. The cost checks are disposable. After a first save
 use Continue. The old run stays on disk. For frozen comparisons against
 the recorded parent see [check the next run](balanced-replay.md#check-the-next-run).
 
+The [V10 speed checks](worker-speed.md#replay-and-combat-encoding) use
+the same source and schedule in disposable stores. The local project
+environment includes `threadpoolctl` from `requirements.txt`. It keeps
+the four replay workers at one BLAS thread each. No change to the warm
+start, assessment schedule or saved learner is required. The dashboard's
+worker totals now include both completed games of a replay pair.
+
 [Observer 0.9.2](../live/README.md) adds scrolling for large draw,
 discard and exhaust prompts. Check the game log for `prolonged wait`
 if combat stalls again. Verify these changes in supervised live play.

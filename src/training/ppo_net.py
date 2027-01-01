@@ -16,6 +16,7 @@ _CANDIDATE = slice(_START, _START + act._OPTION)
 _POOL = slice(_START + act._OPTION, _START + 2 * act._OPTION)
 _WIDTH = np.arange(emb.WIDTH)
 _COLUMN_DTYPE = np.min_scalar_type(act.CONTEXT_INPUTS)
+_REPLAY_ROWS = 64
 
 
 @lru_cache(maxsize=2048)
@@ -79,7 +80,7 @@ class Sample:
         return np.array(list(groups)), np.array(targets), np.array(indices), np.array(weights)
 
 
-def encode(state, frame, action):
+def _decision(state, frame, action):
     trace = _Lookups(state.actor)
     try:
         index = frame["observation"]["run"].get("act_index", 0)
@@ -94,26 +95,49 @@ def encode(state, frame, action):
     mask = decision.mask
     _require(mask.sum() >= 2 and type(action) is str and action in decision.slots,
              "Expected a nonforced legal PPO action")
-    slot = decision.slots.index(action)
+    return decision, mask, decision.slots.index(action), trace.refs
+
+
+def encode(state, frame, action):
+    decision, mask, slot, refs = _decision(state, frame, action)
     # Evaluate with the exact inference path before any training. The critic sees
     # the current legal options and never the sampled action or future observations.
     x = decision.vector
-    if profiling:
-        start = perf_counter()
-    hidden, old = state.actor._readout(x, mask, prefix=decision.prefix(mask))
+    with ppo_profile.timed("replay_inference"):
+        hidden, old = state.actor._readout(x, mask, prefix=decision.prefix(mask))
+        if hidden.ndim == 2:
+            hidden = hidden.mean(axis=0)
+        critic = state.critic[:, 0] if isinstance(state.actor, act.AttentionPolicy) else state.critic
+        value = float(hidden @ critic[:-1] + critic[-1])
+    return _sample(x, mask, slot, refs, old, value)
+
+
+def encode_v10(state, path):
+    """Score independent replay rows with the frozen V10 actor, limiting temporary storage."""
+    from .attention import Forward
+    samples = []
+    critic = state.critic[:, 0]
+    for start in range(0, len(path), _REPLAY_ROWS):
+        rows = [_decision(state, frame, action) for frame, action, _ in path[start:start + _REPLAY_ROWS]]
+        with ppo_profile.timed("replay_inference"):
+            inputs = np.stack([decision.vector for decision, _, _, _ in rows])
+            masks = np.stack([mask for _, mask, _, _ in rows])
+            _require(np.isfinite(inputs).all(), "Invalid attention input")
+            outputs = Forward(state.actor, inputs, masks)
+            values = outputs.hidden @ critic[:-1] + critic[-1]
+        for i, (decision, mask, slot, refs) in enumerate(rows):
+            samples.append(_sample(decision.vector, mask, slot, refs, outputs.probs[i], float(values[i])))
+    return samples
+
+
+def _sample(x, mask, slot, refs, old, value):
     _require(old[slot] > 0, "Impossible PPO sample")
-    if hidden.ndim == 2:
-        hidden = hidden.mean(axis=0)
-    critic = state.critic[:, 0] if isinstance(state.actor, act.AttentionPolicy) else state.critic
-    value = float(hidden @ critic[:-1] + critic[-1])
-    if profiling:
-        ppo_profile.record("replay_inference", perf_counter() - start)
     # An entire deck can contribute to one span. Clear it only once but
     # retain every contribution in order for the embedding gradient.
-    for col in {r[0] for r in trace.refs}:
+    for col in {r[0] for r in refs}:
         x[col:col + emb.WIDTH] = 0
     cols = np.flatnonzero(x != 0)
-    return Sample(cols.astype(_COLUMN_DTYPE), x[cols], trace.refs, mask, slot, old[mask], value)
+    return Sample(cols.astype(_COLUMN_DTYPE), x[cols], refs, mask, slot, old[mask], value)
 
 
 class _Table:

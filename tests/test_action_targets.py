@@ -10,7 +10,7 @@ from unittest.mock import patch
 import zlib
 
 from src import act_worker, campaign
-from src.training import act_policy, ppo, rollout
+from src.training import act_policy, ppo, ppo_net, rollout
 from tests.check_act_pilot import BUILD
 from tests.test_campaign import campaign as campaign_frames
 from tests.test_combat_targets import battle, defeat
@@ -78,7 +78,7 @@ class ActionTargetTests(TestCase):
         self.assertTrue(learned.critic[:, -3:].any(axis=0).all())
         self.assertFalse(state.critic.any())
 
-    def packet(self):
+    def packet(self, model=act_policy.ActionPolicy):
         recorder = recording()
         record(recorder, 0)
         # A block, a costly attack and then a forced step before end turn.
@@ -94,10 +94,27 @@ class ActionTargetTests(TestCase):
         for i, action in ((1, "block"), (2, "right"), (4, "end")):
             recorder.record(frames[i], action, 0, step=i)
         recorder.fight_result(False, act=0, depth=1, hp=0, maximum=80, frames=frames)
-        actor = act_policy.ActionPolicy(31)
+        actor = model(31)
         digest = sha256(act_policy.pack(actor)).hexdigest()
         case = dict(steps=5, fitness=75, outcome="death", max_hp=80, acts=[stage("Monster")])
         return actor, case, digest, recorder.pack(case, digest)
+
+    def test_only_v10_training_batches_replay_and_preserves_outcome_order(self):
+        with patch.object(ppo_net, "encode_v10", wraps=ppo_net.encode_v10) as batched:
+            for model in (act_policy.ActionPolicy, act_policy.V10Policy):
+                actor, case, digest, packet = self.packet(model)
+                state = ppo.initialize(actor)
+                labels = []
+                path = rollout.unpack(case, digest, packet, actor, outcomes=labels)
+                batched.assert_not_called()
+                replay = ppo.prepare(case, digest, packet, actor, state.critic)
+                self.assertEqual(replay.outcomes, labels)
+                self.assertEqual(replay.rewards, [reward for _, _, reward in path])
+                self.assertEqual(len(replay.samples), 4)
+                self.assertEqual(batched.call_count, int(model is act_policy.V10Policy))
+                for (frame, action, _), sample in zip(path, replay.samples, strict=True):
+                    self.assertEqual(act_policy.encode_act(frame, campaign=True, model=actor).slots[sample.action],
+                                     action)
 
     def test_only_immediate_losses_are_attributed_to_selected_action(self):
         actor, case, digest, packet = self.packet()

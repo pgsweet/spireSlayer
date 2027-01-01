@@ -35,6 +35,31 @@ class MathTests(TestCase):
         self.samples = [ppo_net.encode(self.state, f, f["legal_actions"][0]["action_id"]) for f in self.frames]
         self.batch = ppo_net.Batch(self.state, self.samples)
 
+    def test_v10_frozen_replay_matches_single_decisions_in_order_and_across_chunks(self):
+        state = ppo.initialize(act.V10Policy(17))
+        state.critic[:] = self.rng.normal(0, .1, state.critic.shape)
+        combat = self.frames[0]
+        enemies = combat["observation"]["combat"]["creatures"]
+        enemies.extend(dict(enemies[1], combat_id=i) for i in range(13, 17))
+        combat["observation"]["combat"]["playable_targets"][0].append(16)
+        combat["legal_actions"].append(action("sixth", "play_card", instance_id="a", card_id=17, target_id=16))
+        frames = [*self.frames, sphere("Small"), card_prompt(127)]
+        path = [(f, f["legal_actions"][-1]["action_id"], 11) for f in frames]
+        reference = [ppo_net.encode(state, frame, action_id) for frame, action_id, _ in path]
+        sequence = (path * 8)[:65]
+        got = ppo_net.encode_v10(state, sequence)
+        self.assertEqual(len(got), len(sequence))
+        for i, sample in enumerate(got):
+            expected = reference[i % len(path)]
+            self.assertEqual(sample.refs, expected.refs)
+            self.assertEqual(sample.action, expected.action)
+            for key in ("mask", "cols", "values"):
+                np.testing.assert_array_equal(getattr(sample, key), getattr(expected, key))
+            np.testing.assert_allclose(sample.old, expected.old, atol=1e-14, rtol=0)
+            self.assertAlmostEqual(sample.value, expected.value, places=13)
+        with self.assertRaisesRegex(ValueError, "nonforced legal"):
+            ppo_net.encode_v10(state, [*sequence, (combat, "missing", 0)])
+
     def test_batched_readout_matches_exact_inference_after_reembedding(self):
         np.testing.assert_allclose(self.batch.probs, self.batch.old, atol=1e-14, rtol=0)
         self.state.actor._embeddings += self.rng.normal(size=self.state.actor._embeddings.shape)

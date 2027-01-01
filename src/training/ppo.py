@@ -314,6 +314,10 @@ class Prepared:
 
 def init_encoder(buffer):
     """Child process initializer. Cache only this pool's latest verified actor."""
+    from threadpoolctl import threadpool_limits
+    # Replay is already parallel across processes. Keep BLAS from launching
+    # another team per matrix multiply while the game workers are also busy.
+    threadpool_limits(limits=1, user_api="blas")
     global _actor_buffer
     _actor_buffer = buffer
     _shared_actor.cache_clear()

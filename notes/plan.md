@@ -14,11 +14,16 @@ what we can demonstrate when those pieces work together.
 - [x] The [matched Act 1 check](worker-speed.md) verifies the 3,738-step
   trace, worker reuse and disposable training saves. Warm evaluation
   fell from 0.664 s to 0.543 s on the 16-thread machine.
-- [ ] Reach 100× versus fresh launches. The current paired ratio was
-  67.34×. Retest both times after changes to the native host.
+- [ ] Reach 100× versus fresh launches. The latest paired ratio was
+  67.09×. Retest both times after changes to the native host.
 - [x] Run V10 replay with shared gradient storage and larger frozen CUDA
   prediction batches. Keep the optimizer at 256 and compare full campaign
   records on the [same schedule](worker-speed.md#v10-balanced-replay).
+- [x] Include paired campaigns in the worker breakdown and track slow
+  native choices and turn ends separately. Keep partial alternatives out.
+- [x] Share immutable combat features, compact repeated GPU references and
+  score independent V10 replay decisions in groups of 64. Limit each
+  replay process to one BLAS thread and check parent settings separately.
 
 ## Live route and prompt checks
 

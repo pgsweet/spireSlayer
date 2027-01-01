@@ -1,4 +1,4 @@
-"""Isolated worker sweep invariants without starting simulator or replay processes."""
+"""Worker sweep and replay process checks without starting a simulator."""
 from contextlib import nullcontext, redirect_stdout
 from io import StringIO
 import json
@@ -6,12 +6,25 @@ from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
+from threadpoolctl import threadpool_info
+
 from src import act_worker
 from src.training import act_policy
 from tests import benchmark_cpu as cpu
 
 
 class EncoderTests(TestCase):
+    def test_replay_blas_limit_is_local_to_the_spawned_process(self):
+        before = threadpool_info()
+        with act_worker._Lanes(None, 1, campaign=True) as lanes:
+            report = lanes.replay_pool(b"actor").submit(threadpool_info).result(timeout=30)
+        self.assertEqual(threadpool_info(), before)
+        blas = [item for item in report if item["user_api"] == "blas"]
+        if any(item["user_api"] == "blas" for item in before):
+            self.assertTrue(blas)
+        for item in blas:
+            self.assertEqual(item["num_threads"], 1, item["internal_api"])
+
     def test_sweep_override_is_local_and_pool_reuse_respects_lane_count(self):
         for workers, override, expected in [(16, 6, 6), (16, None, 4), (2, None, 2)]:
             with (self.subTest(workers=workers, override=override),

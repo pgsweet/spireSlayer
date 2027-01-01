@@ -729,7 +729,24 @@ weights on every pass. The backward pass reuses the input buffer. Gather
 features before overwriting it and keep zero-valued embedding columns
 in the gradient. The critic uses the mean hidden state over legal
 candidates for shared menus. Old probabilities and values are calculated
-with the frozen collector. Compute advantages separately for each complete
+with the frozen collector. Worker models with identical embedding bytes can
+share the immutable table. Combat encoding caches only identity, ordered
+power stacks and intent names. Refill current stats, intent damage, repeats,
+card upgrades, costs and legal slots from every observation.
+
+For V10 training, [rollout validation](src/training/rollout.py) checks
+the packet and cumulative reward before `ppo_net.encode_v10` reconstructs
+up to 64 decisions at a time. It checks each legal action and scores the
+rows independently with the same attention layer and frozen critic.
+Sampling and verification of alternative actions stay per decision.
+Compare probabilities and values within floating-point precision, and
+require exact masks, action indices, sparse vectors and references.
+`ppo.init_encoder` limits BLAS to one thread for the lifetime of each
+replay child via `threadpoolctl`. Leave the parent learner untouched.
+Run `tests.test_ppo_math`, `tests.test_action_targets` and
+`tests.test_cpu_benchmark` after changing replay grouping.
+
+Compute advantages separately for each complete
 campaign with zero terminal value, gamma 1, lambda 0.97 and 100 displayed
 fitness points per value unit. Standardize policy advantages across the
 batch. The value targets retain their original scale.
@@ -915,7 +932,10 @@ advantages and targets. The local dashboard flag `--ppo-cuda` selects it
 only for V8 with the turn projection. `v8_backend` is process configuration,
 outside the checkpoint and web request. Torch runs in the learner process
 only. Sparse embedding references and fixed observations transfer once
-per update. Replay indexes a shared column layout by mode and slot.
+per update. Replay stores one copy of each distinct embedding reference
+(column, kind, name and coefficient) and keeps all indices in contribution
+order. Every batch reads current weights, even for repeated references.
+Replay indexes a shared column layout by mode and slot.
 Menu pooling includes masked options through the last visible row.
 `_ReadObservation` accumulates repeated action references into one
 observation gradient shared with the hand, inventory and menu reads.
@@ -939,7 +959,15 @@ For pooled PPO rollout requests only, [the Python bridge](src/benchmark_worker.p
 opts into a fourth reply field with `SPIRE_PPO_TIMING=1`. The game result,
 case, weight digest and rollout packet are unchanged. The parent accepts
 legacy triples and filters the optional object to bounded durations
-before passing it to the local encoder. Pooled PPO lanes can send a
+before passing it to the local encoder. Mixed lanes separately opt into
+`SPIRE_PPO_PAIR_TIMING=1` for a fifth field on replay pairs. It contains
+one entry for the completed original and another only for a completed
+alternative. A missed target and an interrupted alternative still have
+distinct fourth fields (`[]` and `null`). The parent filters the timings
+together and includes them once in combined totals. The slow-action counters
+count positive choice and end-turn stage times of at least 100,000 ticks
+(10 ms) as subsets of the respective totals. Older timing formats still work.
+Pooled PPO lanes can send a
 `reuse` marker for an identical immutable policy on the same open pipe.
 The worker requires the previous version, digest and mode and still
 validates the full bytes and creates an independent model for every game.

@@ -16,6 +16,18 @@ card and boss comparisons per attempt, Test Subject coverage and deaths
 by form, rotating wins, Act 1 survival, and time per warm update.
 The final reserved maps remain sealed. Verify the Observer fixes separately.
 
+### Speed follow-up
+
+Use the [matched campaign schedule](worker-speed.md#replay-and-combat-encoding)
+and compare several worker lifetimes before projecting overnight savings.
+Track replay prediction time, the final wait for replay, save time, and
+wall time separately. Only compare native stage totals from logs with
+the same pair coverage. Count choice calls taking at least 10 ms and measure their
+share of the slowest worker's time. Check which prompts and native
+continuations account for these waits before changing the host. Removing
+the idle pause did not improve throughput. Retain the existing game rules,
+prompt order, completion checks and both independent trials in each pair.
+
 ### Earlier Forecast experiments
 
 [Forecast update 2,500](forecast-2500.md) completed the full schedule.

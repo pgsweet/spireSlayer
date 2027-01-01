@@ -183,6 +183,7 @@ def unpack(case, weights, packet, model, *, samples=None, outcomes=None):
             turns = CombatTargets(case, fights)
     if samples is not None:
         from . import ppo_net
+    batch_v10 = samples is not None and type(actor) is act_policy.V10Policy
     larger = isinstance(actor, act_policy.AttentionPolicy)
     fields = 3 + larger + combat + immediate
     result = []
@@ -221,7 +222,7 @@ def unpack(case, weights, packet, model, *, samples=None, outcomes=None):
         if samples is None:
             decision = act_policy.encode_act(frame, act_index=index, campaign=True, model=model)
             _require(action in decision.slots and decision.mask.sum() > 1, "Invalid PPO action")
-        else:
+        elif not batch_v10:
             # This encoder validates the same observation and nonforced legal
             # action while tracing the embedding references needed by PPO.
             samples.append(ppo_net.encode(model, frame, action))
@@ -235,4 +236,6 @@ def unpack(case, weights, packet, model, *, samples=None, outcomes=None):
                  and result[-1][0]["observation"]["visible"]["current_hp"] == case["abandonment"]["before_hp"],
                  "Missing Trial confirmation in PPO replay")
     _require(sum(r for _, _, r in result) == case["fitness"], "Mismatch in PPO rewards")
+    if batch_v10:
+        samples.extend(ppo_net.encode_v10(model, result))
     return result
